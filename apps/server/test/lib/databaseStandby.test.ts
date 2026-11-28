@@ -18,10 +18,7 @@ vi.mock('../../src/lib/audit.js', () => ({
 }));
 
 import type { HttpError } from '../../src/lib/errors.js';
-import {
-  assertNoStandbyPromotion, createStandby, finalizeStandby, finishPromotion, liveStandby, measureStandby, pinnedBaseBackups, promoteStandby, recoverInterruptedStandbys,
-  removeStandby, standbyRefusal, standbyStatus, standbyTick, type StandbyDeps,
-} from '../../src/lib/databaseStandby.js';
+import { assertNoStandbyPromotion, createStandby, finalizeStandby, finishPromotion, liveStandby, measureStandby, pinnedBaseBackups, promoteStandby, recoverInterruptedStandbys, removeStandby, standbyRefusal, standbyStatus, standbyTick, type StandbyDeps, pruneFinishedStandbys } from '../../src/lib/databaseStandby.js';
 
 const MIGRATIONS = fileURLToPath(new URL('../../../../packages/db/src/migrations', import.meta.url));
 let db: DB;
@@ -394,5 +391,26 @@ describe('removing and finalizing', () => {
     expect(await standbyRow(standbyId)).toMatchObject({ status: 'finalized', previousVolume: 'nd-db-orders-data' });
     // With no live standby, a new one can be built on the promoted database.
     expect((await standbyStatus(db, await database(d.id))).refusal).toBeNull();
+  });
+});
+
+// ── the journal's own retention ────────────────────────────────────────────
+describe('finished standbys leave the journal', () => {
+  it('failed, finalized and removed rows go after 180 days; a promoted one names a volume and stays', async () => {
+    const d = await insertDb();
+    const now = Date.parse('2026-11-28T12:00:00Z');
+    const day = 24 * 3600_000;
+    const old = new Date(now - 200 * day);
+    const recent = new Date(now - 10 * day);
+    const row = (n: number, status: 'failed' | 'removed' | 'finalized' | 'promoted', at: Date) => ({
+      databaseId: d.id, containerName: 'nd-db-orders-standby', volumeName: `nd-db-orders-data-sb${n}`, baseBackup: 'b', status, createdAt: at, updatedAt: at,
+    });
+    await db.insert(databaseStandbys).values([
+      row(1, 'failed', old), row(2, 'removed', old), row(3, 'finalized', old),
+      { ...row(4, 'promoted', old), previousVolume: 'nd-db-orders-data' },
+      row(5, 'failed', recent),
+    ]);
+    expect(await pruneFinishedStandbys(db, undefined, now)).toBe(3);
+    expect((await db.select().from(databaseStandbys)).map((s) => s.status).sort()).toEqual(['failed', 'promoted']);
   });
 });
