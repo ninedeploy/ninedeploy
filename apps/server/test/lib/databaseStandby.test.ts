@@ -414,3 +414,49 @@ describe('finished standbys leave the journal', () => {
     expect((await db.select().from(databaseStandbys)).map((s) => s.status).sort()).toEqual(['failed', 'promoted']);
   });
 });
+
+// ── the edge cases of an abandoned handover ────────────────────────────────
+describe('the edge cases of an abandoned handover', () => {
+  it('continues with the switch when the standby was promoted already, whatever failed in the handover', async () => {
+    const { deps, calls, w } = world({ switchWal: async () => { throw new Error('pg_switch_wal failed: recovery is in progress'); } });
+    const { standbyId } = await readyStandby(deps);
+    // What a run cut after its `pg_promote()` leaves: the row still on the primary's volume, the standby a primary.
+    w.inRecovery = false;
+    w.replay = '0/4000000';
+    await db.update(databaseStandbys).set({ status: 'promoting', phase: 'drain', handover: 'planned' }).where(eq(databaseStandbys.id, standbyId));
+    await finishPromotion(db, standbyId, () => undefined, deps);
+    expect(calls.slice(5)).toEqual(['read-only true', 'remove-primary', 'stop-standby', `start ${SB_VOLUME}`, 'ready nd-db-orders', 'reset-restore', 'bridges ', 'base-backup']);
+    expect((await standbyRow(standbyId)).status).toBe('promoted');
+  });
+
+  it('an abandoned handover whose standby no longer replays removes the standby with its volume', async () => {
+    const { deps, calls, w } = world({
+      now: () => { w.clock += 10 * 60_000; return w.clock; },
+      switchWal: async () => { calls.push('switch-wal'); return '0/4000000'; },
+    });
+    const { d, standbyId } = await readyStandby(deps);
+    // The standby is gone: nothing is left to promote, so the handover cannot be completed.
+    w.replay = '0/1000000';
+    w.standbyRunning = false;
+    await promoteStandby(db, d, { handover: 'planned' }, 7, () => undefined, deps);
+    await until(async () => expect((await standbyRow(standbyId)).status).toBe('failed'));
+    expect(calls.slice(5)).toEqual(['read-only true', 'switch-wal', 'read-only false', 'stop-standby', `remove-volume ${SB_VOLUME}`]);
+    expect(w.volumes.has(SB_VOLUME)).toBe(false);
+    expect(await database(d.id)).toMatchObject({ volumeName: 'nd-db-orders-data', status: 'running' });
+    expect((await standbyRow(standbyId)).error).toContain('the standby was removed');
+    // Nothing lingers: a new standby can be built.
+    expect((await standbyStatus(db, d, deps)).refusal).toBeNull();
+  });
+
+  it('a promotion a pass could not finish says why on its row, until a pass finishes it', async () => {
+    let answers = false;
+    const { deps } = world({ probe: async () => answers });
+    const { d, standbyId } = await readyStandby(deps);
+    await promoteStandby(db, d, { handover: 'planned' }, 7, () => undefined, deps);
+    await until(async () => expect((await liveStandby(db, d.id))?.error).toContain('did not accept the stored credentials'));
+    expect((await standbyRow(standbyId)).status).toBe('promoting');
+    answers = true;
+    await standbyTick(db, () => undefined, deps);
+    expect(await standbyRow(standbyId)).toMatchObject({ status: 'promoted', error: null });
+  });
+});

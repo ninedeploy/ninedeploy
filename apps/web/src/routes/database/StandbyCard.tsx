@@ -120,6 +120,10 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
               {t('Promoting: {phase}…', { phase: phase(s.phase) })}
             </p>
             <p className="text-xs text-slate-400">{downtime}</p>
+            {/* A pass that could not finish says why; the next pass, every thirty seconds, tries again. */}
+            {s.error && (
+              <p className="rounded-lg bg-rose-500/10 p-2 text-xs text-rose-300" data-testid="standby-error">{s.error}</p>
+            )}
           </>
         ) : s?.status === 'ready' ? (
           <>

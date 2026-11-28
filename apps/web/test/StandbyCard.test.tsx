@@ -127,6 +127,13 @@ describe('StandbyCard', () => {
     expect(await screen.findByText('Standby removed.')).toBeTruthy();
   });
 
+  it('a promotion that could not finish says why, and keeps its phase', async () => {
+    standby.status.mockResolvedValue(status({ status: 'promoting', phase: 'start', handover: 'unplanned', error: 'The promoted database did not accept the stored credentials.' }));
+    renderCard();
+    expect((await screen.findByTestId('standby-error')).textContent).toBe('The promoted database did not accept the stored credentials.');
+    expect((await screen.findByTestId('standby-phase')).textContent).toContain('Promoting: Starting the container…');
+  });
+
   it('reports what the panel refuses', async () => {
     standby.create.mockRejectedValue(new Error('Not enough room for a copy of the data directory.'));
     standby.status.mockResolvedValue({ databaseId: 7, standby: null, refusal: null, promoteRefusal: null });

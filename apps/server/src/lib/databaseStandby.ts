@@ -423,8 +423,9 @@ export function resumePromotion(db: DB, standbyId: number, log: (line: string) =
   if (promotionsRunning.has(standbyId)) return Promise.resolve();
   promotionsRunning.add(standbyId);
   return finishPromotion(db, standbyId, log, deps)
-    .catch((err: unknown) => {
+    .catch(async (err: unknown) => {
       warn(standbyId, 'standby promotion did not finish', err);
+      await set(db, standbyId, { error: message(err) }).catch(() => undefined);
     })
     .finally(() => promotionsRunning.delete(standbyId));
 }
@@ -450,6 +451,7 @@ export async function finishPromotion(db: DB, standbyId: number, log: (line: str
     if (d.volumeName !== s.volumeName) {
       if (planned && (phase === null || phase === 'catchup' || phase === 'drain')) {
         // Nothing irreversible until the primary is removed: a failure here undoes the handover.
+        let failed: unknown = null;
         try {
           if (!(await deps.containerRunning(d.containerName!))) throw new Error('The primary does not answer.');
           await step('catchup');
@@ -458,8 +460,16 @@ export async function finishPromotion(db: DB, standbyId: number, log: (line: str
           await step('drain');
           await waitReplay(deps, s.containerName, user, switchAt, CATCHUP_TIMEOUT_MS, 'the standby did not replay up to the WAL switch');
         } catch (err) {
-          await abandonPromotion(db, standbyId, log, deps, message(err));
-          return;
+          failed = err;
+        }
+        if (failed !== null) {
+          // A standby that is out of recovery was promoted already (a run that was cut after its
+          // `pg_promote()`): the handover is behind it, and the switch goes on.
+          if ((await deps.state(s.containerName, user))?.inRecovery === false) log(`The standby was promoted already; continuing with the switch (${message(failed)})`);
+          else {
+            await abandonPromotion(db, standbyId, log, deps, message(failed));
+            return;
+          }
         }
       }
       await step('stop-primary');
@@ -498,7 +508,7 @@ export async function finishPromotion(db: DB, standbyId: number, log: (line: str
     await deps.resetRestoreSetting(d);
     await deps.attachBridges(d, await attachedSlugs(db, d.id), log);
     await db.update(databases).set({ status: 'running' }).where(eq(databases.id, d.id));
-    await set(db, standbyId, { status: 'promoted', promotedAt: new Date(), phase: 'backup', lagBytes: null, replayLsn: null });
+    await set(db, standbyId, { status: 'promoted', promotedAt: new Date(), phase: 'backup', lagBytes: null, replayLsn: null, error: null });
     log('Taking a base backup on the new timeline …');
     const label = await deps.baseBackup(d, log);
     await db.update(databases).set({ pitrBaseBackupAt: new Date() }).where(eq(databases.id, d.id));
@@ -520,7 +530,15 @@ async function abandonPromotion(db: DB, standbyId: number, log: (line: string) =
   await deps.setReadOnly(d, false).catch((err: unknown) => log(`Could not make the primary writable again: ${message(err)}`));
   await db.update(databases).set({ status: 'running' }).where(eq(databases.id, d.id));
   const state = await deps.state(s.containerName, userOf(d));
-  await set(db, standbyId, { status: state?.inRecovery ? 'ready' : 'failed', phase: null, lagBytes: null, error: `${why} (the promotion was abandoned; the primary runs again)` });
+  const note = `${why} (the promotion was abandoned; the primary runs again)`;
+  if (state?.inRecovery) {
+    await set(db, standbyId, { status: 'ready', phase: null, lagBytes: null, error: note });
+    return;
+  }
+  // No standby to keep: what was built goes, so that nothing lingers beside the next one.
+  await deps.stopStandby(s.containerName, log);
+  if (await deps.volumeExists(s.volumeName)) await deps.removeVolume(s.volumeName, log);
+  await set(db, standbyId, { status: 'failed', phase: null, lagBytes: null, error: `${note}; the standby was removed` });
 }
 
 /** The first LSN of WAL segment number `ordinal` (16 MiB segments, 256 to a log id). */
