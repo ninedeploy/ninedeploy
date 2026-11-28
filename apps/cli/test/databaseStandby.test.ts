@@ -14,7 +14,7 @@ const info = (over: Record<string, unknown> = {}) => ({
   finalizedAt: null,
   ...over,
 });
-const status = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({ databaseId: 9, standby: info(over), refusal: null, promoteRefusal: null, failover: null, ...rest });
+const status = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({ databaseId: 9, standby: info(over), refusal: null, promoteRefusal: null, failover: null, previous: null, ...rest });
 
 function client(over: Record<string, unknown> = {}) {
   const standby = {
@@ -132,7 +132,8 @@ describe('databases standby', () => {
 
   it('remove and finalize ask first; finalize names the volume and refuses when there is none to finalize', async () => {
     prompts.answer = 'yes';
-    const { client: c, standby } = client({ status: vi.fn(async () => status({ status: 'promoted', previousVolume: 'nd-db-orders-data' })) });
+    const kept = { standbyId: 4, volumeName: 'nd-db-orders-data', promotedAt: '2026-11-28T11:05:00.000Z', automatic: false };
+    const { client: c, standby } = client({ status: vi.fn(async () => status({ status: 'promoted', previousVolume: 'nd-db-orders-data' }, { previous: kept })) });
     await standbyRemove(c, '9');
     expect(standby.remove).not.toHaveBeenCalled();
     await standbyFinalize(c, '9');
@@ -146,8 +147,22 @@ describe('databases standby', () => {
     expect(text()).toContain('Deleted nd-db-orders-data.');
     const none = client();
     await standbyFinalize(none.client, '9', { yes: true });
-    expect(text()).toContain('no promoted standby to finalize');
+    expect(text()).toContain('no volume kept from a promotion to finalize');
     expect(process.exitCode).toBe(1);
+  });
+
+  it('names the volume kept from before beside a standby built since (after an armed standby took over), and finalizes it from there', async () => {
+    prompts.answer = 'finalize';
+    const kept = { standbyId: 4, volumeName: 'nd-db-orders-data', promotedAt: '2026-11-28T11:07:10.000Z', automatic: true };
+    const { client: c, standby } = client({ status: vi.fn(async () => status({ id: 6, status: 'ready', autoFailover: true, volumeName: 'nd-db-orders-data-sb6' }, { previous: kept })) });
+    await standbyStatusCmd(c, '9');
+    expect(text()).toContain('armed');
+    expect(text()).toContain('nd-db-orders-data: kept until finalize, and never to be started again as this database');
+    expect(text()).toContain('Delete it: ninedeploy databases standby finalize 9');
+    expect(text()).not.toContain('There is no standby now');
+    await standbyFinalize(c, '9');
+    expect(standby.finalize).toHaveBeenCalledWith(9);
+    expect(text()).toContain('Deleted nd-db-orders-data.');
   });
 
   it('reports what the panel refuses', async () => {

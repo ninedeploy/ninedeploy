@@ -386,7 +386,7 @@ export const databasesSpecs: RouteSpecMap = {
   'GET /v1/databases/:id/standby': {
     summary: "A database's standby replica: its state and lag, why none can be made, why it cannot be promoted, and a failover in waiting",
     description:
-      'N12: a standby is a second copy of a PostgreSQL database on the panel host, built from the newest base backup and replaying its WAL archive (point-in-time recovery must be on). A commit is on it within about a minute. `failover` is set while an armed standby waits for a primary that does not answer.',
+      'N12: a standby is a second copy of a PostgreSQL database on the panel host, built from the newest base backup and replaying its WAL archive (point-in-time recovery must be on). A commit is on it within about a minute. `failover` is set while an armed standby waits for a primary that does not answer. `previous` names the volume the database ran on before its newest promotion, while it is kept.',
     tag: 'databases',
     floor: 'viewer',
     responseType: 'StandbyStatus',
@@ -405,7 +405,7 @@ export const databasesSpecs: RouteSpecMap = {
   'PUT /v1/databases/:id/standby': {
     summary: 'Arm or disarm the automatic failover of the database\u2019s standby',
     description:
-      'Armed, the panel asks the primary every thirty seconds. One that does not answer and whose container is not running, gone or restarting is started again by the panel when it was stopped (the restart policy does not after a stop by hand); still gone two minutes after it was first seen so, the standby is promoted without the handover. A primary whose container runs without answering is given ten minutes: it may be recovering, or hung. What the primary had not archived (up to a minute of commits) is then missing, and its volume keeps it until finalize. The database stops for a few seconds; its hostname and password do not change. Not judged: a database whose row does not say running, a Docker that does not answer, an upgrade in progress, a standby that does not answer. A restart of the panel starts the two minutes again. 409 while a promotion runs; 404 without a standby.',
+      'Armed, the panel asks the primary every thirty seconds. One that does not answer and whose container is not running, gone or restarting is started again by the panel when it was stopped (the restart policy does not after a stop by hand); still gone two minutes after it was first seen so, the standby is promoted without the handover. A primary whose container runs without answering is given ten minutes: it may be recovering, or hung. What the primary had not archived (up to a minute of commits) is then missing, and its volume keeps it until finalize. The database stops for a few seconds; its hostname and password do not change. Not judged: a database whose row does not say running, a Docker that does not answer, an upgrade in progress, a standby that does not answer. A restart of the panel starts the two minutes again. After the promotion of an armed standby a new one is built from the base backup the promotion takes, and armed; after three automatic failovers of the database in 24 hours it is built and left unarmed, and the Doctor says so. 409 while a promotion runs; 404 without a standby.',
     tag: 'databases',
     floor: 'admin',
     body: databaseStandbyAutoFailover,
@@ -431,7 +431,7 @@ export const databasesSpecs: RouteSpecMap = {
   },
   'POST /v1/databases/:id/standby/finalize': {
     summary: 'Delete the volume the database ran on before its standby was promoted',
-    description: 'Nothing leads back to it after this.',
+    description: 'The newest promotion whose volume is still kept, whatever became of the standbys built since (one is built again after the promotion of an armed standby). Nothing leads back to it after this.',
     tag: 'databases',
     floor: 'admin',
   },

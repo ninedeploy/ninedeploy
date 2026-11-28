@@ -196,20 +196,14 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
                   {t('The database runs on {volume}, and has no standby now: nothing takes over if it fails again.', { volume: s.volumeName })}
                 </p>
               )}
-              <p className="text-slate-300">
-                {t('The volume it ran on before, {volume}, is kept until you delete it. It must never be started again as this database: it holds the rows the standby had not replayed.', { volume: s.previousVolume ?? '' })}
-              </p>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="secondary" onClick={() => setConfirm('finalize')} disabled={busy}>
-                {t('Delete the previous volume')}
-              </Button>
-              {canCreate && (
+            {canCreate && (
+              <div className="flex flex-wrap gap-2">
                 <Button size="sm" onClick={() => setConfirm('create')} disabled={busy}>
                   {t('Create standby')}
                 </Button>
-              )}
-            </div>
+              </div>
+            )}
           </>
         ) : (
           <>
@@ -222,6 +216,19 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
               </Button>
             ) : null}
           </>
+        )}
+        {/* The volume a promotion left, beside whichever standby is the newest now (one is built again after an armed standby took over). */}
+        {data?.previous && (
+          <div className="space-y-2 rounded-lg bg-white/[0.03] p-3 text-xs text-slate-300" data-testid="standby-previous">
+            <p>
+              {t('The volume the database ran on before its last promotion, {volume}, is kept until you delete it. It must never be started again as this database: it holds the changes the standby had not replayed.', {
+                volume: data.previous.volumeName,
+              })}
+            </p>
+            <Button size="sm" variant="secondary" onClick={() => setConfirm('finalize')} disabled={busy}>
+              {t('Delete the previous volume')}
+            </Button>
+          </div>
         )}
       </CardBody>
 
@@ -275,7 +282,7 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
       />
       <ConfirmDialog
         open={confirm === 'finalize'}
-        title={t('Delete {volume}?', { volume: s?.previousVolume ?? '' })}
+        title={t('Delete {volume}?', { volume: data?.previous?.volumeName ?? '' })}
         message={t('The volume the database ran on before the promotion is deleted. Nothing leads back to it afterwards.')}
         confirmLabel={t('Delete the previous volume')}
         confirmWord={db.name}

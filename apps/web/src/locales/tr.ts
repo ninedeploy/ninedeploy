@@ -6425,7 +6425,7 @@ export const TR: Readonly<Record<string, string>> = {
   'Promoted on {time} ({handover}). The database runs on {volume}.': '{time} zamanında tanıtıldı ({handover}). Veritabanı artık {volume} üzerinde çalışıyor.',
   'without the handover': 'devir olmadan',
   'with the handover': 'devirle',
-  'The volume it ran on before, {volume}, is kept until you delete it. It must never be started again as this database: it holds the rows the standby had not replayed.': 'Önce çalıştığı hacim {volume}, siz silene kadar tutulur. Bu veritabanı olarak bir daha asla başlatılmamalı: yedek kopyanın henüz uygulumadığı satırları içerir.',
+  'The volume the database ran on before its last promotion, {volume}, is kept until you delete it. It must never be started again as this database: it holds the changes the standby had not replayed.': 'Önce çalıştığı hacim {volume}, siz silene kadar tutulur. Bu veritabanı olarak bir daha asla başlatılmamalı: yedek kopyanın henüz uygulumadığı satırları içerir.',
   'Delete the previous volume': 'Önceki hacmi sil',
   'Its last error: {error}': 'Son hatası: {error}',
   'Could not read the standby.': 'Yedek kopya okunamadı.',

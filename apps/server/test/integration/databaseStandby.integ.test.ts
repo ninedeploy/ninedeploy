@@ -52,7 +52,7 @@ const {
   createStandbyVolume, promoteStandby: promoteContainer, removePrimaryContainer, standbyContainerName, standbySpec, standbyState, standbyVolumeName,
 } = await import('../../src/engine/postgresStandby.js');
 const {
-  FAILOVER_GRACE_MS, createStandby, finalizeStandby, liveStandby, measureStandby, promoteStandby, recoverInterruptedStandbys, removeStandby, standbyTick,
+  FAILOVER_GRACE_MS, createStandby, finalizeStandby, keptVolume, liveStandby, measureStandby, promoteStandby, recoverInterruptedStandbys, removeStandby, standbyTick,
 } = await import('../../src/lib/databaseStandby.js');
 
 let db: DB;
@@ -110,7 +110,10 @@ async function seed(slug: string, rows: [number, number]): Promise<Database> {
   } as never).returning();
   const d = row!;
   await startDatabase(d, log);
-  await waitForPostgres(d.containerName!, 90, 2_000);
+  // Not over the socket: on a fresh volume the image first runs a temporary server there (the socket only) before the
+  // database exists, and a socket probe takes it for ready (seen once in five runs: "database app does not exist").
+  // The product's credential probe asks over TCP, where only the real server listens.
+  await until('the seeded database answers over TCP', () => probeDatabaseCredentials(d, 5, 1_000), 2 * MINUTE);
   await sql(d.containerName!, 'CREATE TABLE public.orders (id serial primary key, n int)', 'app');
   await sql(d.containerName!, `CREATE ROLE reader LOGIN PASSWORD '${READER_PASSWORD}'; GRANT pg_read_all_data TO reader`, 'app');
   await more(d, rows);
@@ -376,8 +379,26 @@ describe.skipIf(!ENABLED)('a standby of a PostgreSQL database (real Docker)', ()
       // Under the database's name runs the standby's volume now, and no other.
       expect((await capture('docker', ['inspect', d.containerName!, '--format', '{{range .Mounts}}{{.Name}} {{end}}'])).trim()).toContain(standbyVolumeName(slug, s.id));
       expect((await capture('docker', ['inspect', d.containerName!, '--format', '{{range .Mounts}}{{.Name}} {{end}}'])).trim()).not.toContain(`nd-db-${slug}-data `);
-      // No standby is left: the next failure has nothing to take over.
-      expect(await liveStandby(db, d.id)).toBeNull();
+      // An armed standby means the database is to keep one: from the base backup the promotion took on the new timeline
+      // a new standby was built at once, and armed.
+      const next = (await liveStandby(db, d.id))!;
+      expect(next).toMatchObject({ databaseId: d.id, autoFailover: true, volumeName: standbyVolumeName(slug, next.id) });
+      expect(next.baseBackup).toMatch(/^nd-[0-9TZ]+$/);
+      expect(next.baseBackup).not.toBe((await standby(s.id))!.baseBackup);
+      await waitStatus(next.id, 'ready');
+      const again = standbyContainerName(slug);
+      // It replays what the database archived since: the same rows, read-only, with the credentials.
+      await until('the standby built again has the rows of the database', async () => (await sql(again, 'SELECT count(*) FROM public.orders', 'app')) === '1500', MINUTE);
+      expect((await standbyState(again))?.inRecovery).toBe(true);
+      expect(await proves(again, 'nine', PASSWORD)).toBe(true);
+      // The volume the database ran on before is kept, and is deleted by a finalize while the standby built since is live.
+      expect(await volumeExists(`nd-db-${slug}-data`)).toBe(true);
+      await finalizeStandby(db, after, 1, log);
+      expect(await volumeExists(`nd-db-${slug}-data`)).toBe(false);
+      expect(await standby(s.id)).toMatchObject({ status: 'finalized' });
+      expect(await standby(next.id)).toMatchObject({ status: 'ready', autoFailover: true });
+      expect(await keptVolume(db, await database(d.id))).toBeNull();
+      expect(await volumeExists(standbyVolumeName(slug, next.id))).toBe(true);
     },
     900_000,
   );

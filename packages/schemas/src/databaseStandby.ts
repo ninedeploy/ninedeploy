@@ -48,6 +48,17 @@ const refusal = z.object({ code: z.string(), message: z.string() });
 export const standbyFailoverPlan = z.object({ since: z.string(), at: z.string(), reason: z.string() });
 export type StandbyFailoverPlan = z.infer<typeof standbyFailoverPlan>;
 
+/** The volume the database ran on before its newest promotion, while it is kept (until finalize). */
+export const standbyKeptVolume = z.object({
+  /** The promotion that kept it. */
+  standbyId: z.number().int(),
+  volumeName: z.string(),
+  promotedAt: z.string().nullable(),
+  /** The panel promoted the standby itself (the automatic failover). */
+  automatic: z.boolean(),
+});
+export type StandbyKeptVolume = z.infer<typeof standbyKeptVolume>;
+
 /** GET /v1/databases/:id/standby. */
 export const standbyStatus = z.object({
   databaseId: z.number().int(),
@@ -59,6 +70,8 @@ export const standbyStatus = z.object({
   promoteRefusal: refusal.nullable(),
   /** Of an armed standby whose primary does not answer: the failover in waiting. Null while the primary answers, and until the first look after a restart of the panel. */
   failover: standbyFailoverPlan.nullable(),
+  /** The volume the database ran on before its newest promotion, while it is kept: whatever became of the standbys built since. Null when nothing is kept. */
+  previous: standbyKeptVolume.nullable(),
 });
 export type StandbyStatus = z.infer<typeof standbyStatus>;
 

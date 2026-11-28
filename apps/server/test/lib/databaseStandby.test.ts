@@ -20,7 +20,7 @@ vi.mock('../../src/lib/audit.js', () => ({
 import type { HttpError } from '../../src/lib/errors.js';
 import type { ContainerFacts } from '../../src/engine/postgresStandby.js';
 import {
-  FAILOVER_GRACE_MS, SILENT_GRACE_MS, assertNoStandbyPromotion, createStandby, finalizeStandby, finishPromotion, liveStandby, measureStandby, pinnedBaseBackups, promoteStandby,
+  FAILOVER_GRACE_MS, SILENT_GRACE_MS, assertNoStandbyPromotion, createStandby, finalizeStandby, finishPromotion, keptVolume, liveStandby, measureStandby, newestPromotion, newestStandby, pinnedBaseBackups, promoteStandby,
   recoverInterruptedStandbys, removeStandby, setAutoFailover, standbyRefusal, standbyStatus, standbyTick, type StandbyDeps, pruneFinishedStandbys,
 } from '../../src/lib/databaseStandby.js';
 
@@ -626,11 +626,12 @@ describe('the automatic failover', () => {
     expect((await standbyRow(standbyId)).status).toBe('ready');
     await pass(deps, w);
     await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
-    // Started again once; then the promotion without the handover.
+    // Started again once; then the promotion without the handover. (Its last call is the base backup on the new timeline; a standby is built again after it.)
     expect(calls.filter((c) => c === 'start nd-db-orders-data')).toHaveLength(1);
-    expect(calls.slice(-8)).toEqual(UNPLANNED);
+    const end = calls.lastIndexOf('base-backup');
+    expect(calls.slice(end - 7, end + 1)).toEqual(UNPLANNED);
     expect(await standbyRow(standbyId)).toMatchObject({ status: 'promoted', handover: 'unplanned', failoverReason: 'The primary did not answer: its container is restarting.', previousVolume: 'nd-db-orders-data' });
-    expect(actions().slice(-3)).toEqual(['database.standby_primary_restart', 'database.standby_failover', 'database.standby_promoted']);
+    expect(actions().filter((a) => a !== 'database.standby_create').slice(-3)).toEqual(['database.standby_primary_restart', 'database.standby_failover', 'database.standby_promoted']);
     expect(audits.find((a) => a.action === 'database.standby_failover')).toMatchObject({
       detail: 'orders: automatic failover: The primary did not answer: its container is restarting.',
       meta: { databaseId: d.id, standbyId },
@@ -906,5 +907,182 @@ describe('the automatic failover', () => {
     expect(actions()).toEqual(['database.standby_create', 'database.standby_failover']);
     await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
     expect((await standbyRow(standbyId)).failoverReason).toBe('The primary did not answer: its container is restarting.');
+  });
+});
+
+describe('after a promotion of an armed standby', () => {
+  const EXITED: ContainerFacts = { status: 'exited', restartCount: 0, startedAt: 's0' };
+  type World = ReturnType<typeof world>;
+  /** What building a second standby from an existing base backup asks of the world: no base backup of its own. */
+  const REBUILT = ['create-volume nd-db-orders-data-sb2', `prepare ${BASE}`, 'start-standby', 'ready nd-db-orders-standby'];
+  const PAUSED_NOTE = 'The automatic failover is paused: this database failed over by itself 3 times in 24 hours. Arm the standby again by hand once the cause is found.';
+  const armed = async (deps: StandbyDeps) => {
+    const r = await readyStandby(deps);
+    await setAutoFailover(db, r.d, 7, true);
+    return r;
+  };
+  const actions = () => audits.map((a) => a.action);
+
+  /** The primary is stopped and never comes back; five looks later the armed standby has taken over. */
+  const gone = async (deps: StandbyDeps, w: World['w'], standbyId: number) => {
+    w.answers = false;
+    w.primaryRunning = false;
+    w.facts = EXITED;
+    for (let i = 0; i < 5; i++) {
+      w.clock += 30_000;
+      await standbyTick(db, () => undefined, deps);
+    }
+    await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
+  };
+  /** An earlier automatic failover of the database, `hoursAgo`. */
+  const earlierFailover = (databaseId: number, now: number, hoursAgo: number, n: number) =>
+    db.insert(databaseStandbys).values({
+      databaseId, containerName: 'nd-db-orders-standby', volumeName: `nd-db-orders-data-old${n}`, baseBackup: '', status: 'promoted', handover: 'unplanned',
+      failoverReason: 'The primary did not answer: its container is gone.', previousVolume: `nd-db-orders-data-older${n}`, promotedAt: new Date(now - hoursAgo * 60 * 60_000),
+    });
+  const standbyBuiltAgain = async (d: Database) => {
+    await until(async () => expect((await liveStandby(db, d.id))?.status).toBe('ready'));
+    return (await liveStandby(db, d.id))!;
+  };
+
+  it('a new standby is built at once from the base backup the promotion took, and armed', async () => {
+    const { deps, calls, w } = world();
+    const { d, standbyId } = await armed(deps);
+    await gone(deps, w, standbyId);
+    const next = await standbyBuiltAgain(d);
+    expect(next.id).toBe(standbyId + 1);
+    expect(await standbyRow(next.id)).toMatchObject({ status: 'ready', autoFailover: true, baseBackup: BASE, volumeName: 'nd-db-orders-data-sb2', failoverReason: null, error: null });
+    // From the promotion's base backup (the promotion's last call): none is taken again.
+    const end = calls.lastIndexOf('base-backup');
+    expect(calls.slice(end + 1)).toEqual(REBUILT);
+    expect(calls.filter((c) => c === 'base-backup')).toHaveLength(2);
+    expect(actions().slice(-2)).toEqual(['database.standby_promoted', 'database.standby_create']);
+    expect(audits.at(-1)).toMatchObject({ action: 'database.standby_create', meta: { databaseId: d.id, standbyId: next.id, autoFailover: true } });
+    // The page shows the new standby, and the volume the database ran on before.
+    expect(await standbyStatus(db, await database(d.id), deps)).toMatchObject({
+      standby: { id: next.id, status: 'ready', autoFailover: true },
+      refusal: { code: 'standby_exists' },
+      previous: { standbyId, volumeName: 'nd-db-orders-data', automatic: true },
+    });
+  });
+
+  it('the same after a promotion by hand of an armed standby', async () => {
+    const { deps } = world();
+    const { d, standbyId } = await armed(deps);
+    await promoteStandby(db, d, { handover: 'planned' }, 7, () => undefined, deps);
+    const next = await standbyBuiltAgain(d);
+    expect(next.autoFailover).toBe(true);
+    expect(await standbyStatus(db, await database(d.id), deps)).toMatchObject({ previous: { standbyId, volumeName: 'nd-db-orders-data', automatic: false } });
+  });
+
+  it('nothing is built after a promotion by hand of a standby that was not armed', async () => {
+    const { deps } = world();
+    const { d, standbyId } = await readyStandby(deps);
+    await promoteStandby(db, d, { handover: 'planned' }, 7, () => undefined, deps);
+    await until(async () => expect(await standbyRow(standbyId)).toMatchObject({ status: 'promoted', phase: null }));
+    expect(await liveStandby(db, d.id)).toBeNull();
+    // Only the standby that was promoted was ever created.
+    expect(actions().filter((a) => a === 'database.standby_create')).toHaveLength(1);
+  });
+
+  it('after three automatic failovers of the database in twenty-four hours the new standby is built and left unarmed, and its row says why', async () => {
+    const { deps, w } = world();
+    const { d, standbyId } = await armed(deps);
+    await earlierFailover(d.id, w.clock, 1, 1);
+    await earlierFailover(d.id, w.clock, 23, 2);
+    await gone(deps, w, standbyId);
+    const next = await standbyBuiltAgain(d);
+    expect(next.autoFailover).toBe(false);
+    expect((await standbyRow(next.id)).error).toBe(PAUSED_NOTE);
+  });
+
+  it('a failover older than a day is not counted', async () => {
+    const { deps, w } = world();
+    const { d, standbyId } = await armed(deps);
+    await earlierFailover(d.id, w.clock, 25, 1);
+    await earlierFailover(d.id, w.clock, 30, 2);
+    await gone(deps, w, standbyId);
+    const next = await standbyBuiltAgain(d);
+    expect(next.autoFailover).toBe(true);
+    expect((await standbyRow(next.id)).error).toBeNull();
+  });
+
+  it('a promotion by hand is not counted either', async () => {
+    const { deps, w } = world();
+    const { d, standbyId } = await armed(deps);
+    await db.insert(databaseStandbys).values({ databaseId: d.id, containerName: 'nd-db-orders-standby', volumeName: 'nd-db-orders-data-old1', baseBackup: '', status: 'promoted', handover: 'planned', previousVolume: 'nd-db-orders-data-older1', promotedAt: new Date(w.clock) });
+    await gone(deps, w, standbyId);
+    const next = await standbyBuiltAgain(d);
+    expect(next.autoFailover).toBe(true);
+  });
+
+  it('a standby that cannot be built again, for want of room, fails with the reason and nothing else is touched', async () => {
+    let room = 2 * 1024 ** 3;
+    const { deps, w } = world({ freeBytes: async () => room });
+    const { d, standbyId } = await armed(deps);
+    // The old volume is kept beside the new copy now.
+    room = 0;
+    await gone(deps, w, standbyId);
+    await until(async () => expect((await newestStandby(db, d.id))?.status).toBe('failed'));
+    expect(await newestStandby(db, d.id)).toMatchObject({ status: 'failed', baseBackup: BASE, error: expect.stringContaining('Not enough room for a copy of the data directory') });
+    expect(await liveStandby(db, d.id)).toBeNull();
+    expect(await standbyStatus(db, await database(d.id), deps)).toMatchObject({ previous: { standbyId, volumeName: 'nd-db-orders-data' } });
+    // The failed row is the record: the page shows its reason beside the way to try again.
+    expect(actions().at(-1)).toBe('database.standby_create');
+    expect(actions()).not.toContain('database.standby_rebuild_refused');
+    expect(w.volumes.has('nd-db-orders-data')).toBe(true);
+    expect(w.volumes.has(SB_VOLUME)).toBe(true);
+  });
+
+  it('a standby created at the same moment by hand wins: the one built again is refused, and that is said', async () => {
+    const { deps, calls, w } = world();
+    const { d, standbyId } = await armed(deps);
+    const byHand = world();
+    // A member clicks Create standby while the promotion takes its base backup on the new timeline.
+    deps.baseBackup = async (row: Database) => {
+      calls.push('base-backup');
+      await createStandby(db, await database(row.id), 7, () => undefined, byHand.deps);
+      return BASE;
+    };
+    await gone(deps, w, standbyId);
+    await until(async () => expect((await liveStandby(db, d.id))?.status).toBe('ready'));
+    // The standby by hand is the one that lives: not armed, because nobody armed it.
+    expect(await liveStandby(db, d.id)).toMatchObject({ id: standbyId + 1, status: 'ready', autoFailover: false });
+    expect(audits.find((a) => a.action === 'database.standby_rebuild_refused')?.detail).toContain('This database already has a standby');
+    expect(byHand.calls.slice(0, 4)).toEqual(['base-backup', 'create-volume nd-db-orders-data-sb2', `prepare ${BASE}`, 'start-standby']);
+  });
+
+  it('the volume the database ran on before is deleted by a finalize while the standby built since is live', async () => {
+    const { deps, calls, w } = world();
+    const { d, standbyId } = await armed(deps);
+    await gone(deps, w, standbyId);
+    const next = await standbyBuiltAgain(d);
+    await finalizeStandby(db, await database(d.id), 7, () => undefined, deps);
+    expect(await standbyRow(standbyId)).toMatchObject({ status: 'finalized' });
+    expect(w.volumes.has('nd-db-orders-data')).toBe(false);
+    expect(calls.at(-1)).toBe('remove-volume nd-db-orders-data');
+    // The standby built since is untouched, nothing is kept any more, and there is nothing left to finalize.
+    expect(await standbyRow(next.id)).toMatchObject({ status: 'ready', autoFailover: true });
+    expect((await standbyStatus(db, await database(d.id), deps)).previous).toBeNull();
+    expect(await settled(finalizeStandby(db, await database(d.id), 7, () => undefined, deps))).toEqual([409, 'conflict', 'There is no promoted standby to finalize.']);
+  });
+
+  it('with two promotions not finalized, the newest kept volume goes first', async () => {
+    const { deps, calls, w } = world();
+    const d = await insertDb();
+    w.volumes.add('nd-db-orders-data-sb1');
+    w.volumes.add('nd-db-orders-data-sb5');
+    await db.insert(databaseStandbys).values([
+      { databaseId: d.id, containerName: 'nd-db-orders-standby', volumeName: 'nd-db-orders-data-sb5', baseBackup: '', status: 'promoted', handover: 'planned', previousVolume: 'nd-db-orders-data-sb1', promotedAt: new Date(T0) },
+      { databaseId: d.id, containerName: 'nd-db-orders-standby', volumeName: 'nd-db-orders-data-sb9', baseBackup: '', status: 'promoted', handover: 'planned', previousVolume: 'nd-db-orders-data-sb5', promotedAt: new Date(T0 + 60_000) },
+    ]);
+    await db.update(databases).set({ volumeName: 'nd-db-orders-data-sb9' }).where(eq(databases.id, d.id));
+    expect(await keptVolume(db, await database(d.id))).toMatchObject({ standbyId: 2, volumeName: 'nd-db-orders-data-sb5', automatic: false });
+    await finalizeStandby(db, await database(d.id), 7, () => undefined, deps);
+    expect(calls).toEqual(['remove-volume nd-db-orders-data-sb5']);
+    expect(await keptVolume(db, await database(d.id))).toMatchObject({ standbyId: 1, volumeName: 'nd-db-orders-data-sb1' });
+    await finalizeStandby(db, await database(d.id), 7, () => undefined, deps);
+    expect(await keptVolume(db, await database(d.id))).toBeNull();
+    expect(await newestPromotion(db, d.id)).toBeNull();
   });
 });

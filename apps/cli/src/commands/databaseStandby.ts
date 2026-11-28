@@ -89,6 +89,12 @@ export async function standbyStatusCmd(client: NineDeployClient, dbIdStr: string
     else info(`Promote it: ninedeploy databases standby promote ${id}`);
     info(`Automatic failover: ninedeploy databases standby auto-failover ${id} ${s.standby.autoFailover ? 'off' : 'on'}`);
   }
+  // The volume kept from before the newest promotion, whatever became of the standbys built since (one is built again
+  // after an armed standby took over, so that the promotion is not the newest row any more).
+  if (s.previous && s.standby?.status !== 'promoted') {
+    kv('Previous volume', `${s.previous.volumeName}: kept until finalize, and never to be started again as this database`);
+    info(`Delete it: ninedeploy databases standby finalize ${id}`);
+  }
   if (s.standby?.status === 'promoted') {
     info(`Delete the previous volume: ninedeploy databases standby finalize ${id}`);
     if (s.standby.failoverReason) info('There is no standby now: nothing takes over if the database fails again. Create one, and arm it.');
@@ -150,9 +156,10 @@ export async function standbyFinalize(client: NineDeployClient, dbIdStr: string,
   if (id === null) return;
   let s: StandbyStatus;
   try { s = await spinner('Reading the standby', () => client.databases.standby.status(id)); } catch (err) { fail(err); return; }
-  const volume = s.standby?.status === 'promoted' ? s.standby.previousVolume : null;
+  // The volume the newest promotion kept, whatever became of the standbys built since.
+  const volume = s.previous?.volumeName ?? null;
   if (!volume) {
-    error(s.standby ? 'This database has no promoted standby to finalize.' : 'This database has no standby.');
+    error('This database has no volume kept from a promotion to finalize.');
     process.exitCode = 1;
     return;
   }

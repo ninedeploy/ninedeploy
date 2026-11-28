@@ -49,7 +49,7 @@ function world() {
     maintenance: (_d: unknown, _log: unknown, op: () => Promise<unknown>) => op(),
     baseBackup: async () => 'nd-20261128T110000000Z',
     inventory: async () => ({ segments: [{ name: '000000010000000000000004', timeline: 1, ordinal: 4, sizeBytes: 1, archivedAt: new Date() }], baseBackups: [], pendingBaseDirs: [], partialFiles: [], archiveBytes: 0 }),
-    createVolume: async () => { w.volumes.add('nd-db-orders-data-sb1'); },
+    createVolume: async (_d: unknown, id: number) => { w.volumes.add(`nd-db-orders-data-sb${id}`); },
     prepareVolume: async () => undefined,
     startStandby: async () => { calls.push('start-standby'); w.standbyRunning = true; w.inRecovery = true; w.replay = '0/3000000'; },
     volumeExists: async (name: string) => w.volumes.has(name),
@@ -96,7 +96,7 @@ describe('standby routes', () => {
     await db.update(databases).set({ pitrEnabled: false }).where(eq(databases.id, 10));
     const a = await app();
     expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toEqual({
-      databaseId: 10, standby: null, refusal: { code: 'standby_pitr', message: 'Turn on point-in-time recovery first: the standby replays the database’s WAL archive.' }, promoteRefusal: { code: 'conflict', message: 'This database has no standby to promote.' }, failover: null,
+      databaseId: 10, standby: null, refusal: { code: 'standby_pitr', message: 'Turn on point-in-time recovery first: the standby replays the database’s WAL archive.' }, promoteRefusal: { code: 'conflict', message: 'This database has no standby to promote.' }, failover: null, previous: null,
     });
     expect((await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: {} })).json().error.code).toBe('standby_pitr');
   });
@@ -122,15 +122,43 @@ describe('standby routes', () => {
     await vi.waitFor(async () => expect((await db.query.databaseStandbys.findFirst({ where: eq(databaseStandbys.databaseId, 10) }))?.status).toBe('promoted'), { timeout: 4000 });
     expect(calls).toContain('switch-wal');
     expect(await row()).toMatchObject({ volumeName: 'nd-db-orders-data-sb1', pitrArchiveVolume: 'nd-db-orders-data-wal', status: 'running' });
+    // The page names the volume that is kept from before.
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json().previous).toEqual({
+      standbyId: 1, volumeName: 'nd-db-orders-data', promotedAt: expect.any(String), automatic: false,
+    });
 
     // The previous volume is deleted only on finalize.
     expect((await a.inject({ method: 'DELETE', url: standbyUrl, headers: as })).statusCode).toBe(409);
     const finalized = await a.inject({ method: 'POST', url: `${standbyUrl}/finalize`, headers: as, payload: {} });
     expect(finalized.statusCode).toBe(200);
     expect(calls.at(-1)).toBe('remove-volume nd-db-orders-data');
-    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json().standby.status).toBe('finalized');
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toMatchObject({ standby: { status: 'finalized' }, previous: null });
     expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_create', 'orders', { databaseId: 10, standbyId: 1, autoFailover: false });
     expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_promote', 'orders: planned handover', { databaseId: 10, standbyId: 1 });
+  });
+
+  it('after an armed standby took over, a new one is built and armed, and the old volume is finalized while it is live', async () => {
+    const { w, calls } = world();
+    const a = await app();
+    await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: { autoFailover: true } });
+    await settledReady();
+    // The primary is stopped for good.
+    w.answers = false;
+    w.primaryRunning = false;
+    w.facts = { status: 'exited', restartCount: 0, startedAt: '2026-11-28T10:00:00Z' };
+    for (let i = 0; i < 5; i++) {
+      w.clock += 30_000;
+      await standbyTick(db, () => undefined, standbyDeps);
+    }
+    // The page follows the standby built again, and names the volume kept from before.
+    await vi.waitFor(async () => expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toMatchObject({ standby: { id: 2, status: 'ready', autoFailover: true }, previous: { standbyId: 1, volumeName: 'nd-db-orders-data', automatic: true } }), { timeout: 4000 });
+    expect(await row()).toMatchObject({ volumeName: 'nd-db-orders-data-sb1', status: 'running' });
+    // Finalize takes the old volume, not the standby built since; then that standby goes like any other.
+    expect((await a.inject({ method: 'POST', url: `${standbyUrl}/finalize`, headers: as, payload: {} })).statusCode).toBe(200);
+    expect(calls).toContain('remove-volume nd-db-orders-data');
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toMatchObject({ standby: { id: 2, status: 'ready' }, previous: null });
+    expect((await a.inject({ method: 'DELETE', url: standbyUrl, headers: as })).statusCode).toBe(200);
+    expect(calls.slice(-2)).toEqual(['stop-standby', 'remove-volume nd-db-orders-data-sb2']);
   });
 
   it('DELETE removes a standby that is ready, and is refused when there is none', async () => {

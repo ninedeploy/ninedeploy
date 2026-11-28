@@ -23,7 +23,7 @@ const info = (over: Record<string, unknown> = {}) => ({
   handover: null, autoFailover: false, failoverReason: null, error: null, createdAt: '2026-11-28T11:00:00.000Z', readyAt: '2026-11-28T11:00:08.000Z', promotedAt: null, finalizedAt: null,
   ...over,
 });
-const status = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({ databaseId: 7, standby: over === null ? null : info(over), refusal: null, promoteRefusal: null, failover: null, ...rest });
+const status = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({ databaseId: 7, standby: over === null ? null : info(over), refusal: null, promoteRefusal: null, failover: null, previous: null, ...rest });
 
 function renderCard(d: unknown = db) {
   return renderWithProviders(<StandbyCard db={d as never} />, {
@@ -97,20 +97,40 @@ describe('StandbyCard', () => {
     await waitFor(() => expect(standby.promote).toHaveBeenCalledWith(7, { handover: 'unplanned' }));
   });
 
-  it('a promoted standby names the volume to delete, and its finalize goes with the name typed', async () => {
-    standby.status.mockResolvedValue(status({ status: 'promoted', previousVolume: 'nd-db-orders-data', handover: 'planned', promotedAt: '2026-11-28T11:05:00.000Z', lagBytes: null }));
+  it('a promoted standby names the volume kept from before, and its finalize goes with the name typed', async () => {
+    standby.status.mockResolvedValue(
+      status({ status: 'promoted', previousVolume: 'nd-db-orders-data', handover: 'planned', promotedAt: '2026-11-28T11:05:00.000Z', lagBytes: null }, { previous: { standbyId: 4, volumeName: 'nd-db-orders-data', promotedAt: '2026-11-28T11:05:00.000Z', automatic: false } }),
+    );
     standby.finalize.mockResolvedValue({ ok: true });
     renderCard();
     const block = await screen.findByTestId('standby-promoted');
     // The time is shown in the browser's zone: only its date is asserted (a runner may be in any zone).
-    expect(block.textContent).toMatch(/Promoted on 28 Nov 2026, \d\d:\d\d \(with the handover\)\. The database runs on nd-db-orders-data-sb4\./);
-    expect(block.textContent).toContain('It must never be started again as this database');
+    expect(block.textContent).toMatch(/^Promoted on 28 Nov 2026, \d\d:\d\d \(with the handover\)\. The database runs on nd-db-orders-data-sb4\.$/);
+    const kept = await screen.findByTestId('standby-previous');
+    expect(kept.textContent).toMatch(/^The volume the database ran on before its last promotion, nd-db-orders-data, is kept until you delete it\. It must never be started again as this database/);
     fireEvent.click(screen.getByRole('button', { name: 'Delete the previous volume' }));
     expect(await screen.findByText('Delete nd-db-orders-data?')).toBeTruthy();
     fireEvent.change(screen.getByPlaceholderText('orders'), { target: { value: 'orders' } });
     fireEvent.click(screen.getAllByRole('button', { name: 'Delete the previous volume' }).at(-1)!);
     await waitFor(() => expect(standby.finalize).toHaveBeenCalledWith(7));
     expect(await screen.findByText('Previous volume deleted.')).toBeTruthy();
+  });
+
+  it('after an armed standby took over, the standby built again is followed, and the old volume is named beside it and can be deleted', async () => {
+    standby.status.mockResolvedValue(
+      status({ id: 6, status: 'building', phase: 'prepare', baseBackup: 'nd-20261128T110000000Z', volumeName: 'nd-db-orders-data-sb6' }, { previous: { standbyId: 4, volumeName: 'nd-db-orders-data', promotedAt: '2026-11-28T11:07:10.000Z', automatic: true } }),
+    );
+    standby.finalize.mockResolvedValue({ ok: true });
+    renderCard();
+    expect((await screen.findByTestId('standby-phase')).textContent).toBe('Building the standby: Extracting it into the standby’s volume…');
+    // Not the promoted row's: the newest standby is the one built again, and the kept volume is named beside it.
+    expect(screen.queryByTestId('standby-promoted')).toBeNull();
+    expect((await screen.findByTestId('standby-previous')).textContent).toContain('before its last promotion, nd-db-orders-data, is kept');
+    fireEvent.click(screen.getByRole('button', { name: 'Delete the previous volume' }));
+    await screen.findByText('Delete nd-db-orders-data?');
+    fireEvent.change(screen.getByPlaceholderText('orders'), { target: { value: 'orders' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Delete the previous volume' }).at(-1)!);
+    await waitFor(() => expect(standby.finalize).toHaveBeenCalledWith(7));
   });
 
   it('a failed standby shows its error; a ready one is removed after a confirmation', async () => {
@@ -179,7 +199,9 @@ describe('StandbyCard', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Remove standby' }).at(-1)!);
     expect(await screen.findByText('A promotion of the standby is running; wait until it is done.')).toBeTruthy();
     standby.finalize.mockClear();
-    standby.status.mockResolvedValue(status({ status: 'promoted', previousVolume: 'nd-db-orders-data', handover: 'unplanned' }));
+    standby.status.mockResolvedValue(
+      status({ status: 'promoted', previousVolume: 'nd-db-orders-data', handover: 'unplanned' }, { previous: { standbyId: 4, volumeName: 'nd-db-orders-data', promotedAt: null, automatic: false } }),
+    );
     const next = renderCard();
     fireEvent.click(await screen.findByRole('button', { name: 'Delete the previous volume' }));
     await screen.findByText('Delete nd-db-orders-data?');

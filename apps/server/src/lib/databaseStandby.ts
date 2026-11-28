@@ -44,8 +44,18 @@
  * Docker that does not answer, an upgrade in progress, a standby that does not
  * answer. The observation lives in memory: a restart of the panel starts the
  * two minutes again.
+ *
+ * An armed standby means the database is to keep one. After a promotion of
+ * an armed standby (by the automatic failover or by hand) a new standby is
+ * built at once from the base backup the promotion takes on the new
+ * timeline, and armed. After three automatic failovers of one database in
+ * twenty-four hours the new standby is built and left unarmed: each failover
+ * costs what the primary had not archived, and the third says that the cause
+ * is not going away by itself. The volume the database ran on before a
+ * promotion is kept until a finalize, which takes the newest promotion whose
+ * volume is still kept, whatever became of the standbys built since.
  */
-import { and, desc, eq, inArray, lt } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, lt } from 'drizzle-orm';
 import { databaseAttachments, databases, databaseStandbys, services, type Database, type DatabaseStandby, type DB } from '@ninedeploy/db';
 import { audit } from './audit.js';
 import { conflict, HttpError } from './errors.js';
@@ -83,6 +93,9 @@ const RESTARTS_OF_A_CRASH_LOOP = 2;
 const NOT_RUNNING = new Set(['created', 'restarting', 'removing', 'exited', 'dead']);
 /** What Docker calls a container that was stopped and stays so: the panel starts it again itself (the restart policy does not after a stop by hand). */
 const STOPPED = new Set(['created', 'exited', 'dead']);
+/** After this many automatic failovers of one database in a day, the standby built again is left unarmed. */
+export const FAILOVERS_A_DAY = 3;
+const DAY_MS = 24 * 60 * 60_000;
 const POLL_MS = 2_000;
 
 /** Where a building or a promoting standby is. */
@@ -203,13 +216,14 @@ export async function liveStandby(db: DB, databaseId: number): Promise<DatabaseS
 
 const asRefusal = (e: HttpError): { code: string; message: string } => ({ code: e.code ?? 'conflict', message: e.message });
 
-/** What the page shows: the newest standby, why none can be created, why one cannot be promoted with the handover, and a failover in waiting. */
+/** What the page shows: the newest standby, why none can be created, why one cannot be promoted with the handover, a failover in waiting, and the volume a promotion left. */
 export async function standbyStatus(db: DB, d: Database, deps: StandbyDeps = standbyDeps): Promise<{
   databaseId: number;
   standby: DatabaseStandby | null;
   refusal: { code: string; message: string } | null;
   promoteRefusal: { code: string; message: string } | null;
   failover: FailoverPlan | null;
+  previous: KeptVolume | null;
 }> {
   const standby = await newestStandby(db, d.id);
   const live = standby && (LIVE_STATUSES as readonly string[]).includes(standby.status) ? standby : null;
@@ -235,12 +249,34 @@ export async function standbyStatus(db: DB, d: Database, deps: StandbyDeps = sta
     promoteRefusal: promoteRefusal ? asRefusal(promoteRefusal) : null,
     // An armed standby whose primary is gone: when the standby is promoted unless the primary comes back.
     failover: live?.status === 'ready' && live.autoFailover ? failoverPlan(live.id) : null,
+    // The volume the database ran on before its newest promotion, while it is kept.
+    previous: await keptVolume(db, d),
   };
 }
 
 /** The newest standby row of a database, whatever its status: what the page shows. */
 export async function newestStandby(db: DB, databaseId: number): Promise<DatabaseStandby | null> {
   return (await db.query.databaseStandbys.findFirst({ where: eq(databaseStandbys.databaseId, databaseId), orderBy: [desc(databaseStandbys.id)] })) ?? null;
+}
+
+/** The newest promotion of a database (a row still `promoted`, so not finalized), whatever became of the standbys built since. */
+export async function newestPromotion(db: DB, databaseId: number): Promise<DatabaseStandby | null> {
+  return (await db.query.databaseStandbys.findFirst({ where: and(eq(databaseStandbys.databaseId, databaseId), eq(databaseStandbys.status, 'promoted')), orderBy: [desc(databaseStandbys.id)] })) ?? null;
+}
+
+/** The volume the database ran on before its newest promotion, while it is kept. */
+export interface KeptVolume {
+  standbyId: number;
+  volumeName: string;
+  promotedAt: Date | null;
+  /** The panel promoted the standby itself (the automatic failover). */
+  automatic: boolean;
+}
+
+export async function keptVolume(db: DB, d: Pick<Database, 'id' | 'volumeName'>): Promise<KeptVolume | null> {
+  const s = await newestPromotion(db, d.id);
+  if (!s?.previousVolume || s.previousVolume === d.volumeName) return null;
+  return { standbyId: s.id, volumeName: s.previousVolume, promotedAt: s.promotedAt, automatic: !!s.failoverReason };
 }
 
 /** Why a standby cannot be created for `d`, as a refusal; null when it can. */
@@ -291,6 +327,10 @@ const promotionsRunning = new Set<number>();
 /**
  * Admit a standby for `d`: the journal row is the admission (at most one live
  * standby per database, by a unique index). The build runs in the background.
+ *
+ * `fromBaseBackup` builds from a base backup that exists (the one a promotion
+ * took on the new timeline) instead of taking one; `note` is written on the
+ * row once the standby is ready (the pause of the automatic failover).
  */
 export async function createStandby(
   db: DB,
@@ -298,7 +338,7 @@ export async function createStandby(
   actor: number | null,
   log: (line: string) => void,
   deps: StandbyDeps = standbyDeps,
-  opts: { autoFailover?: boolean } = {},
+  opts: { autoFailover?: boolean; fromBaseBackup?: string; note?: string } = {},
 ): Promise<DatabaseStandby> {
   const why = standbyRefusal(d);
   if (why) throw why;
@@ -306,7 +346,10 @@ export async function createStandby(
   await assertNoRunningUpgrade(db, d.id);
   const [row] = await db
     .insert(databaseStandbys)
-    .values({ databaseId: d.id, containerName: standbyContainerName(d.slug), volumeName: '', baseBackup: '', status: 'building', phase: 'backup', autoFailover: opts.autoFailover === true, createdByUserId: actor })
+    .values({
+      databaseId: d.id, containerName: standbyContainerName(d.slug), volumeName: '', baseBackup: opts.fromBaseBackup ?? '', status: 'building',
+      phase: opts.fromBaseBackup ? 'prepare' : 'backup', autoFailover: opts.autoFailover === true, createdByUserId: actor,
+    })
     .returning()
     .catch((err: unknown) => {
       // The driver wraps the database's own message (the cause).
@@ -318,14 +361,20 @@ export async function createStandby(
   // The volume is named once the id is known: unique per standby, so a retry never meets a leftover.
   await set(db, standbyId, { volumeName: standbyVolumeName(d.slug, standbyId) });
   void audit(db, actor, 'database.standby_create', d.name, { databaseId: d.id, standbyId, autoFailover: opts.autoFailover === true });
-  void runStandbyBuild(db, standbyId, log, deps).catch((err: unknown) => warn(standbyId, 'standby build could not run', err));
+  void runStandbyBuild(db, standbyId, log, deps)
+    .then(async () => {
+      if (!opts.note) return;
+      if ((await load(db, standbyId).catch(() => null))?.status === 'ready') await set(db, standbyId, { error: opts.note }).catch(() => undefined);
+    })
+    .catch((err: unknown) => warn(standbyId, 'standby build could not run', err));
   return load(db, standbyId);
 }
 
 /**
- * Build the standby: a base backup, its volume, its container, and a first
- * measurement of the lag. A failure removes what was built; the base backup
- * stays (it is a base backup of the archive like any other).
+ * Build the standby: a base backup (unless the row names one), its volume,
+ * its container, and a first measurement of the lag. A failure removes what
+ * was built; the base backup stays (it is a base backup of the archive like
+ * any other).
  */
 export async function runStandbyBuild(db: DB, standbyId: number, log: (line: string) => void, deps: StandbyDeps = standbyDeps): Promise<void> {
   if (buildsRunning.has(standbyId)) return;
@@ -340,9 +389,15 @@ export async function runStandbyBuild(db: DB, standbyId: number, log: (line: str
       if (free < need) {
         throw refuse(409, 'database_standby_disk', `Not enough room for a copy of the data directory: ${Math.round(free / 1024 ** 3)} GiB free, ${Math.ceil(need / 1024 ** 3)} GiB needed.`);
       }
-      await set(db, standbyId, { phase: 'backup' });
-      const label = await deps.baseBackup(d, log);
-      await set(db, standbyId, { baseBackup: label, phase: 'prepare' });
+      // A standby built again after a promotion starts from the base backup that promotion took on the new timeline: none is taken again.
+      let label = s.baseBackup;
+      if (label) {
+        await set(db, standbyId, { phase: 'prepare' });
+      } else {
+        await set(db, standbyId, { phase: 'backup' });
+        label = await deps.baseBackup(d, log);
+        await set(db, standbyId, { baseBackup: label, phase: 'prepare' });
+      }
       if (await deps.volumeExists(s.volumeName)) throw new Error(`A volume named ${s.volumeName} already exists.`);
       await deps.createVolume(d, standbyId, log);
       volumeCreated = true;
@@ -427,10 +482,11 @@ export async function setAutoFailover(db: DB, d: Database, actor: number | null,
   return load(db, s.id);
 }
 
-/** Delete the volume the database ran on before its standby was promoted. Nothing leads back to it after this. */
+/** Delete the volume the database ran on before its newest promotion. Nothing leads back to it after this. */
 export async function finalizeStandby(db: DB, d: Database, actor: number | null, log: (line: string) => void, deps: StandbyDeps = standbyDeps): Promise<void> {
-  const s = await newestStandby(db, d.id);
-  if (!s || s.status !== 'promoted') throw conflict('There is no promoted standby to finalize.');
+  // Whatever became of the standbys built since: a standby built again after a failover must not keep the old volume here for good.
+  const s = await newestPromotion(db, d.id);
+  if (!s) throw conflict('There is no promoted standby to finalize.');
   if (!s.previousVolume || d.volumeName === s.previousVolume) throw conflict('The database still runs on that volume.');
   if (await deps.volumeExists(s.previousVolume)) await deps.removeVolume(s.previousVolume, log);
   await set(db, s.id, { status: 'finalized', finalizedAt: new Date() });
@@ -586,7 +642,36 @@ export async function finishPromotion(db: DB, standbyId: number, log: (line: str
     await set(db, standbyId, { phase: null });
     log(`Promotion done: base backup ${label} on the new timeline; the previous volume ${s.previousVolume ?? d.volumeName} is kept until finalized.`);
     void audit(db, null, 'database.standby_promoted', `${d.name}: now on ${s.volumeName}`, { databaseId: d.id, standbyId, baseBackup: label });
+    // An armed standby means the database is to keep one: a new standby is built from the base backup just taken, and armed.
+    // Its build queues on the lock this promotion holds, and starts once the promotion is done.
+    if (s.autoFailover) await rebuildAfterPromotion(db, await loadDatabase(db, d.id), label, log, deps);
   });
+}
+
+/**
+ * After the promotion of an armed standby: a new standby, built from the
+ * base backup the promotion took on the new timeline and armed. After three
+ * automatic failovers of the database in twenty-four hours it is built and
+ * left unarmed. A refusal (no room for a copy, say) is logged and audited;
+ * the Doctor says that the database has no standby.
+ */
+async function rebuildAfterPromotion(db: DB, d: Database, label: string, log: (line: string) => void, deps: StandbyDeps): Promise<void> {
+  const automatic = await db
+    .select({ id: databaseStandbys.id })
+    .from(databaseStandbys)
+    .where(and(eq(databaseStandbys.databaseId, d.id), isNotNull(databaseStandbys.failoverReason), gt(databaseStandbys.promotedAt, new Date(deps.now() - DAY_MS))));
+  const paused = automatic.length >= FAILOVERS_A_DAY;
+  log(paused ? `The database failed over by itself ${automatic.length} times in 24 hours: a standby is built again and left unarmed.` : 'The standby was armed: one is built again, and armed.');
+  try {
+    await createStandby(db, d, null, log, deps, {
+      autoFailover: !paused,
+      fromBaseBackup: label,
+      ...(paused ? { note: `The automatic failover is paused: this database failed over by itself ${automatic.length} times in 24 hours. Arm the standby again by hand once the cause is found.` } : {}),
+    });
+  } catch (err) {
+    log(`No standby could be built again: ${message(err)}`);
+    void audit(db, null, 'database.standby_rebuild_refused', `${d.name}: ${message(err)}`, { databaseId: d.id });
+  }
 }
 
 /**

@@ -52,6 +52,8 @@ export const doctorFindingKind = z.enum([
   'standby_down',
   /** A database (N12) that failed over to its standby by itself and has no standby now: nothing takes over if it fails again. */
   'standby_failover',
+  /** A database (N12) that failed over by itself three times in 24 hours: the standby built again is not armed, and the automatic failover waits for a hand. */
+  'standby_failover_paused',
   /** Service row says running, its runtime container is gone or exited. */
   'service_runtime_desync',
   /** A deploy row stuck in queued/building far past any live window. */

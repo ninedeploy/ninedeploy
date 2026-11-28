@@ -497,24 +497,39 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
       action: null,
     });
   }
-  // N12: a database that failed over by itself runs without a standby now.
-  // The first failure cost what the primary had not archived; a second one
-  // would cost the database, until a standby is built again.
+  // N12: a database that failed over by itself. The first failure cost what
+  // the primary had not archived; a second one would cost the database,
+  // until a standby is built again and armed. (Three automatic failovers in
+  // twenty-four hours: lib/databaseStandby.ts stops arming the standby built
+  // again, and that is reported as the pause it is.)
   for (const s of standbyRows) {
     if (s.status !== 'promoted' || !s.failoverReason || !s.promotedAt) continue;
     const d = dbs.find((row) => row.id === s.databaseId);
     if (!d) continue;
-    // A standby built since, or being built, protects it again.
-    if (standbyRows.some((other) => other.databaseId === s.databaseId && other.id > s.id && (other.status === 'building' || other.status === 'ready' || other.status === 'promoting'))) continue;
+    // Only the newest automatic failover of a database is reported.
+    if (standbyRows.some((other) => other.databaseId === s.databaseId && other.id > s.id && other.status === 'promoted' && other.failoverReason)) continue;
+    const since = standbyRows.filter((other) => other.databaseId === s.databaseId && other.failoverReason && other.promotedAt && Date.now() - other.promotedAt.getTime() < 24 * 60 * 60_000);
+    // A standby built since (being built, armed, or being promoted) protects it again.
+    if (standbyRows.some((other) => other.databaseId === s.databaseId && other.id > s.id && (other.status === 'building' || other.status === 'promoting' || (other.status === 'ready' && other.autoFailover)))) continue;
+    const unarmed = standbyRows.some((other) => other.databaseId === s.databaseId && other.id > s.id && other.status === 'ready' && !other.autoFailover);
+    const paused = unarmed && since.length >= 3;
+    const at = s.promotedAt.toISOString().replace('T', ' ').slice(0, 16);
     finding({
       id: `standby_failover:${s.id}`,
-      kind: 'standby_failover',
+      kind: paused ? 'standby_failover_paused' : 'standby_failover',
       severity: 'warn',
-      title: `Database "${d.name}" failed over to its standby on its own (${s.promotedAt.toISOString().replace('T', ' ').slice(0, 16)} UTC): nothing takes over if it fails again`,
-      detail:
-        `What the panel saw of the primary: ${s.failoverReason} The database runs on the standby's volume, ${d.volumeName}` +
-        `${s.previousVolume ? `, and the volume it ran on before, ${s.previousVolume}, is kept until finalize` : ''}. ` +
-        'Create a standby again, and arm it, to be protected.',
+      title: paused
+        ? `Database "${d.name}" failed over to its standby on its own ${since.length} times in 24 hours: the automatic failover is paused`
+        : unarmed
+          ? `Database "${d.name}" failed over to its standby on its own (${at} UTC): its standby is not armed`
+          : `Database "${d.name}" failed over to its standby on its own (${at} UTC): nothing takes over if it fails again`,
+      detail: paused
+        ? `A standby is ready, and not armed: each failover costs what the primary had not archived, and the panel stopped arming standbys after ${since.length}. Find the cause, then arm the standby again.`
+        : unarmed
+          ? 'A standby is ready, and not armed: nothing takes over by itself. Arm it to be protected.'
+          : `What the panel saw of the primary: ${s.failoverReason} The database runs on the standby's volume, ${d.volumeName}` +
+            `${s.previousVolume ? `, and the volume it ran on before, ${s.previousVolume}, is kept until finalize` : ''}. ` +
+            'Create a standby again, and arm it, to be protected.',
       target: { type: 'database', name: d.name, id: d.id },
       action: null,
     });
