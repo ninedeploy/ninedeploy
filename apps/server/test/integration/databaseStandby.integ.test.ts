@@ -32,7 +32,7 @@ const ENABLED = process.env.RUN_INTEGRATION === '1';
 // Generated per run (test-only, never reused) so no credential is hardcoded.
 const PASSWORD = `integ-${process.pid}-${Math.random().toString(36).slice(2)}`;
 const READER_PASSWORD = `reader-${process.pid}-${Math.random().toString(36).slice(2)}`;
-const SLUGS = ['it-sb-planned', 'it-sb-unplanned', 'it-sb-crash', 'it-sb-build'];
+const SLUGS = ['it-sb-planned', 'it-sb-unplanned', 'it-sb-crash', 'it-sb-build', 'it-sb-loop', 'it-sb-killed'];
 /** The standby polls the archive every 5 s; a base backup of a small cluster takes seconds. */
 const MINUTE = 60_000;
 
@@ -52,7 +52,7 @@ const {
   createStandbyVolume, promoteStandby: promoteContainer, removePrimaryContainer, standbyContainerName, standbySpec, standbyState, standbyVolumeName,
 } = await import('../../src/engine/postgresStandby.js');
 const {
-  createStandby, finalizeStandby, liveStandby, measureStandby, promoteStandby, recoverInterruptedStandbys, removeStandby,
+  FAILOVER_GRACE_MS, createStandby, finalizeStandby, liveStandby, measureStandby, promoteStandby, recoverInterruptedStandbys, removeStandby, standbyTick,
 } = await import('../../src/lib/databaseStandby.js');
 
 let db: DB;
@@ -314,6 +314,96 @@ describe.skipIf(!ENABLED)('a standby of a PostgreSQL database (real Docker)', ()
       expect(await volumeExists(standbyVolumeName(slug, s.id))).toBe(false);
       expect(await volumeExists(`nd-db-${slug}-data`)).toBe(true);
       expect(await probeDatabaseCredentials(await database(d.id), 10, 1_000)).toBe(true);
+    },
+    900_000,
+  );
+
+  /**
+   * The scheduler's passes over an armed standby, thirty seconds apart as the plugin runs them, until its row leaves
+   * `ready` or `atMost` has passed since `since`. `afterMs` counts from `since`: the first look of the watch.
+   */
+  async function passes(standbyId: number, atMost: number, since = Date.now()): Promise<{ row: NonNullable<Awaited<ReturnType<typeof standby>>>; afterMs: number }> {
+    for (;;) {
+      await standbyTick(db, log);
+      const row = (await standby(standbyId))!;
+      if (row.status !== 'ready' || Date.now() - since > atMost) return { row, afterMs: Date.now() - since };
+      await new Promise((resolve) => setTimeout(resolve, 30_000));
+    }
+  }
+
+  it(
+    'the automatic failover: the server cannot start again and keeps dying; two minutes after the first look the standby is the database, with everything the primary archived',
+    async () => {
+      const slug = SLUGS[4]!;
+      const d = await seed(slug, [1, 1000]);
+      const s = await createStandby(db, d, 1, log, undefined, { autoFailover: true });
+      await waitStatus(s.id, 'ready');
+      await more(d, [1001, 1500]);
+      await caughtUp(s.id, d);
+      // What the primary had not archived when it died.
+      await more(d, [1501, 1700]);
+      // The server is made unable to start again (a library it must preload; harmless while it runs), then the postmaster
+      // dies on its own: the restart policy starts the container again, and the server dies again every time.
+      await sql(d.containerName!, "ALTER SYSTEM SET shared_preload_libraries = 'no_such_library_9'");
+      await sql(d.containerName!, 'SELECT pg_reload_conf()');
+      // The command dies with the container it stops (exit 137): that is the death, not a failure of the command.
+      await capture('docker', ['exec', '-u', 'postgres', d.containerName!, 'pg_ctl', '-D', standbySpec(d, 0).dataDir, 'stop', '-m', 'immediate'], { timeoutMs: 60_000 }).catch(() => undefined);
+      await until('the container restarts on its own', async () => (await capture('docker', ['inspect', d.containerName!, '--format', '{{.RestartCount}}'])).trim() !== '0', MINUTE);
+      expect((await capture('docker', ['inspect', d.containerName!, '--format', '{{.State.Status}}|{{.RestartCount}}'])).trim()).toMatch(/^(restarting|running)\|[1-9]/);
+
+      // The panel's passes: four looks in the first ninety seconds do nothing; the fifth, two minutes after the first, promotes.
+      const looked = Date.now();
+      const early = await passes(s.id, 80_000, looked);
+      expect(early.row.status).toBe('ready');
+      expect(early.afterMs).toBeLessThan(FAILOVER_GRACE_MS);
+      const { row, afterMs } = await passes(s.id, 5 * MINUTE, looked);
+      expect(row.status).toBe('promoting');
+      expect(afterMs).toBeGreaterThanOrEqual(FAILOVER_GRACE_MS);
+      expect(row).toMatchObject({ handover: 'unplanned' });
+      expect(row.failoverReason).toMatch(/^The primary did not answer: its container (is restarting|restarted \d+ times since it last answered)\.$/);
+
+      await waitStatus(s.id, 'promoted');
+      const after = await database(d.id);
+      expect(await standby(s.id)).toMatchObject({ status: 'promoted', handover: 'unplanned', previousVolume: `nd-db-${slug}-data`, phase: null, error: null });
+      expect(after).toMatchObject({ volumeName: standbyVolumeName(slug, s.id), pitrArchiveVolume: `nd-db-${slug}-data-wal`, status: 'running' });
+      // Exactly what the primary had archived: the last 200 rows were not, and its volume keeps them.
+      expect(await sql(after.containerName!, 'SELECT count(*), min(n), max(n) FROM public.orders', 'app')).toBe('1500|1|1500');
+      expect(await probeDatabaseCredentials(after, 10, 1_000)).toBe(true);
+      expect(await proves(after.containerName!, 'nine', 'definitely-wrong')).toBe(false);
+      expect(await proves(after.containerName!, 'reader', READER_PASSWORD)).toBe(true);
+      expect((await archiveListing(after))).toContain('00000002.history.gz');
+      expect(await volumeExists(`nd-db-${slug}-data`)).toBe(true);
+      // Under the database's name runs the standby's volume now, and no other.
+      expect((await capture('docker', ['inspect', d.containerName!, '--format', '{{range .Mounts}}{{.Name}} {{end}}'])).trim()).toContain(standbyVolumeName(slug, s.id));
+      expect((await capture('docker', ['inspect', d.containerName!, '--format', '{{range .Mounts}}{{.Name}} {{end}}'])).trim()).not.toContain(`nd-db-${slug}-data `);
+      // No standby is left: the next failure has nothing to take over.
+      expect(await liveStandby(db, d.id)).toBeNull();
+    },
+    900_000,
+  );
+
+  it(
+    'the automatic failover: a primary stopped by hand is started again by the panel, and nothing is lost and nothing is promoted',
+    async () => {
+      const slug = SLUGS[5]!;
+      const d = await seed(slug, [1, 800]);
+      const s = await createStandby(db, d, 1, log, undefined, { autoFailover: true });
+      await waitStatus(s.id, 'ready');
+      await more(d, [801, 1200]);
+      // Stopped by hand (`docker kill`): the restart policy leaves it exited. What it had not archived is in its own WAL.
+      await capture('docker', ['kill', d.containerName!]);
+      expect((await capture('docker', ['inspect', d.containerName!, '--format', '{{.State.Status}}'])).trim()).toBe('exited');
+
+      const { row, afterMs } = await passes(s.id, 2 * MINUTE);
+      // Three passes, ninety seconds: the primary answers again at the second, so the two minutes start again every time.
+      expect(afterMs).toBeGreaterThanOrEqual(2 * MINUTE);
+      expect(row).toMatchObject({ status: 'ready', handover: null, failoverReason: null, autoFailover: true });
+      expect(await database(d.id)).toMatchObject({ volumeName: `nd-db-${slug}-data`, status: 'running' });
+      // Everything committed is there, the last 400 rows too, and the standby replays on.
+      await until('the restarted primary answers', async () => probeDatabaseCredentials(await database(d.id), 5, 1_000), 2 * MINUTE);
+      expect(await sql(d.containerName!, 'SELECT count(*), min(n), max(n) FROM public.orders', 'app')).toBe('1200|1|1200');
+      expect((await standbyState(standbyContainerName(slug)))?.inRecovery).toBe(true);
+      expect(await volumeExists(standbyVolumeName(slug, s.id))).toBe(true);
     },
     900_000,
   );

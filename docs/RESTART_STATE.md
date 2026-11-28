@@ -35,6 +35,7 @@ These are observations or counters. Losing them delays a decision or repeats a m
 | The idle window for sleep | It starts again: "just started; the idle window begins now". On a node, idle coverage starts from zero too. | A service sleeps later than it would have. `lib/sleep.ts`, [Node sleep and wake](NODE_SLEEP_WAKE.md) |
 | Autoscale windows | They start again. | Scaling waits for its window again. `lib/autoscaler.ts` |
 | Restart-loop windows | Each window starts again. | A crash-looping service gets its full count again. [Deployments](DEPLOYMENTS.md) |
+| The automatic failover's watch of a primary (N12) | It starts again at the first pass: when the primary was first seen gone, and its container as it was when it last answered, are forgotten. | A primary that is only recovering after the host came back is never failed over from on what was seen before the restart: the two minutes (ten for one that only does not answer) count from the new process's first look. `lib/databaseStandby.ts`, `test/lib/databaseStandby.test.ts`, [Databases and backups](DATABASES_BACKUPS.md) |
 | Sign-in lockouts | Counters are cleared. | A locked account can try again sooner. `lib/loginLockout.ts`, [Workspaces and access](WORKSPACES_RBAC.md) |
 | Request rate limits | Buckets are cleared. | `plugins/rateLimit.ts` |
 | Alert throttles | They are cleared. | An alert that repeats itself may be sent once more after a restart. `plugins/runtimeState.ts` |

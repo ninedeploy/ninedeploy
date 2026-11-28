@@ -40,7 +40,7 @@ import { databasePgbouncer } from './commands/pgbouncer.js';
 import { pitrBaseBackup, pitrDisable, pitrEnable, pitrRecover, pitrRecoveries, pitrStatus } from './commands/pitr.js';
 import { upgradeFinalize, upgradeRollback, upgradeStart, upgradeStatus } from './commands/databaseUpgrade.js';
 import { versionSet, versionShow } from './commands/databaseVersion.js';
-import { standbyCreate, standbyFinalize, standbyPromote, standbyRemove, standbyStatusCmd } from './commands/databaseStandby.js';
+import { standbyAutoFailover, standbyCreate, standbyFinalize, standbyPromote, standbyRemove, standbyStatusCmd } from './commands/databaseStandby.js';
 import { backupPolicyGet, backupPolicySet } from './commands/backupPolicy.js';
 import { logsSearch } from './commands/logs.js';
 import {
@@ -396,11 +396,14 @@ versionCmd.command('set <dbId> <release>').description('Name the release the dat
 // ── A standby replica of a PostgreSQL database (N12) ──────────────────────
 const standbyCmd = databases
   .command('standby')
-  .description('A standby replica of a PostgreSQL database on the panel host, replaying its WAL archive: show it, build it, or promote it by hand (no automatic failover)');
+  .description('A standby replica of a PostgreSQL database on the panel host, replaying its WAL archive: show it, build it, promote it by hand, or arm it to take over when the primary does not come back');
 standbyCmd.command('status <dbId>').description('The standby, how far behind the primary it is, and what can be done with it')
   .action((dbId: string) => standbyStatusCmd(getClient(), dbId));
 standbyCmd.command('create <dbId>').description('Build a standby from the newest base backup; the build runs in the background (database admin)')
-  .action((dbId: string) => standbyCreate(getClient(), dbId));
+  .option('--auto-failover', 'Arm it: it takes over when the primary does not come back')
+  .action((dbId: string, o: { autoFailover?: boolean }) => standbyCreate(getClient(), dbId, o));
+standbyCmd.command('auto-failover <dbId> <on|off>').description('Arm or disarm the automatic failover: armed, the panel starts the primary again when it was stopped, and promotes the standby if it does not come back (database admin)')
+  .action((dbId: string, onOff: string) => standbyAutoFailover(getClient(), dbId, onOff));
 standbyCmd.command('remove <dbId>').description('Remove a standby that is ready: its container and its volume (database admin)')
   .option('-y, --yes', 'Skip the confirmation')
   .action((dbId: string, o: { yes?: boolean }) => standbyRemove(getClient(), dbId, o));

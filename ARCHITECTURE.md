@@ -102,7 +102,7 @@ ninedeploy/                         pnpm 11.23 workspace + Turborepo
 │   └── cli/                        `ninedeploy` (commander 15): 66 top-level commands and
 │                                   248 subcommands across 61 command files
 ├── packages/
-│   ├── db/          Drizzle schema (100 tables) + 130 hand-written SQL migrations;
+│   ├── db/          Drizzle schema (100 tables) + 131 hand-written SQL migrations;
 │   │                the server self-migrates at startup (drizzle-kit is dev-only)
 │   ├── schemas/     Zod v4 DTOs shared by server, web, CLI, SDK and MCP (65 files)
 │   ├── sdk/         typed API client: 19 resource namespaces, terminal, manifest
@@ -307,7 +307,7 @@ databases              id, project_id, owner_user_id, name, slug, engine (postgr
 database_standbys       id, database_id, container_name, volume_name, base_backup, status
                        (building|ready|promoting|promoted|finalized|failed|removed),
                        phase, previous_volume, replay_lsn, lag_bytes, measured_at,
-                       handover, error, ready_at, promoted_at, finalized_at
+                       handover, auto_failover, failover_reason, error, ready_at, promoted_at, finalized_at
 database_attachments   id, service_id, database_id, env_alias
 service_volume_attachments  id, service_id, volume_name, container_path, read_only
 backups                id, database_id, volume_name, label, scope (db|scheduled|volumes|full),
@@ -348,7 +348,7 @@ cache_registry_blobs   build-cache bookkeeping
 ### 4.5 Migration history
 
 `packages/db/src/migrations/`, forward-only, additive and hand-written; the
-journal (`meta/_journal.json`) holds **130** entries (`0000`–`0130`; tag `0020`
+journal (`meta/_journal.json`) holds **131** entries (`0000`–`0131`; tag `0020`
 does not exist — it was skipped and the journal does not reference it).
 `packages/db/test/schema-drift.test.ts` applies every migration to a fresh
 database and compares both directions against the Drizzle schema (§16.17),
@@ -372,7 +372,7 @@ autoscale, proxy write heads, ordered retirement · `0117`–`0122` CI runners
 and the CI deploy gate, serving-traffic receipts, node sleep and wake ·
 `0123`–`0126` PostgreSQL PITR, volume imports, database upgrades · `0127` the
 replay window (N07) · `0128` when point-in-time recovery was last turned off · `0129` a release named
-by hand (N12) · `0130` standby replicas, and the archive of a promoted standby's database (N12).
+by hand (N12) · `0130` standby replicas, and the archive of a promoted standby's database (N12) · `0131` the automatic failover of a standby (N12).
 
 The runtime migrator (`packages/db/src/migrate.ts`) tolerates "object
 already exists" failures by re-applying statement by statement — releases up
@@ -426,7 +426,7 @@ host-privileged routes, `assertServiceRole` / `assertDatabaseRole` /
 | `/users`, `/demo` | users, demo | user list, operator flag, reset links, delete (operator only); demo seed (operator only) |
 | `/projects`, `/labels`, `/env` | projects, env, accessGrants, labels | project CRUD and project-scope env, the cross-scope env key search, who reaches a project, labels, a service's tag sets |
 | `/services` | services, deploys, env, domains, serviceVolumes, serviceFiles, serviceMigration, serviceMoveWithData, sourceUploads, hostAddresses, inlineDockerfile, manifest, hooks, deployHooks, serviceGithub, databases (attachments), jobs, badges, commitStatus, insights, stats, traffic, servicePlacement, imageTransfers, serviceTags, imageScans, pendingChanges, restartLimit, gitPoll, serviceCapabilities, maintenance, errorIngest, ci, serviceTunnel, volumeImports | the service surface: CRUD, runtime commands, deploys (trigger, list, rollback, cancel, remove, diff, WS logs and exec), environment, domains, volumes and files, export/import and moves with data, source upload, inline Dockerfile, manifest, hooks and GitHub links, scheduled jobs, status badges, commit statuses, insights, metrics, traffic, build placement, image scans, the pending-changes tray, restart limit, Git polling, capabilities, maintenance pages and error pages, error ingest, CI, tunnels, volume imports |
-| `/databases` | databases, backups, backupPolicy, databasePublicAccess, databaseTunnel, databaseImports, databaseUpgrades, databaseVersions, databaseStandbys, studioProxy, pgbouncer, pitr | CRUD, limits, credentials, Studio proxy, backups and restore, backup policy, public access, tunnels, dump imports, major upgrades, the version of a database without one, a standby replica and its promotion, PgBouncer, PITR |
+| `/databases` | databases, backups, backupPolicy, databasePublicAccess, databaseTunnel, databaseImports, databaseUpgrades, databaseVersions, databaseStandbys, studioProxy, pgbouncer, pitr | CRUD, limits, credentials, Studio proxy, backups and restore, backup policy, public access, tunnels, dump imports, major upgrades, the version of a database without one, a standby replica, its promotion and its automatic failover, PgBouncer, PITR |
 | `/backups`, `/backup-destinations` | backups, backupDestinations | list, delete, download; S3-compatible destinations |
 | `/volumes`, `/servers/:serverId/volumes` | volumes, volumeBackups, nodeVolumeFiles | inventory, delete, browse, volume backups; node volume files |
 | `/containers`, `/servers/:serverId/containers` | containers | inspect, compose, file browser (panel host and nodes) |
@@ -492,7 +492,7 @@ Registered in `plugins/` in the order of §5.
 | sleeper | Every minute, sleeps eligible services whose domains stayed idle; the wake endpoint wakes them |
 | backupScheduler | Per-database backup policies; databases without one keep the last 7 daily backups; pushes to destinations and replicas |
 | pitrScheduler | Hourly upkeep of local PostgreSQL PITR archives (first pass 10 minutes after boot) |
-| databaseStandbys | Standby replicas of PostgreSQL databases: a standby's lag every 30 s while one is live, a promotion left by a failure continued; at boot, builds a restart interrupted are removed and marked failed |
+| databaseStandbys | Standby replicas of PostgreSQL databases: a standby's lag every 30 s while one is live, a look at the primary of an armed one (the automatic failover), a promotion left by a failure continued; at boot, builds a restart interrupted are removed and marked failed |
 | autoUpdateScheduler | Every 30 minutes, re-deploys opt-in image services whose tag's digest moved |
 | githubRunnerScheduler, ciScheduler | Just-in-time GitHub Actions runners; CI lease sweep that requeues jobs whose runner disappeared |
 | cloudNodeScheduler | Finishes the rekey of cloud-provisioned nodes (every 2 minutes) |
@@ -1267,7 +1267,7 @@ Work that is planned but not implemented, tracked as packages in the
 [November 16 work plan](docs/plans/PROJECT_REVIEW_2026-11-16.md):
 
 - Panel sign-in (forward auth) on nodes — N11; the design record is `docs/plans/node-forward-auth.md` and the implementation is open
-- Database high availability — N12. Done: major upgrades on nodes and for MongoDB (`lib/nodeDatabaseUpgrade.ts` over `agentOps/databaseUpgrade.ts`, statements by name from `lib/databaseUpgradeSql.ts`), and a standby replica of a PostgreSQL database on the panel host with a manual promotion (`lib/databaseStandby.ts`: built from the WAL archive, promoted by hand, nothing fails over automatically). Open: automatic failover, a standby on a node, streaming replication, a way back to the previous volume, and Redis/Valkey.
+- Database high availability — N12. Done: major upgrades on nodes and for MongoDB (`lib/nodeDatabaseUpgrade.ts` over `agentOps/databaseUpgrade.ts`, statements by name from `lib/databaseUpgradeSql.ts`), and a standby replica of a PostgreSQL database on the panel host with a manual promotion and an automatic failover (`lib/databaseStandby.ts`: built from the WAL archive; promoted by hand, or by the panel once an admin arms the standby and its primary is gone for two minutes). Open: a standby on a node, streaming replication, a way back to the previous volume, and Redis/Valkey.
 - Preview database copies only for PostgreSQL and the Redis family on the
   panel host — N13
 - GitOps covers projects, services, domains and grants and never deletes;

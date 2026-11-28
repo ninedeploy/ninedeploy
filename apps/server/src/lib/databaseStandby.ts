@@ -31,6 +31,19 @@
  * standby that was being built is removed and marked failed. A planned
  * promotion abandoned before the standby was promoted brings the primary
  * back.
+ *
+ * Automatic failover (an admin arms it on a standby). Every thirty seconds
+ * the primary is asked to answer, and Docker is asked what its container is:
+ * a primary that does not answer and whose container is not running, is gone,
+ * or keeps restarting is "gone"; one whose container runs without answering is
+ * "silent" (it may be recovering after a crash, or hung). A stopped container
+ * is started again by the panel once: the restart policy does not after a stop
+ * by hand, and a primary that comes back loses nothing. Gone for two minutes,
+ * or silent for ten, the standby is promoted without the handover. What the
+ * panel cannot judge it leaves alone: a database the row does not say runs, a
+ * Docker that does not answer, an upgrade in progress, a standby that does not
+ * answer. The observation lives in memory: a restart of the panel starts the
+ * two minutes again.
  */
 import { and, desc, eq, inArray, lt } from 'drizzle-orm';
 import { databaseAttachments, databases, databaseStandbys, services, type Database, type DatabaseStandby, type DB } from '@ninedeploy/db';
@@ -43,8 +56,8 @@ import { lsnBytes, PITR_SEGMENT_BYTES, type PitrInventory, readPitrInventory, ta
 import { pitrArchiveOf } from '../engine/pitrArchive.js';
 import { attachDatabaseToServiceBridges, containerRunning, probeDatabaseCredentials, removeVolume, startDatabase, volumeExists, withDatabaseMaintenance } from '../engine/database.js';
 import {
-  createStandbyVolume, prepareStandbyVolume, primaryLsn, promoteStandby as promoteStandbyContainer, removePrimaryContainer, resetRestoreSetting,
-  setPrimaryReadOnly, standbyContainerName, standbySpec, standbyState, standbyVolumeName, startStandby, stopAndRemoveStandby, switchWal, type StandbyState,
+  containerFacts, createStandbyVolume, prepareStandbyVolume, primaryLsn, promoteStandby as promoteStandbyContainer, removePrimaryContainer, resetRestoreSetting,
+  setPrimaryReadOnly, standbyContainerName, standbySpec, standbyState, standbyVolumeName, startStandby, stopAndRemoveStandby, switchWal, type ContainerFacts, type StandbyState,
 } from '../engine/postgresStandby.js';
 
 const logger = createLogger('database-standby');
@@ -60,6 +73,16 @@ const DRAIN_TIMEOUT_MS = 2 * 60_000;
 const PROMOTE_TIMEOUT_MS = 60_000;
 /** A standby still `building` whose row was not touched for this long belongs to a process that is gone. */
 const STALE_BUILD_MS = 30 * 60_000;
+/** How long a primary must be gone (its container not running, gone, or restarting again and again) before an armed standby takes over. */
+export const FAILOVER_GRACE_MS = 2 * 60_000;
+/** As long for a primary whose container runs and does not answer: it may still be recovering after a crash, or hung. */
+export const SILENT_GRACE_MS = 10 * 60_000;
+/** A container the restart policy started again this many times since its server last answered is not coming back by itself. */
+const RESTARTS_OF_A_CRASH_LOOP = 2;
+/** What Docker calls a container that does not run its process. `paused` is not among them: a paused primary is alive, only silent. */
+const NOT_RUNNING = new Set(['created', 'restarting', 'removing', 'exited', 'dead']);
+/** What Docker calls a container that was stopped and stays so: the panel starts it again itself (the restart policy does not after a stop by hand). */
+const STOPPED = new Set(['created', 'exited', 'dead']);
 const POLL_MS = 2_000;
 
 /** Where a building or a promoting standby is. */
@@ -73,9 +96,11 @@ const userOf = (d: Pick<Database, 'username'>): string => d.username ?? 'nine';
 
 export interface StandbyDeps {
   containerRunning(container: string): Promise<boolean>;
+  /** Docker's own account of a container (its state, how often the policy restarted it, when it last started); null when there is none. Throws when Docker itself does not answer. */
+  containerFacts(container: string): Promise<ContainerFacts | null>;
   /** `pg_switch_wal()` on the primary; answers the LSN it switched at. */
   switchWal(d: Database): Promise<string>;
-  /** `pg_current_wal_lsn()` of the primary. */
+  /** `pg_current_wal_lsn()` of the primary; it throws while the primary does not answer. */
   primaryLsn(d: Database): Promise<string>;
   /** What the standby's server says, or null while it does not answer. */
   state(container: string, user: string): Promise<StandbyState | null>;
@@ -93,7 +118,8 @@ export interface StandbyDeps {
   maintenance<T>(d: Database, log: (line: string) => void, op: () => Promise<T>): Promise<T>;
   /** A base backup into the archive, for a caller that holds the locks. */
   baseBackup(d: Database, log: (line: string) => void): Promise<string>;
-  inventory(d: Database): Promise<PitrInventory>;
+  /** The archive's segments and base backups; through the container `from` when one is named (the standby, when the primary cannot be asked). */
+  inventory(d: Database, from?: string): Promise<PitrInventory>;
   createVolume(d: Database, standbyId: number, log: (line: string) => void): Promise<void>;
   prepareVolume(d: Database, standbyId: number, label: string, log: (line: string) => void): Promise<void>;
   startStandby(d: Database, standbyId: number, log: (line: string) => void): Promise<void>;
@@ -114,6 +140,7 @@ async function inPrimary(d: Database, command: string[]): Promise<string> {
 
 export const standbyDeps: StandbyDeps = {
   containerRunning: (container) => containerRunning(container),
+  containerFacts: (container) => containerFacts(container),
   switchWal: (d) => switchWal(d),
   primaryLsn: (d) => primaryLsn(d),
   state: (container, user) => standbyState(container, user),
@@ -128,7 +155,7 @@ export const standbyDeps: StandbyDeps = {
   attachBridges: (d, slugs, log) => attachDatabaseToServiceBridges(d, slugs, log),
   maintenance: (d, log, op) => withDatabaseMaintenance(d, log, op),
   baseBackup: (d, log) => takePitrBaseBackupHeld(d, log),
-  inventory: (d) => readPitrInventory(d),
+  inventory: (d, from) => readPitrInventory(d, from),
   createVolume: (d, standbyId, log) => createStandbyVolume(d, standbySpec(d, standbyId), standbyId, log),
   prepareVolume: (d, standbyId, label, log) => prepareStandbyVolume(standbySpec(d, standbyId), label, log),
   startStandby: (d, standbyId, log) => startStandby(d, standbySpec(d, standbyId), standbyId, log),
@@ -176,12 +203,13 @@ export async function liveStandby(db: DB, databaseId: number): Promise<DatabaseS
 
 const asRefusal = (e: HttpError): { code: string; message: string } => ({ code: e.code ?? 'conflict', message: e.message });
 
-/** What the page shows: the newest standby, why none can be created, and why one cannot be promoted with the handover. */
+/** What the page shows: the newest standby, why none can be created, why one cannot be promoted with the handover, and a failover in waiting. */
 export async function standbyStatus(db: DB, d: Database, deps: StandbyDeps = standbyDeps): Promise<{
   databaseId: number;
   standby: DatabaseStandby | null;
   refusal: { code: string; message: string } | null;
   promoteRefusal: { code: string; message: string } | null;
+  failover: FailoverPlan | null;
 }> {
   const standby = await newestStandby(db, d.id);
   const live = standby && (LIVE_STATUSES as readonly string[]).includes(standby.status) ? standby : null;
@@ -200,7 +228,14 @@ export async function standbyStatus(db: DB, d: Database, deps: StandbyDeps = sta
   else if (!(await deps.containerRunning(d.containerName!))) {
     promoteRefusal = refuse(409, 'standby_primary_down', 'The primary does not answer. Promote without the handover to switch anyway; what the primary had not archived (up to a minute of commits) will be missing, and its volume keeps it.');
   }
-  return { databaseId: d.id, standby, refusal: refusal ? asRefusal(refusal) : null, promoteRefusal: promoteRefusal ? asRefusal(promoteRefusal) : null };
+  return {
+    databaseId: d.id,
+    standby,
+    refusal: refusal ? asRefusal(refusal) : null,
+    promoteRefusal: promoteRefusal ? asRefusal(promoteRefusal) : null,
+    // An armed standby whose primary is gone: when the standby is promoted unless the primary comes back.
+    failover: live?.status === 'ready' && live.autoFailover ? failoverPlan(live.id) : null,
+  };
 }
 
 /** The newest standby row of a database, whatever its status: what the page shows. */
@@ -257,14 +292,21 @@ const promotionsRunning = new Set<number>();
  * Admit a standby for `d`: the journal row is the admission (at most one live
  * standby per database, by a unique index). The build runs in the background.
  */
-export async function createStandby(db: DB, d: Database, actor: number | null, log: (line: string) => void, deps: StandbyDeps = standbyDeps): Promise<DatabaseStandby> {
+export async function createStandby(
+  db: DB,
+  d: Database,
+  actor: number | null,
+  log: (line: string) => void,
+  deps: StandbyDeps = standbyDeps,
+  opts: { autoFailover?: boolean } = {},
+): Promise<DatabaseStandby> {
   const why = standbyRefusal(d);
   if (why) throw why;
   if (d.status !== 'running') throw refuse(409, 'standby_not_running', 'The database must be running to build a standby.');
   await assertNoRunningUpgrade(db, d.id);
   const [row] = await db
     .insert(databaseStandbys)
-    .values({ databaseId: d.id, containerName: standbyContainerName(d.slug), volumeName: '', baseBackup: '', status: 'building', phase: 'backup', createdByUserId: actor })
+    .values({ databaseId: d.id, containerName: standbyContainerName(d.slug), volumeName: '', baseBackup: '', status: 'building', phase: 'backup', autoFailover: opts.autoFailover === true, createdByUserId: actor })
     .returning()
     .catch((err: unknown) => {
       // The driver wraps the database's own message (the cause).
@@ -275,7 +317,7 @@ export async function createStandby(db: DB, d: Database, actor: number | null, l
   const standbyId = row!.id;
   // The volume is named once the id is known: unique per standby, so a retry never meets a leftover.
   await set(db, standbyId, { volumeName: standbyVolumeName(d.slug, standbyId) });
-  void audit(db, actor, 'database.standby_create', d.name, { databaseId: d.id, standbyId });
+  void audit(db, actor, 'database.standby_create', d.name, { databaseId: d.id, standbyId, autoFailover: opts.autoFailover === true });
   void runStandbyBuild(db, standbyId, log, deps).catch((err: unknown) => warn(standbyId, 'standby build could not run', err));
   return load(db, standbyId);
 }
@@ -365,7 +407,24 @@ export async function removeStandby(db: DB, d: Database, actor: number | null, l
   await deps.stopStandby(s.containerName, log);
   if (await deps.volumeExists(s.volumeName)) await deps.removeVolume(s.volumeName, log);
   await set(db, s.id, { status: 'removed' });
+  resetWatch(s.id);
   void audit(db, actor, 'database.standby_remove', d.name, { databaseId: d.id, standbyId: s.id });
+}
+
+/**
+ * Arm or disarm the automatic failover of a standby: armed, the panel
+ * promotes it without the handover when the primary is gone for two minutes
+ * (lib/databaseStandby.ts, "automatic failover"). A standby being built can be
+ * armed, so that it is watched from the moment it is ready.
+ */
+export async function setAutoFailover(db: DB, d: Database, actor: number | null, on: boolean): Promise<DatabaseStandby> {
+  const s = await liveStandby(db, d.id);
+  if (!s) throw conflict('This database has no standby.');
+  if (s.status === 'promoting') throw refuse(409, 'database_standby_promoting', 'A promotion of the standby is running; wait until it is done.');
+  await set(db, s.id, { autoFailover: on });
+  if (!on) resetWatch(s.id);
+  void audit(db, actor, 'database.standby_auto_failover', `${d.name}: ${on ? 'armed' : 'disarmed'}`, { databaseId: d.id, standbyId: s.id, on });
+  return load(db, s.id);
 }
 
 /** Delete the volume the database ran on before its standby was promoted. Nothing leads back to it after this. */
@@ -383,12 +442,15 @@ export async function finalizeStandby(db: DB, d: Database, actor: number | null,
 /**
  * Admit a promotion. `planned`: the primary must answer, and the handover
  * loses nothing. `unplanned`: the primary must not answer, and what it had
- * not archived is missing. The rest runs in the background.
+ * not archived is missing; `automatic` is the automatic failover (N12): what
+ * the watcher saw of the primary, and the moment's state of its container is
+ * not asked (a container that keeps restarting reads `running` now and then).
+ * The rest runs in the background.
  */
 export async function promoteStandby(
   db: DB,
   d: Database,
-  input: { handover: 'planned' | 'unplanned' },
+  input: { handover: 'planned' | 'unplanned'; automatic?: string },
   actor: number | null,
   log: (line: string) => void,
   deps: StandbyDeps = standbyDeps,
@@ -404,16 +466,20 @@ export async function promoteStandby(
   if (input.handover === 'planned' && !running) {
     throw refuse(409, 'standby_primary_down', 'The primary does not answer. Promote without the handover to switch anyway; what the primary had not archived (up to a minute of commits) will be missing, and its volume keeps it.');
   }
-  if (input.handover === 'unplanned' && running) {
+  if (input.handover === 'unplanned' && !input.automatic && running) {
     throw refuse(409, 'standby_primary_running', 'The primary still answers. A promotion without the handover would lose what it has not archived: stop the database first, or promote with the handover.');
   }
   const admitted = await db
     .update(databaseStandbys)
-    .set({ status: 'promoting', phase: 'catchup', handover: input.handover, error: null })
+    .set({ status: 'promoting', phase: 'catchup', handover: input.handover, ...(input.automatic ? { failoverReason: input.automatic } : {}), error: null })
     .where(and(eq(databaseStandbys.id, s.id), eq(databaseStandbys.status, 'ready')))
     .returning({ id: databaseStandbys.id });
   if (!admitted.length) throw conflict('The standby is not ready.');
-  void audit(db, actor, 'database.standby_promote', `${d.name}: ${input.handover} handover`, { databaseId: d.id, standbyId: s.id });
+  resetWatch(s.id);
+  void audit(db, actor, input.automatic ? 'database.standby_failover' : 'database.standby_promote', `${d.name}: ${input.automatic ? `automatic failover: ${input.automatic}` : `${input.handover} handover`}`, {
+    databaseId: d.id,
+    standbyId: s.id,
+  });
   void resumePromotion(db, s.id, log, deps);
   return load(db, s.id);
 }
@@ -480,6 +546,11 @@ export async function finishPromotion(db: DB, standbyId: number, log: (line: str
         // The clean stop archived the last segment; the standby replays it before it is promoted.
         const last = (await deps.inventory(d)).segments.at(-1);
         if (last) await waitReplay(deps, s.containerName, user, lsnOfSegment(last.ordinal), DRAIN_TIMEOUT_MS, 'the standby did not replay the end of the archive');
+      } else {
+        // The primary died. What it had archived is applied before the standby becomes the database:
+        // the standby polls the archive every 5 s, so its last segment may still be waiting for the standby.
+        await step('drain');
+        await drainAfterDeath(db, d, s, user, log, deps);
       }
       await step('promote');
       const state = await deps.state(s.containerName, user);
@@ -516,6 +587,30 @@ export async function finishPromotion(db: DB, standbyId: number, log: (line: str
     log(`Promotion done: base backup ${label} on the new timeline; the previous volume ${s.previousVolume ?? d.volumeName} is kept until finalized.`);
     void audit(db, null, 'database.standby_promoted', `${d.name}: now on ${s.volumeName}`, { databaseId: d.id, standbyId, baseBackup: label });
   });
+}
+
+/**
+ * A promotion without the handover: wait until the standby replayed the end
+ * of the archive, read from the standby's own container (the primary's cannot
+ * be asked). Not for good: the primary is gone and the database is down, so a
+ * standby that does not reach the end in time is promoted with what it has.
+ */
+async function drainAfterDeath(db: DB, d: Database, s: DatabaseStandby, user: string, log: (line: string) => void, deps: StandbyDeps): Promise<void> {
+  // Nothing to wait for from a standby that is out of recovery already (a run cut after its `pg_promote()`);
+  // one that does not answer is the next step's to say (it cannot be promoted).
+  if (!(await deps.state(s.containerName, user))?.inRecovery) return;
+  let why: string | null = null;
+  try {
+    const last = (await deps.inventory(d, s.containerName)).segments.at(-1);
+    if (last) await waitReplay(deps, s.containerName, user, lsnOfSegment(last.ordinal), DRAIN_TIMEOUT_MS, 'the standby did not replay the end of the archive');
+  } catch (err) {
+    why = message(err);
+  }
+  if (why !== null) {
+    log(`The standby is promoted without reaching the end of the archive: ${why}.`);
+    // Said on the row until the promotion is done, so that the pass and the page show it.
+    await set(db, s.id, { error: `The standby was promoted without reaching the end of the archive: ${why}.` }).catch(() => undefined);
+  }
 }
 
 /** A planned handover that cannot go on before the primary was removed: the primary runs again as before, and the standby stays a standby. */
@@ -568,6 +663,138 @@ async function waitReplay(deps: StandbyDeps, container: string, user: string, ls
   );
 }
 
+// ── automatic failover ─────────────────────────────────────────────────────
+
+/** What one look made of the primary of an armed standby. */
+export type PrimarySeen = 'up' | 'unjudged' | 'gone' | 'silent';
+
+/** An armed standby whose primary is gone or silent: since when, and when the standby is promoted unless the primary comes back. */
+export interface FailoverPlan {
+  since: Date;
+  at: Date;
+  /** What Docker said of the primary's container (a fixed message). */
+  reason: string;
+}
+
+/**
+ * What has been seen of the primary of each armed standby. In memory on
+ * purpose (docs/RESTART_STATE.md): a restart of the panel starts the
+ * observation again, so a primary that is only recovering after the host came
+ * back is never failed over from on what was seen before.
+ */
+interface Watch {
+  /** When this run of looks began that found the primary gone or silent; null while it answers. */
+  since: number | null;
+  /** Its container at the previous look: another start time means a start since then. */
+  last: ContainerFacts | null;
+  /** Starts since the primary last answered (the policy's; a start by hand counts once). */
+  restarts: number;
+  /** The panel started the primary again in this run: once is enough. */
+  restarted: boolean;
+  seen: 'gone' | 'silent' | null;
+  reason: string;
+}
+
+const watches = new Map<number, Watch>();
+const resetWatch = (standbyId: number): void => {
+  watches.delete(standbyId);
+};
+
+/** What the page shows of a failover in waiting: null while the primary answers, and until the first look after a restart. */
+export function failoverPlan(standbyId: number): FailoverPlan | null {
+  const w = watches.get(standbyId);
+  if (!w?.since || !w.seen) return null;
+  return { since: new Date(w.since), at: new Date(w.since + (w.seen === 'gone' ? FAILOVER_GRACE_MS : SILENT_GRACE_MS)), reason: w.reason };
+}
+
+/**
+ * One look at the primary of an armed standby. It answers: the watch starts
+ * again. It does not: what Docker says of its container decides whether it is
+ * gone or only silent, and since when. A container that was stopped is
+ * started again, once in a run: the restart policy does not after a stop by
+ * hand (`docker kill`, `docker stop`), and a primary that comes back loses
+ * nothing. Docker itself not answering ends the watch: nothing is known.
+ */
+async function lookAtPrimary(db: DB, d: Database, s: DatabaseStandby, log: (line: string) => void, deps: StandbyDeps): Promise<{ seen: PrimarySeen; since: number | null }> {
+  const w: Watch = watches.get(s.id) ?? { since: null, last: null, restarts: 0, restarted: false, seen: null, reason: '' };
+  watches.set(s.id, w);
+  let answered = false;
+  try {
+    answered = (await deps.primaryLsn(d)).trim() !== '';
+  } catch {
+    /* it does not answer */
+  }
+  let facts: ContainerFacts | null;
+  try {
+    facts = await deps.containerFacts(d.containerName!);
+  } catch {
+    resetWatch(s.id);
+    return { seen: 'unjudged', since: null };
+  }
+  if (answered) {
+    watches.set(s.id, { since: null, last: facts, restarts: 0, restarted: false, seen: null, reason: '' });
+    return { seen: 'up', since: null };
+  }
+  if (w.last && facts && facts.startedAt !== w.last.startedAt) {
+    // Started again since the last look. A count that went down is a start by hand: the count is reset then.
+    w.restarts += facts.restartCount >= w.last.restartCount ? facts.restartCount - w.last.restartCount : 1;
+  }
+  w.last = facts;
+  w.since ??= deps.now();
+  if (facts && STOPPED.has(facts.status) && !w.restarted) {
+    w.restarted = true;
+    log(`The primary ${d.containerName} of "${d.name}" does not answer and its container is ${facts.status}: it is started again, its standby being armed.`);
+    try {
+      // Under the database's locks: a backup, a restore or a change of point-in-time recovery that is busy with it is not raced.
+      await deps.maintenance(d, log, async () => deps.start(d, log));
+      void audit(db, null, 'database.standby_primary_restart', d.name, { databaseId: d.id, standbyId: s.id, state: facts.status });
+    } catch (err) {
+      log(`The primary was not started again: ${message(err)}.`);
+    }
+  }
+  const gone = !facts || NOT_RUNNING.has(facts.status) || w.restarts >= RESTARTS_OF_A_CRASH_LOOP;
+  w.seen = gone ? 'gone' : 'silent';
+  w.reason = !facts
+    ? 'its container is gone'
+    : NOT_RUNNING.has(facts.status)
+      ? `its container is ${facts.status}`
+      : gone
+        ? `its container restarted ${w.restarts} times since it last answered`
+        : w.restarts
+          ? 'it was started again and does not answer'
+          : 'it does not answer';
+  return { seen: w.seen, since: w.since };
+}
+
+/**
+ * The scheduler's pass over an armed standby: one look at its primary, and a
+ * promotion without the handover once it has been gone for two minutes or
+ * silent for ten. What the panel cannot judge, or must not touch, is left
+ * alone and the watch starts again.
+ */
+async function watchForFailover(db: DB, s: DatabaseStandby, log: (line: string) => void, deps: StandbyDeps): Promise<void> {
+  const d = await loadDatabase(db, s.databaseId);
+  // Only a database the row says runs is kept up: one stopped or failed by hand is left as it is.
+  if (d.status !== 'running') {
+    resetWatch(s.id);
+    return;
+  }
+  try {
+    await assertNoRunningUpgrade(db, d.id);
+  } catch {
+    // An upgrade stops and starts the database on purpose.
+    resetWatch(s.id);
+    return;
+  }
+  if ((await lookAtPrimary(db, d, s, log, deps)).since === null) return;
+  const plan = failoverPlan(s.id);
+  if (!plan || deps.now() < plan.at.getTime()) return;
+  // The standby has to be able to take over; one that is down is the Doctor's to say (standby_down).
+  if (!(await deps.state(s.containerName, userOf(d)))?.inRecovery) return;
+  log(`Automatic failover of "${d.name}": ${plan.reason}; the standby is promoted without the handover.`);
+  await promoteStandby(db, d, { handover: 'unplanned', automatic: `The primary did not answer: ${plan.reason}.` }, null, log, deps);
+}
+
 // ── after a restart, and the pass of the scheduler ────────────────────────
 
 /**
@@ -576,6 +803,8 @@ async function waitReplay(deps: StandbyDeps, container: string, user: string, ls
  * continued (not awaited: Docker may be slow to answer at boot).
  */
 export async function recoverInterruptedStandbys(db: DB, log: (line: string) => void, deps: StandbyDeps = standbyDeps): Promise<number> {
+  // Nothing of the previous process is trusted about a primary that does not answer: the automatic failover's two minutes start again.
+  watches.clear();
   const rows = await db.select().from(databaseStandbys).where(inArray(databaseStandbys.status, [...LIVE_STATUSES]));
   let swept = 0;
   for (const s of rows) {
@@ -592,16 +821,23 @@ export async function recoverInterruptedStandbys(db: DB, log: (line: string) => 
 }
 
 /**
- * The scheduler's pass: the lag of every ready standby, a promotion left
- * `promoting` by a failure (it continues), and a build that belongs to no
- * process any more.
+ * The scheduler's pass: the lag of every ready standby (and, for an armed
+ * one, a look at its primary), a promotion left `promoting` by a failure (it
+ * continues), and a build that belongs to no process any more.
+ *
+ * A promotion is started here, not awaited: it takes minutes (its catch-up,
+ * the base backup on the new timeline), and it must not hold back this pass,
+ * and with it every other standby's lag and failover.
  */
 export async function standbyTick(db: DB, log: (line: string) => void, deps: StandbyDeps = standbyDeps): Promise<void> {
   const rows = await db.select().from(databaseStandbys).where(inArray(databaseStandbys.status, [...LIVE_STATUSES]));
   for (const s of rows) {
-    if (s.status === 'ready') await measureStandby(db, s, deps).catch((err: unknown) => warn(s.id, 'could not measure a standby', err));
-    else if (s.status === 'promoting') await resumePromotion(db, s.id, log, deps);
-    else if (s.status === 'building' && !buildsRunning.has(s.id) && deps.now() - s.updatedAt.getTime() > STALE_BUILD_MS) {
+    if (s.status === 'ready') {
+      await measureStandby(db, s, deps).catch((err: unknown) => warn(s.id, 'could not measure a standby', err));
+      if (s.autoFailover) await watchForFailover(db, s, log, deps).catch((err: unknown) => warn(s.id, 'automatic failover: the look at the primary failed', err));
+    } else if (s.status === 'promoting') {
+      void resumePromotion(db, s.id, log, deps);
+    } else if (s.status === 'building' && !buildsRunning.has(s.id) && deps.now() - s.updatedAt.getTime() > STALE_BUILD_MS) {
       await removeBuilt(db, s.id, log, deps, true).catch((err: unknown) => log(`Could not remove a stale standby build: ${message(err)}`));
       await set(db, s.id, { status: 'failed', error: 'The build stopped; create the standby again.' });
     }
@@ -614,6 +850,8 @@ export async function pruneFinishedStandbys(db: DB, maxAgeMs = 180 * 24 * 60 * 6
     .delete(databaseStandbys)
     .where(and(inArray(databaseStandbys.status, ['failed', 'finalized', 'removed']), lt(databaseStandbys.updatedAt, new Date(now - maxAgeMs))))
     .returning({ id: databaseStandbys.id });
+  // An id can be used again once its row is gone: what was seen under it must not reach the next standby.
+  for (const g of gone) resetWatch(g.id);
   return gone.length;
 }
 

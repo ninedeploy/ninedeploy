@@ -2308,6 +2308,10 @@ export const databaseStandbys = sqliteTable(
     measuredAt: integer('measured_at', { mode: 'timestamp' }),
     /** How the primary was left: `planned` (it answered and was stopped once the standby had caught up) or `unplanned` (it did not answer; what it had not archived is missing). */
     handover: text('handover'),
+    /** The panel promotes the standby by itself when the primary does not come back (lib/databaseStandby.ts). Off until an admin arms it. */
+    autoFailover: integer('auto_failover', { mode: 'boolean' }).notNull().default(false),
+    /** Set when the panel promoted the standby itself: what it saw of the primary (a fixed message). Null for a promotion by hand. */
+    failoverReason: text('failover_reason'),
     /** A fixed message; never PostgreSQL's own log lines. */
     error: text('error'),
     createdByUserId: integer('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),

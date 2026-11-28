@@ -389,12 +389,16 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
     const c = containerByName.get(d.containerName);
     const up = c ? c.state === 'running' || c.state === 'restarting' : await containerRunning(d.containerName);
     if (d.status === 'running' && !up) {
+      // N12: an armed standby changes what is to be done: the panel starts the database again itself, then fails over.
+      const armed = standbyRows.some((s) => s.databaseId === d.id && s.autoFailover && (s.status === 'building' || s.status === 'ready'));
       finding({
         id: `database_down:${d.id}`,
         kind: 'database_down',
         severity: 'warn',
         title: `Database "${d.name}" is marked running but the container is ${c ? c.state : 'gone'}`,
-        detail: 'Every attached service is failing its connections. Start it again from here or the database panel.',
+        detail: armed
+          ? 'Every attached service is failing its connections. Its standby is armed: the panel starts the database again itself when its container was stopped, and promotes the standby if it does not come back within two minutes. Starting it here does the same, at once.'
+          : 'Every attached service is failing its connections. Start it again from here or the database panel.',
         target: { type: 'database', name: d.name, id: d.id },
         action: 'start_database',
       });
@@ -486,8 +490,32 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
       kind: 'standby_down',
       severity: 'warn',
       title: `The standby of "${name}" is not running (its container is ${c ? c.state : 'gone'})`,
-      detail: 'It stopped replaying the WAL archive, so a promotion now would miss everything since. Remove the standby and create it again.',
+      detail: s.autoFailover
+        ? 'It stopped replaying the WAL archive, so a promotion now would miss everything since, and the automatic failover cannot happen while it is down. Remove the standby and create it again.'
+        : 'It stopped replaying the WAL archive, so a promotion now would miss everything since. Remove the standby and create it again.',
       target: { type: 'database', name, id: s.databaseId },
+      action: null,
+    });
+  }
+  // N12: a database that failed over by itself runs without a standby now.
+  // The first failure cost what the primary had not archived; a second one
+  // would cost the database, until a standby is built again.
+  for (const s of standbyRows) {
+    if (s.status !== 'promoted' || !s.failoverReason || !s.promotedAt) continue;
+    const d = dbs.find((row) => row.id === s.databaseId);
+    if (!d) continue;
+    // A standby built since, or being built, protects it again.
+    if (standbyRows.some((other) => other.databaseId === s.databaseId && other.id > s.id && (other.status === 'building' || other.status === 'ready' || other.status === 'promoting'))) continue;
+    finding({
+      id: `standby_failover:${s.id}`,
+      kind: 'standby_failover',
+      severity: 'warn',
+      title: `Database "${d.name}" failed over to its standby on its own (${s.promotedAt.toISOString().replace('T', ' ').slice(0, 16)} UTC): nothing takes over if it fails again`,
+      detail:
+        `What the panel saw of the primary: ${s.failoverReason} The database runs on the standby's volume, ${d.volumeName}` +
+        `${s.previousVolume ? `, and the volume it ran on before, ${s.previousVolume}, is kept until finalize` : ''}. ` +
+        'Create a standby again, and arm it, to be protected.',
+      target: { type: 'database', name: d.name, id: d.id },
       action: null,
     });
   }

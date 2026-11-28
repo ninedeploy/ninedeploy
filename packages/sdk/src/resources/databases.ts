@@ -153,15 +153,20 @@ export interface DatabasesApi {
     };
     /**
      * N12: a standby replica of a PostgreSQL database on the panel host, built
-     * from its WAL archive, and its manual promotion. `status` reads the
-     * standby and what can be done with it; `create`, `remove`, `promote` and
-     * `finalize` need `admin` on the database. A promotion with the handover
-     * (the default) loses nothing committed; without it the primary does not
-     * answer, and what it had not archived is missing.
+     * from its WAL archive, its manual promotion and its automatic failover.
+     * `status` reads the standby, what can be done with it, and a failover in
+     * waiting; `create`, `setAutoFailover`, `remove`, `promote` and `finalize`
+     * need `admin` on the database. A promotion with the handover (the
+     * default) loses nothing committed; without it the primary does not
+     * answer, and what it had not archived is missing. Armed, the panel
+     * promotes the standby by itself once the primary is gone for two minutes.
      */
     standby: {
       status: (id: number) => Promise<StandbyStatus>;
-      create: (id: number) => Promise<DatabaseStandbyInfo>;
+      /** `autoFailover` arms the standby from its creation; it is watched from the moment it is ready. */
+      create: (id: number, input?: { autoFailover?: boolean }) => Promise<DatabaseStandbyInfo>;
+      /** Arm or disarm the automatic failover of the database's standby. */
+      setAutoFailover: (id: number, on: boolean) => Promise<DatabaseStandbyInfo>;
       remove: (id: number) => Promise<{ ok: true }>;
       promote: (id: number, input?: { handover?: 'planned' | 'unplanned' }) => Promise<DatabaseStandbyInfo>;
       finalize: (id: number) => Promise<{ ok: true }>;
@@ -316,7 +321,8 @@ export function databasesApi(t: Transport): DatabasesApi {
       },
       standby: {
         status: (id) => get<StandbyStatus>(`/v1/databases/${id}/standby`),
-        create: async (id) => (await send<{ databaseId: number; standby: DatabaseStandbyInfo }>('POST', `/v1/databases/${id}/standby`, {})).standby,
+        create: async (id, input = {}) => (await send<{ databaseId: number; standby: DatabaseStandbyInfo }>('POST', `/v1/databases/${id}/standby`, input)).standby,
+        setAutoFailover: async (id, on) => (await send<{ databaseId: number; standby: DatabaseStandbyInfo }>('PUT', `/v1/databases/${id}/standby`, { autoFailover: on })).standby,
         remove: (id) => send<{ ok: true }>('DELETE', `/v1/databases/${id}/standby`),
         promote: async (id, input = {}) =>
           (await send<{ databaseId: number; standby: DatabaseStandbyInfo }>('POST', `/v1/databases/${id}/standby/promote`, input)).standby,

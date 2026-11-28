@@ -5,7 +5,7 @@ import { createQueryClient, renderWithProviders } from './web-utils.js';
 const apiMock = vi.hoisted(() => ({
   api: {
     databases: {
-      standby: { status: vi.fn(), create: vi.fn(), remove: vi.fn(), promote: vi.fn(), finalize: vi.fn() },
+      standby: { status: vi.fn(), create: vi.fn(), remove: vi.fn(), promote: vi.fn(), finalize: vi.fn(), setAutoFailover: vi.fn() },
     },
   },
 }));
@@ -14,16 +14,16 @@ vi.mock('../src/lib/api.js', () => apiMock);
 import { ToastProvider } from '../src/components/Toast.js';
 import { StandbyCard } from '../src/routes/database/StandbyCard.js';
 
-/** N12: Database → Backups → Standby replica. */
+/** N12: Database → Backups → Standby replica, by hand and with the automatic failover. */
 const standby = apiMock.api.databases.standby;
 const db = { id: 7, name: 'orders', engine: 'postgres' };
 const info = (over: Record<string, unknown> = {}) => ({
   id: 4, databaseId: 7, status: 'ready', phase: null, containerName: 'nd-db-orders-standby', volumeName: 'nd-db-orders-data-sb4',
   baseBackup: 'nd-20261128T110000000Z', previousVolume: null, replayLsn: '0/4000000', lagBytes: 4096, measuredAt: '2026-11-28T11:00:10.000Z',
-  handover: null, error: null, createdAt: '2026-11-28T11:00:00.000Z', readyAt: '2026-11-28T11:00:08.000Z', promotedAt: null, finalizedAt: null,
+  handover: null, autoFailover: false, failoverReason: null, error: null, createdAt: '2026-11-28T11:00:00.000Z', readyAt: '2026-11-28T11:00:08.000Z', promotedAt: null, finalizedAt: null,
   ...over,
 });
-const status = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({ databaseId: 7, standby: over === null ? null : info(over), refusal: null, promoteRefusal: null, ...rest });
+const status = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({ databaseId: 7, standby: over === null ? null : info(over), refusal: null, promoteRefusal: null, failover: null, ...rest });
 
 function renderCard(d: unknown = db) {
   return renderWithProviders(<StandbyCard db={d as never} />, {
@@ -141,7 +141,7 @@ describe('StandbyCard', () => {
     ];
     const labels = [
       'Taking a base backup', 'Extracting it into the standby’s volume', 'Starting the container',
-      'Switching WAL and making the primary read-only', 'Waiting for the standby to replay up to the switch', 'Stopping the primary for good', 'Promoting the standby',
+      'Switching WAL and making the primary read-only', 'Waiting for the standby to catch up with the archive', 'Stopping the primary for good', 'Promoting the standby',
       'Pointing the database at the standby’s volume', 'Starting the container',
     ];
     for (const [state, phase] of phases) {
@@ -197,5 +197,64 @@ describe('StandbyCard', () => {
     expect(await screen.findByText('Create a standby?')).toBeTruthy();
     fireEvent.click(screen.getAllByRole('button', { name: 'Create standby' }).at(-1)!);
     await waitFor(() => expect(standby.create).toHaveBeenCalledWith(7));
+  });
+});
+
+describe('StandbyCard: the automatic failover', () => {
+  it('is armed only after the database’s name is typed, and what arming means is said first', async () => {
+    standby.setAutoFailover.mockResolvedValue(info({ autoFailover: true }));
+    renderCard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Arm automatic failover' }));
+    expect(await screen.findByText('Arm the automatic failover?')).toBeTruthy();
+    expect(screen.getByText(/hands the database to the standby\. What the primary had not archived \(up to a minute of changes\) is then missing/)).toBeTruthy();
+    expect((screen.getAllByRole('button', { name: 'Arm automatic failover' }).at(-1) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByPlaceholderText('orders'), { target: { value: 'orders' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Arm automatic failover' }).at(-1)!);
+    await waitFor(() => expect(standby.setAutoFailover).toHaveBeenCalledWith(7, true));
+    expect(await screen.findByText('Automatic failover armed.')).toBeTruthy();
+  });
+
+  it('an armed standby says so, and is disarmed at once; disarming asks for nothing', async () => {
+    standby.status.mockResolvedValue(status({ autoFailover: true }));
+    standby.setAutoFailover.mockResolvedValue(info({ autoFailover: false }));
+    renderCard();
+    expect(await screen.findByTestId('standby-armed')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Disarm automatic failover' }));
+    await waitFor(() => expect(standby.setAutoFailover).toHaveBeenCalledWith(7, false));
+    expect(await screen.findByText('Automatic failover disarmed. The standby is promoted by hand only.')).toBeTruthy();
+    expect(screen.queryByText('Disarm automatic failover?')).toBeNull();
+  });
+
+  it('while the primary does not answer, the card says what the panel saw and when the standby is promoted', async () => {
+    standby.status.mockResolvedValue(
+      status({ autoFailover: true }, { failover: { since: '2026-11-28T11:05:00.000Z', at: '2026-11-28T11:07:00.000Z', reason: 'its container is restarting' } }),
+    );
+    renderCard();
+    const waiting = await screen.findByTestId('standby-failover');
+    // Clock times are shown in the browser's zone: only their shape is asserted.
+    expect(waiting.textContent).toMatch(/^The primary has not answered since 28 Nov 2026, \d\d:\d\d: its container is restarting\. The standby is promoted at 28 Nov 2026, \d\d:\d\d unless the primary comes back\.$/);
+    expect(screen.queryByTestId('standby-armed')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Disarm automatic failover' })).toBeTruthy();
+  });
+
+  it('a promotion by the automatic failover says what it saw, and that nothing takes over now', async () => {
+    standby.status.mockResolvedValue(
+      status({ status: 'promoted', previousVolume: 'nd-db-orders-data', handover: 'unplanned', lagBytes: null, promotedAt: '2026-11-28T11:07:10.000Z', failoverReason: 'The primary did not answer: its container is restarting.' }),
+    );
+    renderCard();
+    const block = await screen.findByTestId('standby-promoted');
+    expect(block.textContent).toMatch(/^Promoted on 28 Nov 2026, \d\d:\d\d by the automatic failover, without the handover: The primary did not answer: its container is restarting\./);
+    expect(block.textContent).toContain('The database runs on nd-db-orders-data-sb4, and has no standby now: nothing takes over if it fails again.');
+    expect((await screen.findAllByRole('button', { name: 'Create standby' })).at(-1)).toBeTruthy();
+  });
+
+  it('reports an arming the panel refuses', async () => {
+    standby.setAutoFailover.mockRejectedValue(new Error('A promotion of the standby is running; wait until it is done.'));
+    renderCard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Arm automatic failover' }));
+    await screen.findByText('Arm the automatic failover?');
+    fireEvent.change(screen.getByPlaceholderText('orders'), { target: { value: 'orders' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Arm automatic failover' }).at(-1)!);
+    expect(await screen.findByText('A promotion of the standby is running; wait until it is done.')).toBeTruthy();
   });
 });

@@ -16,7 +16,7 @@ function phaseLabel(t: (key: string) => string, key: string | null): string {
     case 'backup': return t('Taking a base backup');
     case 'prepare': return t('Extracting it into the standby’s volume');
     case 'catchup': return t('Switching WAL and making the primary read-only');
-    case 'drain': return t('Waiting for the standby to replay up to the switch');
+    case 'drain': return t('Waiting for the standby to catch up with the archive');
     case 'stop-primary': return t('Stopping the primary for good');
     case 'promote': return t('Promoting the standby');
     case 'switch': return t('Pointing the database at the standby’s volume');
@@ -24,14 +24,15 @@ function phaseLabel(t: (key: string) => string, key: string | null): string {
   }
 }
 const LIVE = ['building', 'ready', 'promoting'];
-type Confirm = null | 'create' | 'remove' | 'finalize' | 'planned' | 'unplanned';
+type Confirm = null | 'create' | 'remove' | 'finalize' | 'planned' | 'unplanned' | 'arm';
 
 /**
  * N12, Database → Backups: a standby replica of a PostgreSQL database on the
- * panel host, built from its WAL archive, and its manual promotion. A
- * promotion with the handover loses nothing committed; without it the primary
- * does not answer, and what it had not archived is missing. Admin on the
- * database. Nothing fails over automatically.
+ * panel host, built from its WAL archive, its manual promotion and its
+ * automatic failover. A promotion with the handover loses nothing committed;
+ * without it the primary does not answer, and what it had not archived is
+ * missing. Armed, the panel promotes the standby by itself once the primary
+ * is gone for two minutes. Admin on the database.
  */
 export function StandbyCard({ db }: { db: DatabaseDetail }) {
   const t = useT();
@@ -65,6 +66,11 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
     onSuccess: () => settled(t('Standby created. It is built in the background.')),
     onError: (err) => failed(err, t('Could not create the standby')),
   });
+  const arm = useMutation({
+    mutationFn: (on: boolean) => api.databases.standby.setAutoFailover(db.id, on),
+    onSuccess: (_row, on) => settled(on ? t('Automatic failover armed.') : t('Automatic failover disarmed. The standby is promoted by hand only.')),
+    onError: (err) => failed(err, t('Could not change the automatic failover')),
+  });
   const promote = useMutation({
     mutationFn: (handover: 'planned' | 'unplanned') => api.databases.standby.promote(db.id, handover === 'unplanned' ? { handover: 'unplanned' } : {}),
     onSuccess: () => settled(t('Promotion started.')),
@@ -80,7 +86,7 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
     onSuccess: () => settled(t('Previous volume deleted.')),
     onError: (err) => failed(err, t('Could not delete the previous volume')),
   });
-  const busy = create.isPending || promote.isPending || remove.isPending || finalize.isPending;
+  const busy = create.isPending || promote.isPending || remove.isPending || finalize.isPending || arm.isPending;
 
   if (!enabled) return null;
   const data = status.data;
@@ -88,6 +94,7 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
   const phase = (key: string | null) => phaseLabel(t, key);
   const canCreate = !!data && !data.refusal;
   const downtime = t('The database stops for a few seconds; its hostname and password do not change.');
+  const arming = t('The panel asks the primary every thirty seconds. One that does not answer and whose container was stopped is started again; one that is still gone two minutes later (ten when its container keeps running without answering) hands the database to the standby. What the primary had not archived (up to a minute of changes) is then missing, and its volume keeps it. Nothing asks you first.');
 
   return (
     <Card className="overflow-hidden">
@@ -103,7 +110,7 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
       </div>
       <CardBody className="space-y-4">
         <p className="text-xs text-slate-400">
-          {t('A second copy of this database on the panel host, replaying its WAL archive. A committed change is on it within about a minute. You promote it by hand; nothing fails over automatically.')}
+          {t('A second copy of this database on the panel host, replaying its WAL archive. A committed change is on it within about a minute. You promote it by hand, or arm it to take over when the primary does not come back.')}
         </p>
 
         {status.isLoading ? (
@@ -137,6 +144,19 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
               <p className="font-mono text-slate-400">{s.containerName}</p>
               {s.error && <p className="text-rose-300">{s.error}</p>}
             </div>
+            {/* An armed standby whose primary does not answer: what the panel saw, and when it acts unless the primary comes back. */}
+            {data.failover && (
+              <p className="rounded-lg bg-amber-500/10 p-2 text-xs text-amber-200" data-testid="standby-failover">
+                {t('The primary has not answered since {since}: {reason}. The standby is promoted at {at} unless the primary comes back.', {
+                  since: formatDateTime(data.failover.since),
+                  reason: data.failover.reason,
+                  at: formatDateTime(data.failover.at),
+                })}
+              </p>
+            )}
+            {s.autoFailover && !data.failover && (
+              <p className="text-xs text-slate-400" data-testid="standby-armed">{t('Automatic failover is armed.')}</p>
+            )}
             {data.promoteRefusal && (
               <p className="rounded-lg bg-amber-500/10 p-2 text-xs text-amber-200" data-testid="standby-promote-refusal">
                 {data.promoteRefusal.message}
@@ -151,6 +171,9 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
                   {t('Promote without the handover')}
                 </Button>
               )}
+              <Button size="sm" variant="secondary" onClick={() => (s.autoFailover ? arm.mutate(false) : setConfirm('arm'))} disabled={busy}>
+                {s.autoFailover ? t('Disarm automatic failover') : t('Arm automatic failover')}
+              </Button>
               <Button size="sm" variant="secondary" onClick={() => setConfirm('remove')} disabled={busy}>
                 {t('Remove standby')}
               </Button>
@@ -160,12 +183,19 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
           <>
             <div className="space-y-1 rounded-lg bg-emerald-500/10 p-3 text-xs text-emerald-200" data-testid="standby-promoted">
               <p>
-                {t('Promoted on {time} ({handover}). The database runs on {volume}.', {
-                  time: s.promotedAt ? formatDateTime(s.promotedAt) : '',
-                  handover: s.handover === 'unplanned' ? t('without the handover') : t('with the handover'),
-                  volume: s.volumeName,
-                })}
+                {s.failoverReason
+                  ? t('Promoted on {time} by the automatic failover, without the handover: {reason}.', { time: s.promotedAt ? formatDateTime(s.promotedAt) : '', reason: s.failoverReason })
+                  : t('Promoted on {time} ({handover}). The database runs on {volume}.', {
+                      time: s.promotedAt ? formatDateTime(s.promotedAt) : '',
+                      handover: s.handover === 'unplanned' ? t('without the handover') : t('with the handover'),
+                      volume: s.volumeName,
+                    })}
               </p>
+              {s.failoverReason && (
+                <p className="text-amber-200">
+                  {t('The database runs on {volume}, and has no standby now: nothing takes over if it fails again.', { volume: s.volumeName })}
+                </p>
+              )}
               <p className="text-slate-300">
                 {t('The volume it ran on before, {volume}, is kept until you delete it. It must never be started again as this database: it holds the rows the standby had not replayed.', { volume: s.previousVolume ?? '' })}
               </p>
@@ -202,6 +232,16 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
         confirmLabel={t('Create standby')}
         confirmDisabled={busy}
         onConfirm={() => create.mutate()}
+        onClose={() => setConfirm(null)}
+      />
+      <ConfirmDialog
+        open={confirm === 'arm'}
+        title={t('Arm the automatic failover?')}
+        message={arming}
+        confirmLabel={t('Arm automatic failover')}
+        confirmWord={db.name}
+        confirmDisabled={busy}
+        onConfirm={() => arm.mutate(true)}
         onClose={() => setConfirm(null)}
       />
       <ConfirmDialog

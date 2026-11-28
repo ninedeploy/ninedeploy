@@ -32,7 +32,7 @@ vi.mock('../../src/lib/exec.js', async () => {
 });
 
 import {
-  containerExists, createStandbyVolume, prepareStandbyArgs, prepareStandbyVolume, primaryLsn, promoteStandby, removePrimaryContainer, resetRestoreSetting,
+  containerExists, containerFacts, createStandbyVolume, prepareStandbyArgs, prepareStandbyVolume, primaryLsn, promoteStandby, removePrimaryContainer, resetRestoreSetting,
   runStandbyArgs, setPrimaryReadOnly, standbyContainerName, standbyServerArgs, standbySettings, standbySpec, standbyState, standbyVolumeName, startStandby,
   stopAndRemoveStandby, switchWal,
 } from '../../src/engine/postgresStandby.js';
@@ -172,5 +172,22 @@ describe('what is asked of the servers', () => {
     expect(await containerExists('nd-db-main')).toBe(true);
     h.answers['{{.Name}}'] = '!Error: No such object';
     expect(await containerExists('nd-db-main')).toBe(false);
+  });
+
+  it('asks Docker what it says of a container: its state, how often the policy restarted it, when it last started; gone is null, a daemon that does not answer is an error', async () => {
+    const key = '{{.State.Status}}';
+    h.answers[key] = 'restarting|9|2026-11-28T16:01:36.019868309Z\n';
+    expect(await containerFacts('nd-db-main')).toEqual({ status: 'restarting', restartCount: 9, startedAt: '2026-11-28T16:01:36.019868309Z' });
+    // Docker 29 says it in lower case, older ones in upper case.
+    h.answers[key] = '!`docker inspect nd-db-main` exited 1: error: no such object: nd-db-main';
+    expect(await containerFacts('nd-db-main')).toBeNull();
+    h.answers[key] = '!`docker inspect nd-db-main` exited 1: Error response from daemon: No such object: nd-db-main';
+    expect(await containerFacts('nd-db-main')).toBeNull();
+    // A daemon that does not answer is not a container that is gone.
+    h.answers[key] = '!`docker inspect nd-db-main` exited 1: Cannot connect to the Docker daemon at unix:///var/run/docker.sock';
+    await expect(containerFacts('nd-db-main')).rejects.toThrow('Cannot connect');
+    delete h.answers[key];
+    await expect(containerFacts('nd-db-main')).rejects.toThrow('said nothing useful');
+    expect(h.calls.at(-1)!.args).toEqual(['inspect', 'nd-db-main', '--format', '{{.State.Status}}|{{.RestartCount}}|{{.State.StartedAt}}']);
   });
 });

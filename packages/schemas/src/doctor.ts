@@ -50,6 +50,8 @@ export const doctorFindingKind = z.enum([
   'database_version_unknown',
   /** A standby replica of a database (N12) that is ready but whose container is not running: it protects nothing while it is down. */
   'standby_down',
+  /** A database (N12) that failed over to its standby by itself and has no standby now: nothing takes over if it fails again. */
+  'standby_failover',
   /** Service row says running, its runtime container is gone or exited. */
   'service_runtime_desync',
   /** A deploy row stuck in queued/building far past any live window. */

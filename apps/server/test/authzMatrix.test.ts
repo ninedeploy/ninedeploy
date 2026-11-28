@@ -1410,10 +1410,15 @@ export const MATRIX: Record<string, Rule> = {
     body: () => ({ version: '18' }),
     note: 'the seeded database has a version, so an admin gets the 409 refusal; the cases are covered by test/lib/databaseVersion.test.ts',
   }),
-  // ── N12 a standby of a PostgreSQL database: reading is a viewer's; making, removing, promoting and finalizing take its admin role.
+  // ── N12 a standby of a PostgreSQL database: reading is a viewer's; making, arming, removing, promoting and finalizing take its admin role.
   'GET /v1/databases/:id/standby': R('viewer'),
   'POST /v1/databases/:id/standby': R('admin', {
+    body: () => ({}),
     note: 'the seeded database is not one a standby is offered for, so an admin gets the refusal; the build is covered by test/lib/databaseStandby.test.ts',
+  }),
+  'PUT /v1/databases/:id/standby': R('admin', {
+    body: () => ({ autoFailover: true }),
+    note: 'the seeded database has no standby, so an admin gets the 409; arming is covered by test/lib/databaseStandby.test.ts and test/modules/databaseStandbys.test.ts',
   }),
   'DELETE /v1/databases/:id/standby': R('admin', {
     note: 'the seeded database has no standby, so an admin gets the 409; the cases are covered by test/lib/databaseStandby.test.ts',

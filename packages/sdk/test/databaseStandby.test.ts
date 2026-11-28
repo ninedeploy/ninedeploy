@@ -47,4 +47,23 @@ describe('databases.standby', () => {
       'DELETE /v1/databases/9/standby',
     ]);
   });
+
+  it('creates a standby armed, arms and disarms one, and reads a failover in waiting (the automatic failover)', async () => {
+    const { api, calls } = client((method) => ({
+      databaseId: 9,
+      standby: info({ autoFailover: true }),
+      // The stand-in answers the same row to an arming and to a disarming; what is asked is the call.
+      ...(method === 'GET' ? { refusal: null, promoteRefusal: null, failover: { since: '2026-11-28T11:05:00.000Z', at: '2026-11-28T11:07:00.000Z', reason: 'its container is restarting' } } : {}),
+    }));
+    expect((await api.databases.standby.create(9, { autoFailover: true })).autoFailover).toBe(true);
+    expect((await api.databases.standby.setAutoFailover(9, true)).autoFailover).toBe(true);
+    expect((await api.databases.standby.setAutoFailover(9, false)).autoFailover).toBe(true);
+    expect((await api.databases.standby.status(9)).failover?.reason).toBe('its container is restarting');
+    expect(calls).toEqual([
+      'POST /v1/databases/9/standby {"autoFailover":true}',
+      'PUT /v1/databases/9/standby {"autoFailover":true}',
+      'PUT /v1/databases/9/standby {"autoFailover":false}',
+      'GET /v1/databases/9/standby',
+    ]);
+  });
 });

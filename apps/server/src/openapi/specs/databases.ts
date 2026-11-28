@@ -9,6 +9,8 @@ import {
   databaseImportCreate,
   databaseUpgradeStart,
   databaseVersionSet,
+  databaseStandbyAutoFailover,
+  databaseStandbyCreate,
   databaseStandbyPromote,
   volumeImportCreate,
   publicAccessPut,
@@ -382,19 +384,32 @@ export const databasesSpecs: RouteSpecMap = {
     responseType: 'LegacyVersionStatus',
   },
   'GET /v1/databases/:id/standby': {
-    summary: "A database's standby replica: its state and lag, why none can be made, and why it cannot be promoted",
+    summary: "A database's standby replica: its state and lag, why none can be made, why it cannot be promoted, and a failover in waiting",
     description:
-      'N12: a standby is a second copy of a PostgreSQL database on the panel host, built from the newest base backup and replaying its WAL archive (point-in-time recovery must be on). A commit is on it within about a minute.',
+      'N12: a standby is a second copy of a PostgreSQL database on the panel host, built from the newest base backup and replaying its WAL archive (point-in-time recovery must be on). A commit is on it within about a minute. `failover` is set while an armed standby waits for a primary that does not answer.',
     tag: 'databases',
     floor: 'viewer',
     responseType: 'StandbyStatus',
   },
   'POST /v1/databases/:id/standby': {
-    summary: 'Build a standby from the newest base backup; 202, the build runs in the background',
-    description: 'Its volume holds a copy of the data directory; its container answers read-only queries while it replays the archive.',
+    summary: 'Build a standby from the newest base backup, armed for the automatic failover or not; 202, the build runs in the background',
+    description:
+      'Its volume holds a copy of the data directory; its container answers read-only queries while it replays the archive. With `autoFailover` true it is watched from the moment it is ready (PUT /v1/databases/:id/standby says what that means).',
     tag: 'databases',
     floor: 'admin',
     successStatuses: [202],
+    body: databaseStandbyCreate,
+    validation: 'zod',
+    responseType: 'DatabaseStandbyInfo',
+  },
+  'PUT /v1/databases/:id/standby': {
+    summary: 'Arm or disarm the automatic failover of the database\u2019s standby',
+    description:
+      'Armed, the panel asks the primary every thirty seconds. One that does not answer and whose container is not running, gone or restarting is started again by the panel when it was stopped (the restart policy does not after a stop by hand); still gone two minutes after it was first seen so, the standby is promoted without the handover. A primary whose container runs without answering is given ten minutes: it may be recovering, or hung. What the primary had not archived (up to a minute of commits) is then missing, and its volume keeps it until finalize. The database stops for a few seconds; its hostname and password do not change. Not judged: a database whose row does not say running, a Docker that does not answer, an upgrade in progress, a standby that does not answer. A restart of the panel starts the two minutes again. 409 while a promotion runs; 404 without a standby.',
+    tag: 'databases',
+    floor: 'admin',
+    body: databaseStandbyAutoFailover,
+    validation: 'zod',
     responseType: 'DatabaseStandbyInfo',
   },
   'DELETE /v1/databases/:id/standby': {
@@ -406,7 +421,7 @@ export const databasesSpecs: RouteSpecMap = {
   'POST /v1/databases/:id/standby/promote': {
     summary: 'Promote the standby by hand: it becomes the database',
     description:
-      'With the handover (the default) the primary answers: it is made read-only, its last WAL reaches the standby, and nothing committed is lost. Without it the primary does not answer, and what it had not archived (up to a minute of commits) is missing. The database stops for a few seconds; its hostname and password do not change. The volume it ran on before is kept until finalize, and must never be started again as this database. Automatic failover is not part of this.',
+      'With the handover (the default) the primary answers: it is made read-only, its last WAL reaches the standby, and nothing committed is lost. Without it the primary does not answer, and what it had not archived (up to a minute of commits) is missing. The database stops for a few seconds; its hostname and password do not change. The volume it ran on before is kept until finalize, and must never be started again as this database. Without the handover the standby first replays what the primary had archived. The panel promotes a standby by itself only when the automatic failover is armed (PUT).',
     tag: 'databases',
     floor: 'admin',
     successStatuses: [202],

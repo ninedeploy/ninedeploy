@@ -215,6 +215,39 @@ describe('doctor scan', () => {
       expect(await scan([s]), JSON.stringify(s)).toEqual([]);
     }
   });
+  it('names a database that failed over by itself and has no standby, and says of an armed one that the panel acts (N12)', async () => {
+    const standby = (over: Record<string, unknown> = {}) => ({
+      id: 1, databaseId: 1, status: 'promoted', containerName: 'nd-db-web-db-standby', volumeName: 'nd-db-web-db-data-sb1', baseBackup: 'nd-20261128T110000000Z', phase: null,
+      promotedAt: new Date('2026-11-28T11:07:00Z'), failoverReason: 'The primary did not answer: its container is restarting.', autoFailover: false, ...over,
+    });
+    const on = (volumeName: string) => dbRow({ volumeName });
+    const scan = async (rows: ReturnType<typeof standby>[], dbs: ReturnType<typeof dbRow>[] = [on('nd-db-web-db-data-sb1')]) =>
+      (await scanDoctor(createFakeDb({ select: { databases: dbs, databaseStandbys: rows } }))).findings.filter((x) => x.kind === 'standby_failover');
+    const failed = await scan([standby({ previousVolume: 'nd-db-web-db-data' })]);
+    expect(failed.map((x) => x.id)).toEqual(['standby_failover:1']);
+    expect(failed[0]).toMatchObject({ severity: 'warn', action: null, target: { type: 'database', name: 'DB', id: 1 } });
+    expect(failed[0]?.title).toBe('Database "DB" failed over to its standby on its own (2026-11-28 11:07 UTC): nothing takes over if it fails again');
+    expect(failed[0]?.detail).toBe(
+      "What the panel saw of the primary: The primary did not answer: its container is restarting. The database runs on the standby's volume, nd-db-web-db-data-sb1, " +
+        'and the volume it ran on before, nd-db-web-db-data, is kept until finalize. Create a standby again, and arm it, to be protected.',
+    );
+    // Without a volume kept from before.
+    expect((await scan([standby()]))[0]?.detail).toContain('nd-db-web-db-data-sb1. Create a standby again');
+    // A promotion by hand, a finalized one, and one followed by a standby built since (or being built): nothing to say.
+    expect(await scan([standby({ failoverReason: null })])).toEqual([]);
+    expect(await scan([standby({ status: 'finalized' })])).toEqual([]);
+    expect(await scan([standby(), standby({ id: 2, status: 'ready', autoFailover: true })])).toEqual([]);
+    expect(await scan([standby(), standby({ id: 2, status: 'building' })])).toEqual([]);
+
+    // An armed standby that is down: the automatic failover cannot happen. A database that is down with an armed standby: the panel acts.
+    const both = await scanDoctor(createFakeDb({ select: { databases: [dbRow()], databaseStandbys: [standby({ status: 'ready', promotedAt: null, failoverReason: null, autoFailover: true })] } }));
+    const byKind = Object.fromEntries(both.findings.map((f) => [f.kind, f]));
+    expect(byKind.standby_down.detail).toContain('the automatic failover cannot happen while it is down');
+    expect(byKind.database_down.detail).toContain('the panel starts the database again itself when its container was stopped, and promotes the standby if it does not come back within two minutes');
+    // Not armed: the advice is to start it by hand.
+    const plain = await scanDoctor(createFakeDb({ select: { databases: [dbRow()], databaseStandbys: [standby({ status: 'ready', promotedAt: null, failoverReason: null })] } }));
+    expect(Object.fromEntries(plain.findings.map((f) => [f.kind, f])).database_down.detail).toBe('Every attached service is failing its connections. Start it again from here or the database panel.');
+  });
   it('flags orphan volumes with their retained origin and size', async () => {
     host.volumeLs = 'nd-svc-ghost-data\n';
     ex.capture.mockImplementation(async (_cmd: string, args: string[]) => {

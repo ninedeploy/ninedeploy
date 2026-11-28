@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/libsql/migrator';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDb, databases, databaseStandbys, users, type Database, type DB } from '@ninedeploy/db';
+import { createDb, databases, databaseStandbys, databaseUpgrades, users, type Database, type DB } from '@ninedeploy/db';
 
 const audits = vi.hoisted(() => [] as Array<{ action: string; detail: string; meta: Record<string, unknown> }>);
 vi.mock('../../src/lib/audit.js', () => ({
@@ -18,7 +18,11 @@ vi.mock('../../src/lib/audit.js', () => ({
 }));
 
 import type { HttpError } from '../../src/lib/errors.js';
-import { assertNoStandbyPromotion, createStandby, finalizeStandby, finishPromotion, liveStandby, measureStandby, pinnedBaseBackups, promoteStandby, recoverInterruptedStandbys, removeStandby, standbyRefusal, standbyStatus, standbyTick, type StandbyDeps, pruneFinishedStandbys } from '../../src/lib/databaseStandby.js';
+import type { ContainerFacts } from '../../src/engine/postgresStandby.js';
+import {
+  FAILOVER_GRACE_MS, SILENT_GRACE_MS, assertNoStandbyPromotion, createStandby, finalizeStandby, finishPromotion, liveStandby, measureStandby, pinnedBaseBackups, promoteStandby,
+  recoverInterruptedStandbys, removeStandby, setAutoFailover, standbyRefusal, standbyStatus, standbyTick, type StandbyDeps, pruneFinishedStandbys,
+} from '../../src/lib/databaseStandby.js';
 
 const MIGRATIONS = fileURLToPath(new URL('../../../../packages/db/src/migrations', import.meta.url));
 let db: DB;
@@ -27,20 +31,45 @@ let dir: string;
 
 const BASE = 'nd-20261128T110000000Z';
 const SB_VOLUME = 'nd-db-orders-data-sb1';
+/** The world's clock starts here. */
+const T0 = Date.UTC(2026, 10, 28, 11, 0);
 const bytes = (hex: string): number => Number.parseInt(hex, 16);
 
 /**
  * The world a standby lives in: whether the primary and the standby run, what
  * the standby has replayed, and the volumes that exist. Every step the
- * library takes is written to `calls`.
+ * library takes is written to `calls`. The clock is the world's own: a sleep
+ * moves it, so a wait ends when the code decides, not when the test is tired.
  */
 function world(over: Partial<StandbyDeps> = {}) {
   const calls: string[] = [];
-  const w = { primaryRunning: true, standbyRunning: false, inRecovery: true, replay: null as string | null, readOnly: false, clock: 0, volumes: new Set(['nd-db-orders-data']) };
+  const w = {
+    primaryRunning: true,
+    /** Whether the primary's server answers a query. */
+    answers: true,
+    /** How often the primary was asked. */
+    asked: 0,
+    standbyRunning: false,
+    inRecovery: true,
+    replay: null as string | null,
+    readOnly: false,
+    clock: T0,
+    /** What Docker would say of the primary's container; null when there is none, undefined when Docker itself does not answer. */
+    facts: { status: 'running', restartCount: 0, startedAt: '2026-11-28T10:00:00Z' } as ContainerFacts | null | undefined,
+    volumes: new Set(['nd-db-orders-data']),
+  };
   const deps: StandbyDeps = {
     containerRunning: async (container) => (container === 'nd-db-orders' ? w.primaryRunning : w.standbyRunning),
+    containerFacts: async () => {
+      if (w.facts === undefined) throw new Error('`docker inspect` exited 1: Cannot connect to the Docker daemon');
+      return w.facts;
+    },
     switchWal: async () => { calls.push('switch-wal'); w.replay = '0/4000000'; return '0/4000000'; },
-    primaryLsn: async () => '0/5000000',
+    primaryLsn: async () => {
+      w.asked++;
+      if (!w.answers) throw new Error('`docker exec` exited 1: connection refused');
+      return '0/5000000';
+    },
     state: async () => (w.standbyRunning ? { inRecovery: w.inRecovery, replayLsn: w.replay } : null),
     setReadOnly: async (_d, readOnly) => { calls.push(`read-only ${readOnly}`); w.readOnly = readOnly; },
     waitReady: async (container) => { calls.push(`ready ${container}`); },
@@ -64,8 +93,8 @@ function world(over: Partial<StandbyDeps> = {}) {
     removeVolume: async (name) => { calls.push(`remove-volume ${name}`); w.volumes.delete(name); },
     dataDirBytes: async () => 1024 * 1024,
     freeBytes: async () => 2 * 1024 ** 3,
-    sleep: async () => undefined,
-    now: () => Date.now(),
+    sleep: async (ms) => { w.clock += ms; },
+    now: () => w.clock,
     ...over,
   };
   return { deps, calls, w };
@@ -96,6 +125,8 @@ beforeEach(async () => {
   await migrate(db, { migrationsFolder: MIGRATIONS });
   // The actor the tests name (the journal row refers to it).
   await db.insert(users).values({ id: 7, email: 'op@example.com', passwordHash: 'x', isOperator: true } as never);
+  // Every test's database numbers its standbys from 1 again: what the failover watcher saw in one test must not reach the next (the boot sweep forgets it).
+  await recoverInterruptedStandbys(db, () => undefined);
 });
 afterEach(() => {
   close();
@@ -244,11 +275,87 @@ describe('a promotion without the handover', () => {
     await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
     expect(calls.slice(5)).toEqual(UNPLANNED);
     expect(w.readOnly).toBe(false);
-    expect(await standbyRow(standbyId)).toMatchObject({ status: 'promoted', handover: 'unplanned', previousVolume: 'nd-db-orders-data' });
+    expect(await standbyRow(standbyId)).toMatchObject({ status: 'promoted', handover: 'unplanned', previousVolume: 'nd-db-orders-data', failoverReason: null });
+  });
+});
+
+describe('a promotion without the handover replays the archive first', () => {
+  const INVENTORY = {
+    segments: [{ name: '000000010000000000000004', timeline: 1, ordinal: 4, sizeBytes: 1, archivedAt: new Date(T0) }],
+    baseBackups: [], pendingBaseDirs: [], partialFiles: [], archiveBytes: 0,
+  };
+
+  it('waits until the standby replayed the end of the archive, read from the standby’s own container', async () => {
+    const { deps, calls, w } = world();
+    const { d, standbyId } = await readyStandby(deps);
+    w.primaryRunning = false;
+    // Behind by one segment (the end of the archive is at 0/4000000); it gets there at its third look.
+    let looks = 0;
+    deps.state = async () => ({ inRecovery: w.inRecovery, replayLsn: ++looks > 2 ? '0/4000000' : '0/3000000' });
+    const inventories: unknown[][] = [];
+    deps.inventory = async (...args: unknown[]) => { inventories.push(args); return INVENTORY; };
+    await promoteStandby(db, d, { handover: 'unplanned' }, 7, () => undefined, deps);
+    await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
+    expect(calls.slice(5)).toEqual(UNPLANNED);
+    // Not through the primary's container: there is nothing to ask of it.
+    expect(inventories).toHaveLength(1);
+    expect(inventories[0]![1]).toBe('nd-db-orders-standby');
+    // Two seconds pass between a look and the next: the look that found it in recovery, one that found it behind, then the end.
+    expect(w.clock - T0).toBe(2_000);
+    expect((await standbyRow(standbyId)).error).toBeNull();
+  });
+
+  it('a standby that does not reach the end in two minutes is promoted with what it has, and it is said', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const { deps, w } = world({ promote: async () => { await gate; w.inRecovery = false; } });
+    const { d, standbyId } = await readyStandby(deps);
+    w.primaryRunning = false;
+    const logs: string[] = [];
+    await promoteStandby(db, d, { handover: 'unplanned' }, 7, (line) => logs.push(line), deps);
+    // Two minutes of looks at a standby that stays behind; then it is promoted all the same.
+    await until(async () => expect((await standbyRow(standbyId)).error).toContain('The standby was promoted without reaching the end of the archive: Timed out: the standby did not replay the end of the archive.'));
+    expect(w.clock - T0).toBe(2 * 60_000);
+    expect(logs.join('\n')).toContain('The standby is promoted without reaching the end of the archive: Timed out');
+    release();
+    await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
+    expect((await standbyRow(standbyId)).error).toBeNull();
+  });
+
+  it('a standby that is out of recovery already has nothing to wait for', async () => {
+    const { deps, w } = world();
+    let inventories = 0;
+    deps.inventory = async () => { inventories++; throw new Error('the archive must not be read'); };
+    const { standbyId } = await readyStandby(deps);
+    w.primaryRunning = false;
+    w.inRecovery = false;
+    await db.update(databaseStandbys).set({ status: 'promoting', phase: 'promote', handover: 'unplanned' }).where(eq(databaseStandbys.id, standbyId));
+    await finishPromotion(db, standbyId, () => undefined, deps);
+    expect((await standbyRow(standbyId)).status).toBe('promoted');
+    // The archive is not read, and no time passes.
+    expect(inventories).toBe(0);
+    expect(w.clock).toBe(T0);
   });
 });
 
 describe('a promotion that cannot go on', () => {
+  it('an abandoned handover whose primary died in the meantime starts it again', async () => {
+    let dead = false;
+    const { deps, calls, w } = world({
+      containerRunning: async (container) => (container === 'nd-db-orders' ? !dead : w.standbyRunning),
+      now: () => { w.clock += 10 * 60_000; return w.clock; },
+      switchWal: async () => { calls.push('switch-wal'); dead = true; throw new Error('the primary went away'); },
+    });
+    const { d, standbyId } = await readyStandby(deps);
+    await promoteStandby(db, d, { handover: 'planned' }, 7, () => undefined, deps);
+    // It answered at the admission and died during the handover: nothing irreversible happened, so it is brought back.
+    await until(async () => expect((await standbyRow(standbyId)).status).toBe('ready'));
+    expect(calls.slice(5)).toEqual(['read-only true', 'switch-wal', 'start nd-db-orders-data', 'ready nd-db-orders', 'read-only false']);
+    expect(w.readOnly).toBe(false);
+    expect(await database(d.id)).toMatchObject({ volumeName: 'nd-db-orders-data', status: 'running' });
+    expect((await standbyRow(standbyId)).error).toContain('the promotion was abandoned; the primary runs again');
+  });
+
   it('is abandoned before the primary is removed: the primary runs again, writable, and the standby stays ready', async () => {
     // A clock that jumps ten minutes at every read, and a standby that never catches up: the wait ends at once.
     const { deps, calls, w } = world({
@@ -282,7 +389,7 @@ describe('a promotion that cannot go on', () => {
     answers = true;
     // The scheduler's pass finds the row promoting and continues it.
     await standbyTick(db, () => undefined, deps);
-    expect((await standbyRow(standbyId)).status).toBe('promoted');
+    await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
     // Promoted once, started twice: the second start is the continuation.
     expect(calls.filter((c) => c === 'promote')).toHaveLength(1);
     expect(calls.filter((c) => c === `start ${SB_VOLUME}`)).toHaveLength(2);
@@ -457,6 +564,347 @@ describe('the edge cases of an abandoned handover', () => {
     expect((await standbyRow(standbyId)).status).toBe('promoting');
     answers = true;
     await standbyTick(db, () => undefined, deps);
+    await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
     expect(await standbyRow(standbyId)).toMatchObject({ status: 'promoted', error: null });
+  });
+});
+
+describe('the automatic failover', () => {
+  /** What Docker says of a container a hand stopped (`docker kill`, `docker stop`): the policy leaves it so. */
+  const EXITED: ContainerFacts = { status: 'exited', restartCount: 0, startedAt: 's0' };
+  const RUNNING: ContainerFacts = { status: 'running', restartCount: 0, startedAt: 's0' };
+  /** One pass of the scheduler, thirty seconds after the one before; what it says goes to `logs`. */
+  const pass = async (deps: StandbyDeps, w: { clock: number }, logs: string[] = []) => {
+    w.clock += 30_000;
+    await standbyTick(db, (line) => logs.push(line), deps);
+  };
+  const armed = async (deps: StandbyDeps) => {
+    const r = await readyStandby(deps);
+    await setAutoFailover(db, r.d, 7, true);
+    return r;
+  };
+  const plan = (d: Database, deps: StandbyDeps) => standbyStatus(db, d, deps).then((s) => s.failover);
+  const actions = () => audits.map((a) => a.action);
+
+  it('is off until it is armed, and an armed standby whose primary answers is left alone', async () => {
+    const { deps, calls, w } = world();
+    const { d, standbyId } = await readyStandby(deps);
+    w.answers = false;
+    w.primaryRunning = false;
+    w.facts = EXITED;
+    for (let i = 0; i < 6; i++) await pass(deps, w);
+    expect(calls).not.toContain('start nd-db-orders-data');
+    expect(await plan(d, deps)).toBeNull();
+    expect((await standbyRow(standbyId)).status).toBe('ready');
+    // Armed, with a primary that answers.
+    await setAutoFailover(db, d, 7, true);
+    w.answers = true;
+    w.primaryRunning = true;
+    w.facts = RUNNING;
+    for (let i = 0; i < 6; i++) await pass(deps, w);
+    expect(await plan(d, deps)).toBeNull();
+    expect((await standbyRow(standbyId)).status).toBe('ready');
+    expect(actions().slice(-1)).toEqual(['database.standby_auto_failover']);
+  });
+
+  it('a primary whose container was stopped is started again by the panel; still gone two minutes after, the standby takes over', async () => {
+    const { deps, calls, w } = world();
+    const { d, standbyId } = await armed(deps);
+    const first = w.clock + 30_000;
+    w.answers = false;
+    w.primaryRunning = false;
+    w.facts = EXITED;
+    await pass(deps, w);
+    // Started again at once: a primary that comes back loses nothing.
+    expect(calls.filter((c) => c === 'start nd-db-orders-data')).toHaveLength(1);
+    expect(actions().slice(-2)).toEqual(['database.standby_auto_failover', 'database.standby_primary_restart']);
+    expect(await plan(d, deps)).toMatchObject({ since: new Date(first), at: new Date(first + FAILOVER_GRACE_MS), reason: 'its container is exited' });
+    // It does not come back: the policy restarts it, and it dies again every time.
+    w.facts = { status: 'restarting', restartCount: 9, startedAt: 's9' };
+    for (let i = 0; i < 3; i++) await pass(deps, w);
+    expect(await plan(d, deps)).toMatchObject({ since: new Date(first), reason: 'its container is restarting' });
+    expect((await standbyRow(standbyId)).status).toBe('ready');
+    await pass(deps, w);
+    await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
+    // Started again once; then the promotion without the handover.
+    expect(calls.filter((c) => c === 'start nd-db-orders-data')).toHaveLength(1);
+    expect(calls.slice(-8)).toEqual(UNPLANNED);
+    expect(await standbyRow(standbyId)).toMatchObject({ status: 'promoted', handover: 'unplanned', failoverReason: 'The primary did not answer: its container is restarting.', previousVolume: 'nd-db-orders-data' });
+    expect(actions().slice(-3)).toEqual(['database.standby_primary_restart', 'database.standby_failover', 'database.standby_promoted']);
+    expect(audits.find((a) => a.action === 'database.standby_failover')).toMatchObject({
+      detail: 'orders: automatic failover: The primary did not answer: its container is restarting.',
+      meta: { databaseId: d.id, standbyId },
+    });
+    expect(await database(d.id)).toMatchObject({ volumeName: SB_VOLUME, status: 'running' });
+  });
+
+  it('a container that reads running between two restarts is still gone: it restarted since it last answered', async () => {
+    const { deps, calls, w } = world();
+    const { d, standbyId } = await armed(deps);
+    w.answers = false;
+    // A crash loop reads running now and then (measured: one to three per cent of the time).
+    w.facts = { status: 'running', restartCount: 1, startedAt: 's1' };
+    await pass(deps, w);
+    expect(await plan(d, deps)).toMatchObject({ reason: 'it does not answer' });
+    w.facts = { status: 'running', restartCount: 2, startedAt: 's2' };
+    await pass(deps, w);
+    // One start since the look before: not a crash loop yet.
+    expect(await plan(d, deps)).toMatchObject({ reason: 'it was started again and does not answer' });
+    w.facts = { status: 'running', restartCount: 4, startedAt: 's4' };
+    await pass(deps, w);
+    expect(await plan(d, deps)).toMatchObject({ reason: 'its container restarted 3 times since it last answered' });
+    expect(await plan(d, deps)).toMatchObject({ at: new Date(w.clock + 60_000) });
+    expect((await standbyRow(standbyId)).status).toBe('ready');
+    await pass(deps, w);
+    expect((await standbyRow(standbyId)).status).toBe('ready');
+    // Never started again by the panel: its container was not stopped.
+    expect(calls).not.toContain('start nd-db-orders-data');
+    await pass(deps, w);
+    await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
+    expect((await standbyRow(standbyId)).failoverReason).toBe('The primary did not answer: its container restarted 3 times since it last answered.');
+    expect(actions()).not.toContain('database.standby_primary_restart');
+  });
+
+  it('a primary seen answering and then crash-looping is gone at once', async () => {
+    const { deps, w } = world();
+    const { d, standbyId } = await armed(deps);
+    await pass(deps, w);
+    expect(await plan(d, deps)).toBeNull();
+    w.answers = false;
+    w.facts = { status: 'running', restartCount: 5, startedAt: 's5' };
+    await pass(deps, w);
+    expect(await plan(d, deps)).toMatchObject({ reason: 'its container restarted 5 times since it last answered', since: new Date(w.clock) });
+    for (let i = 0; i < 3; i++) await pass(deps, w);
+    expect((await standbyRow(standbyId)).status).toBe('ready');
+    await pass(deps, w);
+    await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
+  });
+
+  it('a primary whose container runs and does not answer is given ten minutes: it may be recovering', async () => {
+    const { deps, calls, w } = world();
+    const { d, standbyId } = await armed(deps);
+    const first = w.clock + 30_000;
+    w.answers = false;
+    w.facts = RUNNING;
+    for (let i = 0; i < 19; i++) await pass(deps, w);
+    expect((await standbyRow(standbyId)).status).toBe('ready');
+    expect(await plan(d, deps)).toMatchObject({ since: new Date(first), at: new Date(first + SILENT_GRACE_MS), reason: 'it does not answer' });
+    await pass(deps, w);
+    expect((await standbyRow(standbyId)).status).toBe('ready');
+    await pass(deps, w);
+    await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
+    expect((await standbyRow(standbyId)).failoverReason).toBe('The primary did not answer: it does not answer.');
+    expect(calls).not.toContain('start nd-db-orders-data');
+  });
+
+  it('a primary that answers again ends the wait', async () => {
+    const { deps, calls, w } = world();
+    const { d, standbyId } = await armed(deps);
+    w.answers = false;
+    w.primaryRunning = false;
+    w.facts = EXITED;
+    await pass(deps, w);
+    w.answers = true;
+    w.facts = { status: 'running', restartCount: 1, startedAt: 's1' };
+    await pass(deps, w);
+    expect(await plan(d, deps)).toBeNull();
+    w.answers = false;
+    w.facts = { status: 'restarting', restartCount: 3, startedAt: 's3' };
+    await pass(deps, w);
+    expect(await plan(d, deps)).toMatchObject({ since: new Date(w.clock) });
+    await pass(deps, w);
+    await pass(deps, w);
+    expect((await standbyRow(standbyId)).status).toBe('ready');
+    expect(calls.filter((c) => c === 'start nd-db-orders-data')).toHaveLength(1);
+  });
+
+  it('is not judged of a database the row does not say runs', async () => {
+    const { deps, calls, w } = world();
+    const { standbyId } = await armed(deps);
+    w.asked = 0;
+    await db.update(databases).set({ status: 'stopped' }).where(eq(databases.id, (await standbyRow(standbyId)).databaseId));
+    w.answers = false;
+    w.primaryRunning = false;
+    w.standbyRunning = false;
+    w.facts = EXITED;
+    for (let i = 0; i < 6; i++) await pass(deps, w);
+    expect(w.asked).toBe(0);
+    expect(calls).not.toContain('start nd-db-orders-data');
+    expect((await standbyRow(standbyId)).status).toBe('ready');
+  });
+
+  it('is not judged while Docker itself does not answer; the two minutes start when it does', async () => {
+    const { deps, calls, w } = world();
+    const { d, standbyId } = await armed(deps);
+    w.answers = false;
+    w.primaryRunning = false;
+    w.standbyRunning = false;
+    w.facts = undefined;
+    w.asked = 0;
+    for (let i = 0; i < 6; i++) await pass(deps, w);
+    expect(w.asked).toBe(6);
+    expect(await plan(d, deps)).toBeNull();
+    w.facts = EXITED;
+    await pass(deps, w);
+    expect(await plan(d, deps)).toMatchObject({ since: new Date(w.clock) });
+    for (let i = 0; i < 3; i++) await pass(deps, w);
+    expect((await standbyRow(standbyId)).status).toBe('ready');
+    expect(calls.filter((c) => c === 'start nd-db-orders-data')).toHaveLength(1);
+  });
+
+  it('is not judged while an upgrade of the database runs', async () => {
+    const { deps, calls, w } = world();
+    const { d, standbyId } = await armed(deps);
+    await db.insert(databaseUpgrades).values({
+      databaseId: d.id, engine: 'postgres', fromMajor: 17, toMajor: 18, targetVersion: '18', fromImage: 'postgres:17', toImage: 'postgres:18',
+      previousVolume: 'nd-db-orders-data', targetVolume: 'nd-db-orders-data-new', status: 'running',
+    });
+    w.asked = 0;
+    w.answers = false;
+    w.primaryRunning = false;
+    w.standbyRunning = false;
+    w.facts = EXITED;
+    for (let i = 0; i < 6; i++) await pass(deps, w);
+    // An upgrade stops and starts the database on purpose: nothing is asked, started or promoted.
+    expect(w.asked).toBe(0);
+    expect(calls).not.toContain('start nd-db-orders-data');
+    expect(await plan(d, deps)).toBeNull();
+    expect((await standbyRow(standbyId)).status).toBe('ready');
+    // Over and done: the watch begins at the next look, and the two minutes count from there.
+    await db.update(databaseUpgrades).set({ status: 'failed' }).where(eq(databaseUpgrades.databaseId, d.id));
+    await pass(deps, w);
+    expect(await plan(d, deps)).toMatchObject({ since: new Date(w.clock) });
+  });
+
+  it('says so when the primary could not be started again, tries it once in a run, and goes on watching', async () => {
+    const { deps, w } = world({ start: async () => { throw new Error('the image could not be pulled'); } });
+    const { d, standbyId } = await armed(deps);
+    const logs: string[] = [];
+    w.answers = false;
+    w.primaryRunning = false;
+    w.facts = EXITED;
+    await pass(deps, w, logs);
+    expect(logs.join('\n')).toContain('The primary was not started again: the image could not be pulled.');
+    expect(actions()).not.toContain('database.standby_primary_restart');
+    await pass(deps, w, logs);
+    expect(logs.join('\n').match(/it is started again, its standby being armed/g)).toHaveLength(1);
+    expect(await plan(d, deps)).toMatchObject({ reason: 'its container is exited' });
+    expect((await standbyRow(standbyId)).status).toBe('ready');
+  });
+
+  it('a build that belongs to no process any more is removed and marked failed; one touched a moment ago is left alone', async () => {
+    const { deps, calls, w } = world();
+    const { standbyId } = await readyStandby(deps);
+    // A row that says building, nothing in this process running it, and half an hour since it was last touched.
+    await db.update(databaseStandbys).set({ status: 'building', phase: 'prepare', updatedAt: new Date(w.clock - 31 * 60_000) }).where(eq(databaseStandbys.id, standbyId));
+    await pass(deps, w);
+    expect(await standbyRow(standbyId)).toMatchObject({ status: 'failed', error: 'The build stopped; create the standby again.' });
+    expect(calls.slice(-2)).toEqual(['stop-standby', `remove-volume ${SB_VOLUME}`]);
+    expect(w.volumes.has(SB_VOLUME)).toBe(false);
+    // Touched a moment ago: its process may still be building it.
+    await db.update(databaseStandbys).set({ status: 'building', phase: 'prepare', updatedAt: new Date(w.clock) }).where(eq(databaseStandbys.id, standbyId));
+    await pass(deps, w);
+    expect((await standbyRow(standbyId)).status).toBe('building');
+  });
+
+  it('waits for a standby that can take over: one that does not answer is not promoted', async () => {
+    const { deps, calls, w } = world();
+    const { standbyId } = await armed(deps);
+    w.answers = false;
+    w.primaryRunning = false;
+    w.facts = EXITED;
+    w.standbyRunning = false;
+    for (let i = 0; i < 6; i++) await pass(deps, w);
+    expect((await standbyRow(standbyId)).status).toBe('ready');
+    expect(calls).not.toContain('remove-primary');
+    // The standby answers again at the next pass: the database is gone for long enough.
+    w.standbyRunning = true;
+    await pass(deps, w);
+    await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
+  });
+
+  it('a disarmed standby is not watched', async () => {
+    const { deps, calls, w } = world();
+    const { d, standbyId } = await armed(deps);
+    w.answers = false;
+    w.primaryRunning = false;
+    w.standbyRunning = false;
+    w.facts = EXITED;
+    await pass(deps, w);
+    expect(await plan(d, deps)).not.toBeNull();
+    await setAutoFailover(db, d, 7, false);
+    expect(await plan(d, deps)).toBeNull();
+    w.asked = 0;
+    for (let i = 0; i < 6; i++) await pass(deps, w);
+    expect(w.asked).toBe(0);
+    expect((await standbyRow(standbyId)).status).toBe('ready');
+    expect(calls).not.toContain('remove-primary');
+  });
+
+  it('a restart of the panel starts the two minutes again', async () => {
+    const { deps, w } = world();
+    const { standbyId } = await armed(deps);
+    w.answers = false;
+    w.primaryRunning = false;
+    w.facts = EXITED;
+    for (let i = 0; i < 4; i++) await pass(deps, w);
+    // The panel restarts (its boot sweep) a minute and a half into the two.
+    expect(await recoverInterruptedStandbys(db, () => undefined, deps)).toBe(0);
+    expect(await standbyStatus(db, await database((await standbyRow(standbyId)).databaseId), deps)).toMatchObject({ failover: null });
+    w.facts = { status: 'restarting', restartCount: 9, startedAt: 's9' };
+    for (let i = 0; i < 4; i++) await pass(deps, w);
+    expect((await standbyRow(standbyId)).status).toBe('ready');
+    await pass(deps, w);
+    await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
+  });
+
+  it('the pass does not wait for a promotion: one database’s catch-up does not hold back another’s failover', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const { deps } = world({ removePrimary: () => gate });
+    const { standbyId } = await readyStandby(deps);
+    // What a restart leaves: the row promoting, and nothing running in this process.
+    await db.update(databaseStandbys).set({ status: 'promoting', phase: 'stop-primary', handover: 'unplanned' }).where(eq(databaseStandbys.id, standbyId));
+    const first = await Promise.race([standbyTick(db, () => undefined, deps).then(() => 'the pass'), new Promise((resolve) => setTimeout(() => resolve('the timer'), 1_000))]);
+    expect(first).toBe('the pass');
+    release();
+    await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
+  });
+
+  it('is armed and disarmed by an admin’s call, and refused while a promotion runs or without a standby', async () => {
+    const { deps } = world();
+    const { d, standbyId } = await readyStandby(deps);
+    const bare = await insertDb({ name: 'none' });
+    expect(await settled(setAutoFailover(db, bare, 7, true))).toEqual([409, 'conflict', 'This database has no standby.']);
+    expect((await setAutoFailover(db, d, 7, true)).autoFailover).toBe(true);
+    expect((await standbyRow(standbyId)).autoFailover).toBe(true);
+    expect((await setAutoFailover(db, d, 7, false)).autoFailover).toBe(false);
+    expect(audits.slice(-2)).toEqual([
+      { action: 'database.standby_auto_failover', detail: 'orders: armed', meta: { databaseId: d.id, standbyId, on: true } },
+      { action: 'database.standby_auto_failover', detail: 'orders: disarmed', meta: { databaseId: d.id, standbyId, on: false } },
+    ]);
+    await db.update(databaseStandbys).set({ status: 'promoting' }).where(eq(databaseStandbys.id, standbyId));
+    expect(await settled(setAutoFailover(db, d, 7, true))).toEqual([409, 'database_standby_promoting', 'A promotion of the standby is running; wait until it is done.']);
+  });
+
+  it('a standby can be created armed', async () => {
+    const { deps } = world();
+    const d = await insertDb();
+    const s = await createStandby(db, d, 7, () => undefined, deps, { autoFailover: true });
+    await until(async () => expect((await standbyRow(s.id)).status).toBe('ready'));
+    expect(await standbyRow(s.id)).toMatchObject({ autoFailover: true, failoverReason: null });
+    expect(audits[0]).toMatchObject({ action: 'database.standby_create', meta: { autoFailover: true } });
+  });
+
+  it('is admitted on the watcher’s evidence: the container of the primary may read running at that moment', async () => {
+    const { deps } = world();
+    const { d, standbyId } = await readyStandby(deps);
+    // The primary "runs" as far as Docker says at this instant (a crash loop reads so now and then): by hand that refuses.
+    expect(await settled(promoteStandby(db, d, { handover: 'unplanned' }, 7, () => undefined, deps))).toEqual([409, 'standby_primary_running', expect.stringContaining('stop the database first')]);
+    const admitted = await promoteStandby(db, d, { handover: 'unplanned', automatic: 'The primary did not answer: its container is restarting.' }, null, () => undefined, deps);
+    expect(admitted).toMatchObject({ status: 'promoting', handover: 'unplanned', failoverReason: 'The primary did not answer: its container is restarting.' });
+    expect(actions()).toEqual(['database.standby_create', 'database.standby_failover']);
+    await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
+    expect((await standbyRow(standbyId)).failoverReason).toBe('The primary did not answer: its container is restarting.');
   });
 });

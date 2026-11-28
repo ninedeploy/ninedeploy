@@ -20,6 +20,7 @@ vi.mock('../../src/engine/postgresStandby.js', async () => {
   const actual = await vi.importActual<typeof import('../../src/engine/postgresStandby.js')>('../../src/engine/postgresStandby.js');
   return {
     ...actual,
+    containerFacts: record('containerFacts', { status: 'running', restartCount: 0, startedAt: '2026-11-28T10:00:00Z' }),
     switchWal: record('switchWal', '0/4000000'),
     primaryLsn: record('primaryLsn', '0/5000000'),
     standbyState: record('standbyState', { inRecovery: true, replayLsn: '0/3000000' }),
@@ -72,6 +73,8 @@ describe('standbyDeps', () => {
     const d = { slug: 'main', containerName: 'nd-db-main', username: null, engine: 'postgres', version: '18', volumeName: 'nd-db-main-data' } as Database;
     const log = () => undefined;
     expect(await standbyDeps.containerRunning('nd-db-main')).toBe(true);
+    // What Docker says of a container, for the automatic failover (null is the engine's to say of a missing one).
+    expect(await standbyDeps.containerFacts('nd-db-main')).toEqual({ status: 'running', restartCount: 0, startedAt: '2026-11-28T10:00:00Z' });
     expect(await standbyDeps.switchWal(d)).toBe('0/4000000');
     expect(await standbyDeps.primaryLsn(d)).toBe('0/5000000');
     expect(await standbyDeps.state('nd-db-main-standby', 'nine')).toEqual({ inRecovery: true, replayLsn: '0/3000000' });
@@ -88,6 +91,8 @@ describe('standbyDeps', () => {
     expect(await standbyDeps.maintenance(d, log, async () => 'kept')).toBe('kept');
     expect(await standbyDeps.baseBackup(d, log)).toBe('nd-x');
     expect(await standbyDeps.inventory(d)).toEqual({ segments: [{ ordinal: 4 }] });
+    // Through the standby's container when one is named: the primary's cannot be asked after its death.
+    expect(await standbyDeps.inventory(d, 'nd-db-main-standby')).toEqual({ segments: [{ ordinal: 4 }] });
     await standbyDeps.createVolume(d, 4, log);
     await standbyDeps.prepareVolume(d, 4, 'nd-x', log);
     await standbyDeps.startStandby(d, 4, log);
@@ -100,11 +105,14 @@ describe('standbyDeps', () => {
     expect(standbyDeps.now()).toBeGreaterThan(0);
     // The functions the log filters out are not part of the record.
     expect(engine.calls.map((call) => call.split('(')[0])).toEqual([
-      'containerRunning', 'switchWal', 'primaryLsn', 'standbyState', 'setPrimaryReadOnly', 'setPrimaryReadOnly', 'waitForPostgres', 'promoteStandby',
+      'containerRunning', 'containerFacts', 'switchWal', 'primaryLsn', 'standbyState', 'setPrimaryReadOnly', 'setPrimaryReadOnly', 'waitForPostgres', 'promoteStandby',
       'removePrimaryContainer', 'stopAndRemoveStandby', 'startDatabase', 'resetRestoreSetting', 'probeDatabaseCredentials', 'attachDatabaseToServiceBridges',
-      'withDatabaseMaintenance', 'takePitrBaseBackupHeld', 'readPitrInventory', 'createStandbyVolume', 'prepareStandbyVolume', 'startStandby', 'volumeExists', 'removeVolume',
+      'withDatabaseMaintenance', 'takePitrBaseBackupHeld', 'readPitrInventory', 'readPitrInventory', 'createStandbyVolume', 'prepareStandbyVolume', 'startStandby',
+      'volumeExists', 'removeVolume',
     ]);
     expect(engine.calls).toContain('standbyState(nd-db-main-standby,nine)');
+    expect(engine.calls).toContain('containerFacts(nd-db-main)');
+    expect(engine.calls).toContain('readPitrInventory(main,nd-db-main-standby)');
     expect(engine.calls).toContain('attachDatabaseToServiceBridges(main,web)');
     expect(engine.calls).toContain('prepareStandbyVolume([object Object],nd-x)');
   });

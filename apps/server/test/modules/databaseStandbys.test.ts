@@ -12,7 +12,7 @@ vi.mock('../../src/lib/audit.js', () => ({ audit }));
  * over a real migrated SQLite, with Docker's answers injected where the
  * library takes them, and the PITR switch refused while a standby replays.
  */
-const { standbyDeps } = await import('../../src/lib/databaseStandby.js');
+const { standbyDeps, standbyTick } = await import('../../src/lib/databaseStandby.js');
 const { databaseStandbyRoutes } = await import('../../src/modules/databaseStandbys.js');
 const { pitrRoutes } = await import('../../src/modules/pitr.js');
 const { databasesRoutes } = await import('../../src/modules/databases.js');
@@ -23,11 +23,19 @@ const real = { ...standbyDeps };
 /** The world the standby lives in (as in test/lib/databaseStandby.test.ts). */
 function world() {
   const calls: string[] = [];
-  const w = { primaryRunning: true, standbyRunning: false, inRecovery: true, replay: null as string | null, volumes: new Set(['nd-db-orders-data']) };
+  const w = {
+    primaryRunning: true, answers: true, standbyRunning: false, inRecovery: true, replay: null as string | null, clock: Date.UTC(2026, 10, 28, 11, 0),
+    facts: { status: 'running', restartCount: 0, startedAt: '2026-11-28T10:00:00Z' } as { status: string; restartCount: number; startedAt: string } | null,
+    volumes: new Set(['nd-db-orders-data']),
+  };
   Object.assign(standbyDeps, {
     containerRunning: async (container: string) => (container === 'nd-db-orders' ? w.primaryRunning : w.standbyRunning),
+    containerFacts: async () => w.facts,
     switchWal: async () => { calls.push('switch-wal'); w.replay = '0/4000000'; return '0/4000000'; },
-    primaryLsn: async () => '0/5000000',
+    primaryLsn: async () => {
+      if (!w.answers) throw new Error('the primary does not answer');
+      return '0/5000000';
+    },
     state: async () => (w.standbyRunning ? { inRecovery: w.inRecovery, replayLsn: w.replay } : null),
     setReadOnly: async () => undefined,
     waitReady: async () => undefined,
@@ -48,8 +56,8 @@ function world() {
     removeVolume: async (name: string) => { calls.push(`remove-volume ${name}`); w.volumes.delete(name); },
     dataDirBytes: async () => 1024 * 1024,
     freeBytes: async () => 2 * 1024 ** 3,
-    sleep: async () => undefined,
-    now: () => Date.now(),
+    sleep: async (ms: number) => { w.clock += ms; },
+    now: () => w.clock,
   } satisfies Partial<typeof standbyDeps>);
   return { calls, w };
 }
@@ -88,7 +96,7 @@ describe('standby routes', () => {
     await db.update(databases).set({ pitrEnabled: false }).where(eq(databases.id, 10));
     const a = await app();
     expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toEqual({
-      databaseId: 10, standby: null, refusal: { code: 'standby_pitr', message: 'Turn on point-in-time recovery first: the standby replays the database’s WAL archive.' }, promoteRefusal: { code: 'conflict', message: 'This database has no standby to promote.' },
+      databaseId: 10, standby: null, refusal: { code: 'standby_pitr', message: 'Turn on point-in-time recovery first: the standby replays the database’s WAL archive.' }, promoteRefusal: { code: 'conflict', message: 'This database has no standby to promote.' }, failover: null,
     });
     expect((await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: {} })).json().error.code).toBe('standby_pitr');
   });
@@ -121,7 +129,7 @@ describe('standby routes', () => {
     expect(finalized.statusCode).toBe(200);
     expect(calls.at(-1)).toBe('remove-volume nd-db-orders-data');
     expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json().standby.status).toBe('finalized');
-    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_create', 'orders', { databaseId: 10, standbyId: 1 });
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_create', 'orders', { databaseId: 10, standbyId: 1, autoFailover: false });
     expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_promote', 'orders: planned handover', { databaseId: 10, standbyId: 1 });
   });
 
@@ -134,6 +142,69 @@ describe('standby routes', () => {
     expect((await a.inject({ method: 'DELETE', url: standbyUrl, headers: as })).json()).toEqual({ ok: true });
     expect(calls.slice(-2)).toEqual(['stop-standby', 'remove-volume nd-db-orders-data-sb1']);
     expect(await row()).toMatchObject({ volumeName: 'nd-db-orders-data' });
+  });
+
+  it('POST arms the standby it builds, PUT arms and disarms a ready one, and both take an admin', async () => {
+    world();
+    const a = await app();
+    // A body is optional, and nothing unknown is taken.
+    expect((await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: { autoFailover: 'yes' } })).statusCode).toBe(422);
+    expect((await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: { autoFailover: true, armed: true } })).statusCode).toBe(422);
+    const created = await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: { autoFailover: true } });
+    expect(created.statusCode).toBe(202);
+    expect(created.json().standby).toMatchObject({ status: 'building', autoFailover: true, failoverReason: null });
+    await settledReady();
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_create', 'orders', { databaseId: 10, standbyId: 1, autoFailover: true });
+
+    // A caller without a user, and a body that is not the one thing PUT takes.
+    expect((await a.inject({ method: 'PUT', url: standbyUrl, payload: { autoFailover: false } })).statusCode).toBe(401);
+    expect((await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { autoFailover: 'no' } })).statusCode).toBe(422);
+    expect((await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: {} })).statusCode).toBe(422);
+    const disarmed = await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { autoFailover: false } });
+    expect(disarmed.statusCode).toBe(200);
+    expect(disarmed.json()).toMatchObject({ databaseId: 10, standby: { id: 1, status: 'ready', autoFailover: false } });
+    const armed = await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { autoFailover: true } });
+    expect(armed.json().standby.autoFailover).toBe(true);
+    expect((await db.query.databaseStandbys.findFirst({ where: eq(databaseStandbys.databaseId, 10) }))?.autoFailover).toBe(true);
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_auto_failover', 'orders: disarmed', { databaseId: 10, standbyId: 1, on: false });
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_auto_failover', 'orders: armed', { databaseId: 10, standbyId: 1, on: true });
+
+    // Refused while a promotion runs, and without a standby.
+    await db.update(databaseStandbys).set({ status: 'promoting', phase: 'promote' }).where(eq(databaseStandbys.databaseId, 10));
+    expect((await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { autoFailover: false } })).json().error.code).toBe('database_standby_promoting');
+    await db.update(databaseStandbys).set({ status: 'finalized' }).where(eq(databaseStandbys.databaseId, 10));
+    expect((await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { autoFailover: true } })).statusCode).toBe(409);
+    expect((await a.inject({ method: 'PUT', url: '/v1/databases/999/standby', headers: as, payload: { autoFailover: true } })).statusCode).toBe(404);
+  });
+
+  it('GET shows a failover in waiting once the pass found the primary gone, and nothing once it answers again', async () => {
+    const { w } = world();
+    const a = await app();
+    await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: { autoFailover: true } });
+    await settledReady();
+    // The primary is gone: its container was stopped.
+    w.answers = false;
+    w.primaryRunning = false;
+    w.facts = { status: 'exited', restartCount: 0, startedAt: '2026-11-28T10:00:00Z' };
+    w.clock += 30_000;
+    await standbyTick(db, () => undefined, standbyDeps);
+    const waiting = (await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json();
+    expect(waiting.standby).toMatchObject({ status: 'ready', autoFailover: true });
+    expect(waiting.failover).toEqual({ since: new Date(w.clock).toISOString(), at: new Date(w.clock + 2 * 60_000).toISOString(), reason: 'its container is exited' });
+    // It answers again: nothing is waiting.
+    w.answers = true;
+    w.primaryRunning = true;
+    w.facts = { status: 'running', restartCount: 1, startedAt: '2026-11-28T10:05:00Z' };
+    w.clock += 30_000;
+    await standbyTick(db, () => undefined, standbyDeps);
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json().failover).toBeNull();
+    // Disarmed: never shown.
+    await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { autoFailover: false } });
+    w.answers = false;
+    w.facts = { status: 'exited', restartCount: 1, startedAt: '2026-11-28T10:05:00Z' };
+    w.clock += 30_000;
+    await standbyTick(db, () => undefined, standbyDeps);
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json().failover).toBeNull();
   });
 
   it('the database of another id, and a caller without a user', async () => {

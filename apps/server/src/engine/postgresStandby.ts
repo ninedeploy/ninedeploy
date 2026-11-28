@@ -226,4 +226,34 @@ export async function containerExists(container: string): Promise<boolean> {
   }
 }
 
+/** Docker's own account of a container, for the failover watcher (lib/databaseStandby.ts). */
+export interface ContainerFacts {
+  /** `created`, `running`, `paused`, `restarting`, `removing`, `exited` or `dead`. */
+  status: string;
+  /** Times the restart policy started it again; 0 after a start by hand. */
+  restartCount: number;
+  /** When the container last started: another value means another start (by the policy or by hand). */
+  startedAt: string;
+}
+
+/**
+ * What Docker says of container `name`: null when there is no such
+ * container. Any other failure is thrown: a daemon that does not answer is
+ * not a container that is gone. The restart count and the start time are what
+ * tell a primary that keeps dying from one that was started again by hand
+ * (measured on Docker 29: a start by hand resets the count to 0 and changes
+ * the start time; `docker kill` counts as a stop by hand, and the policy
+ * leaves the container `exited`).
+ */
+export async function containerFacts(name: string): Promise<ContainerFacts | null> {
+  try {
+    const [status, restartCount, startedAt] = (await capture('docker', ['inspect', name, '--format', '{{.State.Status}}|{{.RestartCount}}|{{.State.StartedAt}}'], { timeoutMs: 15_000 })).trim().split('|');
+    if (!status || startedAt === undefined) throw new Error(`docker inspect said nothing useful about ${name}`);
+    return { status, restartCount: Number.parseInt(restartCount ?? '', 10) || 0, startedAt };
+  } catch (err) {
+    if (/no such object/i.test(err instanceof Error ? err.message : String(err))) return null;
+    throw err;
+  }
+}
+
 export { containerRunning };

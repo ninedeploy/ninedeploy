@@ -1,22 +1,24 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import type { Database, DatabaseStandby } from '@ninedeploy/db';
-import { databaseStandbyPromote } from '@ninedeploy/schemas';
+import { databaseStandbyAutoFailover, databaseStandbyCreate, databaseStandbyPromote } from '@ninedeploy/schemas';
 import { conflict, parseId, unprocessable } from '../lib/errors.js';
 import { assertDatabaseRole, loadDatabaseForUser } from '../lib/resourceAccess.js';
-import { createStandby, finalizeStandby, promoteStandby, removeStandby, standbyStatus } from '../lib/databaseStandby.js';
+import { createStandby, finalizeStandby, promoteStandby, removeStandby, setAutoFailover, standbyStatus } from '../lib/databaseStandby.js';
 
 /**
- * N12: a standby replica of a PostgreSQL database and its manual promotion
- * (lib/databaseStandby.ts). Mounted under /databases.
+ * N12: a standby replica of a PostgreSQL database, its manual promotion and
+ * its automatic failover (lib/databaseStandby.ts). Mounted under /databases.
  *
- *   GET    /:id/standby            the standby, why none can be made, why it cannot be promoted (viewer)
- *   POST   /:id/standby            build one; 202, the build runs in the background (admin)
+ *   GET    /:id/standby            the standby, why none can be made, why it cannot be promoted, a failover in waiting (viewer)
+ *   POST   /:id/standby            build one, armed for automatic failover or not; 202, the build runs in the background (admin)
+ *   PUT    /:id/standby            arm or disarm the automatic failover (admin)
  *   DELETE /:id/standby            remove a standby that is ready (admin)
  *   POST   /:id/standby/promote    promote it, with or without the handover; 202 (admin)
  *   POST   /:id/standby/finalize   delete the volume the database ran on before the promotion (admin)
  *
- * Creating, removing, promoting and finalizing take the database's admin
- * role, like deleting it: a promotion stops the database for a moment.
+ * Creating, arming, removing, promoting and finalizing take the database's
+ * admin role, like deleting it: a promotion stops the database for a moment,
+ * and the automatic failover does so without asking.
  */
 export const databaseStandbyRoutes: FastifyPluginAsync = async (app) => {
   // Resolved per request: the wiring guard mounts this module on a bare Fastify.
@@ -40,15 +42,24 @@ export const databaseStandbyRoutes: FastifyPluginAsync = async (app) => {
 
   app.post('/:id/standby', async (req, reply) => {
     const d = await load(req, 'admin');
+    const body = databaseStandbyCreate.safeParse(req.body ?? {});
+    if (!body.success) throw unprocessable(body.error.issues[0]!.message);
     if (admitting.has(d.id)) throw conflict('A standby of this database is being created.');
     admitting.add(d.id);
     let row: DatabaseStandby;
     try {
-      row = await createStandby(app.db, d, req.user!.id, log);
+      row = await createStandby(app.db, d, req.user!.id, log, undefined, { autoFailover: body.data.autoFailover });
     } finally {
       admitting.delete(d.id);
     }
     return reply.code(202).send({ databaseId: d.id, standby: row });
+  });
+
+  app.put('/:id/standby', async (req) => {
+    const d = await load(req, 'admin');
+    const body = databaseStandbyAutoFailover.safeParse(req.body ?? {});
+    if (!body.success) throw unprocessable(body.error.issues[0]!.message);
+    return { databaseId: d.id, standby: await setAutoFailover(app.db, d, req.user!.id, body.data.autoFailover) };
   });
 
   app.delete('/:id/standby', async (req) => {

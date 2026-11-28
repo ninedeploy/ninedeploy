@@ -1,18 +1,25 @@
 /**
  * `ninedeploy databases standby …` — N12: a standby replica of a PostgreSQL
- * database on the panel host, and its manual promotion. The standby is built
- * from the database's WAL archive (point-in-time recovery must be on) and
- * replays it; an operator promotes it by hand. Nothing here fails over
- * automatically.
+ * database on the panel host, its manual promotion and its automatic
+ * failover. The standby is built from the database's WAL archive
+ * (point-in-time recovery must be on) and replays it; an operator promotes
+ * it by hand, or arms it to take over by itself when the primary does not
+ * come back.
  *
  *   status <dbId>                        the standby, its lag, and what can be done with it
- *   create <dbId>                        build one from the newest base backup (database admin)
+ *   create <dbId> [--auto-failover]      build one from the newest base backup (database admin)
+ *   auto-failover <dbId> <on|off>        arm or disarm the automatic failover (database admin)
  *   remove <dbId> [--yes]                remove a standby that is ready (database admin)
  *   promote <dbId> [--yes] [--no-handover]
  *                                        promote it (database admin). With the handover the primary
  *                                        answers and nothing committed is lost; without it the
  *                                        primary does not answer, and what it had not archived is missing
  *   finalize <dbId> [--yes]              delete the volume the database ran on before the promotion
+ *
+ * Armed, the panel asks the primary every thirty seconds. One that does not
+ * answer and whose container was stopped is started again; one that is gone
+ * (not running, or restarting again and again) for two minutes, or silent
+ * for ten, hands the database to the standby without the handover.
  */
 import type { NineDeployClient } from '../client.js';
 import type { DatabaseStandbyInfo, StandbyStatus } from '@ninedeploy/schemas';
@@ -42,6 +49,8 @@ const confirm = async (word: string, question: string): Promise<boolean> => {
 };
 
 const WHAT_IT_IS = 'A standby is a second copy of the database that replays its WAL archive; promoting it makes it the database.';
+const WHAT_ARMING_MEANS =
+  'Armed, the panel asks the primary every thirty seconds: one that does not answer and whose container was stopped is started again, and one that is still gone two minutes later (ten when its container keeps running without answering) hands the database to the standby. What the primary had not archived (up to a minute of commits) is then missing, and its volume keeps them until finalize.';
 
 function describe(s: DatabaseStandbyInfo): void {
   kv('Status', s.status === 'building' || s.status === 'promoting' ? `${s.status} (${s.phase ?? '…'})` : s.status);
@@ -49,10 +58,14 @@ function describe(s: DatabaseStandbyInfo): void {
     if (s.lagBytes != null) kv('Behind the primary', `${c.dim(String(s.lagBytes))} bytes${s.measuredAt ? ` (measured ${s.measuredAt})` : ''}`);
     else kv('Behind the primary', c.dim('unknown'));
   }
+  if (s.status === 'ready' || s.status === 'building') kv('Automatic failover', s.autoFailover ? (s.status === 'building' ? 'armed (watched once it is ready)' : 'armed') : 'off');
   kv('Built from', `base backup ${s.baseBackup || c.dim('(none yet)')}`);
   kv('Container', `${s.containerName} (volume ${s.volumeName})`);
   if (s.previousVolume) kv('Previous volume', `${s.previousVolume}: kept until finalize, and never to be started again as this database`);
-  if (s.handover) kv('Promoted', `${s.promotedAt ?? ''} (${s.handover} handover)`);
+  if (s.handover) {
+    kv('Promoted', s.failoverReason ? `${s.promotedAt ?? ''}, by the automatic failover (${s.handover} handover)` : `${s.promotedAt ?? ''} (${s.handover} handover)`);
+    if (s.failoverReason) kv('What the panel saw', s.failoverReason);
+  }
   if (s.error) info(s.error);
 }
 
@@ -71,19 +84,41 @@ export async function standbyStatusCmd(client: NineDeployClient, dbIdStr: string
   if (s.refusal) info(`No standby can be created now: ${s.refusal.message}`);
   else if (!s.standby || ['failed', 'finalized', 'removed'].includes(s.standby.status)) info(`Create one: ninedeploy databases standby create ${id}`);
   if (s.standby?.status === 'ready') {
+    if (s.failover) info(`The primary has not answered since ${s.failover.since} (${s.failover.reason}). The standby is promoted at ${s.failover.at} unless the primary comes back.`);
     if (s.promoteRefusal) info(`It cannot be promoted with the handover now: ${s.promoteRefusal.message}`);
     else info(`Promote it: ninedeploy databases standby promote ${id}`);
+    info(`Automatic failover: ninedeploy databases standby auto-failover ${id} ${s.standby.autoFailover ? 'off' : 'on'}`);
   }
-  if (s.standby?.status === 'promoted') info(`Delete the previous volume: ninedeploy databases standby finalize ${id}`);
+  if (s.standby?.status === 'promoted') {
+    info(`Delete the previous volume: ninedeploy databases standby finalize ${id}`);
+    if (s.standby.failoverReason) info('There is no standby now: nothing takes over if the database fails again. Create one, and arm it.');
+  }
 }
 
-export async function standbyCreate(client: NineDeployClient, dbIdStr: string): Promise<void> {
-  const id = num(dbIdStr, 'Usage: ninedeploy databases standby create <dbId>');
+export async function standbyCreate(client: NineDeployClient, dbIdStr: string, opts: { autoFailover?: boolean } = {}): Promise<void> {
+  const id = num(dbIdStr, 'Usage: ninedeploy databases standby create <dbId> [--auto-failover]');
   if (id === null) return;
   let s: DatabaseStandbyInfo;
-  try { s = await spinner('Building the standby', () => client.databases.standby.create(id)); } catch (err) { fail(err); return; }
+  try { s = await spinner('Building the standby', () => client.databases.standby.create(id, opts.autoFailover ? { autoFailover: true } : {})); } catch (err) { fail(err); return; }
   success(`Standby #${s.id} is being built from base backup ${s.baseBackup || 'the newest one'}: its volume is a copy of the data directory.`);
+  if (opts.autoFailover) info('It is armed for the automatic failover, and watched from the moment it is ready.');
   info(`Follow it with: ninedeploy databases standby status ${id}`);
+}
+
+/** `auto-failover <dbId> <on|off>`: arming means the panel may promote the standby, and lose what the primary had not archived, without asking. */
+export async function standbyAutoFailover(client: NineDeployClient, dbIdStr: string, onOff: string): Promise<void> {
+  const usage = 'Usage: ninedeploy databases standby auto-failover <dbId> <on|off>';
+  const id = num(dbIdStr, usage);
+  if (id === null) return;
+  if (onOff !== 'on' && onOff !== 'off') {
+    error(usage);
+    process.exitCode = 1;
+    return;
+  }
+  if (onOff === 'on' && !(await confirm('arm', WHAT_ARMING_MEANS))) return;
+  let s: DatabaseStandbyInfo;
+  try { s = await spinner(onOff === 'on' ? 'Arming the automatic failover' : 'Disarming the automatic failover', () => client.databases.standby.setAutoFailover(id, onOff === 'on')); } catch (err) { fail(err); return; }
+  success(onOff === 'on' ? `Standby #${s.id} is armed: it takes over when the primary does not come back.` : `Standby #${s.id} is disarmed: it is promoted by hand only.`);
 }
 
 export async function standbyRemove(client: NineDeployClient, dbIdStr: string, opts: { yes?: boolean } = {}): Promise<void> {

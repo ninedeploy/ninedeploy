@@ -640,6 +640,7 @@ PUT /v1/databases/:id/imports/:importId/chunks/:index admin nd://scope/write/dat
 PUT /v1/databases/:id/pitr admin nd://scope/write/databases
 PUT /v1/databases/:id/pitr/remote operator nd://scope/write/databases
 PUT /v1/databases/:id/public-access operator nd://scope/write/databases
+PUT /v1/databases/:id/standby admin nd://scope/write/databases
 PUT /v1/databases/:id/version admin nd://scope/write/databases
 PUT /v1/domains/:id/compose-route member nd://scope/write/domains
 PUT /v1/domains/:id/forward-auth member nd://scope/write/domains

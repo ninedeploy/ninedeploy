@@ -326,22 +326,22 @@ const ARCHIVE_LISTING = [
 
 /**
  * Run `script` (sh) as the image's postgres user with the archive mounted:
- * in the running database container when there is one, otherwise in a
- * one-off networkless container of the database's image.
+ * in `opts.container` when one is named (N12: the standby, whose primary
+ * cannot be asked), else in the running database container when there is
+ * one, otherwise in a one-off networkless container of the database's image.
  */
-async function inArchive(d: Database, script: string, opts: { write?: boolean; timeoutMs?: number; maxOutputBytes?: number } = {}): Promise<string> {
+async function inArchive(d: Database, script: string, opts: { container?: string; write?: boolean; timeoutMs?: number; maxOutputBytes?: number } = {}): Promise<string> {
   const options = { timeoutMs: opts.timeoutMs ?? 120_000, maxOutputBytes: opts.maxOutputBytes ?? 16 * 1024 * 1024 };
-  if (d.containerName && (await containerRunning(d.containerName))) {
-    return capture('docker', ['exec', '-u', 'postgres', d.containerName, 'sh', '-c', script], options);
-  }
+  const container = opts.container ?? (d.containerName && (await containerRunning(d.containerName)) ? d.containerName : null);
+  if (container) return capture('docker', ['exec', '-u', 'postgres', container, 'sh', '-c', script], options);
   const mount = `${archiveVolumeOf(d)}:${PITR_ARCHIVE_MOUNT}${opts.write ? '' : ':ro'}`;
   return capture('docker', ['run', '--rm', ...PITR_HELPER_FLAGS, '--user', 'postgres', '-v', mount, '--entrypoint', 'sh', pgImage(d), '-c', script], options);
 }
 
-/** The archive's segments and base backups. */
-export async function readPitrInventory(d: Database): Promise<PitrInventory> {
+/** The archive's segments and base backups; read through `inContainer` when one is named (a standby of the database, which mounts the archive too). */
+export async function readPitrInventory(d: Database, inContainer?: string): Promise<PitrInventory> {
   if (!(await volumeExists(archiveVolumeOf(d)))) return parseArchiveListing('');
-  return parseArchiveListing(await inArchive(d, ARCHIVE_LISTING));
+  return parseArchiveListing(await inArchive(d, ARCHIVE_LISTING, inContainer ? { container: inContainer } : {}));
 }
 
 /** Segments of `names` whose gzip stream is damaged or truncated (in archive order). */
