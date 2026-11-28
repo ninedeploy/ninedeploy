@@ -134,6 +134,26 @@ describe('StandbyCard', () => {
     expect((await screen.findByTestId('standby-phase')).textContent).toContain('Promoting: Starting the container…');
   });
 
+  it('names every phase a build and a promotion go through', async () => {
+    const phases: Array<[string, string]> = [
+      ['building', 'backup'], ['building', 'prepare'], ['building', 'start'],
+      ['promoting', 'catchup'], ['promoting', 'drain'], ['promoting', 'stop-primary'], ['promoting', 'promote'], ['promoting', 'switch'], ['promoting', 'start'],
+    ];
+    const labels = [
+      'Taking a base backup', 'Extracting it into the standby’s volume', 'Starting the container',
+      'Switching WAL and making the primary read-only', 'Waiting for the standby to replay up to the switch', 'Stopping the primary for good', 'Promoting the standby',
+      'Pointing the database at the standby’s volume', 'Starting the container',
+    ];
+    for (const [state, phase] of phases) {
+      standby.status.mockResolvedValue(status({ status: state, phase, lagBytes: null, replayLsn: null }));
+      const view = renderCard();
+      const shown = (await view.findByTestId('standby-phase')).textContent ?? '';
+      expect(shown.startsWith(state === 'building' ? 'Building the standby: ' : 'Promoting: ')).toBe(true);
+      expect(shown).toContain(labels[phases.findIndex(([s, p]) => s === state && p === phase)]!);
+      view.unmount();
+    }
+  });
+
   it('reports what the panel refuses', async () => {
     standby.create.mockRejectedValue(new Error('Not enough room for a copy of the data directory.'));
     standby.status.mockResolvedValue({ databaseId: 7, standby: null, refusal: null, promoteRefusal: null });
@@ -141,5 +161,41 @@ describe('StandbyCard', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Create standby' }));
     fireEvent.click((await screen.findAllByRole('button', { name: 'Create standby' })).at(-1)!);
     expect(await screen.findByText('Not enough room for a copy of the data directory.')).toBeTruthy();
+  });
+
+  it('reports a promotion, a removal and a finalize the panel refuses', async () => {
+    standby.status.mockResolvedValue(status());
+    standby.promote.mockRejectedValue(new Error('The primary does not answer. Promote without the handover to switch anyway.'));
+    standby.remove.mockRejectedValue(new Error('A promotion of the standby is running; wait until it is done.'));
+    standby.finalize.mockRejectedValue(new Error('There is no promoted standby to finalize.'));
+    renderCard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Promote the standby' }));
+    await screen.findByText('Promote the standby?');
+    fireEvent.change(screen.getByPlaceholderText('orders'), { target: { value: 'orders' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Promote the standby' }).at(-1)!);
+    expect(await screen.findByText('The primary does not answer. Promote without the handover to switch anyway.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove standby' }));
+    await screen.findByText('Remove the standby?');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Remove standby' }).at(-1)!);
+    expect(await screen.findByText('A promotion of the standby is running; wait until it is done.')).toBeTruthy();
+    standby.finalize.mockClear();
+    standby.status.mockResolvedValue(status({ status: 'promoted', previousVolume: 'nd-db-orders-data', handover: 'unplanned' }));
+    const next = renderCard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete the previous volume' }));
+    await screen.findByText('Delete nd-db-orders-data?');
+    fireEvent.change(screen.getByPlaceholderText('orders'), { target: { value: 'orders' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Delete the previous volume' }).at(-1)!);
+    expect(await screen.findByText('There is no promoted standby to finalize.')).toBeTruthy();
+    next.unmount();
+  });
+
+  it('after a promotion a new standby can be created from the same card', async () => {
+    standby.status.mockResolvedValue(status({ status: 'promoted', previousVolume: 'nd-db-orders-data', handover: 'planned' }));
+    standby.create.mockResolvedValue(info({ id: 6, status: 'building', phase: 'backup', baseBackup: '', volumeName: 'nd-db-orders-data-sb6' }));
+    renderCard();
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Create standby' })).at(-1)!);
+    expect(await screen.findByText('Create a standby?')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Create standby' }).at(-1)!);
+    await waitFor(() => expect(standby.create).toHaveBeenCalledWith(7));
   });
 });
