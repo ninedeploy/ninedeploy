@@ -1,0 +1,117 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const prompts = vi.hoisted(() => ({ answer: '' }));
+vi.mock('../src/prompts.js', () => ({ prompt: vi.fn(async () => prompts.answer) }));
+
+import { standbyCreate, standbyFinalize, standbyPromote, standbyRemove, standbyStatusCmd } from '../src/commands/databaseStandby.js';
+
+/** N12: `ninedeploy databases standby …`. */
+const info = (over: Record<string, unknown> = {}) => ({
+  id: 4, databaseId: 9, status: 'ready', phase: null, containerName: 'nd-db-orders-standby', volumeName: 'nd-db-orders-data-sb4',
+  baseBackup: 'nd-20261128T110000000Z', previousVolume: null, replayLsn: '0/4000000', lagBytes: 4096, measuredAt: '2026-11-28T11:00:10.000Z',
+  handover: null, error: null, createdAt: '2026-11-28T11:00:00.000Z', readyAt: '2026-11-28T11:00:08.000Z', promotedAt: null, finalizedAt: null,
+  ...over,
+});
+const status = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({ databaseId: 9, standby: info(over), refusal: null, promoteRefusal: null, ...rest });
+
+function client(over: Record<string, unknown> = {}) {
+  const standby = {
+    status: vi.fn(async () => status()),
+    create: vi.fn(async () => info({ status: 'building', phase: 'backup', baseBackup: '' })),
+    remove: vi.fn(async () => ({ ok: true as const })),
+    promote: vi.fn(async (_id: number, input?: { handover?: string }) => info({ status: 'promoting', phase: 'catchup', handover: input?.handover ?? 'planned' })),
+    finalize: vi.fn(async () => ({ ok: true as const })),
+    ...over,
+  };
+  return { standby, client: { databases: { standby } } as never };
+}
+
+let out: string[];
+beforeEach(() => {
+  out = [];
+  vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => { out.push(a.join(' ')); });
+  vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => { out.push(a.join(' ')); });
+  process.exitCode = 0;
+  prompts.answer = '';
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  process.exitCode = 0;
+});
+const text = () => out.join('\n');
+
+describe('databases standby', () => {
+  it('status shows a ready standby, its lag and the next step', async () => {
+    const { client: c } = client();
+    await standbyStatusCmd(c, '9');
+    expect(text()).toContain('ready');
+    expect(text()).toContain('4096');
+    expect(text()).toContain('nd-db-orders-standby');
+    expect(text()).toContain('ninedeploy databases standby promote 9');
+    expect(text()).not.toContain('No standby can be created');
+  });
+
+  it('status says why none can be made, and why one cannot be promoted with the handover', async () => {
+    const none = client({ status: vi.fn(async () => ({ databaseId: 9, standby: null, refusal: { code: 'standby_pitr', message: 'Turn on point-in-time recovery first.' }, promoteRefusal: { code: 'conflict', message: 'This database has no standby to promote.' } })) });
+    await standbyStatusCmd(none.client, '9');
+    expect(text()).toContain('This database has no standby.');
+    expect(text()).toContain('No standby can be created now: Turn on point-in-time recovery first.');
+    const down = client({ status: vi.fn(async () => status({}, { promoteRefusal: { code: 'standby_primary_down', message: 'The primary does not answer.' } })) });
+    await standbyStatusCmd(down.client, '9');
+    expect(text()).toContain('It cannot be promoted with the handover now: The primary does not answer.');
+    const promoted = client({ status: vi.fn(async () => status({ status: 'promoted', previousVolume: 'nd-db-orders-data', handover: 'planned', promotedAt: '2026-11-28T11:05:00.000Z' })) });
+    await standbyStatusCmd(promoted.client, '9');
+    expect(text()).toContain('nd-db-orders-data: kept until finalize');
+    expect(text()).toContain('ninedeploy databases standby finalize 9');
+  });
+
+  it('create asks the panel and says the build runs in the background', async () => {
+    const { client: c, standby } = client();
+    await standbyCreate(c, '9');
+    expect(standby.create).toHaveBeenCalledWith(9);
+    expect(text()).toContain('is being built');
+    expect(text()).toContain('ninedeploy databases standby status 9');
+  });
+
+  it('promote asks first, then promotes with the handover by default and without it when asked', async () => {
+    prompts.answer = 'no';
+    const { client: c, standby } = client();
+    await standbyPromote(c, '9');
+    expect(standby.promote).not.toHaveBeenCalled();
+    expect(text()).toContain('Aborted');
+    prompts.answer = 'promote';
+    await standbyPromote(c, '9');
+    expect(standby.promote).toHaveBeenLastCalledWith(9, {});
+    expect(text()).toContain('Promotion of standby #4 is running');
+    await standbyPromote(c, '9', { yes: true, handover: false });
+    expect(standby.promote).toHaveBeenLastCalledWith(9, { handover: 'unplanned' });
+    expect(text()).toContain('up to a minute of commits');
+  });
+
+  it('remove and finalize ask first; finalize names the volume and refuses when there is none to finalize', async () => {
+    prompts.answer = 'yes';
+    const { client: c, standby } = client({ status: vi.fn(async () => status({ status: 'promoted', previousVolume: 'nd-db-orders-data' })) });
+    await standbyRemove(c, '9');
+    expect(standby.remove).not.toHaveBeenCalled();
+    await standbyFinalize(c, '9');
+    expect(standby.finalize).not.toHaveBeenCalled();
+    prompts.answer = 'remove';
+    await standbyRemove(c, '9', {});
+    expect(standby.remove).toHaveBeenCalledWith(9);
+    prompts.answer = 'finalize';
+    await standbyFinalize(c, '9', {});
+    expect(standby.finalize).toHaveBeenCalledWith(9);
+    expect(text()).toContain('Deleted nd-db-orders-data.');
+    const none = client();
+    await standbyFinalize(none.client, '9', { yes: true });
+    expect(text()).toContain('no promoted standby to finalize');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('reports what the panel refuses', async () => {
+    const { client: c } = client({ promote: vi.fn(async () => { throw new Error('The primary does not answer. Promote without the handover to switch anyway.'); }) });
+    await standbyPromote(c, '9', { yes: true });
+    expect(text()).toContain('Promote without the handover');
+    expect(process.exitCode).toBe(1);
+  });
+});

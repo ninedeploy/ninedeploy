@@ -427,8 +427,8 @@ describe('program registration', () => {
     // Ordered node command status and same-command retry.
     expect(findCommand('services').children).toHaveLength(20);
     expect(findCommand('services').children.find(c => c.cmdName === 'lifecycle <id>')?.opts.flags).toBe('--retry');
-    // 0.14: + public-access, import, imports. R3: + pitr. O2: + upgrade. N12: + version.
-    expect(findCommand('databases').children).toHaveLength(10);
+    // 0.14: + public-access, import, imports. R3: + pitr. O2: + upgrade. N12: + version, standby.
+    expect(findCommand('databases').children).toHaveLength(11);
     expect(findCommand('templates').children).toHaveLength(4);
     // 0.16.16: + `deploys diagnose`.
     expect(findCommand('deploys').children).toHaveLength(7);
@@ -477,8 +477,8 @@ describe('program registration', () => {
     // R3: `databases pitr` with status, enable, disable, base-backup, recover and recoveries.
     // A1: `import` with `plan <source>`.
     // O2: `databases upgrade` with status, start, rollback and finalize.
-    // N12: `databases version` with show and set.
-    expect(h.FakeCommand.instances).toHaveLength(361);
+    // N12: `databases version` with show and set; `databases standby` with status, create, remove, promote and finalize.
+    expect(h.FakeCommand.instances).toHaveLength(367);
     expect(findCommand('ci').children.map((c) => c.cmdName)).toEqual([
       'runners', 'pipeline <service>', 'set <service> <file>', 'jobs <service>', 'run <service>', 'log <service> <job>', 'approve <service> <job>', 'cancel <service> <job>',
     ]);

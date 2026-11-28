@@ -35,9 +35,7 @@ vi.mock('../../src/lib/crypto.js', async () => {
 });
 
 import { startDatabase } from '../../src/engine/database.js';
-import {
-  ensurePitrArchive, PITR_ARCHIVE_COMMAND, pitrArchiveLabels, pitrArchiveVolume, pitrArchiving, pitrServerArgs,
-} from '../../src/engine/pitrArchive.js';
+import { ensurePitrArchive, PITR_ARCHIVE_COMMAND, pitrArchiveLabels, pitrArchiveVolume, pitrArchiving, pitrServerArgs, pitrArchiveOf } from '../../src/engine/pitrArchive.js';
 
 const row = (over: Partial<Database> = {}): Database => ({
   id: 7, name: 'main', slug: 'main', engine: 'postgres', version: null, status: 'running', containerName: 'nd-db-main', volumeName: 'nd-db-main-data',
@@ -100,5 +98,24 @@ describe('startDatabase', () => {
     expect(args.join(' ')).not.toContain('nd-wal-archive');
     expect(args.at(-1)).toBe('postgres:18');
     expect(h.volumes.has('nd-db-main-data-wal')).toBe(false);
+  });
+});
+
+// ── N12: the archive of a database whose standby was promoted ──────────────
+describe('the archive of a promoted standby’s database', () => {
+  it('is named by the row when it is not the data volume’s own', async () => {
+    expect(pitrArchiveOf({ volumeName: 'nd-db-main-data', pitrArchiveVolume: null })).toBe('nd-db-main-data-wal');
+    expect(pitrArchiveOf({ volumeName: 'nd-db-main-data-sb4', pitrArchiveVolume: 'nd-db-main-data-wal' })).toBe('nd-db-main-data-wal');
+    expect(pitrArchiveOf({ volumeName: null, pitrArchiveVolume: null })).toBeNull();
+    // The promoted volume starts under the primary's name with the archive the primary wrote.
+    await startDatabase(row({ volumeName: 'nd-db-main-data-sb4', pitrArchiveVolume: 'nd-db-main-data-wal' }), () => undefined);
+    const args = h.calls.find((c) => c[0] === 'run' && c.includes('-d'))!;
+    expect(args).toEqual(expect.arrayContaining(['-v', 'nd-db-main-data-sb4:/var/lib/postgresql', '-v', 'nd-db-main-data-wal:/nd-wal-archive']));
+    expect(args.some((a) => a.startsWith('nd-db-main-data-sb4-wal'))).toBe(false);
+    // The archive is made where the row names it, and nowhere else.
+    h.calls = [];
+    h.volumes.delete('nd-db-main-data-wal');
+    await startDatabase(row({ volumeName: 'nd-db-main-data-sb4', pitrArchiveVolume: 'nd-db-main-data-wal' }), () => undefined);
+    expect(h.calls.find((c) => c[0] === 'volume' && c[1] === 'create')!.at(-1)).toBe('nd-db-main-data-wal');
   });
 });

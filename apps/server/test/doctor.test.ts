@@ -199,6 +199,22 @@ describe('doctor scan', () => {
       expect(await scan([row]), JSON.stringify(row)).toEqual([]);
     }
   });
+  it('names a standby of a database that is not running, and nothing while it replays or is not ready yet (N12)', async () => {
+    const standby = (over: Record<string, unknown> = {}) => ({ id: 1, databaseId: 1, status: 'ready', containerName: 'nd-db-web-db-standby', volumeName: 'nd-db-web-db-data-sb1', baseBackup: 'nd-20261128T110000000Z', phase: null, ...over });
+    const scan = async (rows: ReturnType<typeof standby>[]) => (await scanDoctor(createFakeDb({ select: { databases: [dbRow()], databaseStandbys: rows } }))).findings.filter((x) => x.kind === 'standby_down');
+    const gone = await scan([standby()]);
+    expect(gone.map((x) => x.id)).toEqual(['standby_down:1']);
+    expect(gone[0]).toMatchObject({ severity: 'warn', action: null, target: { type: 'database', name: 'DB', id: 1 } });
+    expect(gone[0]?.title).toBe('The standby of "DB" is not running (its container is gone)');
+    expect(gone[0]?.detail).toContain('Remove the standby and create it again');
+    // Replaying: nothing to say. Being built, being promoted, or already promoted: not its state to report.
+    host.containers = [{ Names: 'nd-db-web-db-standby', State: 'running', Image: 'postgres:18' }];
+    expect(await scan([standby()])).toEqual([]);
+    host.containers = [];
+    for (const s of [standby({ status: 'building' }), standby({ status: 'promoting' }), standby({ status: 'promoted' })]) {
+      expect(await scan([s]), JSON.stringify(s)).toEqual([]);
+    }
+  });
   it('flags orphan volumes with their retained origin and size', async () => {
     host.volumeLs = 'nd-svc-ghost-data\n';
     ex.capture.mockImplementation(async (_cmd: string, args: string[]) => {

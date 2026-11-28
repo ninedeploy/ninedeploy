@@ -380,7 +380,7 @@ describe('the scheduler pass', () => {
         } finally { release(); }
         await running;
         expect((await reload(d.id)).pitrRetentionDays).toBe(changed ? 14 : 1);
-        expect(deps.prune).toHaveBeenCalledWith(expect.objectContaining({ pitrRetentionDays: changed ? 14 : 1 }), changed ? 14 : 1, expect.any(Function));
+        expect(deps.prune).toHaveBeenCalledWith(expect.objectContaining({ pitrRetentionDays: changed ? 14 : 1 }), changed ? 14 : 1, expect.any(Function), []);
       });
     }
   }

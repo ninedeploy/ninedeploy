@@ -10,7 +10,7 @@ import { z } from 'zod';
 import type { Database } from '@ninedeploy/db';
 import { run } from '../lib/exec.js';
 import { ENGINES, volumeExists } from './database.js';
-import { PITR_ARCHIVE_MOUNT, PITR_HELPER_FLAGS, pitrArchiveVolume } from './pitrArchive.js';
+import { PITR_ARCHIVE_MOUNT, PITR_HELPER_FLAGS, pitrArchiveOf } from './pitrArchive.js';
 import { parseSegment, planRecovery, readPitrInventory, PitrRefusal, type PitrInventory } from './postgresPitr.js';
 
 const iso = z.string().datetime();
@@ -152,7 +152,7 @@ export async function createPitrCheckpoint(d: Database, dir: string, log: (line:
   const rawWalHashes: Record<string, string> = {};
   let created = false;
   try {
-    await run('docker', ['create', '--name', helper, '--label', 'ninedeploy.role=pitr-checkpoint', ...PITR_HELPER_FLAGS, '--user', 'postgres', '-v', `${pitrArchiveVolume(d.volumeName!)}:${PITR_ARCHIVE_MOUNT}:ro`, '--entrypoint', 'sh', image, '-c', 'exit 0'], {}, log);
+    await run('docker', ['create', '--name', helper, '--label', 'ninedeploy.role=pitr-checkpoint', ...PITR_HELPER_FLAGS, '--user', 'postgres', '-v', `${pitrArchiveOf(d)}:${PITR_ARCHIVE_MOUNT}:ro`, '--entrypoint', 'sh', image, '-c', 'exit 0'], {}, log);
     created = true;
     for (const [i, name] of names.entries()) {
       const file = path.join(dir, `source-${i}`);
@@ -193,7 +193,7 @@ export async function copyPitrWal(d: Database, names: string[], directory: strin
   const copied = new Map<string, { file: string; sha256: string; rawSha256: string; size: number }>();
   let created = false;
   try {
-    await run('docker', ['create', '--name', helper, '--label', 'ninedeploy.role=pitr-checkpoint', ...PITR_HELPER_FLAGS, '--user', 'postgres', '-v', `${pitrArchiveVolume(d.volumeName!)}:${PITR_ARCHIVE_MOUNT}:ro`, '--entrypoint', 'sh', ENGINES.postgres!.image(d.version ?? undefined), '-c', 'exit 0'], {}, log);
+    await run('docker', ['create', '--name', helper, '--label', 'ninedeploy.role=pitr-checkpoint', ...PITR_HELPER_FLAGS, '--user', 'postgres', '-v', `${pitrArchiveOf(d)}:${PITR_ARCHIVE_MOUNT}:ro`, '--entrypoint', 'sh', ENGINES.postgres!.image(d.version ?? undefined), '-c', 'exit 0'], {}, log);
     created = true;
     const identity = path.join(directory, 'identity');
     await run('docker', ['cp', `${helper}:${PITR_ARCHIVE_MOUNT}/base/${identityBase}/backup_manifest`, identity], { timeoutMs: 120_000 }, log);

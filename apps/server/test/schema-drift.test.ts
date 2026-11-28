@@ -75,6 +75,8 @@ describe('databases table — schema/migration drift guard', () => {
       'pitr_last_error',
       // Since when point-in-time recovery has been off, for the gap a major upgrade leaves (migration 0128).
       'pitr_disabled_at',
+      // N12: the archive of a promoted standby's database, when it is not `<volume_name>-wal` (migration 0130).
+      'pitr_archive_volume',
       // 0.16.12 (0090): a PR preview's copy of another database.
       'preview_copy_of',
       'preview_service_id',

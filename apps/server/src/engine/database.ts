@@ -20,7 +20,7 @@ import { backupClickhouse, backupMeilisearch, backupRabbitmq, restoreClickhouse,
 import { redisStudioConfig, studioImageForEngine } from '../lib/databaseStudioImages.js';
 export { studioImageForEngine } from '../lib/databaseStudioImages.js';
 import { NETWORK } from './proxy.js';
-import { ensurePitrArchive, PITR_ARCHIVE_MOUNT, pitrArchiveVolume, pitrArchiving, pitrServerArgs } from './pitrArchive.js';
+import { ensurePitrArchive, PITR_ARCHIVE_MOUNT, pitrArchiveOf, pitrArchiving, pitrServerArgs } from './pitrArchive.js';
 
 const swallow = () => {};
 const withDatabaseBackupOperation = createKeyedOperationGuard<number>();
@@ -608,7 +608,9 @@ export async function startDatabase(
   if (d.cpuLimitMilli > 0) args.push('--cpus', String(d.cpuLimitMilli / 1000));
   if (d.memLimitMb > 0) args.push('--memory', `${d.memLimitMb}m`, '--memory-swap', `${d.memLimitMb}m`);
   args.push('-v', `${d.volumeName}:${resolveVolumePath(cfg, d.version)}`);
-  if (archiving) args.push('-v', `${pitrArchiveVolume(d.volumeName)}:${PITR_ARCHIVE_MOUNT}`);
+  // N12: the archive is the one the primary wrote, wherever the data volume is now.
+  const archive = pitrArchiveOf(d);
+  if (archiving && archive) args.push('-v', `${archive}:${PITR_ARCHIVE_MOUNT}`);
   // Pass secrets via a 0600 env-file instead of `-e KEY=value` on the argv —
   // argv is visible to every local user via `ps`.
   const vars = cfg.env(password);

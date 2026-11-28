@@ -18,6 +18,7 @@ import authPlugin from './plugins/auth.js';
 import panelAccessPlugin from './plugins/panelAccess.js';
 import backupSchedulerPlugin from './plugins/backupScheduler.js';
 import pitrSchedulerPlugin from './plugins/pitrScheduler.js';
+import databaseStandbysPlugin from './plugins/databaseStandbys.js';
 import autoUpdateSchedulerPlugin from './plugins/autoUpdateScheduler.js';
 import githubRunnerSchedulerPlugin from './plugins/githubRunnerScheduler.js';
 import ciSchedulerPlugin from './plugins/ciScheduler.js';
@@ -202,6 +203,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(backupSchedulerPlugin);
   // R3: point-in-time recovery upkeep (idle until a PostgreSQL database turns it on)
   await app.register(pitrSchedulerPlugin);
+  // N12: standby replicas of PostgreSQL databases (idle until one is built)
+  await app.register(databaseStandbysPlugin);
   // Image auto-update (watchtower-style digest watch, opt-in per service)
   await app.register(autoUpdateSchedulerPlugin);
   // Self-hosted GitHub Actions runners (G4.5): idle until an App turns them on

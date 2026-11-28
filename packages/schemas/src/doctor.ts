@@ -48,6 +48,8 @@ export const doctorFindingKind = z.enum([
    * default image (a Start may upgrade its data in place), or given a release by hand that it has not run on yet.
    */
   'database_version_unknown',
+  /** A standby replica of a database (N12) that is ready but whose container is not running: it protects nothing while it is down. */
+  'standby_down',
   /** Service row says running, its runtime container is gone or exited. */
   'service_runtime_desync',
   /** A deploy row stuck in queued/building far past any live window. */

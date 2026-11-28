@@ -24,7 +24,8 @@ import { NODE_PITR_REPLAY_REFUSAL } from './nodePitrContract.js';
 import { withNodeDatabaseLifecycle } from './nodeDatabaseLifecycle.js';
 import { pitrRemoteConfig, pitrStreamState } from './pitrRemoteState.js';
 import { probeDatabaseCredentials, removeVolume, startDatabase, stopDatabase, volumeExists, withDatabaseOperationLock, ENGINES, defaultPort } from '../engine/database.js';
-import { pitrArchiveVolume } from '../engine/pitrArchive.js';
+import { pitrArchiveOf } from '../engine/pitrArchive.js';
+import { liveStandby, pinnedBaseBackups } from './databaseStandby.js';
 import {
   archivingFailing,
   PitrRefusal,
@@ -85,7 +86,7 @@ export interface PitrDeps {
   volumeExists(name: string): Promise<boolean>;
   removeVolume(name: string, log: (line: string) => void): Promise<void>;
   baseBackup(d: Database, log: (line: string) => void): Promise<string>;
-  prune(d: Database, retentionDays: number, log: (line: string) => void): Promise<{ removedBases: string[] }>;
+  prune(d: Database, retentionDays: number, log: (line: string) => void, keepBases?: readonly string[]): Promise<{ removedBases: string[] }>;
   inventory(d: Database): Promise<PitrInventory>;
   archiver(d: Database): Promise<PitrArchiverStats | null>;
   recover(source: Database, target: Database, targetTime: Date | null, log: (line: string) => void): Promise<PitrRecoveryOutcome>;
@@ -97,12 +98,15 @@ export const pitrDeps: PitrDeps = {
   stop: (d, log) => stopDatabase(d, log),
   probe: (d) => probeDatabaseCredentials(d, 45, 2_000),
   preflight: (d) => pitrPreflight(d),
-  archiveExists: (d) => (d.volumeName ? volumeExists(pitrArchiveVolume(d.volumeName)) : Promise.resolve(false)),
+  archiveExists: (d) => {
+    const archive = pitrArchiveOf(d);
+    return archive ? volumeExists(archive) : Promise.resolve(false);
+  },
   removeArchive: (d, log) => removePitrArchive(d, log),
   volumeExists: (name) => volumeExists(name),
   removeVolume: (name, log) => removeVolume(name, log),
   baseBackup: (d, log) => takePitrBaseBackup(d, log),
-  prune: (d, days, log) => prunePitrArchive(d, days, log),
+  prune: (d, days, log, keepBases) => prunePitrArchive(d, days, log, new Date(), keepBases ?? []),
   inventory: (d) => readPitrInventory(d),
   archiver: (d) => pitrArchiverStats(d),
   recover: (source, target, at, log) => recoverPostgresToPoint(source, target, at, log),
@@ -175,7 +179,7 @@ async function setPitrCore(
       throw new HttpError(
         409,
         'pitr_archive_exists',
-        `A WAL archive volume ${pitrArchiveVolume(d.volumeName ?? '')} is left from an earlier database; delete it (Volumes) before enabling point-in-time recovery.`,
+        `A WAL archive volume ${pitrArchiveOf(d) ?? ''} is left from an earlier database; delete it (Volumes) before enabling point-in-time recovery.`,
       );
     }
     await db.update(databases).set({ pitrEnabled: true, pitrDisabledAt: null, pitrRetentionDays: retentionDays, pitrBaseBackupAt: null, pitrLastError: null }).where(eq(databases.id, d.id));
@@ -199,7 +203,9 @@ async function setPitrCore(
   if (recoveriesRunning.has(d.id) || baseBackupsRunning.has(d.id) || prunesRunning.has(d.id) || archiveReaders.has(d.id)) {
     throw new HttpError(409, 'pitr_busy', 'A recovery, base backup or retention pass is using the WAL archive; try again when it finishes.');
   }
-  await db.update(databases).set({ pitrEnabled: false, pitrDisabledAt: new Date(), pitrBaseBackupAt: null, pitrLastError: null, pitrRetentionDays: retentionDays }).where(eq(databases.id, d.id));
+  // N12: a standby replays this archive; removing it would stop the standby with no word.
+  if (await liveStandby(db, d.id)) throw new HttpError(409, 'standby_exists', 'This database has a standby that replays its WAL archive. Remove the standby first.');
+  await db.update(databases).set({ pitrEnabled: false, pitrDisabledAt: new Date(), pitrBaseBackupAt: null, pitrLastError: null, pitrRetentionDays: retentionDays, pitrArchiveVolume: null }).where(eq(databases.id, d.id));
   const off = await reload(db, d.id);
   if (off.status === 'running') {
     try {
@@ -495,7 +501,8 @@ export async function pitrMaintenance(db: DB, d: Database, log: (line: string) =
           const base = inv.baseBackups.at(-1);
           canPrune = !!cfg.archiveId && state?.archiveId === cfg.archiveId && !!state.protection && state.protection.baseLabel === base?.label && inv.segments.some((s) => s.name === state.protection!.lastSegment);
         }
-        if (canPrune) await deps.prune(current, current.pitrRetentionDays, log);
+        // N12: a live standby still replays from its base backup; retention keeps that one and the WAL after it.
+        if (canPrune) await deps.prune(current, current.pitrRetentionDays, log, await pinnedBaseBackups(db, d.id));
         else log(`Local WAL retention is held for ${d.name}: the newest base backup is not yet protected by the continuous remote archive.`);
       } catch (err) {
         log(`WAL archive retention failed for ${d.name}: ${err instanceof Error ? err.message : String(err)}`);

@@ -53,6 +53,7 @@ import { nodeStudioState, clearNodeStudioForMutation, startNodeStudioForDatabase
 import { attachmentHostMismatch, fanoutDatabaseHostRefusal } from '../lib/remoteDatabaseRefusal.js';
 import { assertNoRunningUpgrade } from '../lib/databaseUpgrade.js';
 import { settleNamedVersion } from '../lib/databaseVersion.js';
+import { assertNoStandbyPromotion, discardStandby, liveStandby } from '../lib/databaseStandby.js';
 // ── end 0.16 T6 ──
 
 /** Docker volume names only: prevents `existingVolume` from becoming a bind
@@ -159,6 +160,8 @@ async function mutateDatabase<T>(db: DB, target: Database, action: (d: Database)
   // O2: stop, start, restart, limits and delete would race the upgrade's own
   // stop/dump/switch and could bring the old cluster back onto the network.
   await assertNoRunningUpgrade(db, target.id);
+  // N12: the same, for a promotion of the database's standby.
+  await assertNoStandbyPromotion(db, target.id);
   if (!isNodeDatabase(target)) return action(target);
   return withNodeDatabaseLifecycle(target.id, async () => {
     const d = await db.query.databases.findFirst({ where: eq(databases.id, target.id) });
@@ -647,6 +650,11 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
         }
       } else {
         await stopDatabase(d, dbLog);
+        // N12: a standby is a copy, not a backup: its container and its volume
+        // go with the database. The volume a promoted standby brought is the
+        // database's own, and stays like any data volume.
+        const standby = await liveStandby(app.db, d.id);
+        if (standby) await discardStandby(standby, dbLog);
         // r183: the sidecars go with it. Only `nd-db-<slug>` used to be removed:
         // the studio (which holds the credentials) and PgBouncer kept running
         // with the old password, and a later database reusing the slug found

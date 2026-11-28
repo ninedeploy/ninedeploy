@@ -25,6 +25,7 @@ export * from './publicAccess.js';
 export * from './proxyConfig.js';
 export * from './databaseImport.js';
 export * from './databaseUpgrade.js';
+export * from './databaseStandby.js';
 export * from './volumeImport.js';
 export * from './importPlan.js';
 export * from './secretProviders.js';

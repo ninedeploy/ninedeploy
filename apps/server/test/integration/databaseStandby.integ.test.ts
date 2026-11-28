@@ -1,0 +1,320 @@
+/**
+ * N12, integration: a standby of a PostgreSQL database on real Docker, and
+ * its manual promotion.
+ *
+ * Everything between the journal (lib/databaseStandby.ts) and Docker is the
+ * real thing here: the base backup, the extraction into the standby's volume,
+ * the standby replaying the archive, the read-only primary, the clean stop,
+ * `pg_promote()`, the switch of the row, the start under the primary's name,
+ * and the base backup on the new timeline.
+ *
+ * What the work item asks to be proved: identical data and roles on a clean
+ * target (the standby's own volume); the stored credentials work and a wrong
+ * password does not; a planned promotion loses nothing committed, an
+ * unplanned one loses what the primary had not archived (and its volume keeps
+ * it); the archive continues on a new timeline with its history file; the
+ * previous volume is kept until finalized; and the panel "dying" in the
+ * middle of a build or of a promotion is finished by the boot recovery, on
+ * real containers.
+ *
+ * Like the other files here: excluded from the default run, gated on
+ * RUN_INTEGRATION=1 + Docker.
+ */
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { createDb, type Database, databases, databaseStandbys, type DB, runMigrations, users } from '@ninedeploy/db';
+
+const ENABLED = process.env.RUN_INTEGRATION === '1';
+// Generated per run (test-only, never reused) so no credential is hardcoded.
+const PASSWORD = `integ-${process.pid}-${Math.random().toString(36).slice(2)}`;
+const READER_PASSWORD = `reader-${process.pid}-${Math.random().toString(36).slice(2)}`;
+const SLUGS = ['it-sb-planned', 'it-sb-unplanned', 'it-sb-crash', 'it-sb-build'];
+/** The standby polls the archive every 5 s; a base backup of a small cluster takes seconds. */
+const MINUTE = 60_000;
+
+const tmp = mkdtempSync(path.join(os.tmpdir(), 'nd-db-standby-'));
+vi.mock('../../src/config.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/config.js')>();
+  return { config: { ...actual.config, paths: { ...actual.config.paths, dataDir: tmp, backupsDir: path.join(tmp, 'backups') } } };
+});
+vi.mock('../../src/lib/audit.js', () => ({ audit: vi.fn(async () => undefined) }));
+
+const { capture } = await import('../../src/lib/exec.js');
+const { encrypt: encryptSecret } = await import('../../src/lib/crypto.js');
+const { probeDatabaseCredentials, startDatabase, volumeExists, volumeLabels } = await import('../../src/engine/database.js');
+const { PITR_ARCHIVE_MOUNT, PITR_HELPER_FLAGS, pitrArchiveOf } = await import('../../src/engine/pitrArchive.js');
+const { prunePitrArchive, readPitrInventory, recoverableRanges, waitForPostgres } = await import('../../src/engine/postgresPitr.js');
+const {
+  createStandbyVolume, promoteStandby: promoteContainer, removePrimaryContainer, standbyContainerName, standbySpec, standbyState, standbyVolumeName,
+} = await import('../../src/engine/postgresStandby.js');
+const {
+  createStandby, finalizeStandby, liveStandby, measureStandby, promoteStandby, recoverInterruptedStandbys, removeStandby,
+} = await import('../../src/lib/databaseStandby.js');
+
+let db: DB;
+const log = () => undefined;
+
+/** A query over the unix socket as the image's postgres user, as the managed role; the tuples only. */
+const sql = async (container: string, query: string, database = 'postgres'): Promise<string> =>
+  (await capture('docker', ['exec', '-u', 'postgres', container, 'psql', '-h', '/var/run/postgresql', '-U', 'nine', '-d', database, '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-c', query], { timeoutMs: 60_000 })).trim();
+
+/** The product's credential probe shape: TCP from the container's own address, where the image does not trust. */
+async function proves(container: string, user: string, password: string): Promise<boolean> {
+  try {
+    const out = await capture(
+      'docker',
+      ['exec', '-e', `PGPASSWORD=${password}`, '-e', 'PGREQUIREAUTH=scram-sha-256,md5', container, 'sh', '-c', 'h=$(hostname -i 2>/dev/null | cut -d" " -f1); [ -n "$h" ] || exit 2; exec psql -h "$h" -U "$1" -d app -tAc "SELECT 1"', 'sh', user],
+      { timeoutMs: 30_000 },
+    );
+    return out.trim() === '1';
+  } catch {
+    return false;
+  }
+}
+
+const until = async (what: string, check: () => Promise<boolean>, ms: number): Promise<void> => {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+  throw new Error(`Timed out: ${what}`);
+};
+
+const database = async (id: number): Promise<Database> => (await db.query.databases.findFirst({ where: eq(databases.id, id) }))!;
+const standby = (id: number) => db.query.databaseStandbys.findFirst({ where: eq(databaseStandbys.id, id) });
+
+async function waitStatus(standbyId: number, status: 'ready' | 'promoted'): Promise<void> {
+  // `promoted` counts once the base backup on the new timeline is taken too (the row keeps its phase until then).
+  const done = (s: Awaited<ReturnType<typeof standby>>) => s?.status === status && (status === 'ready' || s.phase === null);
+  await until(`standby #${standbyId} is ${status}`, async () => {
+    const s = await standby(standbyId);
+    if (s?.status === 'failed') throw new Error(`standby #${standbyId} failed: ${s.error}`);
+    return done(s);
+  }, 5 * MINUTE);
+}
+
+/** The names in the archive's `wal/` directory, through a networkless one-off container. */
+const archiveListing = async (d: Database): Promise<string> =>
+  (await capture('docker', ['run', '--rm', ...PITR_HELPER_FLAGS, '--user', 'postgres', '-v', `${pitrArchiveOf(d)}:${PITR_ARCHIVE_MOUNT}:ro`, '--entrypoint', 'sh', 'postgres:18', '-c', 'ls -1 /nd-wal-archive/wal | sort | tr "\\n" " "'], { timeoutMs: 60_000 })).trim();
+
+/** Start the row as the panel does (with archiving), seed it, and wait until it answers. */
+async function seed(slug: string, rows: [number, number]): Promise<Database> {
+  const [row] = await db.insert(databases).values({
+    name: slug, slug, engine: 'postgres', version: '18', status: 'running', pitrEnabled: true,
+    containerName: `nd-db-${slug}`, volumeName: `nd-db-${slug}-data`, username: 'nine', passwordEncrypted: encryptSecret(PASSWORD), dbName: 'app',
+  } as never).returning();
+  const d = row!;
+  await startDatabase(d, log);
+  await waitForPostgres(d.containerName!, 90, 2_000);
+  await sql(d.containerName!, 'CREATE TABLE public.orders (id serial primary key, n int)', 'app');
+  await sql(d.containerName!, `CREATE ROLE reader LOGIN PASSWORD '${READER_PASSWORD}'; GRANT pg_read_all_data TO reader`, 'app');
+  await more(d, rows);
+  return d;
+}
+const more = (d: Database, [from, to]: [number, number]) => sql(d.containerName!, `INSERT INTO public.orders (n) SELECT generate_series(${from}, ${to})`, 'app');
+const totals = (d: Database) => sql(d.containerName!, 'SELECT count(*), sum(n) FROM public.orders', 'app');
+/** A WAL switch, then the standby has nothing left to replay. */
+const caughtUp = (standbyId: number, d: Database) =>
+  until('the standby replayed the switch', async () => {
+    await sql(d.containerName!, 'SELECT pg_switch_wal()');
+    await measureStandby(db, (await standby(standbyId))!);
+    return (await standby(standbyId))?.lagBytes === 0;
+  }, 2 * MINUTE);
+
+async function cleanup(slug: string) {
+  for (const name of [`nd-db-${slug}`, `nd-db-${slug}-standby`, `it-sb-old-${slug}`]) await capture('docker', ['rm', '-f', '-v', name]).catch(() => undefined);
+  const volumes = (await capture('docker', ['volume', 'ls', '--format', '{{.Name}}']).catch(() => '')).split('\n').map((l) => l.trim()).filter((l) => l.startsWith(`nd-db-${slug}-data`));
+  for (const volume of volumes) await capture('docker', ['volume', 'rm', '-f', volume]).catch(() => undefined);
+}
+
+describe.skipIf(!ENABLED)('a standby of a PostgreSQL database (real Docker)', () => {
+  beforeAll(async () => {
+    ({ db } = createDb({ url: ':memory:' }));
+    await runMigrations(db, fileURLToPath(new URL('../../../../packages/db/src/migrations', import.meta.url)));
+    await db.insert(users).values({ id: 1, email: 'owner@example.com', passwordHash: 'x' });
+    // The panel's network, where the primary and the standby answer.
+    const networks = await capture('docker', ['network', 'ls', '--format', '{{.Name}}']);
+    if (!networks.split('\n').includes('ninedeploy')) await capture('docker', ['network', 'create', 'ninedeploy']);
+    await capture('docker', ['pull', 'postgres:18']);
+  }, 600_000);
+
+  afterAll(async () => {
+    for (const slug of SLUGS) await cleanup(slug);
+    try {
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      /* Windows may still hold a closed libsql file briefly */
+    }
+  }, 300_000);
+
+  it(
+    'a planned promotion loses nothing: identical data and roles, the credentials work and a wrong one does not, the archive goes on, the previous volume waits for finalize',
+    async () => {
+      const slug = SLUGS[0]!;
+      const d = await seed(slug, [1, 1000]);
+      const s = await createStandby(db, d, 1, log);
+      await waitStatus(s.id, 'ready');
+      const ready = (await standby(s.id))!;
+      const sb = standbyContainerName(slug);
+      expect(ready).toMatchObject({ status: 'ready', baseBackup: expect.stringMatching(/^nd-[0-9TZ]+$/), volumeName: standbyVolumeName(slug, s.id), previousVolume: null });
+      // The standby's own volume, labelled as the database's.
+      expect(await volumeLabels(ready.volumeName)).toMatchObject({ 'ninedeploy.managed': 'database', 'ninedeploy.database.slug': slug, 'ninedeploy.database.standby': String(s.id), 'ninedeploy.database.container': sb });
+
+      // Identical data and roles on the clean target, answering reads while it replays.
+      expect(await sql(sb, 'SELECT count(*), sum(n) FROM public.orders', 'app')).toBe(await totals(d));
+      expect((await standbyState(sb))?.inRecovery).toBe(true);
+      expect(await proves(sb, 'nine', PASSWORD)).toBe(true);
+      expect(await proves(sb, 'reader', READER_PASSWORD)).toBe(true);
+      expect(await proves(sb, 'nine', 'definitely-wrong')).toBe(false);
+      expect(await proves(sb, 'reader', 'definitely-wrong')).toBe(false);
+      await expect(sql(sb, 'INSERT INTO public.orders (n) VALUES (1)', 'app')).rejects.toThrow(/read-only/);
+
+      // More work on the primary: the standby replays it.
+      await more(d, [1001, 1500]);
+      await caughtUp(s.id, d);
+      // The last write before the handover, not yet archived.
+      await more(d, [1501, 1800]);
+      const before = await totals(d);
+
+      await promoteStandby(db, await database(d.id), { handover: 'planned' }, 1, log);
+      await waitStatus(s.id, 'promoted');
+      const promoted = (await standby(s.id))!;
+      expect(promoted).toMatchObject({ status: 'promoted', handover: 'planned', previousVolume: `nd-db-${slug}-data`, phase: null });
+      const after = await database(d.id);
+      // The row points at the standby's volume; the archive stays where the primary wrote it.
+      expect(after).toMatchObject({ volumeName: standbyVolumeName(slug, s.id), pitrArchiveVolume: `nd-db-${slug}-data-wal`, status: 'running', pitrEnabled: true });
+
+      // Nothing committed is lost: the last write too.
+      expect(await sql(after.containerName!, 'SELECT count(*), sum(n) FROM public.orders', 'app')).toBe(before);
+      expect((await standbyState(after.containerName!))?.inRecovery).toBe(false);
+      // The stored credentials work on the promoted database, under the same name; a wrong password does not.
+      expect(await probeDatabaseCredentials(after, 10, 1_000)).toBe(true);
+      expect(await proves(after.containerName!, 'nine', 'definitely-wrong')).toBe(false);
+      expect(await proves(after.containerName!, 'reader', READER_PASSWORD)).toBe(true);
+      expect(await proves(after.containerName!, 'reader', 'definitely-wrong')).toBe(false);
+      // The standby's container is gone; its volume is the database's now; the previous volume is kept.
+      expect((await standbyState(sb))).toBeNull();
+      expect((await volumeLabels(after.volumeName))['ninedeploy.database.standby']).toBe(String(s.id));
+      expect(await volumeExists(`nd-db-${slug}-data`)).toBe(true);
+
+      // The archive continues on a new timeline: its history file is there, a base backup was taken on it, and the window reaches now.
+      const listing = await archiveListing(after);
+      expect(listing).toContain('00000002.history.gz');
+      expect(listing).toMatch(/0000000200000000000000[0-9A-F]{2}\.gz/);
+      const inv = await readPitrInventory(after);
+      expect(inv.baseBackups.at(-1)?.timeline).toBe(2);
+      expect(inv.baseBackups).toHaveLength(2);
+      expect(recoverableRanges(inv).at(-1)!.to.getTime()).toBeGreaterThan(Date.now() - 10 * MINUTE);
+      // Retention to the newest base backup removes the old one and its timeline's segments, never the history file.
+      await prunePitrArchive(after, 0, log);
+      const pruned = await archiveListing(after);
+      expect(pruned).toContain('00000002.history.gz');
+      expect((await readPitrInventory(after)).baseBackups.map((b) => b.timeline)).toEqual([2]);
+
+      // Finalize deletes the previous volume, and nothing else.
+      await finalizeStandby(db, await database(d.id), 1, log);
+      expect(await volumeExists(`nd-db-${slug}-data`)).toBe(false);
+      expect(await volumeExists(after.volumeName)).toBe(true);
+      expect((await standby(s.id))?.status).toBe('finalized');
+    },
+    900_000,
+  );
+
+  it(
+    'a promotion without the handover: the primary died with work it had not archived, which is missing and kept on its volume',
+    async () => {
+      const slug = SLUGS[1]!;
+      const d = await seed(slug, [1, 800]);
+      const s = await createStandby(db, d, 1, log);
+      await waitStatus(s.id, 'ready');
+      await more(d, [801, 1000]);
+      await caughtUp(s.id, d);
+      // Work the archive does not hold when the primary dies (killed, not stopped: nothing is archived on the way out).
+      await more(d, [1001, 1200]);
+      await capture('docker', ['kill', d.containerName!]);
+      await capture('docker', ['rm', '-f', '-v', d.containerName!]);
+
+      await promoteStandby(db, await database(d.id), { handover: 'unplanned' }, 1, log);
+      await waitStatus(s.id, 'promoted');
+      expect(await standby(s.id)).toMatchObject({ status: 'promoted', handover: 'unplanned', previousVolume: `nd-db-${slug}-data` });
+      const after = await database(d.id);
+      expect(after.volumeName).toBe(standbyVolumeName(slug, s.id));
+      // Exactly what was archived, and the credentials with it.
+      expect(await sql(after.containerName!, 'SELECT count(*) FROM public.orders', 'app')).toBe('1000');
+      expect(await probeDatabaseCredentials(after, 10, 1_000)).toBe(true);
+      expect(await proves(after.containerName!, 'nine', 'definitely-wrong')).toBe(false);
+      // The previous volume keeps the missing work: started by anything, it comes up as a primary on the old timeline with it.
+      const old = `it-sb-old-${slug}`;
+      await capture('docker', ['run', '-d', '--name', old, '--network', 'none', '-v', `nd-db-${slug}-data:/var/lib/postgresql`, 'postgres:18', '-c', 'archive_mode=off']);
+      try {
+        await waitForPostgres(old, 90, 2_000);
+        expect(await sql(old, 'SELECT count(*) FROM public.orders', 'app')).toBe('1200');
+        expect(await sql(old, 'SELECT timeline_id FROM pg_control_checkpoint()')).toBe('1');
+        expect(await sql(after.containerName!, 'SELECT timeline_id FROM pg_control_checkpoint()')).toBe('2');
+      } finally {
+        await capture('docker', ['rm', '-f', '-v', old]);
+      }
+    },
+    900_000,
+  );
+
+  it(
+    'the panel dies after the standby was promoted and before the row was switched: the boot recovery finishes the switch',
+    async () => {
+      const slug = SLUGS[2]!;
+      const d = await seed(slug, [1, 600]);
+      const s = await createStandby(db, d, 1, log);
+      await waitStatus(s.id, 'ready');
+      const sb = standbyContainerName(slug);
+      await caughtUp(s.id, d);
+      const before = await totals(d);
+      // What the crash leaves: the primary gone for good, the standby already a primary, the journal saying so, the row still on the old volume.
+      await removePrimaryContainer(d, log);
+      await promoteContainer(sb);
+      await until('the standby left recovery', async () => (await standbyState(sb))?.inRecovery === false, MINUTE);
+      await db.update(databaseStandbys).set({ status: 'promoting', phase: 'promote', handover: 'unplanned' }).where(eq(databaseStandbys.id, s.id));
+
+      expect(await recoverInterruptedStandbys(db, log)).toBe(0);
+      await waitStatus(s.id, 'promoted');
+      const after = await database(d.id);
+      expect(after).toMatchObject({ volumeName: standbyVolumeName(slug, s.id), pitrArchiveVolume: `nd-db-${slug}-data-wal`, status: 'running' });
+      expect(await sql(after.containerName!, 'SELECT count(*), sum(n) FROM public.orders', 'app')).toBe(before);
+      expect(await probeDatabaseCredentials(after, 10, 1_000)).toBe(true);
+      expect((await archiveListing(after))).toContain('00000002.history.gz');
+      expect(await volumeExists(`nd-db-${slug}-data`)).toBe(true);
+    },
+    900_000,
+  );
+
+  it(
+    'the panel dies during a build: the boot recovery removes what was half-made, and a standby can be built again',
+    async () => {
+      const slug = SLUGS[3]!;
+      const d = await seed(slug, [1, 200]);
+      // What the crash leaves: the journal row, and a volume that was made and never filled.
+      const [half] = await db.insert(databaseStandbys).values({ databaseId: d.id, containerName: standbyContainerName(slug), volumeName: `nd-db-${slug}-data-sb77`, baseBackup: '', status: 'building', phase: 'prepare' }).returning();
+      await createStandbyVolume(d, { ...standbySpec(d, half!.id), volume: `nd-db-${slug}-data-sb77` }, half!.id, log);
+      expect(await volumeExists(`nd-db-${slug}-data-sb77`)).toBe(true);
+
+      expect(await recoverInterruptedStandbys(db, log)).toBe(1);
+      expect(await standby(half!.id)).toMatchObject({ status: 'failed', error: 'Interrupted by a restart of the panel; create the standby again.' });
+      expect(await volumeExists(`nd-db-${slug}-data-sb77`)).toBe(false);
+      expect(await liveStandby(db, d.id)).toBeNull();
+
+      // A ready standby goes with its volume when it is removed; the database itself is untouched.
+      const s = await createStandby(db, await database(d.id), 1, log);
+      await waitStatus(s.id, 'ready');
+      await removeStandby(db, await database(d.id), 1, log);
+      expect(await standby(s.id)).toMatchObject({ status: 'removed' });
+      expect(await volumeExists(standbyVolumeName(slug, s.id))).toBe(false);
+      expect(await volumeExists(`nd-db-${slug}-data`)).toBe(true);
+      expect(await probeDatabaseCredentials(await database(d.id), 10, 1_000)).toBe(true);
+    },
+    900_000,
+  );
+});

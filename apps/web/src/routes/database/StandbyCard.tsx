@@ -1,0 +1,244 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { Copy } from 'lucide-react';
+import type { DatabaseDetail, DatabaseStandbyInfo } from '@ninedeploy/sdk';
+import { api } from '../../lib/api.js';
+import { formatBytes, formatDateTime } from '../../lib/format.js';
+import { useToast } from '../../components/Toast.js';
+import { Badge, Button, Card, CardBody, ConfirmDialog, Skeleton } from '../../components/ui.js';
+import { useT } from '../../lib/i18n.js';
+
+const message = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
+
+/** Where a building or a promoting standby is; the keys are the journal's phases. */
+function phaseLabel(t: (key: string) => string, key: string | null): string {
+  switch (key) {
+    case 'backup': return t('Taking a base backup');
+    case 'prepare': return t('Extracting it into the standby’s volume');
+    case 'catchup': return t('Switching WAL and making the primary read-only');
+    case 'drain': return t('Waiting for the standby to replay up to the switch');
+    case 'stop-primary': return t('Stopping the primary for good');
+    case 'promote': return t('Promoting the standby');
+    case 'switch': return t('Pointing the database at the standby’s volume');
+    default: return t('Starting the container');
+  }
+}
+const LIVE = ['building', 'ready', 'promoting'];
+type Confirm = null | 'create' | 'remove' | 'finalize' | 'planned' | 'unplanned';
+
+/**
+ * N12, Database → Backups: a standby replica of a PostgreSQL database on the
+ * panel host, built from its WAL archive, and its manual promotion. A
+ * promotion with the handover loses nothing committed; without it the primary
+ * does not answer, and what it had not archived is missing. Admin on the
+ * database. Nothing fails over automatically.
+ */
+export function StandbyCard({ db }: { db: DatabaseDetail }) {
+  const t = useT();
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const [confirm, setConfirm] = useState<Confirm>(null);
+
+  // A standby is offered for a PostgreSQL database on the panel host.
+  const enabled = db.engine === 'postgres' && db.serverId == null;
+  const status = useQuery({
+    queryKey: ['database-standby', db.id],
+    queryFn: () => api.databases.standby.status(db.id),
+    enabled,
+    refetchInterval: (q) => (LIVE.includes((q.state.data as { standby: DatabaseStandbyInfo | null } | undefined)?.standby?.status ?? '') ? 2000 : false),
+  });
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['database-standby', db.id] });
+    void qc.invalidateQueries({ queryKey: ['database', db.id] });
+  };
+  const settled = (done: string) => {
+    refresh();
+    setConfirm(null);
+    toast(done, 'success');
+  };
+  const failed = (err: unknown, fallback: string) => {
+    setConfirm(null);
+    toast(message(err, fallback), 'error');
+  };
+  const create = useMutation({
+    mutationFn: () => api.databases.standby.create(db.id),
+    onSuccess: () => settled(t('Standby created. It is built in the background.')),
+    onError: (err) => failed(err, t('Could not create the standby')),
+  });
+  const promote = useMutation({
+    mutationFn: (handover: 'planned' | 'unplanned') => api.databases.standby.promote(db.id, handover === 'unplanned' ? { handover: 'unplanned' } : {}),
+    onSuccess: () => settled(t('Promotion started.')),
+    onError: (err) => failed(err, t('Could not promote the standby')),
+  });
+  const remove = useMutation({
+    mutationFn: () => api.databases.standby.remove(db.id),
+    onSuccess: () => settled(t('Standby removed.')),
+    onError: (err) => failed(err, t('Could not remove the standby')),
+  });
+  const finalize = useMutation({
+    mutationFn: () => api.databases.standby.finalize(db.id),
+    onSuccess: () => settled(t('Previous volume deleted.')),
+    onError: (err) => failed(err, t('Could not delete the previous volume')),
+  });
+  const busy = create.isPending || promote.isPending || remove.isPending || finalize.isPending;
+
+  if (!enabled) return null;
+  const data = status.data;
+  const s = data?.standby ?? null;
+  const phase = (key: string | null) => phaseLabel(t, key);
+  const canCreate = !!data && !data.refusal;
+  const downtime = t('The database stops for a few seconds; its hostname and password do not change.');
+
+  return (
+    <Card className="overflow-hidden">
+      <div className="p-4 border-b border-white/[0.06] flex items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-slate-400">
+          <Copy size={14} /> {t('Standby replica')}
+        </h2>
+        {s && (
+          <Badge tone={s.status === 'ready' || s.status === 'promoted' ? 'emerald' : s.status === 'failed' ? 'rose' : LIVE.includes(s.status) ? 'sky' : 'neutral'}>
+            {s.status}
+          </Badge>
+        )}
+      </div>
+      <CardBody className="space-y-4">
+        <p className="text-xs text-slate-400">
+          {t('A second copy of this database on the panel host, replaying its WAL archive. A committed change is on it within about a minute. You promote it by hand; nothing fails over automatically.')}
+        </p>
+
+        {status.isLoading ? (
+          <Skeleton className="h-12" />
+        ) : !data ? (
+          <p className="text-sm text-slate-500">{message(status.error, t('Could not read the standby.'))}</p>
+        ) : s?.status === 'building' ? (
+          <p className="rounded-lg bg-sky-500/10 p-2 text-xs text-sky-300" data-testid="standby-phase">
+            {t('Building the standby: {phase}…', { phase: phase(s.phase) })}
+          </p>
+        ) : s?.status === 'promoting' ? (
+          <>
+            <p className="rounded-lg bg-sky-500/10 p-2 text-xs text-sky-300" data-testid="standby-phase">
+              {t('Promoting: {phase}…', { phase: phase(s.phase) })}
+            </p>
+            <p className="text-xs text-slate-400">{downtime}</p>
+          </>
+        ) : s?.status === 'ready' ? (
+          <>
+            <div className="space-y-1 text-xs text-slate-300" data-testid="standby-ready">
+              <p>
+                {t('Behind the primary')}:{' '}
+                {s.lagBytes != null
+                  ? t('{bytes} as of {time}', { bytes: formatBytes(s.lagBytes), time: s.measuredAt ? formatDateTime(s.measuredAt) : '' })
+                  : t('unknown')}
+              </p>
+              <p className="font-mono text-slate-400">{s.containerName}</p>
+              {s.error && <p className="text-rose-300">{s.error}</p>}
+            </div>
+            {data.promoteRefusal && (
+              <p className="rounded-lg bg-amber-500/10 p-2 text-xs text-amber-200" data-testid="standby-promote-refusal">
+                {data.promoteRefusal.message}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => setConfirm('planned')} disabled={busy || !!data.promoteRefusal}>
+                {t('Promote the standby')}
+              </Button>
+              {data.promoteRefusal?.code === 'standby_primary_down' && (
+                <Button size="sm" variant="secondary" onClick={() => setConfirm('unplanned')} disabled={busy}>
+                  {t('Promote without the handover')}
+                </Button>
+              )}
+              <Button size="sm" variant="secondary" onClick={() => setConfirm('remove')} disabled={busy}>
+                {t('Remove standby')}
+              </Button>
+            </div>
+          </>
+        ) : s?.status === 'promoted' ? (
+          <>
+            <div className="space-y-1 rounded-lg bg-emerald-500/10 p-3 text-xs text-emerald-200" data-testid="standby-promoted">
+              <p>
+                {t('Promoted on {time} ({handover}). The database runs on {volume}.', {
+                  time: s.promotedAt ? formatDateTime(s.promotedAt) : '',
+                  handover: s.handover === 'unplanned' ? t('without the handover') : t('with the handover'),
+                  volume: s.volumeName,
+                })}
+              </p>
+              <p className="text-slate-300">
+                {t('The volume it ran on before, {volume}, is kept until you delete it. It must never be started again as this database: it holds the rows the standby had not replayed.', { volume: s.previousVolume ?? '' })}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" onClick={() => setConfirm('finalize')} disabled={busy}>
+                {t('Delete the previous volume')}
+              </Button>
+              {canCreate && (
+                <Button size="sm" onClick={() => setConfirm('create')} disabled={busy}>
+                  {t('Create standby')}
+                </Button>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            {s?.error && <p className="rounded-lg bg-rose-500/10 p-2 text-xs text-rose-300">{t('Its last error: {error}', { error: s.error })}</p>}
+            {data.refusal ? (
+              <p className="text-sm text-slate-500" data-testid="standby-refusal">{data.refusal.message}</p>
+            ) : canCreate ? (
+              <Button size="sm" onClick={() => setConfirm('create')} disabled={busy}>
+                {t('Create standby')}
+              </Button>
+            ) : null}
+          </>
+        )}
+      </CardBody>
+
+      <ConfirmDialog
+        open={confirm === 'create'}
+        title={t('Create a standby?')}
+        message={t('A base backup is taken and extracted into a new volume, about the size of the data directory, and a second container replays the archive.')}
+        confirmLabel={t('Create standby')}
+        confirmDisabled={busy}
+        onConfirm={() => create.mutate()}
+        onClose={() => setConfirm(null)}
+      />
+      <ConfirmDialog
+        open={confirm === 'planned'}
+        title={t('Promote the standby?')}
+        message={`${t('The primary is made read-only, its last changes reach the standby, and the standby becomes the database. Nothing committed is lost.')} ${downtime}`}
+        confirmLabel={t('Promote the standby')}
+        confirmWord={db.name}
+        confirmDisabled={busy}
+        onConfirm={() => promote.mutate('planned')}
+        onClose={() => setConfirm(null)}
+      />
+      <ConfirmDialog
+        open={confirm === 'unplanned'}
+        title={t('Promote without the handover?')}
+        message={`${t('The primary does not answer, so it cannot hand over: what it had not archived (up to a minute of changes) will be missing, and its volume keeps it.')} ${downtime}`}
+        confirmLabel={t('Promote without the handover')}
+        confirmWord={db.name}
+        confirmDisabled={busy}
+        onConfirm={() => promote.mutate('unplanned')}
+        onClose={() => setConfirm(null)}
+      />
+      <ConfirmDialog
+        open={confirm === 'remove'}
+        title={t('Remove the standby?')}
+        message={t('Its container and its volume are deleted. The base backup it was built from stays in the archive.')}
+        confirmLabel={t('Remove standby')}
+        confirmDisabled={busy}
+        onConfirm={() => remove.mutate()}
+        onClose={() => setConfirm(null)}
+      />
+      <ConfirmDialog
+        open={confirm === 'finalize'}
+        title={t('Delete {volume}?', { volume: s?.previousVolume ?? '' })}
+        message={t('The volume the database ran on before the promotion is deleted. Nothing leads back to it afterwards.')}
+        confirmLabel={t('Delete the previous volume')}
+        confirmWord={db.name}
+        confirmDisabled={busy}
+        onConfirm={() => finalize.mutate()}
+        onClose={() => setConfirm(null)}
+      />
+    </Card>
+  );
+}

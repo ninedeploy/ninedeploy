@@ -2264,6 +2264,10 @@ export const databases = sqliteTable(
     // moment the database has only its dumps to recover from; the card, the
     // Doctor and `pitr status` say so until it is turned on again.
     pitrDisabledAt: integer('pitr_disabled_at', { mode: 'timestamp' }),
+    // N12: the name of the WAL archive volume when it is not `<volume_name>-wal`.
+    // A standby that was promoted brings its own data volume, and the archive
+    // stays where the primary wrote it; NULL on every other row.
+    pitrArchiveVolume: text('pitr_archive_volume'),
     createdAt: ts('created_at'),
     updatedAt: tsUpdatable('updated_at'),
   },
@@ -2272,6 +2276,55 @@ export const databases = sqliteTable(
     // SQLite does not auto-index FK columns; project listings join on it.
     projectIdx: index('databases_project_idx').on(t.projectId),
     serverIdx: index('databases_server_idx').on(t.serverId),
+  }),
+);
+
+// ─── N12: standby replicas of a PostgreSQL database (lib/databaseStandby.ts) ──
+// One row per standby built for a database on the panel host from its WAL
+// archive, which is also the record of its promotion: what it was built from,
+// how far it had replayed, and which volume the promotion left behind. At most
+// one standby of a database is live (the partial unique index); rows of
+// finished standbys stay as history until the hourly retention prunes them.
+export const databaseStandbyStatus = ['building', 'ready', 'promoting', 'promoted', 'finalized', 'failed', 'removed'] as const;
+export const databaseStandbys = sqliteTable(
+  'database_standbys',
+  {
+    id: id(),
+    databaseId: integer('database_id')
+      .notNull()
+      .references((): AnySQLiteColumn => databases.id, { onDelete: 'cascade' }),
+    containerName: text('container_name').notNull(),
+    volumeName: text('volume_name').notNull(),
+    /** The base backup of the archive the standby was built from. Retention keeps it, and the WAL after it, while the standby lives. */
+    baseBackup: text('base_backup').notNull(),
+    status: text('status', { enum: databaseStandbyStatus }).notNull().default('building'),
+    /** Where a building or a promoting standby is (backup, prepare, start; catchup, stop-primary, promote, switch, start). */
+    phase: text('phase'),
+    /** After the switch: the volume the database ran on before it. Kept until finalized; it must never be started again as this database. */
+    previousVolume: text('previous_volume'),
+    /** The standby's replayed LSN and its distance to the primary, as last measured. */
+    replayLsn: text('replay_lsn'),
+    lagBytes: integer('lag_bytes'),
+    measuredAt: integer('measured_at', { mode: 'timestamp' }),
+    /** How the primary was left: `planned` (it answered and was stopped once the standby had caught up) or `unplanned` (it did not answer; what it had not archived is missing). */
+    handover: text('handover'),
+    /** A fixed message; never PostgreSQL's own log lines. */
+    error: text('error'),
+    createdByUserId: integer('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: ts('created_at'),
+    updatedAt: tsUpdatable('updated_at'),
+    readyAt: integer('ready_at', { mode: 'timestamp' }),
+    promotedAt: integer('promoted_at', { mode: 'timestamp' }),
+    finalizedAt: integer('finalized_at', { mode: 'timestamp' }),
+  },
+  (t) => ({
+    databaseCreatedIdx: index('database_standbys_database_created_idx').on(t.databaseId, t.createdAt),
+    statusIdx: index('database_standbys_status_idx').on(t.status),
+    // One live standby (building, ready or promoting) per database. The condition is
+    // written out: SQLite takes no parameters in the WHERE clause of a partial index.
+    liveIdx: uniqueIndex('database_standbys_live_idx')
+      .on(t.databaseId)
+      .where(sql`${t.status} in ('building', 'ready', 'promoting')`),
   }),
 );
 
@@ -3117,6 +3170,8 @@ export type DatabaseImport = typeof databaseImports.$inferSelect;
 export type NewDatabaseImport = typeof databaseImports.$inferInsert;
 export type DatabaseUpgrade = typeof databaseUpgrades.$inferSelect;
 export type NewDatabaseUpgrade = typeof databaseUpgrades.$inferInsert;
+export type DatabaseStandby = typeof databaseStandbys.$inferSelect;
+export type NewDatabaseStandby = typeof databaseStandbys.$inferInsert;
 export type SecretProvider = typeof secretProviders.$inferSelect;
 export type NewSecretProvider = typeof secretProviders.$inferInsert;
 export type TerminalSession = typeof terminalSessions.$inferSelect;

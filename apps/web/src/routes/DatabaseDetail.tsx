@@ -51,6 +51,7 @@ import { BackupScheduleCard } from './database/BackupScheduleCard.js';
 import { BackupReplicasCard } from './database/BackupReplicasCard.js';
 import { PitrCard } from './database/PitrCard.js';
 import { RemotePitrCard } from './database/RemotePitrCard.js';
+import { StandbyCard } from './database/StandbyCard.js';
 import { UpgradeCard } from './database/UpgradeCard.js';
 import { VersionCard } from './database/VersionCard.js';
 import { ImportCard } from './database/ImportCard.js';
@@ -369,6 +370,7 @@ export function DatabaseDetail() {
           <BackupReplicasCard dbId={db.id} />
           <PitrCard db={db} />
           <RemotePitrCard db={db} />
+          <StandbyCard db={db} />
           <section id={IMPORT_DUMP_ANCHOR} ref={importSection} tabIndex={-1} aria-label={t('Import a dump')}>
             <ImportCard key={db.id} db={db} />
           </section>

@@ -3,6 +3,7 @@ import { pruneReleaseImages } from '../lib/releaseImageRetention.js';
 import type { DB } from '@ninedeploy/db';
 import {
   databases,
+  databaseStandbys,
   deployments,
   domains,
   installedPlugins,
@@ -311,12 +312,15 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
   const [allContainers, df] = await Promise.all([listAllContainers(), dockerDiskFacts()]);
   const containerByName = new Map(allContainers.map((c) => [c.name, c]));
 
-  const [svcs, dbs, volumeAttachments, activeDeploys] = await Promise.all([
+  const [svcs, dbs, volumeAttachments, activeDeploys, standbyRows] = await Promise.all([
     db.select().from(services),
     db.select().from(databases),
     db.select().from(serviceVolumeAttachments),
     db.select().from(deployments),
+    db.select().from(databaseStandbys),
   ]);
+  // N12: the standbys that should be replaying now.
+  const readyStandbys = standbyRows.filter((s) => s.status === 'ready');
   const activeDeployRows = activeDeploys.filter((d) => d.status === 'queued' || d.status === 'building' || d.status === 'deploying');
   const runtimeIds = new Set(svcs.map((s) => s.runtimeId).filter((r): r is string => Boolean(r)));
   const dbContainerNames = new Set(dbs.map((d) => d.containerName).filter(Boolean) as string[]);
@@ -467,6 +471,23 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
         'MySQL, MariaDB and MongoDB upgrade data in place with no way back. Name the release the data runs before the first start: ' +
         'Set version on the database page, or ninedeploy databases version set <id> <release>.',
       target: { type: 'database', name: d.name, id: d.id },
+      action: null,
+    });
+  }
+  // N12: a standby of a database that does not run. It is the database's
+  // second copy: one that is down protects nothing, and the lag on its row
+  // is no longer measured.
+  for (const s of readyStandbys) {
+    const name = dbs.find((d) => d.id === s.databaseId)?.name ?? `#${s.databaseId}`;
+    const c = containerByName.get(s.containerName);
+    if (c ? c.state === 'running' || c.state === 'restarting' : await containerRunning(s.containerName)) continue;
+    finding({
+      id: `standby_down:${s.id}`,
+      kind: 'standby_down',
+      severity: 'warn',
+      title: `The standby of "${name}" is not running (its container is ${c ? c.state : 'gone'})`,
+      detail: 'It stopped replaying the WAL archive, so a promotion now would miss everything since. Remove the standby and create it again.',
+      target: { type: 'database', name, id: s.databaseId },
       action: null,
     });
   }

@@ -18,6 +18,7 @@ import { databaseBackupPolicyRoutes } from './backupPolicy.js';
 import { databasePublicAccessRoutes } from './databasePublicAccess.js';
 import { databaseImportRoutes } from './databaseImports.js';
 import { databaseUpgradeRoutes } from './databaseUpgrades.js';
+import { databaseStandbyRoutes } from './databaseStandbys.js';
 import { databaseVersionRoutes } from './databaseVersions.js';
 import { volumeImportRoutes } from './volumeImports.js';
 import { pgbouncerRoutes } from './pgbouncer.js';
@@ -195,6 +196,8 @@ export const apiRoutes: FastifyPluginAsync = async (app) => {
   await app.register(databaseUpgradeRoutes, { prefix: '/databases' });
   // N12: the release of a database that has no version (lib/databaseVersion.ts).
   await app.register(databaseVersionRoutes, { prefix: '/databases' });
+  // N12: a standby of a PostgreSQL database, and its promotion (lib/databaseStandby.ts).
+  await app.register(databaseStandbyRoutes, { prefix: '/databases' });
   await app.register(volumeImportRoutes, { prefix: '/services' });
   // Deployment lanes (production / staging / development) per workspace.
   await app.register(environmentRoutes, { prefix: '/environments' });

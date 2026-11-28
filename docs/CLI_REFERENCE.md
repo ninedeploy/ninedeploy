@@ -402,6 +402,14 @@ ninedeploy databases version [options] [command]
 
 The release of a database from an install before 0.18.28 that has no version, or whose version was named by hand: show it, or name it before the first start
 
+### `databases standby`
+
+```
+ninedeploy databases standby [options] [command]
+```
+
+A standby replica of a PostgreSQL database on the panel host, replaying its WAL archive: show it, build it, or promote it by hand (no automatic failover)
+
 ### `databases pitr`
 
 ```

@@ -40,6 +40,7 @@ import { databasePgbouncer } from './commands/pgbouncer.js';
 import { pitrBaseBackup, pitrDisable, pitrEnable, pitrRecover, pitrRecoveries, pitrStatus } from './commands/pitr.js';
 import { upgradeFinalize, upgradeRollback, upgradeStart, upgradeStatus } from './commands/databaseUpgrade.js';
 import { versionSet, versionShow } from './commands/databaseVersion.js';
+import { standbyCreate, standbyFinalize, standbyPromote, standbyRemove, standbyStatusCmd } from './commands/databaseStandby.js';
 import { backupPolicyGet, backupPolicySet } from './commands/backupPolicy.js';
 import { logsSearch } from './commands/logs.js';
 import {
@@ -391,6 +392,25 @@ versionCmd.command('show <dbId>').description('What is known about the release s
 versionCmd.command('set <dbId> <release>').description('Name the release the data runs, before the first start (database admin)')
   .option('-y, --yes', 'Skip the confirmation')
   .action((dbId: string, release: string, o: { yes?: boolean }) => versionSet(getClient(), dbId, release, o));
+
+// ── A standby replica of a PostgreSQL database (N12) ──────────────────────
+const standbyCmd = databases
+  .command('standby')
+  .description('A standby replica of a PostgreSQL database on the panel host, replaying its WAL archive: show it, build it, or promote it by hand (no automatic failover)');
+standbyCmd.command('status <dbId>').description('The standby, how far behind the primary it is, and what can be done with it')
+  .action((dbId: string) => standbyStatusCmd(getClient(), dbId));
+standbyCmd.command('create <dbId>').description('Build a standby from the newest base backup; the build runs in the background (database admin)')
+  .action((dbId: string) => standbyCreate(getClient(), dbId));
+standbyCmd.command('remove <dbId>').description('Remove a standby that is ready: its container and its volume (database admin)')
+  .option('-y, --yes', 'Skip the confirmation')
+  .action((dbId: string, o: { yes?: boolean }) => standbyRemove(getClient(), dbId, o));
+standbyCmd.command('promote <dbId>').description('Promote the standby by hand: it becomes the database (database admin)')
+  .option('-y, --yes', 'Skip the confirmation')
+  .option('--no-handover', 'Promote although the primary does not answer: what it had not archived (up to a minute of commits) will be missing')
+  .action((dbId: string, o: { yes?: boolean; handover?: boolean }) => standbyPromote(getClient(), dbId, o));
+standbyCmd.command('finalize <dbId>').description('Delete the volume the database ran on before the promotion; nothing leads back to it (database admin)')
+  .option('-y, --yes', 'Skip the confirmation')
+  .action((dbId: string, o: { yes?: boolean }) => standbyFinalize(getClient(), dbId, o));
 
 // ── PostgreSQL point-in-time recovery (R3) ───────────────────────────────
 const pitrCmd = databases

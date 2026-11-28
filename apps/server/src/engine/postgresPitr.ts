@@ -34,7 +34,7 @@ import {
   volumeExists,
   withDatabaseOperationLock,
 } from './database.js';
-import { PITR_ARCHIVE_MOUNT, PITR_BASE_DIR, PITR_HELPER_FLAGS, PITR_OWNERSHIP_CAPS, PITR_RESTORE_COMMAND, PITR_WAL_DIR, pitrArchiveVolume } from './pitrArchive.js';
+import { PITR_ARCHIVE_MOUNT, PITR_BASE_DIR, PITR_HELPER_FLAGS, PITR_OWNERSHIP_CAPS, PITR_RESTORE_COMMAND, PITR_WAL_DIR, pitrArchiveOf } from './pitrArchive.js';
 
 const swallow = () => {};
 
@@ -72,6 +72,12 @@ export function lsnOrdinal(lsn: string): number | null {
   const m = /^([0-9A-F]{1,8})\/([0-9A-F]{1,8})$/i.exec(lsn.trim());
   if (!m) return null;
   return Number.parseInt(m[1]!, 16) * SEGMENTS_PER_ID + Math.floor(Number.parseInt(m[2]!, 16) / PITR_SEGMENT_BYTES);
+}
+
+/** The LSN as one number of bytes, for a distance between two of them (N12: how far a standby is behind). */
+export function lsnBytes(lsn: string): number | null {
+  const m = /^([0-9A-F]{1,8})\/([0-9A-F]{1,8})$/i.exec(lsn.trim());
+  return m ? Number.parseInt(m[1]!, 16) * 2 ** 32 + Number.parseInt(m[2]!, 16) : null;
 }
 
 // ── inventory ─────────────────────────────────────────────────────────────
@@ -180,17 +186,33 @@ export function parseArchiveListing(text: string): PitrInventory {
   return { segments, baseBackups, pendingBaseDirs: pending, partialFiles, archiveBytes };
 }
 
-/** The archived segments from `base` on, while they are contiguous; `missing` names the first absent one after them. */
+/**
+ * The archived segments from `base` on, while they are contiguous; `missing`
+ * names the first absent one after them. A run follows the archive onto a
+ * newer timeline when the old one stops there (N12: a standby that was
+ * promoted writes on from the fork, where the first segment of the new
+ * timeline follows the last one of the old). Segments of an older timeline
+ * are never read.
+ */
 export function contiguousRun(inv: PitrInventory, base: PitrBaseBackup): { run: PitrSegment[]; missing: string | null } {
   const start = parseSegment(base.startSegment);
   if (!start) return { run: [], missing: base.startSegment };
-  const byOrdinal = new Map(inv.segments.filter((s) => s.timeline === start.timeline).map((s) => [s.ordinal, s]));
-  const newest = Math.max(start.ordinal, ...byOrdinal.keys());
+  const at = new Map<number, PitrSegment[]>();
+  for (const s of inv.segments) {
+    if (s.timeline < start.timeline || s.ordinal < start.ordinal) continue;
+    const list = at.get(s.ordinal);
+    if (list) list.push(s);
+    else at.set(s.ordinal, [s]);
+  }
+  let newest = start.ordinal - 1;
+  for (const ordinal of at.keys()) newest = Math.max(newest, ordinal);
   const run: PitrSegment[] = [];
+  let timeline = start.timeline;
   for (let ordinal = start.ordinal; ordinal <= newest; ordinal++) {
-    const segment = byOrdinal.get(ordinal);
-    if (!segment) return { run, missing: segmentName(start.timeline, ordinal) };
-    run.push(segment);
+    const next = (at.get(ordinal) ?? []).filter((s) => s.timeline >= timeline).sort((a, b) => a.timeline - b.timeline)[0];
+    if (!next) return { run, missing: segmentName(timeline, ordinal) };
+    timeline = next.timeline;
+    run.push(next);
   }
   return { run, missing: null };
 }
@@ -287,8 +309,10 @@ function pgImage(d: Database): string {
 }
 
 function archiveVolumeOf(d: Database): string {
-  if (!d.volumeName) throw new Error('database has no volume name');
-  return pitrArchiveVolume(d.volumeName);
+  // N12: a promoted standby brought its own data volume; the archive stays where the primary wrote it.
+  const archive = pitrArchiveOf(d);
+  if (!archive) throw new Error('database has no volume name');
+  return archive;
 }
 
 const ARCHIVE_LISTING = [
@@ -385,7 +409,7 @@ export const PITR_BASE_BACKUP_TIMEOUT_MS = 6 * 60 * 60_000;
  * PITR restarts the database and takes the first base backup right away;
  * `docker run -d` returns before PostgreSQL is up (or done with crash recovery).
  */
-async function waitForPostgres(cn: string, attempts: number, pollMs: number): Promise<void> {
+export async function waitForPostgres(cn: string, attempts: number, pollMs: number): Promise<void> {
   for (let i = 0; i < attempts; i++) {
     try {
       await capture('docker', ['exec', '-u', 'postgres', cn, 'pg_isready', '-q', '-h', '/var/run/postgresql'], { timeoutMs: 10_000 });
@@ -408,28 +432,36 @@ export async function takePitrBaseBackup(
   now = new Date(),
   ready: { attempts?: number; pollMs?: number } = {},
 ): Promise<string> {
+  return withDatabaseOperationLock(d.id, log, () => takePitrBaseBackupHeld(d, log, now, ready));
+}
+
+/** {@link takePitrBaseBackup} for a caller that holds the database's operation locks (a standby's build or promotion). */
+export async function takePitrBaseBackupHeld(
+  d: Database,
+  log: (line: string) => void,
+  now = new Date(),
+  ready: { attempts?: number; pollMs?: number } = {},
+): Promise<string> {
   const cn = d.containerName;
   if (!cn) throw new Error('database has no container name');
-  return withDatabaseOperationLock(d.id, log, async () => {
-    if (!(await containerRunning(cn))) throw new Error('The database is not running');
-    await waitForPostgres(cn, ready.attempts ?? 90, ready.pollMs ?? 2_000);
-    const label = baseBackupLabel(now);
-    const dir = `${PITR_BASE_DIR}/${label}`;
-    log(`Taking base backup ${label} …`);
-    try {
-      await run(
-        'docker',
-        ['exec', '-u', 'postgres', cn, 'pg_basebackup', '-h', '/var/run/postgresql', '-U', d.username ?? 'nine', '-D', dir, '-Ft', '-z', '-X', 'none', '-c', 'fast', '-l', label],
-        { timeoutMs: PITR_BASE_BACKUP_TIMEOUT_MS, heartbeatMs: 60_000, heartbeatLabel: `Base backup ${label}` },
-        log,
-      );
-    } catch (err) {
-      await run('docker', ['exec', '-u', 'postgres', cn, 'rm', '-rf', dir], {}, swallow).catch(() => undefined);
-      throw err;
-    }
-    log(`Base backup ${label} finished`);
-    return label;
-  });
+  if (!(await containerRunning(cn))) throw new Error('The database is not running');
+  await waitForPostgres(cn, ready.attempts ?? 90, ready.pollMs ?? 2_000);
+  const label = baseBackupLabel(now);
+  const dir = `${PITR_BASE_DIR}/${label}`;
+  log(`Taking base backup ${label} …`);
+  try {
+    await run(
+      'docker',
+      ['exec', '-u', 'postgres', cn, 'pg_basebackup', '-h', '/var/run/postgresql', '-U', d.username ?? 'nine', '-D', dir, '-Ft', '-z', '-X', 'none', '-c', 'fast', '-l', label],
+      { timeoutMs: PITR_BASE_BACKUP_TIMEOUT_MS, heartbeatMs: 60_000, heartbeatLabel: `Base backup ${label}` },
+      log,
+    );
+  } catch (err) {
+    await run('docker', ['exec', '-u', 'postgres', cn, 'rm', '-rf', dir], {}, swallow).catch(() => undefined);
+    throw err;
+  }
+  log(`Base backup ${label} finished`);
+  return label;
 }
 
 /** Leftovers older than this are removed by the retention sweep. */
@@ -437,12 +469,23 @@ const STALE_LEFTOVER_MS = 24 * 60 * 60_000;
 /** An interrupted `archive_command` upload: a segment, a backup history or a timeline history file. */
 const PARTIAL_UPLOAD = /^(?:[0-9A-F]{24}(?:\.[0-9A-F]{8}\.backup)?|[0-9A-F]{8}\.history)\.gz\.part$/;
 
-/** What a retention pass removes: base backups past the retention (the newest stays), with the WAL only they need. */
-export function retentionPlan(inv: PitrInventory, retentionDays: number, now: Date): { removeBases: PitrBaseBackup[]; keepFrom: PitrBaseBackup | null } {
+/**
+ * What a retention pass removes: base backups past the retention (the newest
+ * stays), with the WAL only they need. A base backup in `keepLabels` stays
+ * too, with everything after it (N12: the one a live standby was built from,
+ * which is still replaying from there).
+ */
+export function retentionPlan(
+  inv: PitrInventory,
+  retentionDays: number,
+  now: Date,
+  keepLabels: readonly string[] = [],
+): { removeBases: PitrBaseBackup[]; keepFrom: PitrBaseBackup | null } {
   const bases = inv.baseBackups;
   if (!bases.length) return { removeBases: [], keepFrom: null };
+  const keep = new Set(keepLabels);
   const horizon = now.getTime() - retentionDays * 24 * 60 * 60_000;
-  let firstKept = bases.findIndex((b) => b.finishedAt.getTime() >= horizon);
+  let firstKept = bases.findIndex((b) => b.finishedAt.getTime() >= horizon || keep.has(b.label));
   // Every base backup is past the retention: the newest one stays.
   if (firstKept === -1) firstKept = bases.length - 1;
   return { removeBases: bases.slice(0, firstKept), keepFrom: bases[firstKept]! };
@@ -455,9 +498,15 @@ export function retentionPlan(inv: PitrInventory, retentionDays: number, now: Da
  * upload). Never runs while `busy` (a recovery reading this archive, or a
  * base backup writing it).
  */
-export async function prunePitrArchive(d: Database, retentionDays: number, log: (line: string) => void, now = new Date()): Promise<{ removedBases: string[] }> {
+export async function prunePitrArchive(
+  d: Database,
+  retentionDays: number,
+  log: (line: string) => void,
+  now = new Date(),
+  keepLabels: readonly string[] = [],
+): Promise<{ removedBases: string[] }> {
   const inv = await readPitrInventory(d);
-  const { removeBases, keepFrom } = retentionPlan(inv, retentionDays, now);
+  const { removeBases, keepFrom } = retentionPlan(inv, retentionDays, now, keepLabels);
   const stale = now.getTime() - STALE_LEFTOVER_MS;
   const staleDirs = inv.pendingBaseDirs.filter((p) => p.modifiedAt.getTime() < stale).map((p) => p.label);
   const staleParts = inv.partialFiles.filter((p) => p.modifiedAt.getTime() < stale).map((p) => p.name);
@@ -543,9 +592,11 @@ export async function recoverPostgresToPoint(
   const mount = resolveVolumePath(cfg, source.version);
   const dataDir = resolveDataDir(cfg, source.version);
   const archive = `${archiveVolumeOf(source)}:${PITR_ARCHIVE_MOUNT}:ro`;
+  // N12: a run that crosses onto a newer timeline (a promoted standby) must follow it: `current` would stop at the fork.
+  const last = plan.segments.at(-1)!;
   const settings = [
     `restore_command = '${PITR_RESTORE_COMMAND}'`,
-    "recovery_target_timeline = 'current'",
+    `recovery_target_timeline = '${last.timeline > plan.base.timeline ? 'latest' : 'current'}'`,
     "recovery_target_action = 'promote'",
     ...(targetTime ? [`recovery_target_time = '${recoveryTargetTime(targetTime)}'`] : []),
     '',
@@ -605,7 +656,7 @@ export async function recoverPostgresToPoint(
     } else {
       const ended = recovery.redoDoneAt ? lsnOrdinal(recovery.redoDoneAt) : null;
       if (ended !== plan.newestOrdinal) {
-        throw new PitrRefusal(`The replay stopped${ended === null ? '' : ` in segment ${segmentName(plan.base.timeline, ended)}`}, before the newest archived segment ${segmentName(plan.base.timeline, plan.newestOrdinal)}: the archive is damaged there. Recover to an earlier time.`);
+        throw new PitrRefusal(`The replay stopped${ended === null ? '' : ` in segment ${segmentName(last.timeline, ended)}`}, before the newest archived segment ${segmentName(last.timeline, plan.newestOrdinal)}: the archive is damaged there. Recover to an earlier time.`);
       }
       recoveredTo = `the end of the archive (${recovery.redoDoneAt})`;
     }

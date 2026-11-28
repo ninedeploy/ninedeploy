@@ -9,6 +9,7 @@ import {
   databaseImportCreate,
   databaseUpgradeStart,
   databaseVersionSet,
+  databaseStandbyPromote,
   volumeImportCreate,
   publicAccessPut,
   setLimits,
@@ -379,6 +380,45 @@ export const databasesSpecs: RouteSpecMap = {
     body: databaseVersionSet,
     validation: 'zod',
     responseType: 'LegacyVersionStatus',
+  },
+  'GET /v1/databases/:id/standby': {
+    summary: "A database's standby replica: its state and lag, why none can be made, and why it cannot be promoted",
+    description:
+      'N12: a standby is a second copy of a PostgreSQL database on the panel host, built from the newest base backup and replaying its WAL archive (point-in-time recovery must be on). A commit is on it within about a minute.',
+    tag: 'databases',
+    floor: 'viewer',
+    responseType: 'StandbyStatus',
+  },
+  'POST /v1/databases/:id/standby': {
+    summary: 'Build a standby from the newest base backup; 202, the build runs in the background',
+    description: 'Its volume holds a copy of the data directory; its container answers read-only queries while it replays the archive.',
+    tag: 'databases',
+    floor: 'admin',
+    successStatuses: [202],
+    responseType: 'DatabaseStandbyInfo',
+  },
+  'DELETE /v1/databases/:id/standby': {
+    summary: 'Remove a standby that is ready: its container and its volume',
+    description: 'The base backup it was built from stays in the archive, under the retention.',
+    tag: 'databases',
+    floor: 'admin',
+  },
+  'POST /v1/databases/:id/standby/promote': {
+    summary: 'Promote the standby by hand: it becomes the database',
+    description:
+      'With the handover (the default) the primary answers: it is made read-only, its last WAL reaches the standby, and nothing committed is lost. Without it the primary does not answer, and what it had not archived (up to a minute of commits) is missing. The database stops for a few seconds; its hostname and password do not change. The volume it ran on before is kept until finalize, and must never be started again as this database. Automatic failover is not part of this.',
+    tag: 'databases',
+    floor: 'admin',
+    successStatuses: [202],
+    body: databaseStandbyPromote,
+    validation: 'zod',
+    responseType: 'DatabaseStandbyInfo',
+  },
+  'POST /v1/databases/:id/standby/finalize': {
+    summary: 'Delete the volume the database ran on before its standby was promoted',
+    description: 'Nothing leads back to it after this.',
+    tag: 'databases',
+    floor: 'admin',
   },
   'GET /v1/services/:id/volume-imports': {
     summary: "List a service's volume imports",

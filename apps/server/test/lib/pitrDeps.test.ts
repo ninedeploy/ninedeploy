@@ -56,14 +56,15 @@ describe('pitrDeps', () => {
     expect(await pitrDeps.volumeExists('v')).toBe(true);
     await pitrDeps.removeVolume('v', log);
     expect(await pitrDeps.baseBackup(d, log)).toBe('nd-x');
-    await pitrDeps.prune(d, 7, log);
+    // N12: the base backups a standby still replays from are passed on, and kept.
+    await pitrDeps.prune(d, 7, log, ['nd-x']);
     await pitrDeps.inventory(d);
     await pitrDeps.archiver(d);
     await pitrDeps.recover(d, t, null, log);
     expect(engine.calls).toEqual([
       'startDatabase(main)', 'stopDatabase(main)', 'probeDatabaseCredentials(main,45,2000)', 'pitrPreflight(main)',
       'volumeExists(nd-db-main-data-wal)', 'removePitrArchive(main)', 'volumeExists(v)', 'removeVolume(v)',
-      'takePitrBaseBackup(main)', 'prunePitrArchive(main,7)', 'readPitrInventory(main)', 'pitrArchiverStats(main)',
+      'takePitrBaseBackup(main)', expect.stringMatching(/^prunePitrArchive\(main,7,.+,nd-x\)$/), 'readPitrInventory(main)', 'pitrArchiverStats(main)',
       'recoverPostgresToPoint(main,copy,null)',
     ]);
   });

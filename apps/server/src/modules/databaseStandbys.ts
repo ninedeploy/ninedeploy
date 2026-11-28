@@ -1,0 +1,74 @@
+import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
+import type { Database, DatabaseStandby } from '@ninedeploy/db';
+import { databaseStandbyPromote } from '@ninedeploy/schemas';
+import { conflict, parseId, unprocessable } from '../lib/errors.js';
+import { assertDatabaseRole, loadDatabaseForUser } from '../lib/resourceAccess.js';
+import { createStandby, finalizeStandby, promoteStandby, removeStandby, standbyStatus } from '../lib/databaseStandby.js';
+
+/**
+ * N12: a standby replica of a PostgreSQL database and its manual promotion
+ * (lib/databaseStandby.ts). Mounted under /databases.
+ *
+ *   GET    /:id/standby            the standby, why none can be made, why it cannot be promoted (viewer)
+ *   POST   /:id/standby            build one; 202, the build runs in the background (admin)
+ *   DELETE /:id/standby            remove a standby that is ready (admin)
+ *   POST   /:id/standby/promote    promote it, with or without the handover; 202 (admin)
+ *   POST   /:id/standby/finalize   delete the volume the database ran on before the promotion (admin)
+ *
+ * Creating, removing, promoting and finalizing take the database's admin
+ * role, like deleting it: a promotion stops the database for a moment.
+ */
+export const databaseStandbyRoutes: FastifyPluginAsync = async (app) => {
+  // Resolved per request: the wiring guard mounts this module on a bare Fastify.
+  app.addHook('onRequest', async (req: FastifyRequest, reply: FastifyReply) => {
+    await (app as FastifyInstance & { authenticate: (r: FastifyRequest, p: FastifyReply) => Promise<void> }).authenticate(req, reply);
+  });
+
+  const load = async (req: FastifyRequest, role: 'viewer' | 'admin'): Promise<Database> => {
+    const d = await loadDatabaseForUser(app.db, parseId((req.params as { id: string }).id), req.user!);
+    await assertDatabaseRole(app.db, d, req.user!, role);
+    return d;
+  };
+  const log = (line: string) => app.log.info({ component: 'database-standby' }, line);
+  // Two admissions racing in this process are stopped by the unique index (one live standby per database).
+  const admitting = new Set<number>();
+
+  app.get('/:id/standby', async (req) => {
+    const d = await load(req, 'viewer');
+    return standbyStatus(app.db, d);
+  });
+
+  app.post('/:id/standby', async (req, reply) => {
+    const d = await load(req, 'admin');
+    if (admitting.has(d.id)) throw conflict('A standby of this database is being created.');
+    admitting.add(d.id);
+    let row: DatabaseStandby;
+    try {
+      row = await createStandby(app.db, d, req.user!.id, log);
+    } finally {
+      admitting.delete(d.id);
+    }
+    return reply.code(202).send({ databaseId: d.id, standby: row });
+  });
+
+  app.delete('/:id/standby', async (req) => {
+    const d = await load(req, 'admin');
+    await removeStandby(app.db, d, req.user!.id, log);
+    return { ok: true };
+  });
+
+  app.post('/:id/standby/promote', async (req, reply) => {
+    const d = await load(req, 'admin');
+    const body = databaseStandbyPromote.safeParse(req.body ?? {});
+    if (!body.success) throw unprocessable(body.error.issues[0]!.message);
+    if (admitting.has(d.id)) throw conflict('A standby of this database is being created.');
+    const row = await promoteStandby(app.db, d, body.data, req.user!.id, log);
+    return reply.code(202).send({ databaseId: d.id, standby: row });
+  });
+
+  app.post('/:id/standby/finalize', async (req) => {
+    const d = await load(req, 'admin');
+    await finalizeStandby(app.db, d, req.user!.id, log);
+    return { ok: true };
+  });
+};

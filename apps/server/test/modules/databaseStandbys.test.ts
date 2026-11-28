@@ -1,0 +1,178 @@
+import { fileURLToPath } from 'node:url';
+import { eq } from 'drizzle-orm';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createDb, databases, databaseStandbys, type DB, runMigrations, users } from '@ninedeploy/db';
+import { buildTestApp } from '../helpers.js';
+
+const audit = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('../../src/lib/audit.js', () => ({ audit }));
+
+/**
+ * N12: the routes of a database's standby replica (modules/databaseStandbys.ts)
+ * over a real migrated SQLite, with Docker's answers injected where the
+ * library takes them, and the PITR switch refused while a standby replays.
+ */
+const { standbyDeps } = await import('../../src/lib/databaseStandby.js');
+const { databaseStandbyRoutes } = await import('../../src/modules/databaseStandbys.js');
+const { pitrRoutes } = await import('../../src/modules/pitr.js');
+const { databasesRoutes } = await import('../../src/modules/databases.js');
+
+let db: DB;
+const real = { ...standbyDeps };
+
+/** The world the standby lives in (as in test/lib/databaseStandby.test.ts). */
+function world() {
+  const calls: string[] = [];
+  const w = { primaryRunning: true, standbyRunning: false, inRecovery: true, replay: null as string | null, volumes: new Set(['nd-db-orders-data']) };
+  Object.assign(standbyDeps, {
+    containerRunning: async (container: string) => (container === 'nd-db-orders' ? w.primaryRunning : w.standbyRunning),
+    switchWal: async () => { calls.push('switch-wal'); w.replay = '0/4000000'; return '0/4000000'; },
+    primaryLsn: async () => '0/5000000',
+    state: async () => (w.standbyRunning ? { inRecovery: w.inRecovery, replayLsn: w.replay } : null),
+    setReadOnly: async () => undefined,
+    waitReady: async () => undefined,
+    promote: async () => { calls.push('promote'); w.inRecovery = false; },
+    removePrimary: async () => { calls.push('remove-primary'); w.primaryRunning = false; },
+    stopStandby: async () => { calls.push('stop-standby'); w.standbyRunning = false; },
+    start: async () => { calls.push('start'); w.primaryRunning = true; },
+    resetRestoreSetting: async () => undefined,
+    probe: async () => true,
+    attachBridges: async () => undefined,
+    maintenance: (_d: unknown, _log: unknown, op: () => Promise<unknown>) => op(),
+    baseBackup: async () => 'nd-20261128T110000000Z',
+    inventory: async () => ({ segments: [{ name: '000000010000000000000004', timeline: 1, ordinal: 4, sizeBytes: 1, archivedAt: new Date() }], baseBackups: [], pendingBaseDirs: [], partialFiles: [], archiveBytes: 0 }),
+    createVolume: async () => { w.volumes.add('nd-db-orders-data-sb1'); },
+    prepareVolume: async () => undefined,
+    startStandby: async () => { calls.push('start-standby'); w.standbyRunning = true; w.inRecovery = true; w.replay = '0/3000000'; },
+    volumeExists: async (name: string) => w.volumes.has(name),
+    removeVolume: async (name: string) => { calls.push(`remove-volume ${name}`); w.volumes.delete(name); },
+    dataDirBytes: async () => 1024 * 1024,
+    freeBytes: async () => 2 * 1024 ** 3,
+    sleep: async () => undefined,
+    now: () => Date.now(),
+  } satisfies Partial<typeof standbyDeps>);
+  return { calls, w };
+}
+
+beforeEach(async () => {
+  audit.mockClear();
+  Object.assign(standbyDeps, real);
+  ({ db } = createDb({ url: ':memory:' }));
+  await runMigrations(db, fileURLToPath(new URL('../../../../packages/db/src/migrations', import.meta.url)));
+  await db.insert(users).values({ id: 1, email: 'op@example.com', passwordHash: 'x', isOperator: true } as never);
+  await db.insert(databases).values({
+    id: 10, ownerUserId: 1, name: 'orders', slug: 'orders', engine: 'postgres', status: 'running', version: '18', pitrEnabled: true,
+    containerName: 'nd-db-orders', volumeName: 'nd-db-orders-data', passwordEncrypted: 'x',
+  } as never);
+});
+afterEach(() => {
+  Object.assign(standbyDeps, real);
+});
+
+async function app(opts: { pitr?: boolean; databases?: boolean } = {}) {
+  const a = await buildTestApp({ db });
+  await a.register(databaseStandbyRoutes, { prefix: '/v1/databases' });
+  if (opts.pitr) await a.register(pitrRoutes, { prefix: '/v1/databases' });
+  if (opts.databases) await a.register(databasesRoutes, { prefix: '/v1/databases' });
+  await a.ready();
+  return a;
+}
+const as = { 'x-test-user': '1', 'x-test-operator': 'true' };
+const standbyUrl = '/v1/databases/10/standby';
+const row = async () => (await db.query.databases.findFirst({ where: eq(databases.id, 10) }))!;
+const settledReady = () =>
+  vi.waitFor(async () => expect((await db.query.databaseStandbys.findFirst({ where: eq(databaseStandbys.databaseId, 10) }))?.status).toBe('ready'), { timeout: 4000 });
+
+describe('standby routes', () => {
+  it('GET says why no standby can be made while point-in-time recovery is off', async () => {
+    await db.update(databases).set({ pitrEnabled: false }).where(eq(databases.id, 10));
+    const a = await app();
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toEqual({
+      databaseId: 10, standby: null, refusal: { code: 'standby_pitr', message: 'Turn on point-in-time recovery first: the standby replays the database’s WAL archive.' }, promoteRefusal: { code: 'conflict', message: 'This database has no standby to promote.' },
+    });
+    expect((await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: {} })).json().error.code).toBe('standby_pitr');
+  });
+
+  it('POST builds one (202), GET follows it, and promoting with the handover ends on the standby’s volume', async () => {
+    const { calls } = world();
+    const a = await app();
+    const created = await a.inject({ method: 'POST', url: standbyUrl, headers: as });
+    expect(created.statusCode).toBe(202);
+    expect(created.json()).toMatchObject({ databaseId: 10, standby: { status: 'building', containerName: 'nd-db-orders-standby', volumeName: 'nd-db-orders-data-sb1' } });
+    await settledReady();
+    const status = (await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json();
+    expect(status).toMatchObject({ standby: { status: 'ready', lagBytes: 2 * 16 * 1024 * 1024 }, refusal: { code: 'standby_exists' }, promoteRefusal: null });
+
+    expect((await a.inject({ method: 'POST', url: `${standbyUrl}/promote`, headers: as, payload: { handover: 'maybe' } })).statusCode).toBe(422);
+    const running = await a.inject({ method: 'POST', url: `${standbyUrl}/promote`, headers: as, payload: { handover: 'unplanned' } });
+    expect(running.statusCode).toBe(409);
+    expect(running.json().error.code).toBe('standby_primary_running');
+
+    const promoted = await a.inject({ method: 'POST', url: `${standbyUrl}/promote`, headers: as, payload: {} });
+    expect(promoted.statusCode).toBe(202);
+    expect(promoted.json().standby).toMatchObject({ status: 'promoting', handover: 'planned' });
+    await vi.waitFor(async () => expect((await db.query.databaseStandbys.findFirst({ where: eq(databaseStandbys.databaseId, 10) }))?.status).toBe('promoted'), { timeout: 4000 });
+    expect(calls).toContain('switch-wal');
+    expect(await row()).toMatchObject({ volumeName: 'nd-db-orders-data-sb1', pitrArchiveVolume: 'nd-db-orders-data-wal', status: 'running' });
+
+    // The previous volume is deleted only on finalize.
+    expect((await a.inject({ method: 'DELETE', url: standbyUrl, headers: as })).statusCode).toBe(409);
+    const finalized = await a.inject({ method: 'POST', url: `${standbyUrl}/finalize`, headers: as, payload: {} });
+    expect(finalized.statusCode).toBe(200);
+    expect(calls.at(-1)).toBe('remove-volume nd-db-orders-data');
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json().standby.status).toBe('finalized');
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_create', 'orders', { databaseId: 10, standbyId: 1 });
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_promote', 'orders: planned handover', { databaseId: 10, standbyId: 1 });
+  });
+
+  it('DELETE removes a standby that is ready, and is refused when there is none', async () => {
+    const { calls } = world();
+    const a = await app();
+    expect((await a.inject({ method: 'DELETE', url: standbyUrl, headers: as })).statusCode).toBe(409);
+    await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: {} });
+    await settledReady();
+    expect((await a.inject({ method: 'DELETE', url: standbyUrl, headers: as })).json()).toEqual({ ok: true });
+    expect(calls.slice(-2)).toEqual(['stop-standby', 'remove-volume nd-db-orders-data-sb1']);
+    expect(await row()).toMatchObject({ volumeName: 'nd-db-orders-data' });
+  });
+
+  it('the database of another id, and a caller without a user', async () => {
+    world();
+    const a = await app();
+    expect((await a.inject({ method: 'GET', url: '/v1/databases/999/standby', headers: as })).statusCode).toBe(404);
+    expect((await a.inject({ method: 'GET', url: standbyUrl })).statusCode).toBe(401);
+    expect((await a.inject({ method: 'POST', url: standbyUrl, payload: {} })).statusCode).toBe(401);
+  });
+
+  it('stop, start, restart, limits and delete of the database refuse while its standby is being promoted', async () => {
+    world();
+    const a = await app({ databases: true });
+    await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: {} });
+    await settledReady();
+    await db.update(databaseStandbys).set({ status: 'promoting', phase: 'promote' }).where(eq(databaseStandbys.databaseId, 10));
+    for (const [method, url, payload] of [
+      ['POST', '/v1/databases/10/stop', undefined],
+      ['POST', '/v1/databases/10/start', undefined],
+      ['POST', '/v1/databases/10/restart', undefined],
+      ['PATCH', '/v1/databases/10/limits', { memLimitMb: 256 }],
+      ['DELETE', '/v1/databases/10', undefined],
+    ] as const) {
+      const res = await a.inject({ method, url, headers: as, ...(payload ? { payload } : {}) });
+      expect(res.statusCode, `${method} ${url}`).toBe(409);
+      expect(res.json().error?.message ?? res.body, `${method} ${url}`).toContain('promotion of the standby');
+    }
+  });
+
+  it('point-in-time recovery cannot be turned off while a standby replays the archive', async () => {
+    world();
+    const a = await app({ pitr: true });
+    await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: {} });
+    await settledReady();
+    const off = await a.inject({ method: 'PUT', url: '/v1/databases/10/pitr', headers: as, payload: { enabled: false } });
+    expect(off.statusCode).toBe(409);
+    expect(off.json().error).toEqual({ code: 'standby_exists', message: 'This database has a standby that replays its WAL archive. Remove the standby first.' });
+    expect(await row()).toMatchObject({ pitrEnabled: true, pitrDisabledAt: null });
+    await a.inject({ method: 'DELETE', url: standbyUrl, headers: as });
+    expect((await db.query.databaseStandbys.findFirst({ where: eq(databaseStandbys.databaseId, 10) }))?.status).toBe('removed');
+  });
+});

@@ -12,6 +12,7 @@ import {
   recoverInterruptedVolumeImports,
 } from '../lib/volumeImport.js';
 import { pruneFinishedUpgrades, recoverInterruptedUpgrades } from '../lib/databaseUpgrade.js';
+import { pruneFinishedStandbys } from '../lib/databaseStandby.js';
 import { pinUnversionedDatabases } from '../lib/databaseVersionPin.js';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -64,6 +65,7 @@ export default fp(
       await step('volume-orphan-staging', () => pruneOrphanVolumeStaging(fastify.db, undefined, now));
       await step('volume-retention', () => pruneFinishedVolumeImports(fastify.db, now));
       await step('upgrade-retention', () => pruneFinishedUpgrades(fastify.db, undefined, now));
+      await step('standby-retention', () => pruneFinishedStandbys(fastify.db, undefined, now));
     };
     const tick = async () => {
       try {

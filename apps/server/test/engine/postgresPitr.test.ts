@@ -83,11 +83,7 @@ vi.mock('../../src/engine/database.js', async () => {
   };
 });
 
-import {
-  archivingFailing, baseBackupLabel, contiguousRun, damagedSegments, lsnOrdinal, parseArchiveListing, parseSegment, PitrRefusal,
-  pitrArchiverStats, pitrPreflight, planRecovery, prunePitrArchive, prunePitrRecoveryHelpers, readPitrInventory, readRecoveryLog,
-  recoverableRanges, recoverPostgresToPoint, recoveryTargetTime, retentionPlan, segmentName, takePitrBaseBackup,
-} from '../../src/engine/postgresPitr.js';
+import { archivingFailing, baseBackupLabel, contiguousRun, damagedSegments, lsnOrdinal, parseArchiveListing, parseSegment, PitrRefusal, pitrArchiverStats, pitrPreflight, planRecovery, prunePitrArchive, prunePitrRecoveryHelpers, readPitrInventory, readRecoveryLog, recoverableRanges, recoverPostgresToPoint, recoveryTargetTime, retentionPlan, segmentName, takePitrBaseBackup, lsnBytes } from '../../src/engine/postgresPitr.js';
 
 const at = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 const seg = (n: number) => segmentName(1, n);
@@ -398,5 +394,108 @@ describe('a recovery into a new database', () => {
     docker.volumes.add('nd-db-restored-data');
     await expect(recoverPostgresToPoint(row(), target, null, () => undefined, opts)).rejects.toThrow(/already exists/);
     expect(docker.calls.some((c) => c.args.includes('prepare'))).toBe(false);
+  });
+});
+
+
+// ── N12: a promoted standby leaves two timelines in one archive ────────────
+// The archive as a promotion leaves it (measured on postgres:18.7): timeline 1
+// up to the fork, timeline 2 from the next segment on, a history file, and a
+// base backup on each timeline.
+describe('two timelines in one archive (N12)', () => {
+  const OLD = { label: 'nd-20261128T100300000Z', start: 3, tli: 1, stop: '2026-11-28T10:03:30Z' };
+  const NEW = { label: 'nd-20261128T100630000Z', start: 6, tli: 2, stop: '2026-11-28T10:06:30Z' };
+  const name = (tli: number, n: number) => segmentName(tli, n);
+  const twoTimelines = (old: number[], fresh: number[], bases = [OLD, NEW]) => {
+    const lines: string[] = [];
+    for (const n of old) lines.push(`W wal/${name(1, n)}.gz 40000 ${at('2026-11-28T10:00:00Z') + n * 60}`);
+    for (const n of fresh) lines.push(`W wal/${name(2, n)}.gz 40000 ${at('2026-11-28T10:00:00Z') + n * 60}`);
+    lines.push(`W wal/00000002.history.gz 300 ${at('2026-11-28T10:05:00Z')}`);
+    for (const b of bases) {
+      const file = `${name(b.tli, b.start)}.00000028.backup`;
+      lines.push(`W wal/${file}.gz 230 ${at(b.stop)}`, `B base/${b.label}/base.tar.gz 4184641 ${at(b.stop)}`);
+    }
+    for (const b of bases) {
+      const stamp = b.stop.replace('T', ' ').replace('Z', '');
+      lines.push(`H wal/${name(b.tli, b.start)}.00000028.backup.gz`);
+      lines.push(`| START WAL LOCATION: 0/${b.start.toString(16).toUpperCase()}000028 (file ${name(b.tli, b.start)})`);
+      lines.push(`| STOP WAL LOCATION: 0/${b.start.toString(16).toUpperCase()}000120 (file ${name(b.tli, b.start)})`);
+      lines.push(`| START TIME: ${stamp} UTC`, `| LABEL: ${b.label}`, `| START TIMELINE: ${b.tli}`, `| STOP TIME: ${stamp} UTC`);
+    }
+    return `${lines.join('\n')}\n`;
+  };
+  const target = row({ id: 8, name: 'restored', slug: 'restored', containerName: 'nd-db-restored', volumeName: 'nd-db-restored-data', passwordEncrypted: 'enc:new-secret' });
+  const opts = { now: (() => { let t = 0; return () => (t += 1000); })(), pollMs: 0, timeoutMs: 60_000 };
+
+  it('reads segments as bytes, for a distance between two of them', () => {
+    expect(lsnBytes('0/0')).toBe(0);
+    expect(lsnBytes('0/1000000')).toBe(16 * 1024 * 1024);
+    expect(lsnBytes('1/0')).toBe(2 ** 32);
+    expect(lsnBytes('0/5000000')! - lsnBytes('0/3000000')!).toBe(2 * 16 * 1024 * 1024);
+    expect(lsnBytes('nope')).toBeNull();
+  });
+
+  it('a run follows the archive onto the newer timeline, where the old one stops', () => {
+    const inv = parseArchiveListing(twoTimelines([1, 2, 3, 4], [5, 6, 7]));
+    expect(inv.baseBackups.map((b) => [b.label, b.timeline])).toEqual([[OLD.label, 1], [NEW.label, 2]]);
+    expect(inv.segments.map((s) => s.name)).toEqual([1, 2, 3, 4].map((n) => name(1, n)).concat([5, 6, 7].map((n) => name(2, n))));
+    const fromOld = contiguousRun(inv, inv.baseBackups[0]!);
+    expect(fromOld.missing).toBeNull();
+    expect(fromOld.run.map((s) => s.name)).toEqual([3, 4].map((n) => name(1, n)).concat([5, 6, 7].map((n) => name(2, n))));
+    // The newer base backup reads its own timeline only: nothing of the old one is replayed.
+    const fromNew = contiguousRun(inv, inv.baseBackups[1]!);
+    expect(fromNew.run.map((s) => s.name)).toEqual([6, 7].map((n) => name(2, n)));
+    // A gap on the new timeline is found there, named on it.
+    const holed = parseArchiveListing(twoTimelines([1, 2, 3, 4], [5, 7]));
+    expect(contiguousRun(holed, holed.baseBackups[0]!).missing).toBe(name(2, 6));
+    // The old timeline stopping before the new one starts is a gap, not a fork.
+    const forked = parseArchiveListing(twoTimelines([1, 2, 3], [5, 6]));
+    expect(contiguousRun(forked, forked.baseBackups[0]!).missing).toBe(name(1, 4));
+  });
+
+  it('the recoverable window spans the fork; a target after the newer base backup starts from it', () => {
+    const inv = parseArchiveListing(twoTimelines([1, 2, 3, 4], [5, 6, 7]));
+    expect(recoverableRanges(inv)).toHaveLength(1);
+    expect(recoverableRanges(inv)[0]!.from).toEqual(new Date(OLD.stop));
+    expect(recoverableRanges(inv)[0]!.to).toEqual(new Date((at('2026-11-28T10:00:00Z') + 7 * 60) * 1000));
+    const after = planRecovery(inv, new Date('2026-11-28T10:06:40Z'));
+    expect('base' in after && after.base.label).toBe(NEW.label);
+    expect('base' in after && after.segments.map((s) => s.timeline)).toEqual([2, 2]);
+    // Between the fork and the newer base backup: the old one, and the run crosses onto timeline 2.
+    const between = planRecovery(inv, new Date('2026-11-28T10:05:00Z'));
+    expect('base' in between && between.base.label).toBe(OLD.label);
+    expect('base' in between && between.segments.at(-1)!.timeline).toBe(2);
+    const before = planRecovery(inv, new Date('2026-11-28T10:02:00Z'));
+    expect('refusal' in before ? before.refusal : '').toMatch(/No base backup finished before/);
+  });
+
+  it('a replay that crosses onto the newer timeline follows it; one that stays on its own does not', async () => {
+    docker.listing = twoTimelines([1, 2, 3, 4], [5, 6, 7]);
+    // To the end of the archive: the newer base backup, timeline 2 only.
+    docker.recovery = ['t', 'f'];
+    docker.helperLog = ['LOG:  redo done at 0/7002830 system usage', 'LOG:  archive recovery complete'];
+    await recoverPostgresToPoint(row(), target, null, () => undefined, opts);
+    const input = () => docker.calls.find((c) => c.args.includes('prepare'))!.input;
+    expect(input()).toContain("recovery_target_timeline = 'current'");
+    // To a time between the fork and the newer base backup: from the old one, across the fork.
+    docker.calls = [];
+    docker.volumes.delete('nd-db-restored-data');
+    docker.recovery = ['f'];
+    docker.helperLog = ['LOG:  recovery stopping before commit of transaction 756, time 2026-11-28 10:05:02.713224+00', 'LOG:  redo done at 0/5002830'];
+    await recoverPostgresToPoint(row(), target, new Date('2026-11-28T10:05:00Z'), () => undefined, opts);
+    expect(input()).toContain("recovery_target_timeline = 'latest'");
+  });
+
+  it('retention keeps a base backup a standby still replays from, with everything after it', () => {
+    const now = new Date('2026-12-20T10:00:00Z');
+    const inv = parseArchiveListing(twoTimelines([1, 2, 3, 4], [5, 6, 7]));
+    // Both are past the retention: the newest stays, the old one goes.
+    expect(retentionPlan(inv, 7, now).removeBases.map((b) => b.label)).toEqual([OLD.label]);
+    // The standby was built from the old one: it stays too, and the WAL before it is what goes.
+    const pinned = retentionPlan(inv, 7, now, [OLD.label]);
+    expect(pinned.removeBases).toEqual([]);
+    expect(pinned.keepFrom?.label).toBe(OLD.label);
+    // A label that is not in the archive pins nothing.
+    expect(retentionPlan(inv, 7, now, ['nd-20200101T000000000Z']).removeBases.map((b) => b.label)).toEqual([OLD.label]);
   });
 });

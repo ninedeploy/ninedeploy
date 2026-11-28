@@ -18,7 +18,9 @@ import type {
   DatabaseImportCreate,
   DatabaseUpgrade,
   DatabaseUpgradeOptions,
+  DatabaseStandbyInfo,
   LegacyVersionStatus,
+  StandbyStatus,
   BackupDestinationObject,
   BackupReplica,
   BackupReplicasView,
@@ -148,6 +150,21 @@ export interface DatabasesApi {
     version: {
       get: (id: number) => Promise<LegacyVersionStatus>;
       set: (id: number, input: { version: string }) => Promise<LegacyVersionStatus>;
+    };
+    /**
+     * N12: a standby replica of a PostgreSQL database on the panel host, built
+     * from its WAL archive, and its manual promotion. `status` reads the
+     * standby and what can be done with it; `create`, `remove`, `promote` and
+     * `finalize` need `admin` on the database. A promotion with the handover
+     * (the default) loses nothing committed; without it the primary does not
+     * answer, and what it had not archived is missing.
+     */
+    standby: {
+      status: (id: number) => Promise<StandbyStatus>;
+      create: (id: number) => Promise<DatabaseStandbyInfo>;
+      remove: (id: number) => Promise<{ ok: true }>;
+      promote: (id: number, input?: { handover?: 'planned' | 'unplanned' }) => Promise<DatabaseStandbyInfo>;
+      finalize: (id: number) => Promise<{ ok: true }>;
     };
     /**
      * 0.14: public access through a per-database Traefik TCP sidecar. Reading
@@ -296,6 +313,14 @@ export function databasesApi(t: Transport): DatabasesApi {
       version: {
         get: (id) => get<LegacyVersionStatus>(`/v1/databases/${id}/version`),
         set: (id, input) => send<LegacyVersionStatus>('PUT', `/v1/databases/${id}/version`, input),
+      },
+      standby: {
+        status: (id) => get<StandbyStatus>(`/v1/databases/${id}/standby`),
+        create: async (id) => (await send<{ databaseId: number; standby: DatabaseStandbyInfo }>('POST', `/v1/databases/${id}/standby`, {})).standby,
+        remove: (id) => send<{ ok: true }>('DELETE', `/v1/databases/${id}/standby`),
+        promote: async (id, input = {}) =>
+          (await send<{ databaseId: number; standby: DatabaseStandbyInfo }>('POST', `/v1/databases/${id}/standby/promote`, input)).standby,
+        finalize: (id) => send<{ ok: true }>('POST', `/v1/databases/${id}/standby/finalize`, {}),
       },
       pgbouncerStatus: (id) => get<PgbouncerStatus>(`/v1/databases/${id}/pgbouncer`),
       enablePgbouncer: (id, input) =>

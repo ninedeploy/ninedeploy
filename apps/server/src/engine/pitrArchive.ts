@@ -57,6 +57,20 @@ export function pitrArchiveVolume(volumeName: string): string {
   return `${volumeName}-wal`;
 }
 
+/** What names a row's archive: its data volume, and the archive of a promoted standby (N12) when it has one. */
+export type ArchiveOwner = Pick<Database, 'volumeName'> & Partial<Pick<Database, 'pitrArchiveVolume'>>;
+
+/**
+ * The archive volume a row's WAL goes to and its recoveries read: the one its
+ * primary wrote. A standby that was promoted brings its own data volume, and
+ * the archive stays where it is (`databases.pitr_archive_volume` names it);
+ * for every other row it is `<data volume>-wal`. Null without a data volume.
+ */
+export function pitrArchiveOf(d: ArchiveOwner): string | null {
+  if (d.pitrArchiveVolume) return d.pitrArchiveVolume;
+  return d.volumeName ? pitrArchiveVolume(d.volumeName) : null;
+}
+
 /** Whether `startDatabase` runs `d` with WAL archiving: PITR on, PostgreSQL, on the panel host. */
 export function pitrArchiving(d: Pick<Database, 'engine' | 'pitrEnabled' | 'serverId'>): boolean {
   return d.engine === 'postgres' && d.pitrEnabled === true && d.serverId == null;
@@ -95,14 +109,14 @@ export function pitrArchiveLabels(d: Pick<Database, 'slug' | 'name' | 'ownerUser
  * start of an archiving database.
  */
 export async function ensurePitrArchive(
-  d: Pick<Database, 'slug' | 'name' | 'ownerUserId' | 'volumeName'>,
+  d: ArchiveOwner & Pick<Database, 'slug' | 'name' | 'ownerUserId'>,
   image: string,
   log: (line: string) => void,
   exists: (name: string) => Promise<boolean>,
   labels: Record<string, string> = {},
 ): Promise<void> {
-  if (!d.volumeName) throw new Error('database has no volume name');
-  const volume = pitrArchiveVolume(d.volumeName);
+  const volume = pitrArchiveOf(d);
+  if (!volume) throw new Error('database has no volume name');
   if (!(await exists(volume))) {
     log(`Creating WAL archive volume ${volume} …`);
     const args = ['volume', 'create'];

@@ -1,4 +1,5 @@
 import type { databases, services, serviceVolumeAttachments } from '@ninedeploy/db';
+import { pitrArchiveOf } from '../engine/pitrArchive.js';
 import { capture } from './exec.js';
 
 /**
@@ -49,8 +50,9 @@ export function resolveVolumeOwner(
     return { kind: 'database', refId: claimant.id, name: claimant.name, engine: claimant.engine, containerName: claimant.containerName };
   }
   // R3: a PostgreSQL database's WAL archive (`<volumeName>-wal`, engine/pitrArchive.ts)
-  // belongs to it like its data volume: never an orphan while the row exists.
-  const archiveOf = dbs.find((d) => d.volumeName != null && name === `${d.volumeName}-wal`);
+  // belongs to it like its data volume: never an orphan while the row exists. N12: a promoted
+  // standby's database keeps the archive its primary wrote, wherever its data volume is now.
+  const archiveOf = dbs.find((d) => name === pitrArchiveOf(d));
   if (archiveOf) {
     return { kind: 'database', refId: archiveOf.id, name: archiveOf.name, engine: archiveOf.engine, containerName: archiveOf.containerName };
   }
@@ -60,6 +62,13 @@ export function resolveVolumeOwner(
   const upgradeVolume = /^nd-db-(.+)-data-u\d+$/.exec(name);
   if (upgradeVolume) {
     const owner = dbs.find((x) => x.slug === upgradeVolume[1]);
+    if (owner) return { kind: 'database', refId: owner.id, name: owner.name, engine: owner.engine, containerName: owner.containerName };
+  }
+  // N12: a standby's volume `nd-db-<slug>-data-sb<id>` (lib/databaseStandby.ts): the standby's
+  // copy while it replays, and the database's own volume once the standby was promoted.
+  const standbyVolume = /^nd-db-(.+)-data-sb\d+$/.exec(name);
+  if (standbyVolume) {
+    const owner = dbs.find((x) => x.slug === standbyVolume[1]);
     if (owner) return { kind: 'database', refId: owner.id, name: owner.name, engine: owner.engine, containerName: owner.containerName };
   }
   // 1) explicit attachment link (any service may own the volume).

@@ -410,3 +410,25 @@ A database created before 0.18.28 without a version, whose volume was created by
 - **A name is tried before it counts.** The first Start on a named release watches the container for 12 seconds. One the server does not stay up in (an older release refuses to start on newer data) is removed, the database stays stopped, and the start is refused (`database_version_named`), with the name still open: name another and start again. One that stays up makes the release the database's version, like any other.
 
 Nothing here touches the data: the version is written to the row, only to one without a version or with a name not run on yet, never while an upgrade runs or a trial is in progress. Each name is audited (`database.version_set`).
+
+## 🔄 13. A standby replica and its promotion (PostgreSQL; N12)
+
+**A standby is a second copy of the database on the panel host that replays its WAL archive.** It is built from the newest base backup, so it needs point-in-time recovery on (section 11). Nothing is asked of the primary: no streaming connection, no replication role. A committed change is on the standby within about a minute (`archive_timeout`), and a few seconds after a WAL switch. While it replays, it answers read-only queries with the primary's data and roles, and the primary's password opens it. Its container is `nd-db-<slug>-standby`, its volume `nd-db-<slug>-data-sb<id>`.
+
+**Building.** Database → Backups → Standby replica → **Create standby** (`ninedeploy databases standby create <id>`, `POST /v1/databases/:id/standby`). The panel takes a base backup, extracts it into a new volume labelled as the database's, and starts the standby's container. The build runs in the background; the card and `ninedeploy databases standby status <id>` follow it. A database has at most one standby, and the copy needs about the size of the data directory free.
+
+**Promoting is by hand.** Nothing fails over automatically. **Promote the standby** is a planned handover that loses nothing committed:
+
+1. The primary switches its WAL and is made read-only: everything committed is in the archive from here, and nothing more is committed.
+2. The standby replays past the switch.
+3. The primary is stopped cleanly (its shutdown archives the last segment) and removed. Its volume is never written again.
+4. The standby replays the end of the archive and is promoted (`pg_promote()`).
+5. The database's row points at the standby's volume, and that volume starts under the primary's name: every attached service keeps its hostname and password. The database stops for a few seconds. A base backup is taken at once on the new timeline.
+
+**Promote without the handover** is for a primary that does not answer. The standby becomes the database with what the archive held: everything the primary had not archived yet is missing, which is up to a minute of committed changes. The card says so before you confirm, and the previous volume keeps those changes. A primary that still answers is refused: stop it first, or promote with the handover.
+
+**What stays.** The volume the database ran on before is kept until **Delete the previous volume** (`ninedeploy databases standby finalize <id>`). It must never be started again as this database: started by anything, it comes up as a primary of the old timeline with the changes the standby never saw. There is no way back to it as the database (that would take `pg_rewind`, which is not part of this).
+
+**Point-in-time recovery goes on.** The standby archives while it replays (`archive_mode=always`), so at the promotion the new timeline's history file reaches the archive at once. The archive stays where the primary wrote it, `<volume>-wal`; the row names it from then on (`pitr_archive_volume`). A recovery to a time after the promotion starts from the base backup taken on the new timeline; one to a time before it starts from the older base backup and follows the fork. Retention keeps the base backup a standby was built from, and the WAL after it, while the standby lives. Point-in-time recovery cannot be turned off while a database has a standby: the standby replays that archive.
+
+**The limits of this release.** The standby is on the panel host: it protects against a damaged volume, a failed change or a lost container, not against the loss of the host. There is no automatic failover, no standby on a node, no streaming replication, and nothing for Redis or Valkey yet. Each promotion takes the standby, so the next one is built again by hand. Deleting the database removes a standby that was only replaying; the volume of a promoted one is the database's own, and stays like any data volume. If the panel restarts during a build, the half-built standby is removed and marked failed; during a promotion, the promotion continues from where it was ([RESTART_STATE.md](RESTART_STATE.md)).

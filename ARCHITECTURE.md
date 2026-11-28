@@ -56,7 +56,7 @@ operator-gated exception (`services.published_port`, port mappings).
    │ data: 11 managed engines · backups · restore verification · PITR · major upgrades        │
    │ observability: collector · alert evaluator · uptime · log shipper · traffic analytics    │
    │ microkernel: event bus · hook pipeline · registries · 12 built-in plugins · sandbox      │
-   │ SQLite (.data/ninedeploy.db · 99 tables · Drizzle) · AES-256-GCM vault and key ring      │
+   │ SQLite (.data/ninedeploy.db · 100 tables · Drizzle) · AES-256-GCM vault and key ring      │
    └────┬──────────────┬───────────────────┬────────────────────────┬───────────────┬───────┘
         │ docker.sock  │ file provider     │ sealed agent transport │ S3 API        │ HTTPS
         ▼              ▼                   ▼                        ▼               ▼
@@ -90,7 +90,7 @@ ninedeploy/                         pnpm 11.23 workspace + Turborepo
 │   │   │                           pageServer.ts, ciRunner.ts)
 │   │   ├── scripts/                buildTemplateMirror, buildDokployMirror,
 │   │   │                           generateMcpSpecTools, verifyManifest
-│   │   └── test/                   903 test files; test/integration/ (14 files, opt-in)
+│   │   └── test/                   903 test files; test/integration/ (16 files, opt-in)
 │   ├── web/                        React 19.2 + Vite 8 + Tailwind 4 (278 source files)
 │   │   ├── src/routes/             33 top-level pages; service/ (15 tabs and their cards),
 │   │   │                           settings/ (20 sections), manifestCreator/ (16 sections),
@@ -102,7 +102,7 @@ ninedeploy/                         pnpm 11.23 workspace + Turborepo
 │   └── cli/                        `ninedeploy` (commander 15): 66 top-level commands and
 │                                   248 subcommands across 61 command files
 ├── packages/
-│   ├── db/          Drizzle schema (99 tables) + 129 hand-written SQL migrations;
+│   ├── db/          Drizzle schema (100 tables) + 130 hand-written SQL migrations;
 │   │                the server self-migrates at startup (drizzle-kit is dev-only)
 │   ├── schemas/     Zod v4 DTOs shared by server, web, CLI, SDK and MCP (65 files)
 │   ├── sdk/         typed API client: 19 resource namespaces, terminal, manifest
@@ -303,7 +303,11 @@ databases              id, project_id, owner_user_id, name, slug, engine (postgr
                        username, password_encrypted, db_name, volume_name, cpu_shares,
                        cpu_limit_milli, mem_limit_mb, web_gui_enabled, extensions,
                        pgbouncer_enabled, server_id, preview_copy_of, pitr_enabled,
-                       pitr_retention_days, pitr_base_backup_at
+                       pitr_retention_days, pitr_base_backup_at, pitr_archive_volume
+database_standbys       id, database_id, container_name, volume_name, base_backup, status
+                       (building|ready|promoting|promoted|finalized|failed|removed),
+                       phase, previous_volume, replay_lsn, lag_bytes, measured_at,
+                       handover, error, ready_at, promoted_at, finalized_at
 database_attachments   id, service_id, database_id, env_alias
 service_volume_attachments  id, service_id, volume_name, container_path, read_only
 backups                id, database_id, volume_name, label, scope (db|scheduled|volumes|full),
@@ -314,7 +318,7 @@ backup_destinations    id, name, endpoint, region, bucket, prefix, access_key_id
 database_backup_policies  database_id, enabled, cron, retain_count, retain_remote_count,
                        destination_id, local_only
 database_public_access, tls_certificates, database_imports, volume_imports,
-                       database_upgrades, pitr_recoveries
+                       database_upgrades, database_standbys, pitr_recoveries
 secret_providers       id, kind (vault|aws|gcp|azure|onepassword|exec), enabled, config_json,
                        credential_encrypted, last_tested_at
 terminal_sessions      id, user_id, target_kind (service|database|container|host), …,
@@ -344,7 +348,7 @@ cache_registry_blobs   build-cache bookkeeping
 ### 4.5 Migration history
 
 `packages/db/src/migrations/`, forward-only, additive and hand-written; the
-journal (`meta/_journal.json`) holds **129** entries (`0000`–`0129`; tag `0020`
+journal (`meta/_journal.json`) holds **130** entries (`0000`–`0130`; tag `0020`
 does not exist — it was skipped and the journal does not reference it).
 `packages/db/test/schema-drift.test.ts` applies every migration to a fresh
 database and compares both directions against the Drizzle schema (§16.17),
@@ -367,7 +371,8 @@ promotion, observability, fan-out / primary / Swarm recovery ·
 autoscale, proxy write heads, ordered retirement · `0117`–`0122` CI runners
 and the CI deploy gate, serving-traffic receipts, node sleep and wake ·
 `0123`–`0126` PostgreSQL PITR, volume imports, database upgrades · `0127` the
-replay window (N07) · `0128` when point-in-time recovery was last turned off (N12).
+replay window (N07) · `0128` when point-in-time recovery was last turned off · `0129` a release named
+by hand (N12) · `0130` standby replicas, and the archive of a promoted standby's database (N12).
 
 The runtime migrator (`packages/db/src/migrate.ts`) tolerates "object
 already exists" failures by re-applying statement by statement — releases up
@@ -394,7 +399,7 @@ cors → websocket → securityHeaders → rateLimit → rawBody → db → pane
   → terminals → trafficAnalytics → nodeDatabases → runtimeState
   → fanoutRecovery → primaryRecovery → nodeLifecycle → swarmRecovery
   → collector → observability → uptime → autoscaler → sleeper
-  → backupScheduler → pitrScheduler → autoUpdateScheduler → githubRunnerScheduler
+  → backupScheduler → pitrScheduler → databaseStandbys → autoUpdateScheduler → githubRunnerScheduler
   → ciScheduler → cloudNodeScheduler → imageScanScheduler → gitopsScheduler
   → sharedCertificateSync → restartLimiter → gitPoller → housekeeping → logShipper
   → jobScheduler → panelBackupScheduler → staticFiles (SPA catch-all, LAST)
@@ -421,7 +426,7 @@ host-privileged routes, `assertServiceRole` / `assertDatabaseRole` /
 | `/users`, `/demo` | users, demo | user list, operator flag, reset links, delete (operator only); demo seed (operator only) |
 | `/projects`, `/labels`, `/env` | projects, env, accessGrants, labels | project CRUD and project-scope env, the cross-scope env key search, who reaches a project, labels, a service's tag sets |
 | `/services` | services, deploys, env, domains, serviceVolumes, serviceFiles, serviceMigration, serviceMoveWithData, sourceUploads, hostAddresses, inlineDockerfile, manifest, hooks, deployHooks, serviceGithub, databases (attachments), jobs, badges, commitStatus, insights, stats, traffic, servicePlacement, imageTransfers, serviceTags, imageScans, pendingChanges, restartLimit, gitPoll, serviceCapabilities, maintenance, errorIngest, ci, serviceTunnel, volumeImports | the service surface: CRUD, runtime commands, deploys (trigger, list, rollback, cancel, remove, diff, WS logs and exec), environment, domains, volumes and files, export/import and moves with data, source upload, inline Dockerfile, manifest, hooks and GitHub links, scheduled jobs, status badges, commit statuses, insights, metrics, traffic, build placement, image scans, the pending-changes tray, restart limit, Git polling, capabilities, maintenance pages and error pages, error ingest, CI, tunnels, volume imports |
-| `/databases` | databases, backups, backupPolicy, databasePublicAccess, databaseTunnel, databaseImports, databaseUpgrades, databaseVersions, studioProxy, pgbouncer, pitr | CRUD, limits, credentials, Studio proxy, backups and restore, backup policy, public access, tunnels, dump imports, major upgrades, the version of a database without one, PgBouncer, PITR |
+| `/databases` | databases, backups, backupPolicy, databasePublicAccess, databaseTunnel, databaseImports, databaseUpgrades, databaseVersions, databaseStandbys, studioProxy, pgbouncer, pitr | CRUD, limits, credentials, Studio proxy, backups and restore, backup policy, public access, tunnels, dump imports, major upgrades, the version of a database without one, a standby replica and its promotion, PgBouncer, PITR |
 | `/backups`, `/backup-destinations` | backups, backupDestinations | list, delete, download; S3-compatible destinations |
 | `/volumes`, `/servers/:serverId/volumes` | volumes, volumeBackups, nodeVolumeFiles | inventory, delete, browse, volume backups; node volume files |
 | `/containers`, `/servers/:serverId/containers` | containers | inspect, compose, file browser (panel host and nodes) |
@@ -487,6 +492,7 @@ Registered in `plugins/` in the order of §5.
 | sleeper | Every minute, sleeps eligible services whose domains stayed idle; the wake endpoint wakes them |
 | backupScheduler | Per-database backup policies; databases without one keep the last 7 daily backups; pushes to destinations and replicas |
 | pitrScheduler | Hourly upkeep of local PostgreSQL PITR archives (first pass 10 minutes after boot) |
+| databaseStandbys | Standby replicas of PostgreSQL databases: a standby's lag every 30 s while one is live, a promotion left by a failure continued; at boot, builds a restart interrupted are removed and marked failed |
 | autoUpdateScheduler | Every 30 minutes, re-deploys opt-in image services whose tag's digest moved |
 | githubRunnerScheduler, ciScheduler | Just-in-time GitHub Actions runners; CI lease sweep that requeues jobs whose runner disappeared |
 | cloudNodeScheduler | Finishes the rekey of cloud-provisioned nodes (every 2 minutes) |
@@ -1022,7 +1028,7 @@ process; `release:check` now runs it through `pnpm test:server`.
   On GitHub's runner (4 cores, 15.6 GiB) that is 6 processes over 24
   chunks. On November 25, 2026 the suite took 11.6 minutes where, in one
   process, it took 38.9.
-- **Integration tests** (`apps/server/test/integration/`, 14 files) use
+- **Integration tests** (`apps/server/test/integration/`, 16 files) use
   testcontainers with real PostgreSQL, MySQL, Redis and MongoDB and real
   Docker. They are excluded from the default config and run only through
   `vitest.integration.config.ts` with `RUN_INTEGRATION=1`, one file at a
@@ -1261,7 +1267,7 @@ Work that is planned but not implemented, tracked as packages in the
 [November 16 work plan](docs/plans/PROJECT_REVIEW_2026-11-16.md):
 
 - Panel sign-in (forward auth) on nodes — N11; the design record is `docs/plans/node-forward-auth.md` and the implementation is open
-- Database high availability — N12 (major upgrades on nodes and for MongoDB are done: `lib/nodeDatabaseUpgrade.ts` over `agentOps/databaseUpgrade.ts`, statements by name from `lib/databaseUpgradeSql.ts`)
+- Database high availability — N12. Done: major upgrades on nodes and for MongoDB (`lib/nodeDatabaseUpgrade.ts` over `agentOps/databaseUpgrade.ts`, statements by name from `lib/databaseUpgradeSql.ts`), and a standby replica of a PostgreSQL database on the panel host with a manual promotion (`lib/databaseStandby.ts`: built from the WAL archive, promoted by hand, nothing fails over automatically). Open: automatic failover, a standby on a node, streaming replication, a way back to the previous volume, and Redis/Valkey.
 - Preview database copies only for PostgreSQL and the Redis family on the
   panel host — N13
 - GitOps covers projects, services, domains and grants and never deletes;
