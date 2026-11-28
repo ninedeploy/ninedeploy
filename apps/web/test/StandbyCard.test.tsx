@@ -102,7 +102,8 @@ describe('StandbyCard', () => {
     standby.finalize.mockResolvedValue({ ok: true });
     renderCard();
     const block = await screen.findByTestId('standby-promoted');
-    expect(block.textContent).toContain('Promoted on 28 Nov 2026, 13:05 (with the handover). The database runs on nd-db-orders-data-sb4.');
+    // The time is shown in the browser's zone: only its date is asserted (a runner may be in any zone).
+    expect(block.textContent).toMatch(/Promoted on 28 Nov 2026, \d\d:\d\d \(with the handover\)\. The database runs on nd-db-orders-data-sb4\./);
     expect(block.textContent).toContain('It must never be started again as this database');
     fireEvent.click(screen.getByRole('button', { name: 'Delete the previous volume' }));
     expect(await screen.findByText('Delete nd-db-orders-data?')).toBeTruthy();
