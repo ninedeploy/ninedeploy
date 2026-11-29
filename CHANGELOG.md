@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- A first-run setup no longer answers 500, "database is locked", when a background write begins while the admin password is hashed; a registration, a password reset and an SSO sign-in that enrolls an account had the same order.
+
+**Action needed:** No.
+
+### Fixed
+
+- **The first admin account is no longer created under a lock that a background write could trip over.** The password was hashed inside the transaction that creates the account, after it had read, and for the whole of the hash the transaction held the database's read lock. A write that began in the meantime (the metrics collector's sweep, every thirty seconds) took the write lock, could not commit, and the account could not go on: both waited out the five-second busy timeout, the sweep failed and the setup answered 500. A registration, a password reset and an SSO sign-in that enrolls an account had the same order. In each the password is hashed before the transaction opens, and every check keeps its order. The browser journeys found it on a first run (2026-11-29); `test/lib/passwordHashOutsideTransaction.test.ts` holds each of the four at its hash, on a database file.
+
 ## [0.21.0] - 2026-11-29
 
 **Highlights**

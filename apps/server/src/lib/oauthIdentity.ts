@@ -1,5 +1,5 @@
 import { and, count, eq, sql } from 'drizzle-orm';
-import { oauthIdentities, users, type DB, type OidcProvider } from '@ninedeploy/db';
+import { oauthIdentities, users, type DB, type OidcProvider, type User } from '@ninedeploy/db';
 import { hashPassword, randomToken, sha256 } from './crypto.js';
 import { normalizeEmail, SSO_TOTP_REFUSAL } from './authHelpers.js';
 import { forbidden, HttpError, unauthorized } from './errors.js';
@@ -11,10 +11,33 @@ export function oauthProviderFingerprint(provider: Pick<OidcProvider, 'issuerUrl
   return sha256(JSON.stringify([provider.issuerUrl, provider.clientId]));
 }
 
-/** Resolve a stable identity; linking requires a still-live initiating local session. */
+/** The account a sign-in resolved to, whether this sign-in created it, and whether it was the instance's first. */
+type ResolvedIdentity = { user: User; created: boolean; firstUser: boolean };
+/** The first pass's answer when the sign-in needs an account that does not exist yet. */
+type Enroll = { enroll: true };
+type Identity = OidcProvider;
+type Link = OAuthLinkContext | undefined;
+
+/**
+ * Resolve a stable identity; linking requires a still-live initiating local session.
+ *
+ * An account enrolled here gets a password nobody knows, so a password sign-in
+ * is refused the way any wrong password is. Its hash is taken outside the
+ * transaction (lib/crypto.ts, hashPassword): the first pass only decides, and
+ * when it says "enroll" the second pass, given the hash, repeats every check
+ * in the transaction that writes. A sign-in that needs no enrollment reads once.
+ */
 export async function resolveOAuthIdentity(db: DB, provider: OidcProvider, info: OidcUserInfo, link?: OAuthLinkContext) {
   if (info.emailVerified !== true || !info.sub?.trim()) throw forbidden('A verified email and stable SSO subject are required');
   const fingerprint = oauthProviderFingerprint(provider);
+  const first = await resolveIdentity(db, provider, info, fingerprint, link, null);
+  if (!('enroll' in first)) return first;
+  return resolveIdentity(db, provider, info, fingerprint, link, await hashPassword(randomToken(32)));
+}
+
+function resolveIdentity(db: DB, provider: Identity, info: OidcUserInfo, fingerprint: string, link: Link, enrollHash: null): Promise<ResolvedIdentity | Enroll>;
+function resolveIdentity(db: DB, provider: Identity, info: OidcUserInfo, fingerprint: string, link: Link, enrollHash: string): Promise<ResolvedIdentity>;
+async function resolveIdentity(db: DB, provider: Identity, info: OidcUserInfo, fingerprint: string, link: Link, enrollHash: string | null): Promise<ResolvedIdentity | Enroll> {
   return db.transaction(async (tx) => {
     const identity = await tx.query.oauthIdentities.findFirst({
       where: and(eq(oauthIdentities.providerId, provider.id), eq(oauthIdentities.subject, info.sub)),
@@ -48,9 +71,11 @@ export async function resolveOAuthIdentity(db: DB, provider: OidcProvider, info:
       if (firstUser && requiredSetupToken() !== null) {
         throw new HttpError(403, 'setup_token_required', 'Create the first admin account with the setup token before signing in with SSO');
       }
+      // Everything is known here but the password: the hash is taken outside, then this transaction runs again.
+      if (enrollHash === null) return { enroll: true };
       const [created] = await tx.insert(users).values({
         email: normalizeEmail(info.email),
-        passwordHash: await hashPassword(randomToken(32)),
+        passwordHash: enrollHash,
         name: info.name ?? null,
         isInstanceOperator: firstUser,
       }).returning();

@@ -5,7 +5,19 @@ import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
 import { config } from '../config.js';
 import { createLogger } from './log.js';
 
-/** Argon2id password hashing (recommended defaults from @node-rs/argon2). */
+/**
+ * Argon2id password hashing (recommended defaults from @node-rs/argon2).
+ *
+ * Take the hash BEFORE a transaction opens, never inside one that has already
+ * touched the database. The hash takes tens of milliseconds, far longer on a
+ * loaded host, and a transaction that has read keeps the database file's read
+ * lock until it ends. A writer that comes in the meantime — the metrics
+ * collector's 30-second sweep, housekeeping — takes the write lock, can neither
+ * commit nor step aside, and both wait out the whole busy timeout: five
+ * seconds, and whichever gives up first fails. On a first run (2026-11-29)
+ * that stalled POST /v1/setup for ten seconds and answered 500.
+ * test/lib/passwordHashOutsideTransaction.test.ts holds each caller at its hash.
+ */
 export async function hashPassword(password: string): Promise<string> {
   return argonHash(password);
 }

@@ -160,16 +160,17 @@ async function userCount(db: Pick<DB, 'select'>): Promise<number> {
  * insert run inside a single transaction so two concurrent bootstrap requests
  * cannot both become the first user. After the transaction commits, any
  * pending workspace invitations for the new user are auto-accepted and
- * audit-logged.
+ * audit-logged. The password is hashed before the transaction opens
+ * (lib/crypto.ts, hashPassword); every check inside keeps its order.
  */
 export async function createFirstAdmin(db: DB, input: Register) {
+  const passwordHash = await hashPassword(input.password);
   const result = await db.transaction(async (tx) => {
     if ((await userCount(tx)) > 0) throw conflict('Instance is already initialized');
     // 0.16: the bootstrap mints the instance operator — gate it on the
     // one-time setup token (lib/setupToken.ts).
     assertSetupToken(input.setupToken);
     const email = normalizeEmail(input.email);
-    const passwordHash = await hashPassword(input.password);
     const [user] = await tx
       .insert(users)
       // The bootstrap user is the only account that receives the
@@ -197,6 +198,8 @@ export async function createFirstAdmin(db: DB, input: Register) {
 export async function registerAccount(db: DB, input: Register) {
   // Same transactional guard as the bootstrap: the count-then-insert race
   // between two simultaneous first registrations must not create two users.
+  // The password is hashed before the transaction opens, as in createFirstAdmin.
+  const passwordHash = await hashPassword(input.password);
   const result = await db.transaction(async (tx) => {
     const isFirst = (await userCount(tx)) === 0;
     if (isFirst) assertSetupToken(input.setupToken);
@@ -208,7 +211,6 @@ export async function registerAccount(db: DB, input: Register) {
     const email = normalizeEmail(input.email);
     const taken = await tx.query.users.findFirst({ where: sql`lower(${users.email}) = ${email}` });
     if (taken) throw badRequest('Email is already registered', 'email_taken');
-    const passwordHash = await hashPassword(input.password);
     let user: User | undefined;
     try {
       [user] = await tx

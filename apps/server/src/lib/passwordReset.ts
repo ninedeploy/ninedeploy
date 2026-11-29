@@ -55,6 +55,9 @@ export async function consumeResetToken(db: DB, token: string, newPassword: stri
     await db.delete(passwordResetTokens).where(eq(passwordResetTokens.id, row.id));
     throw badRequest('Invalid or expired reset token');
   }
+  // Taken before the transaction opens (lib/crypto.ts, hashPassword): inside it, the write lock the
+  // claim takes would be held for the whole of the hash.
+  const passwordHash = await hashPassword(newPassword);
   // Atomically claim the token BEFORE doing any work: the conditional update
   // guarantees single-use even under concurrent requests with the same token.
   return db.transaction(async (tx) => {
@@ -66,7 +69,6 @@ export async function consumeResetToken(db: DB, token: string, newPassword: stri
     if (!claimed.length) throw badRequest('Invalid or expired reset token');
     const user = await tx.query.users.findFirst({ where: eq(users.id, row.userId) });
     if (!user) throw unauthorized();
-    const passwordHash = await hashPassword(newPassword);
     const [updated] = await tx
       .update(users)
       .set({ passwordHash, tokenVersion: user.tokenVersion + 1 })
