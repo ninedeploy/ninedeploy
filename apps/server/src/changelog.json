@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.21.0",
+    "date": "2026-11-29",
+    "title": "Standby replicas with automatic failover, more framework starters, Git polling and major upgrades on nodes",
+    "changes": [
+      "A PostgreSQL database can have a standby replica, on the panel host or on a node, that is promoted by hand or takes over by itself when the primary does not come back.",
+      "Deploy Django, Rails, Express, Astro, Go, Spring Boot or a static site from a local folder, with seven new framework starters beside the three of 0.20.0.",
+      "A service can deploy by asking its Git server for new commits, for a repository whose host cannot reach the panel with a webhook.",
+      "No action is needed.",
+      "A standby of a database on a node, and a major upgrade on a node, need the node's agent 0.21.0 or newer: the card says so until the agent is updated.",
+      "Major version upgrades now also run for a MongoDB database, one release at a time, and the card says what turning point-in-time recovery off around an upgrade costs."
+    ]
+  },
+  {
     "version": "0.20.0",
     "date": "2026-11-25",
     "title": "Compact layout by default, framework starters, migration plans and browser-gated releases",

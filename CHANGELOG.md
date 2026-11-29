@@ -9,10 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-11-29
+
 **Highlights**
 
+- A PostgreSQL database can have a standby replica, on the panel host or on a node, that is promoted by hand or takes over by itself when the primary does not come back.
 - Deploy Django, Rails, Express, Astro, Go, Spring Boot or a static site from a local folder, with seven new framework starters beside the three of 0.20.0.
-- A panel installed with a domain in Docker mode answers on that domain whether its port is bound to `127.0.0.1`, published on another port, or not published at all.
 - A service can deploy by asking its Git server for new commits, for a repository whose host cannot reach the panel with a webhook.
 
 **Action needed:** No.
