@@ -161,6 +161,35 @@ describe('standby routes', () => {
     expect(calls.slice(-2)).toEqual(['stop-standby', 'remove-volume nd-db-orders-data-sb2']);
   });
 
+  it('the waits are set when the standby is created and changed after; the page shows them in seconds', async () => {
+    world();
+    const a = await app();
+    const created = await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: { autoFailover: true, goneAfterSeconds: 90, silentAfterSeconds: 240, pauseAfter: 4 } });
+    expect(created.statusCode).toBe(202);
+    expect(created.json().standby).toMatchObject({ autoFailover: true, goneAfterSeconds: 90, silentAfterSeconds: 240, pauseAfter: 4 });
+    expect(created.json().standby).not.toHaveProperty('goneAfterMs');
+    await settledReady();
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json().standby).toMatchObject({ goneAfterSeconds: 90, silentAfterSeconds: 240, pauseAfter: 4 });
+    // One wait given: the others stay.
+    const shorter = await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { goneAfterSeconds: 30 } });
+    expect(shorter.statusCode).toBe(200);
+    expect(shorter.json().standby).toMatchObject({ autoFailover: true, goneAfterSeconds: 30, silentAfterSeconds: 240, pauseAfter: 4 });
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_failover_settings', 'orders: gone 30 s, silent 240 s, paused after 4', { databaseId: 10, standbyId: 1, goneAfterMs: 30_000, silentAfterMs: 240_000, pauseAfter: 4 });
+    // Both in one call, the silent one shorter than the gone one in the body: refused there.
+    expect((await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { goneAfterSeconds: 300, silentAfterSeconds: 240 } })).statusCode).toBe(422);
+    // The gone one longer than the silent wait the row keeps: refused against the row.
+    expect((await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { goneAfterSeconds: 300 } })).json().error.message).toBe(
+      'The wait for a primary that only does not answer must not be shorter than the wait for a gone one.',
+    );
+    expect((await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { goneAfterSeconds: 29 } })).statusCode).toBe(422);
+    expect((await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { goneAfterSeconds: 86_401 } })).statusCode).toBe(422);
+    expect((await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { pauseAfter: 0 } })).statusCode).toBe(422);
+    expect((await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { pauseAfter: 2.5 } })).statusCode).toBe(422);
+    // Arming and a wait together.
+    expect((await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { autoFailover: false, pauseAfter: 2 } })).json().standby).toMatchObject({ autoFailover: false, pauseAfter: 2, goneAfterSeconds: 30 });
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_auto_failover', 'orders: disarmed', { databaseId: 10, standbyId: 1, on: false, goneAfterMs: 30_000, silentAfterMs: 240_000, pauseAfter: 2 });
+  });
+
   it('DELETE removes a standby that is ready, and is refused when there is none', async () => {
     const { calls } = world();
     const a = await app();

@@ -102,7 +102,7 @@ ninedeploy/                         pnpm 11.23 workspace + Turborepo
 │   └── cli/                        `ninedeploy` (commander 15): 66 top-level commands and
 │                                   248 subcommands across 61 command files
 ├── packages/
-│   ├── db/          Drizzle schema (100 tables) + 131 hand-written SQL migrations;
+│   ├── db/          Drizzle schema (100 tables) + 132 hand-written SQL migrations;
 │   │                the server self-migrates at startup (drizzle-kit is dev-only)
 │   ├── schemas/     Zod v4 DTOs shared by server, web, CLI, SDK and MCP (65 files)
 │   ├── sdk/         typed API client: 19 resource namespaces, terminal, manifest
@@ -307,7 +307,8 @@ databases              id, project_id, owner_user_id, name, slug, engine (postgr
 database_standbys       id, database_id, container_name, volume_name, base_backup, status
                        (building|ready|promoting|promoted|finalized|failed|removed),
                        phase, previous_volume, replay_lsn, lag_bytes, measured_at,
-                       handover, auto_failover, failover_reason, error, ready_at, promoted_at, finalized_at
+                       handover, auto_failover, gone_after_ms, silent_after_ms, pause_after,
+                       failover_reason, error, ready_at, promoted_at, finalized_at
 database_attachments   id, service_id, database_id, env_alias
 service_volume_attachments  id, service_id, volume_name, container_path, read_only
 backups                id, database_id, volume_name, label, scope (db|scheduled|volumes|full),
@@ -348,7 +349,7 @@ cache_registry_blobs   build-cache bookkeeping
 ### 4.5 Migration history
 
 `packages/db/src/migrations/`, forward-only, additive and hand-written; the
-journal (`meta/_journal.json`) holds **131** entries (`0000`–`0131`; tag `0020`
+journal (`meta/_journal.json`) holds **132** entries (`0000`–`0132`; tag `0020`
 does not exist — it was skipped and the journal does not reference it).
 `packages/db/test/schema-drift.test.ts` applies every migration to a fresh
 database and compares both directions against the Drizzle schema (§16.17),
@@ -372,7 +373,7 @@ autoscale, proxy write heads, ordered retirement · `0117`–`0122` CI runners
 and the CI deploy gate, serving-traffic receipts, node sleep and wake ·
 `0123`–`0126` PostgreSQL PITR, volume imports, database upgrades · `0127` the
 replay window (N07) · `0128` when point-in-time recovery was last turned off · `0129` a release named
-by hand (N12) · `0130` standby replicas, and the archive of a promoted standby's database (N12) · `0131` the automatic failover of a standby (N12).
+by hand (N12) · `0130` standby replicas, and the archive of a promoted standby's database (N12) · `0131` the automatic failover of a standby (N12) · `0132` its waits, as an admin sets them (N12).
 
 The runtime migrator (`packages/db/src/migrate.ts`) tolerates "object
 already exists" failures by re-applying statement by statement — releases up

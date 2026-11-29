@@ -2310,6 +2310,10 @@ export const databaseStandbys = sqliteTable(
     handover: text('handover'),
     /** The panel promotes the standby by itself when the primary does not come back (lib/databaseStandby.ts). Off until an admin arms it. */
     autoFailover: integer('auto_failover', { mode: 'boolean' }).notNull().default(false),
+    /** The automatic failover's waits, as an admin set them: how long a primary must be gone, how long one that only does not answer must be silent, and after how many automatic failovers of the database in a day the standby built again is left unarmed. */
+    goneAfterMs: integer('gone_after_ms').notNull().default(120_000),
+    silentAfterMs: integer('silent_after_ms').notNull().default(600_000),
+    pauseAfter: integer('pause_after').notNull().default(3),
     /** Set when the panel promoted the standby itself: what it saw of the primary (a fixed message). Null for a promotion by hand. */
     failoverReason: text('failover_reason'),
     /** A fixed message; never PostgreSQL's own log lines. */

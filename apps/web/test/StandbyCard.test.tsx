@@ -20,7 +20,7 @@ const db = { id: 7, name: 'orders', engine: 'postgres' };
 const info = (over: Record<string, unknown> = {}) => ({
   id: 4, databaseId: 7, status: 'ready', phase: null, containerName: 'nd-db-orders-standby', volumeName: 'nd-db-orders-data-sb4',
   baseBackup: 'nd-20261128T110000000Z', previousVolume: null, replayLsn: '0/4000000', lagBytes: 4096, measuredAt: '2026-11-28T11:00:10.000Z',
-  handover: null, autoFailover: false, failoverReason: null, error: null, createdAt: '2026-11-28T11:00:00.000Z', readyAt: '2026-11-28T11:00:08.000Z', promotedAt: null, finalizedAt: null,
+  handover: null, autoFailover: false, goneAfterSeconds: 120, silentAfterSeconds: 600, pauseAfter: 3, failoverReason: null, error: null, createdAt: '2026-11-28T11:00:00.000Z', readyAt: '2026-11-28T11:00:08.000Z', promotedAt: null, finalizedAt: null,
   ...over,
 });
 const status = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({ databaseId: 7, standby: over === null ? null : info(over), refusal: null, promoteRefusal: null, failover: null, previous: null, ...rest });
@@ -278,5 +278,47 @@ describe('StandbyCard: the automatic failover', () => {
     fireEvent.change(screen.getByPlaceholderText('orders'), { target: { value: 'orders' } });
     fireEvent.click(screen.getAllByRole('button', { name: 'Arm automatic failover' }).at(-1)!);
     expect(await screen.findByText('A promotion of the standby is running; wait until it is done.')).toBeTruthy();
+  });
+
+  it('shows the waits, and changes them through the form: minutes and a count, as seconds and the count to the panel', async () => {
+    standby.status.mockResolvedValue(status({ autoFailover: true }));
+    standby.setAutoFailover.mockResolvedValue(info({ autoFailover: true, goneAfterSeconds: 60, silentAfterSeconds: 600, pauseAfter: 2 }));
+    renderCard();
+    const waits = await screen.findByTestId('standby-waits');
+    expect(waits.textContent).toBe('Waits: a primary gone for 2 min, or silent for 10 min; paused after 3 automatic failovers a day.');
+    fireEvent.click(screen.getByRole('button', { name: 'Change the waits' }));
+    await screen.findByTestId('standby-waits-form');
+    expect(screen.queryByTestId('standby-waits')).toBeNull();
+    // The form starts from what the standby has.
+    expect((screen.getByLabelText('A primary that is gone, after (minutes)') as HTMLInputElement).value).toBe('2');
+    expect((screen.getByLabelText('A primary that is only silent, after (minutes)') as HTMLInputElement).value).toBe('10');
+    expect((screen.getByLabelText('Paused after (automatic failovers a day)') as HTMLInputElement).value).toBe('3');
+    fireEvent.change(screen.getByLabelText('A primary that is gone, after (minutes)'), { target: { value: '1' } });
+    fireEvent.change(screen.getByLabelText('Paused after (automatic failovers a day)'), { target: { value: '2' } });
+    // What the panel will answer is on the page when it refetches.
+    standby.status.mockResolvedValue(status({ autoFailover: true, goneAfterSeconds: 60, silentAfterSeconds: 600, pauseAfter: 2 }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save the waits' }));
+    await waitFor(() => expect(standby.setAutoFailover).toHaveBeenCalledWith(7, { goneAfterSeconds: 60, silentAfterSeconds: 600, pauseAfter: 2 }));
+    expect(await screen.findByText('The waits are saved.')).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId('standby-waits').textContent).toBe('Waits: a primary gone for 1 min, or silent for 10 min; paused after 2 automatic failovers a day.'));
+    expect(screen.queryByTestId('standby-waits-form')).toBeNull();
+  });
+
+  it('a change of the waits that is cancelled asks nothing, and one the panel refuses is said', async () => {
+    standby.status.mockResolvedValue(status());
+    standby.setAutoFailover.mockRejectedValue(new Error('The wait for a primary that only does not answer must not be shorter than the wait for a gone one.'));
+    renderCard();
+    await screen.findByTestId('standby-waits');
+    fireEvent.click(screen.getByRole('button', { name: 'Change the waits' }));
+    await screen.findByTestId('standby-waits-form');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByTestId('standby-waits')).toBeTruthy();
+    expect(standby.setAutoFailover).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Change the waits' }));
+    fireEvent.change(screen.getByLabelText('A primary that is gone, after (minutes)'), { target: { value: '90' } });
+    fireEvent.change(screen.getByLabelText('A primary that is only silent, after (minutes)'), { target: { value: '30' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save the waits' }));
+    await waitFor(() => expect(standby.setAutoFailover).toHaveBeenCalledWith(7, { goneAfterSeconds: 5400, silentAfterSeconds: 1800, pauseAfter: 3 }));
+    expect(await screen.findByText('The wait for a primary that only does not answer must not be shorter than the wait for a gone one.')).toBeTruthy();
   });
 });

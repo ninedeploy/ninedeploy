@@ -66,4 +66,19 @@ describe('databases.standby', () => {
       'GET /v1/databases/9/standby',
     ]);
   });
+
+  it('sets the waits with or without arming, and a standby is created with them', async () => {
+    const { api, calls } = client(() => ({ databaseId: 9, standby: info({ autoFailover: true, goneAfterSeconds: 30 }) }));
+    await api.databases.standby.create(9, { autoFailover: true, goneAfterSeconds: 30, silentAfterSeconds: 60, pauseAfter: 2 });
+    await api.databases.standby.setAutoFailover(9, { goneAfterSeconds: 30 });
+    await api.databases.standby.setAutoFailover(9, { autoFailover: false, pauseAfter: 2 });
+    // Arming alone is still a boolean away.
+    await api.databases.standby.setAutoFailover(9, true);
+    expect(calls).toEqual([
+      'POST /v1/databases/9/standby {"autoFailover":true,"goneAfterSeconds":30,"silentAfterSeconds":60,"pauseAfter":2}',
+      'PUT /v1/databases/9/standby {"goneAfterSeconds":30}',
+      'PUT /v1/databases/9/standby {"autoFailover":false,"pauseAfter":2}',
+      'PUT /v1/databases/9/standby {"autoFailover":true}',
+    ]);
+  });
 });

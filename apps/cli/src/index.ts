@@ -40,7 +40,7 @@ import { databasePgbouncer } from './commands/pgbouncer.js';
 import { pitrBaseBackup, pitrDisable, pitrEnable, pitrRecover, pitrRecoveries, pitrStatus } from './commands/pitr.js';
 import { upgradeFinalize, upgradeRollback, upgradeStart, upgradeStatus } from './commands/databaseUpgrade.js';
 import { versionSet, versionShow } from './commands/databaseVersion.js';
-import { standbyAutoFailover, standbyCreate, standbyFinalize, standbyPromote, standbyRemove, standbyStatusCmd } from './commands/databaseStandby.js';
+import { standbyAutoFailover, standbyCreate, standbyFinalize, standbyPromote, standbyRemove, standbyStatusCmd, standbyWaits } from './commands/databaseStandby.js';
 import { backupPolicyGet, backupPolicySet } from './commands/backupPolicy.js';
 import { logsSearch } from './commands/logs.js';
 import {
@@ -401,9 +401,17 @@ standbyCmd.command('status <dbId>').description('The standby, how far behind the
   .action((dbId: string) => standbyStatusCmd(getClient(), dbId));
 standbyCmd.command('create <dbId>').description('Build a standby from the newest base backup; the build runs in the background (database admin)')
   .option('--auto-failover', 'Arm it: it takes over when the primary does not come back')
-  .action((dbId: string, o: { autoFailover?: boolean }) => standbyCreate(getClient(), dbId, o));
-standbyCmd.command('auto-failover <dbId> <on|off>').description('Arm or disarm the automatic failover: armed, the panel starts the primary again when it was stopped, and promotes the standby if it does not come back (database admin)')
+  .option('--gone-after <minutes>', 'How long the primary must be gone before the armed standby takes over (2 by default)')
+  .option('--silent-after <minutes>', 'How long a primary that only does not answer is given (10 by default; never less than --gone-after)')
+  .option('--pause-after <count>', 'After this many automatic failovers of the database in 24 hours the standby built again is left unarmed (3 by default)')
+  .action((dbId: string, o: { autoFailover?: boolean; goneAfter?: string; silentAfter?: string; pauseAfter?: string }) => standbyCreate(getClient(), dbId, o));
+standbyCmd.command('auto-failover <dbId> <on|off>').description('Arm or disarm the automatic failover: armed, the panel starts the primary again when it was stopped or removed, and promotes the standby if it does not come back (database admin)')
   .action((dbId: string, onOff: string) => standbyAutoFailover(getClient(), dbId, onOff));
+standbyCmd.command('waits <dbId>').description('The automatic failover\u2019s waits: shown, or set with the options (database admin)')
+  .option('--gone-after <minutes>', 'How long the primary must be gone before the armed standby takes over')
+  .option('--silent-after <minutes>', 'How long a primary that only does not answer is given (never less than --gone-after)')
+  .option('--pause-after <count>', 'After this many automatic failovers of the database in 24 hours the standby built again is left unarmed')
+  .action((dbId: string, o: { goneAfter?: string; silentAfter?: string; pauseAfter?: string }) => standbyWaits(getClient(), dbId, o));
 standbyCmd.command('remove <dbId>').description('Remove a standby that is ready: its container and its volume (database admin)')
   .option('-y, --yes', 'Skip the confirmation')
   .action((dbId: string, o: { yes?: boolean }) => standbyRemove(getClient(), dbId, o));

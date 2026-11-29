@@ -499,9 +499,10 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
   }
   // N12: a database that failed over by itself. The first failure cost what
   // the primary had not archived; a second one would cost the database,
-  // until a standby is built again and armed. (Three automatic failovers in
-  // twenty-four hours: lib/databaseStandby.ts stops arming the standby built
-  // again, and that is reported as the pause it is.)
+  // until a standby is built again and armed. (After three automatic failovers
+  // in twenty-four hours, or as many as the standby's row says,
+  // lib/databaseStandby.ts stops arming the standby built again, and that is
+  // reported as the pause it is.)
   for (const s of standbyRows) {
     if (s.status !== 'promoted' || !s.failoverReason || !s.promotedAt) continue;
     const d = dbs.find((row) => row.id === s.databaseId);
@@ -512,7 +513,8 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
     // A standby built since (being built, armed, or being promoted) protects it again.
     if (standbyRows.some((other) => other.databaseId === s.databaseId && other.id > s.id && (other.status === 'building' || other.status === 'promoting' || (other.status === 'ready' && other.autoFailover)))) continue;
     const unarmed = standbyRows.some((other) => other.databaseId === s.databaseId && other.id > s.id && other.status === 'ready' && !other.autoFailover);
-    const paused = unarmed && since.length >= 3;
+    // As many automatic failovers in a day as the promoted standby's row said: then lib/databaseStandby.ts stops arming the standby built again.
+    const paused = unarmed && since.length >= s.pauseAfter;
     const at = s.promotedAt.toISOString().replace('T', ' ').slice(0, 16);
     finding({
       id: `standby_failover:${s.id}`,

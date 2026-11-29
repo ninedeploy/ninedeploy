@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { downloadBlob, formatBytes, formatDateTime, formatDuration, formatRelative, useCopy } from '../src/lib/format.js';
+import { downloadBlob, formatBytes, formatDateTime, formatDuration, formatRelative, formatWait, useCopy } from '../src/lib/format.js';
 
 describe('formatBytes', () => {
   it('formats bytes and small values without decimals', () => {
@@ -42,6 +42,18 @@ describe('formatRelative', () => {
     expect(formatRelative(Date.now() - 5 * 60_000)).toBe('5m ago');
     expect(formatRelative(Date.now() - 3 * 3600_000)).toBe('3h ago');
     expect(formatRelative(Date.now() - 2 * 86_400_000)).toBe('2d ago');
+  });
+});
+
+describe('formatWait', () => {
+  it('reads whole minutes and hours without a seconds part, and a partial minute in seconds', () => {
+    expect(formatWait(30)).toBe('30 s');
+    expect(formatWait(90)).toBe('90 s');
+    expect(formatWait(120)).toBe('2 min');
+    expect(formatWait(5400)).toBe('1 h 30 min');
+    expect(formatWait(7200)).toBe('2 h');
+    expect(formatWait(Number.NaN)).toBe('—');
+    expect(formatWait(-1)).toBe('—');
   });
 });
 

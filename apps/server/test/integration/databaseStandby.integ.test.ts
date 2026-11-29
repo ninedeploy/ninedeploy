@@ -335,11 +335,12 @@ describe.skipIf(!ENABLED)('a standby of a PostgreSQL database (real Docker)', ()
   }
 
   it(
-    'the automatic failover: the server cannot start again and keeps dying; two minutes after the first look the standby is the database, with everything the primary archived',
+    'the automatic failover: the server cannot start again and keeps dying; once it has been gone for the wait that was set (sixty seconds here), the standby is the database, with everything the primary archived',
     async () => {
       const slug = SLUGS[4]!;
       const d = await seed(slug, [1, 1000]);
-      const s = await createStandby(db, d, 1, log, undefined, { autoFailover: true });
+      // Armed with a shorter wait than the default: the third look, not the fifth, is the one that takes over.
+      const s = await createStandby(db, d, 1, log, undefined, { autoFailover: true, settings: { goneAfterMs: 60_000, silentAfterMs: 60_000 } });
       await waitStatus(s.id, 'ready');
       await more(d, [1001, 1500]);
       await caughtUp(s.id, d);
@@ -354,14 +355,16 @@ describe.skipIf(!ENABLED)('a standby of a PostgreSQL database (real Docker)', ()
       await until('the container restarts on its own', async () => (await capture('docker', ['inspect', d.containerName!, '--format', '{{.RestartCount}}'])).trim() !== '0', MINUTE);
       expect((await capture('docker', ['inspect', d.containerName!, '--format', '{{.State.Status}}|{{.RestartCount}}'])).trim()).toMatch(/^(restarting|running)\|[1-9]/);
 
-      // The panel's passes: four looks in the first ninety seconds do nothing; the fifth, two minutes after the first, promotes.
+      // The panel's passes: the second look, thirty seconds after the first, does nothing; the third, sixty seconds after it, promotes.
+      // The default wait would have stood until the fifth.
       const looked = Date.now();
-      const early = await passes(s.id, 80_000, looked);
+      const early = await passes(s.id, 30_000, looked);
       expect(early.row.status).toBe('ready');
-      expect(early.afterMs).toBeLessThan(FAILOVER_GRACE_MS);
+      expect(early.afterMs).toBeLessThan(60_000);
       const { row, afterMs } = await passes(s.id, 5 * MINUTE, looked);
       expect(row.status).toBe('promoting');
-      expect(afterMs).toBeGreaterThanOrEqual(FAILOVER_GRACE_MS);
+      expect(afterMs).toBeGreaterThanOrEqual(60_000);
+      expect(afterMs).toBeLessThan(FAILOVER_GRACE_MS);
       expect(row).toMatchObject({ handover: 'unplanned' });
       expect(row.failoverReason).toMatch(/^The primary did not answer: its container (is restarting|restarted \d+ times since it last answered)\.$/);
 
@@ -382,7 +385,7 @@ describe.skipIf(!ENABLED)('a standby of a PostgreSQL database (real Docker)', ()
       // An armed standby means the database is to keep one: from the base backup the promotion took on the new timeline
       // a new standby was built at once, and armed.
       const next = (await liveStandby(db, d.id))!;
-      expect(next).toMatchObject({ databaseId: d.id, autoFailover: true, volumeName: standbyVolumeName(slug, next.id) });
+      expect(next).toMatchObject({ databaseId: d.id, autoFailover: true, volumeName: standbyVolumeName(slug, next.id), goneAfterMs: 60_000, silentAfterMs: 60_000, pauseAfter: 3 });
       expect(next.baseBackup).toMatch(/^nd-[0-9TZ]+$/);
       expect(next.baseBackup).not.toBe((await standby(s.id))!.baseBackup);
       await waitStatus(next.id, 'ready');
@@ -425,6 +428,18 @@ describe.skipIf(!ENABLED)('a standby of a PostgreSQL database (real Docker)', ()
       expect(await sql(d.containerName!, 'SELECT count(*), min(n), max(n) FROM public.orders', 'app')).toBe('1200|1|1200');
       expect((await standbyState(standbyContainerName(slug)))?.inRecovery).toBe(true);
       expect(await volumeExists(standbyVolumeName(slug, s.id))).toBe(true);
+
+      // Removed by hand (the named volume stays where it is): the row still says the database runs, so it is started again the same way,
+      // and nothing is lost either.
+      await capture('docker', ['rm', '-f', '-v', d.containerName!]);
+      expect(await capture('docker', ['inspect', d.containerName!, '--format', '{{.Name}}']).then(() => 'there', () => 'gone')).toBe('gone');
+      // The panel's next look starts it again; the one after sees it answer, and nothing is promoted.
+      const again = await passes(s.id, 2 * MINUTE);
+      expect(again.row).toMatchObject({ status: 'ready', handover: null, failoverReason: null });
+      await until('the removed primary is started again and answers', async () => probeDatabaseCredentials(await database(d.id), 5, 1_000), MINUTE);
+      expect(await sql(d.containerName!, 'SELECT count(*), max(n) FROM public.orders', 'app')).toBe('1200|1200');
+      expect(await standby(s.id)).toMatchObject({ status: 'ready', handover: null, failoverReason: null });
+      expect(await volumeExists(`nd-db-${slug}-data`)).toBe(true);
     },
     900_000,
   );

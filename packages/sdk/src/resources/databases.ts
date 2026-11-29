@@ -18,6 +18,8 @@ import type {
   DatabaseImportCreate,
   DatabaseUpgrade,
   DatabaseUpgradeOptions,
+  DatabaseStandbyAutoFailover,
+  DatabaseStandbyCreate,
   DatabaseStandbyInfo,
   LegacyVersionStatus,
   StandbyStatus,
@@ -164,9 +166,11 @@ export interface DatabasesApi {
     standby: {
       status: (id: number) => Promise<StandbyStatus>;
       /** `autoFailover` arms the standby from its creation; it is watched from the moment it is ready. */
-      create: (id: number, input?: { autoFailover?: boolean }) => Promise<DatabaseStandbyInfo>;
+      /** `autoFailover` arms the standby from its creation, and the waits are its own from then on; it is watched from the moment it is ready. */
+      create: (id: number, input?: Partial<DatabaseStandbyCreate>) => Promise<DatabaseStandbyInfo>;
       /** Arm or disarm the automatic failover of the database's standby. */
-      setAutoFailover: (id: number, on: boolean) => Promise<DatabaseStandbyInfo>;
+      /** Arm or disarm the automatic failover, and set its waits (at least one field; a wait not given stays). */
+      setAutoFailover: (id: number, input: boolean | DatabaseStandbyAutoFailover) => Promise<DatabaseStandbyInfo>;
       remove: (id: number) => Promise<{ ok: true }>;
       promote: (id: number, input?: { handover?: 'planned' | 'unplanned' }) => Promise<DatabaseStandbyInfo>;
       finalize: (id: number) => Promise<{ ok: true }>;
@@ -322,7 +326,8 @@ export function databasesApi(t: Transport): DatabasesApi {
       standby: {
         status: (id) => get<StandbyStatus>(`/v1/databases/${id}/standby`),
         create: async (id, input = {}) => (await send<{ databaseId: number; standby: DatabaseStandbyInfo }>('POST', `/v1/databases/${id}/standby`, input)).standby,
-        setAutoFailover: async (id, on) => (await send<{ databaseId: number; standby: DatabaseStandbyInfo }>('PUT', `/v1/databases/${id}/standby`, { autoFailover: on })).standby,
+        setAutoFailover: async (id, input) =>
+          (await send<{ databaseId: number; standby: DatabaseStandbyInfo }>('PUT', `/v1/databases/${id}/standby`, typeof input === 'boolean' ? { autoFailover: input } : input)).standby,
         remove: (id) => send<{ ok: true }>('DELETE', `/v1/databases/${id}/standby`),
         promote: async (id, input = {}) =>
           (await send<{ databaseId: number; standby: DatabaseStandbyInfo }>('POST', `/v1/databases/${id}/standby/promote`, input)).standby,

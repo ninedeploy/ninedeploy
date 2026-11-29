@@ -20,8 +20,8 @@ vi.mock('../../src/lib/audit.js', () => ({
 import type { HttpError } from '../../src/lib/errors.js';
 import type { ContainerFacts } from '../../src/engine/postgresStandby.js';
 import {
-  FAILOVER_GRACE_MS, SILENT_GRACE_MS, assertNoStandbyPromotion, createStandby, finalizeStandby, finishPromotion, keptVolume, liveStandby, measureStandby, newestPromotion, newestStandby, pinnedBaseBackups, promoteStandby,
-  recoverInterruptedStandbys, removeStandby, setAutoFailover, standbyRefusal, standbyStatus, standbyTick, type StandbyDeps, pruneFinishedStandbys,
+  FAILOVER_GRACE_MS, SILENT_GRACE_MS, assertNoStandbyPromotion, configureFailover, createStandby, failoverSettings, finalizeStandby, finishPromotion, keptVolume, liveStandby, measureStandby, newestPromotion, newestStandby, pinnedBaseBackups, promoteStandby,
+  recoverInterruptedStandbys, removeStandby, setAutoFailover, standbyInfo, standbyRefusal, standbyStatus, standbyTick, type StandbyDeps, pruneFinishedStandbys,
 } from '../../src/lib/databaseStandby.js';
 
 const MIGRATIONS = fileURLToPath(new URL('../../../../packages/db/src/migrations', import.meta.url));
@@ -1084,5 +1084,182 @@ describe('after a promotion of an armed standby', () => {
     await finalizeStandby(db, await database(d.id), 7, () => undefined, deps);
     expect(await keptVolume(db, await database(d.id))).toBeNull();
     expect(await newestPromotion(db, d.id)).toBeNull();
+  });
+});
+
+describe('the waits of the automatic failover', () => {
+  const EXITED: ContainerFacts = { status: 'exited', restartCount: 0, startedAt: 's0' };
+  const RUNNING: ContainerFacts = { status: 'running', restartCount: 0, startedAt: 's0' };
+  type World = ReturnType<typeof world>;
+  const pass = async (deps: StandbyDeps, w: World['w']) => {
+    w.clock += 30_000;
+    await standbyTick(db, () => undefined, deps);
+  };
+  const actions = () => audits.map((a) => a.action);
+  const plan = (d: Database, deps: StandbyDeps) => standbyStatus(db, d, deps).then((s) => s.failover);
+  /** An armed standby with the waits given (a silent primary is never given less time than a gone one). */
+  const armedWith = async (deps: StandbyDeps, waits: { goneAfterMs: number; silentAfterMs?: number; pauseAfter?: number }) => {
+    const r = await readyStandby(deps);
+    await configureFailover(db, r.d, 7, { autoFailover: true, ...waits, ...(waits.silentAfterMs === undefined ? { silentAfterMs: waits.goneAfterMs } : {}) });
+    return r;
+  };
+  const refused = (input: Parameters<typeof failoverSettings>[0], current: Parameters<typeof failoverSettings>[1] = {}) => {
+    try {
+      failoverSettings(input, current);
+      return null;
+    } catch (e) {
+      return [(e as HttpError).statusCode, (e as HttpError).code];
+    }
+  };
+
+  it('are two minutes, ten minutes and three until they are set; a silent primary is never given less time than a gone one', () => {
+    expect(failoverSettings()).toEqual({ goneAfterMs: 120_000, silentAfterMs: 600_000, pauseAfter: 3 });
+    expect(failoverSettings({ goneAfterMs: 300_000 }, { silentAfterMs: 900_000, pauseAfter: 5 })).toEqual({ goneAfterMs: 300_000, silentAfterMs: 900_000, pauseAfter: 5 });
+    // From thirty seconds (one look) to twenty-four hours; a whole number of failovers from one to a hundred.
+    expect(refused({ goneAfterMs: 29_000 })).toEqual([422, 'standby_wait']);
+    expect(refused({ silentAfterMs: 86_401_000 })).toEqual([422, 'standby_wait']);
+    expect(refused({ goneAfterMs: 90_000.5 })).toEqual([422, 'standby_wait']);
+    expect(refused({ pauseAfter: 0 })).toEqual([422, 'standby_pause_after']);
+    expect(refused({ pauseAfter: 101 })).toEqual([422, 'standby_pause_after']);
+    // Against the row's other wait, too.
+    expect(refused({ silentAfterMs: 60_000 }, { goneAfterMs: 120_000 })).toEqual([422, 'standby_wait']);
+    expect(refused({ goneAfterMs: 700_000 }, { silentAfterMs: 600_000 })).toEqual([422, 'standby_wait']);
+    // Both at once, so that the shorter silent wait is allowed when the gone one is shortened with it.
+    expect(failoverSettings({ goneAfterMs: 60_000, silentAfterMs: 60_000 }, { goneAfterMs: 120_000, silentAfterMs: 600_000 })).toMatchObject({ goneAfterMs: 60_000, silentAfterMs: 60_000 });
+  });
+
+  it('a wait that was set when the standby was created is honoured: a primary gone for sixty seconds hands the database over at the third look', async () => {
+    const { deps, w } = world();
+    const d = await insertDb();
+    const s = await createStandby(db, d, 7, () => undefined, deps, { autoFailover: true, settings: { goneAfterMs: 60_000, silentAfterMs: 60_000 } });
+    await until(async () => expect((await standbyRow(s.id)).status).toBe('ready'));
+    expect(await standbyRow(s.id)).toMatchObject({ goneAfterMs: 60_000, silentAfterMs: 60_000, pauseAfter: 3 });
+    w.answers = false;
+    w.primaryRunning = false;
+    w.facts = EXITED;
+    await pass(deps, w);
+    expect(await plan(d, deps)).toMatchObject({ at: new Date(w.clock + 60_000) });
+    await pass(deps, w);
+    expect((await standbyRow(s.id)).status).toBe('ready');
+    await pass(deps, w);
+    await until(async () => expect((await standbyRow(s.id)).status).toBe('promoted'));
+    expect(audits.find((a) => a.action === 'database.standby_failover')).toMatchObject({ meta: { databaseId: d.id, standbyId: s.id } });
+  });
+
+  it('a silent primary is given the wait that was set for it, and no more', async () => {
+    const { deps, w } = world();
+    const { d, standbyId } = await armedWith(deps, { goneAfterMs: 60_000, silentAfterMs: 180_000 });
+    w.answers = false;
+    w.facts = RUNNING;
+    await pass(deps, w);
+    const since = w.clock;
+    expect(await plan(d, deps)).toMatchObject({ since: new Date(since), at: new Date(since + 180_000) });
+    for (let i = 0; i < 5; i++) await pass(deps, w);
+    expect((await standbyRow(standbyId)).status).toBe('ready');
+    await pass(deps, w);
+    await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
+  });
+
+  it('a wait changed while a failover is waiting moves its time: lengthened, it waits; shortened past the time already gone, the next look takes over', async () => {
+    const { deps, w } = world();
+    const { d, standbyId } = await armedWith(deps, { goneAfterMs: 120_000 });
+    w.answers = false;
+    w.primaryRunning = false;
+    w.facts = EXITED;
+    await pass(deps, w);
+    const since = w.clock;
+    await pass(deps, w);
+    await pass(deps, w);
+    // Ninety seconds gone: the wait would end at the next look. It is lengthened to ten minutes instead.
+    await configureFailover(db, d, 7, { goneAfterMs: 600_000, silentAfterMs: 600_000 });
+    expect(await plan(d, deps)).toMatchObject({ since: new Date(since), at: new Date(since + 600_000) });
+    for (let i = 0; i < 4; i++) await pass(deps, w);
+    expect((await standbyRow(standbyId)).status).toBe('ready');
+    // Then shortened to a minute: more than that has gone by, so the next look takes over.
+    await configureFailover(db, d, 7, { goneAfterMs: 60_000 });
+    expect(await plan(d, deps)).toMatchObject({ at: new Date(since + 60_000) });
+    await pass(deps, w);
+    await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
+    expect(actions()).toContain('database.standby_failover_settings');
+  });
+
+  it('the pause comes after the number that was set', async () => {
+    const { deps, w } = world();
+    const { d } = await armedWith(deps, { goneAfterMs: 120_000, pauseAfter: 2 });
+    await db.insert(databaseStandbys).values({
+      databaseId: d.id, containerName: 'nd-db-orders-standby', volumeName: 'nd-db-orders-data-old1', baseBackup: '', status: 'promoted', handover: 'unplanned',
+      failoverReason: 'The primary did not answer: its container is gone.', previousVolume: 'nd-db-orders-data-older1', promotedAt: new Date(w.clock - 60 * 60_000),
+    });
+    w.answers = false;
+    w.primaryRunning = false;
+    w.facts = EXITED;
+    for (let i = 0; i < 5; i++) await pass(deps, w);
+    await until(async () => expect((await liveStandby(db, d.id))?.status).toBe('ready'));
+    const next = (await liveStandby(db, d.id))!;
+    expect(next).toMatchObject({ autoFailover: false, pauseAfter: 2 });
+    expect((await standbyRow(next.id)).error).toContain('failed over by itself 2 times in 24 hours');
+  });
+
+  it('the standby built again after a failover is given the same waits', async () => {
+    const { deps, w } = world();
+    const { d } = await armedWith(deps, { goneAfterMs: 90_000, silentAfterMs: 240_000, pauseAfter: 4 });
+    w.answers = false;
+    w.primaryRunning = false;
+    w.facts = EXITED;
+    for (let i = 0; i < 5; i++) await pass(deps, w);
+    await until(async () => expect((await liveStandby(db, d.id))?.status).toBe('ready'));
+    expect(await liveStandby(db, d.id)).toMatchObject({ autoFailover: true, goneAfterMs: 90_000, silentAfterMs: 240_000, pauseAfter: 4 });
+  });
+
+  it('a primary whose container is gone is started again by the panel, once in a run, like a stopped one', async () => {
+    const { deps, calls, w } = world();
+    const { d, standbyId } = await armedWith(deps, { goneAfterMs: 120_000 });
+    const logs: string[] = [];
+    w.answers = false;
+    w.primaryRunning = false;
+    w.facts = null;
+    w.clock += 30_000;
+    await standbyTick(db, (line) => logs.push(line), deps);
+    expect(calls.filter((c) => c === 'start nd-db-orders-data')).toHaveLength(1);
+    expect(logs.join('\n')).toContain('its container is gone: it is started again');
+    expect(audits.find((a) => a.action === 'database.standby_primary_restart')?.meta).toMatchObject({ databaseId: d.id, standbyId, state: 'gone' });
+    // It comes back: nothing is promoted.
+    w.answers = true;
+    w.primaryRunning = true;
+    w.facts = { status: 'running', restartCount: 1, startedAt: 's1' };
+    await pass(deps, w);
+    expect(await plan(d, deps)).toBeNull();
+    // Gone again: a new run, so it is started once more, and then left alone until the wait is over.
+    w.answers = false;
+    w.facts = null;
+    for (let i = 0; i < 4; i++) await pass(deps, w);
+    expect(calls.filter((c) => c === 'start nd-db-orders-data')).toHaveLength(2);
+    expect((await standbyRow(standbyId)).status).toBe('ready');
+  });
+
+  it('a row is shown with its waits in seconds, and without the journal\u2019s own columns', async () => {
+    const { deps } = world();
+    const { standbyId } = await armedWith(deps, { goneAfterMs: 90_000, silentAfterMs: 240_000, pauseAfter: 4 });
+    const info = standbyInfo(await standbyRow(standbyId));
+    expect(info).toMatchObject({ id: standbyId, autoFailover: true, goneAfterSeconds: 90, silentAfterSeconds: 240, pauseAfter: 4 });
+    expect(info).not.toHaveProperty('goneAfterMs');
+    expect(info).not.toHaveProperty('silentAfterMs');
+  });
+
+  it('setting the waits is audited with what they came to; arming with them carries them in its own audit', async () => {
+    const { deps } = world();
+    const { d, standbyId } = await readyStandby(deps);
+    await configureFailover(db, d, 7, { goneAfterMs: 300_000 });
+    expect(audits.at(-1)).toMatchObject({
+      action: 'database.standby_failover_settings',
+      detail: 'orders: gone 300 s, silent 600 s, paused after 3',
+      meta: { databaseId: d.id, standbyId, goneAfterMs: 300_000, silentAfterMs: 600_000, pauseAfter: 3 },
+    });
+    await configureFailover(db, d, 7, { autoFailover: true, pauseAfter: 2 });
+    expect(audits.at(-1)).toMatchObject({ action: 'database.standby_auto_failover', detail: 'orders: armed', meta: { on: true, pauseAfter: 2, goneAfterMs: 300_000, silentAfterMs: 600_000 } });
+    // A change with nothing in it changes nothing and says nothing (the route refuses it).
+    const before = audits.length;
+    await configureFailover(db, d, 7, {});
+    expect(audits.length).toBe(before);
   });
 });

@@ -218,7 +218,7 @@ describe('doctor scan', () => {
   it('names a database that failed over by itself and has no standby, and says of an armed one that the panel acts (N12)', async () => {
     const standby = (over: Record<string, unknown> = {}) => ({
       id: 1, databaseId: 1, status: 'promoted', containerName: 'nd-db-web-db-standby', volumeName: 'nd-db-web-db-data-sb1', baseBackup: 'nd-20261128T110000000Z', phase: null,
-      promotedAt: new Date('2026-11-28T11:07:00Z'), failoverReason: 'The primary did not answer: its container is restarting.', autoFailover: false, ...over,
+      promotedAt: new Date('2026-11-28T11:07:00Z'), failoverReason: 'The primary did not answer: its container is restarting.', autoFailover: false, pauseAfter: 3, ...over,
     });
     const on = (volumeName: string) => dbRow({ volumeName });
     const scan = async (rows: ReturnType<typeof standby>[], dbs: ReturnType<typeof dbRow>[] = [on('nd-db-web-db-data-sb1')]) =>
@@ -257,6 +257,12 @@ describe('doctor scan', () => {
     expect(paused[0]?.detail).toBe('A standby is ready, and not armed: each failover costs what the primary had not archived, and the panel stopped arming standbys after 3. Find the cause, then arm the standby again.');
     // An armed standby built since: protected again, whatever went before.
     expect(await scan([recent(1), recent(2), recent(3), standby({ id: 4, status: 'ready', autoFailover: true, promotedAt: null, failoverReason: null })])).toEqual([]);
+    // The number is the standby's: one told to pause after two is paused at two, and one told after five is not paused at three.
+    const unarmedSince = { id: 5, status: 'ready', autoFailover: false, promotedAt: null, failoverReason: null };
+    const kinds = async (rows: ReturnType<typeof standby>[]) => (await scan(rows)).map((f) => f.kind);
+    expect(await kinds([recent(1), { ...recent(2), pauseAfter: 2 }, standby({ ...unarmedSince })])).toEqual(['standby_failover_paused']);
+    expect(await kinds([recent(1), recent(2), recent(3), standby({ ...unarmedSince })])).toEqual(['standby_failover_paused']);
+    expect(await kinds([recent(1), recent(2), { ...recent(3), pauseAfter: 5 }, standby({ ...unarmedSince })])).toEqual(['standby_failover']);
 
     // An armed standby that is down: the automatic failover cannot happen. A database that is down with an armed standby: the panel acts.
     const both = await scanDoctor(createFakeDb({ select: { databases: [dbRow()], databaseStandbys: [standby({ status: 'ready', promotedAt: null, failoverReason: null, autoFailover: true })] } }));

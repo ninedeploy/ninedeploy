@@ -31,6 +31,11 @@ export const databaseStandby = z.object({
   handover: z.enum(['planned', 'unplanned']).nullable(),
   /** The panel promotes the standby by itself when the primary does not come back; off until an admin arms it. */
   autoFailover: z.boolean(),
+  /** The automatic failover's waits: a primary gone this long hands the database to the standby, and one whose container only does not answer this long. */
+  goneAfterSeconds: z.number().int(),
+  silentAfterSeconds: z.number().int(),
+  /** After this many automatic failovers of the database in 24 hours the standby built again is left unarmed. */
+  pauseAfter: z.number().int(),
   /** Set when the panel promoted the standby itself: what it saw of the primary. Null for a promotion by hand. */
   failoverReason: z.string().nullable(),
   /** A fixed message; never PostgreSQL's own log lines. */
@@ -75,13 +80,41 @@ export const standbyStatus = z.object({
 });
 export type StandbyStatus = z.infer<typeof standbyStatus>;
 
-/** POST /v1/databases/:id/standby. `autoFailover` arms the standby for the automatic failover; it is watched from the moment it is ready. */
-export const databaseStandbyCreate = z.object({ autoFailover: z.boolean().default(false) }).strict();
+/** The automatic failover's waits, as an admin may set them: seconds (one look of the panel is 30 seconds), and a number of failovers. */
+export const standbyWaits = z.object({
+  /** A primary that is gone (its container not running, gone, or restarting again and again) this long hands the database to the standby. Two minutes by default. */
+  goneAfterSeconds: z.number().int().min(30).max(86_400).optional(),
+  /** A primary whose container runs without answering this long does too: it may still be recovering after a crash, or hung. Ten minutes by default, and never less than the other wait. */
+  silentAfterSeconds: z.number().int().min(30).max(86_400).optional(),
+  /** After this many automatic failovers of the database in 24 hours the standby built again is left unarmed. Three by default. */
+  pauseAfter: z.number().int().min(1).max(100).optional(),
+});
+export type StandbyWaits = z.infer<typeof standbyWaits>;
+
+/** POST /v1/databases/:id/standby. `autoFailover` arms the standby for the automatic failover; it is watched from the moment it is ready. The waits are the standby's from then on. */
+export const databaseStandbyCreate = standbyWaits.extend({ autoFailover: z.boolean().default(false) }).strict();
 export type DatabaseStandbyCreate = z.infer<typeof databaseStandbyCreate>;
 
-/** PUT /v1/databases/:id/standby: arm or disarm the automatic failover of the database's standby. */
-export const databaseStandbyAutoFailover = z.object({ autoFailover: z.boolean() }).strict();
+/**
+ * PUT /v1/databases/:id/standby: whether the database's standby is armed for the automatic failover, and its waits; at least one of them.
+ * A wait that is not given stays as it is. The standby built again after a failover is given the same waits.
+ */
+export const databaseStandbyAutoFailover = standbyWaits
+  .extend({ autoFailover: z.boolean().optional() })
+  .strict()
+  .refine((o) => Object.values(o).some((v) => v !== undefined), 'Give at least one of autoFailover, goneAfterSeconds, silentAfterSeconds and pauseAfter.')
+  .refine(
+    (o) => o.goneAfterSeconds === undefined || o.silentAfterSeconds === undefined || o.silentAfterSeconds >= o.goneAfterSeconds,
+    'The wait for a primary that only does not answer must not be shorter than the wait for a gone one.',
+  );
 export type DatabaseStandbyAutoFailover = z.infer<typeof databaseStandbyAutoFailover>;
+
+/** The waits in milliseconds, as the journal keeps them. */
+export const standbyWaitsMs = standbyWaits.transform((w) => ({
+  ...(w.goneAfterSeconds === undefined ? {} : { goneAfterMs: w.goneAfterSeconds * 1000 }),
+  ...(w.silentAfterSeconds === undefined ? {} : { silentAfterMs: w.silentAfterSeconds * 1000 }),
+  ...(w.pauseAfter === undefined ? {} : { pauseAfter: w.pauseAfter }),
+}));
 
 /**
  * POST /v1/databases/:id/standby/promote. `planned` (the default): the primary

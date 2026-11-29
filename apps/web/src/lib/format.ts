@@ -68,6 +68,15 @@ export function formatDuration(seconds: number): string {
   return `${h}h ${String(m % 60).padStart(2, '0')}m`;
 }
 
+/** A wait in seconds → "90 s" / "2 min" / "1 h 30 min": whole minutes and hours read without a seconds part. */
+export function formatWait(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '—';
+  if (seconds % 3600 === 0) return `${seconds / 3600} h`;
+  if (seconds >= 3600) return `${Math.floor(seconds / 3600)} h ${Math.round((seconds % 3600) / 60)} min`;
+  if (seconds % 60 === 0) return `${seconds / 60} min`;
+  return `${seconds} s`;
+}
+
 /**
  * Copy-to-clipboard with transient "copied" state; feedback via the caller's
  * toast or the hook state.

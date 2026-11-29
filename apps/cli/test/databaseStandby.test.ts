@@ -3,14 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const prompts = vi.hoisted(() => ({ answer: '' }));
 vi.mock('../src/prompts.js', () => ({ prompt: vi.fn(async () => prompts.answer) }));
 
-import { standbyAutoFailover, standbyCreate, standbyFinalize, standbyPromote, standbyRemove, standbyStatusCmd } from '../src/commands/databaseStandby.js';
+import { standbyAutoFailover, standbyCreate, standbyFinalize, standbyPromote, standbyRemove, standbyStatusCmd, standbyWaits } from '../src/commands/databaseStandby.js';
 import { prompt } from '../src/prompts.js';
 
 /** N12: `ninedeploy databases standby …`. */
 const info = (over: Record<string, unknown> = {}) => ({
   id: 4, databaseId: 9, status: 'ready', phase: null, containerName: 'nd-db-orders-standby', volumeName: 'nd-db-orders-data-sb4',
   baseBackup: 'nd-20261128T110000000Z', previousVolume: null, replayLsn: '0/4000000', lagBytes: 4096, measuredAt: '2026-11-28T11:00:10.000Z',
-  handover: null, autoFailover: false, failoverReason: null, error: null, createdAt: '2026-11-28T11:00:00.000Z', readyAt: '2026-11-28T11:00:08.000Z', promotedAt: null,
+  handover: null, autoFailover: false, goneAfterSeconds: 120, silentAfterSeconds: 600, pauseAfter: 3, failoverReason: null, error: null, createdAt: '2026-11-28T11:00:00.000Z', readyAt: '2026-11-28T11:00:08.000Z', promotedAt: null,
   finalizedAt: null,
   ...over,
 });
@@ -19,7 +19,7 @@ const status = (over: Record<string, unknown> = {}, rest: Record<string, unknown
 function client(over: Record<string, unknown> = {}) {
   const standby = {
     status: vi.fn(async () => status()),
-    create: vi.fn(async (_id: number, _input?: { autoFailover?: boolean }) => info({ status: 'building', phase: 'backup', baseBackup: '' })),
+    create: vi.fn(async (_id: number, _input?: Record<string, unknown>) => info({ status: 'building', phase: 'backup', baseBackup: '' })),
     setAutoFailover: vi.fn(async (_id: number, on: boolean) => info({ autoFailover: on })),
     remove: vi.fn(async () => ({ ok: true as const })),
     promote: vi.fn(async (_id: number, input?: { handover?: string }) => info({ status: 'promoting', phase: 'catchup', handover: input?.handover ?? 'planned' })),
@@ -71,7 +71,7 @@ describe('databases standby', () => {
   it('create asks the panel and says the build runs in the background', async () => {
     const { client: c, standby } = client();
     await standbyCreate(c, '9');
-    expect(standby.create).toHaveBeenCalledWith(9, {});
+    expect(standby.create).toHaveBeenCalledWith(9, { autoFailover: false });
     expect(text()).toContain('is being built');
     expect(text()).toContain('ninedeploy databases standby status 9');
     // Armed from its creation.
@@ -113,6 +113,38 @@ describe('databases standby', () => {
     expect(text()).toContain('by the automatic failover (unplanned handover)');
     expect(text()).toContain('The primary did not answer: its container is restarting.');
     expect(text()).toContain('There is no standby now');
+  });
+
+  it('create takes the waits as minutes and a count', async () => {
+    // The panel answers the row it admitted: what it says about the waits is what it was given.
+    const { client: c, standby } = client({ create: vi.fn(async (_id: number, input?: Record<string, unknown>) => info({ status: 'building', phase: 'backup', baseBackup: '', ...(input ?? {}) })) });
+    await standbyCreate(c, '9', { autoFailover: true, goneAfter: '1.5', silentAfter: '4', pauseAfter: '2' });
+    expect(standby.create).toHaveBeenLastCalledWith(9, { autoFailover: true, goneAfterSeconds: 90, silentAfterSeconds: 240, pauseAfter: 2 });
+    expect(text()).toContain('Its waits: a primary gone for 90 s, or silent for 4 min; paused after 2 automatic failovers a day.');
+    await standbyCreate(c, '9', { goneAfter: 'abc' });
+    expect(standby.create).toHaveBeenCalledTimes(1);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('waits shows them, and sets the ones given', async () => {
+    const { client: c, standby } = client({ setAutoFailover: vi.fn(async (_id: number, input: unknown) => info({ ...(input as object) })) });
+    await standbyWaits(c, '9');
+    expect(standby.setAutoFailover).not.toHaveBeenCalled();
+    expect(text()).toContain('A primary that is gone');
+    expect(text()).toContain('after 2 min');
+    expect(text()).toContain('after 10 min');
+    expect(text()).toContain('3 automatic failovers of this database in 24 hours');
+    await standbyWaits(c, '9', { goneAfter: '0.5', silentAfter: '20', pauseAfter: '5' });
+    expect(standby.setAutoFailover).toHaveBeenCalledWith(9, { goneAfterSeconds: 30, silentAfterSeconds: 1200, pauseAfter: 5 });
+    expect(text()).toContain('after 30 s');
+    expect(text()).toContain('after 20 min');
+    expect(text()).toContain('The waits are saved.');
+    await standbyWaits(c, '9', { pauseAfter: '0' });
+    expect(standby.setAutoFailover).toHaveBeenCalledTimes(1);
+    expect(process.exitCode).toBe(1);
+    const none = client({ status: vi.fn(async () => ({ databaseId: 9, standby: null, refusal: null, promoteRefusal: null, failover: null, previous: null })) });
+    await standbyWaits(none.client, '9', { goneAfter: '1' });
+    expect(text()).toContain('This database has no standby.');
   });
 
   it('promote asks first, then promotes with the handover by default and without it when asked', async () => {

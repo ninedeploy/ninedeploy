@@ -7,8 +7,11 @@
  * come back.
  *
  *   status <dbId>                        the standby, its lag, and what can be done with it
- *   create <dbId> [--auto-failover]      build one from the newest base backup (database admin)
+ *   create <dbId> [--auto-failover] [--gone-after <minutes>] [--silent-after <minutes>] [--pause-after <count>]
+ *                                        build one from the newest base backup (database admin)
  *   auto-failover <dbId> <on|off>        arm or disarm the automatic failover (database admin)
+ *   waits <dbId> [--gone-after <minutes>] [--silent-after <minutes>] [--pause-after <count>]
+ *                                        the automatic failover's waits: shown, or set (database admin)
  *   remove <dbId> [--yes]                remove a standby that is ready (database admin)
  *   promote <dbId> [--yes] [--no-handover]
  *                                        promote it (database admin). With the handover the primary
@@ -17,12 +20,14 @@
  *   finalize <dbId> [--yes]              delete the volume the database ran on before the promotion
  *
  * Armed, the panel asks the primary every thirty seconds. One that does not
- * answer and whose container was stopped is started again; one that is gone
- * (not running, or restarting again and again) for two minutes, or silent
- * for ten, hands the database to the standby without the handover.
+ * answer and whose container was stopped or removed is started again; one
+ * that is gone (not running, or restarting again and again) for two minutes,
+ * or silent for ten, hands the database to the standby without the handover,
+ * and after three automatic failovers of one database in a day the standby
+ * built again is left unarmed. Those waits can be set.
  */
 import type { NineDeployClient } from '../client.js';
-import type { DatabaseStandbyInfo, StandbyStatus } from '@ninedeploy/schemas';
+import type { DatabaseStandbyAutoFailover, DatabaseStandbyInfo, StandbyStatus } from '@ninedeploy/schemas';
 import { prompt } from '../prompts.js';
 import { c, error, header, info, kv, spinner, success } from '../lib/format.js';
 
@@ -30,6 +35,32 @@ const fail = (err: unknown): void => {
   error(err instanceof Error ? err.message : String(err));
   process.exitCode = 1;
 };
+/** A wait in seconds, as a person reads it. */
+export const waitLabel = (seconds: number): string => {
+  if (seconds % 3600 === 0) return `${seconds / 3600} h`;
+  if (seconds >= 3600) return `${Math.floor(seconds / 3600)} h ${Math.round((seconds % 3600) / 60)} min`;
+  if (seconds % 60 === 0) return `${seconds / 60} min`;
+  return `${seconds} s`;
+};
+/** The waits given on a command line, in seconds and a count; undefined where none was given. */
+export function waitsOf(opts: { goneAfter?: string; silentAfter?: string; pauseAfter?: string } = {}): DatabaseStandbyAutoFailover | { error: string } {
+  const out: DatabaseStandbyAutoFailover = {};
+  for (const [key, option, label] of [
+    ['goneAfterSeconds', opts.goneAfter, '--gone-after'],
+    ['silentAfterSeconds', opts.silentAfter, '--silent-after'],
+  ] as const) {
+    if (option === undefined) continue;
+    const minutes = Number(option);
+    if (!Number.isFinite(minutes) || Math.round(minutes * 60) < 30) return { error: `${label} takes a number of minutes, half a minute at least.` };
+    out[key] = Math.round(minutes * 60);
+  }
+  if (opts.pauseAfter !== undefined) {
+    const count = Number(opts.pauseAfter);
+    if (!Number.isInteger(count) || count < 1) return { error: '--pause-after takes a whole number, one at least.' };
+    out.pauseAfter = count;
+  }
+  return out;
+}
 const num = (v: string | undefined, usage: string): number | null => {
   const n = Number(v);
   if (!Number.isInteger(n) || n <= 0) {
@@ -59,6 +90,7 @@ function describe(s: DatabaseStandbyInfo): void {
     else kv('Behind the primary', c.dim('unknown'));
   }
   if (s.status === 'ready' || s.status === 'building') kv('Automatic failover', s.autoFailover ? (s.status === 'building' ? 'armed (watched once it is ready)' : 'armed') : 'off');
+  if (s.status === 'ready') describeWaits(s);
   kv('Built from', `base backup ${s.baseBackup || c.dim('(none yet)')}`);
   kv('Container', `${s.containerName} (volume ${s.volumeName})`);
   if (s.previousVolume) kv('Previous volume', `${s.previousVolume}: kept until finalize, and never to be started again as this database`);
@@ -88,6 +120,7 @@ export async function standbyStatusCmd(client: NineDeployClient, dbIdStr: string
     if (s.promoteRefusal) info(`It cannot be promoted with the handover now: ${s.promoteRefusal.message}`);
     else info(`Promote it: ninedeploy databases standby promote ${id}`);
     info(`Automatic failover: ninedeploy databases standby auto-failover ${id} ${s.standby.autoFailover ? 'off' : 'on'}`);
+    info(`Its waits: ninedeploy databases standby waits ${id}`);
   }
   // The volume kept from before the newest promotion, whatever became of the standbys built since (one is built again
   // after an armed standby took over, so that the promotion is not the newest row any more).
@@ -101,14 +134,67 @@ export async function standbyStatusCmd(client: NineDeployClient, dbIdStr: string
   }
 }
 
-export async function standbyCreate(client: NineDeployClient, dbIdStr: string, opts: { autoFailover?: boolean } = {}): Promise<void> {
-  const id = num(dbIdStr, 'Usage: ninedeploy databases standby create <dbId> [--auto-failover]');
+export async function standbyCreate(
+  client: NineDeployClient,
+  dbIdStr: string,
+  opts: { autoFailover?: boolean; goneAfter?: string; silentAfter?: string; pauseAfter?: string } = {},
+): Promise<void> {
+  const usage = 'Usage: ninedeploy databases standby create <dbId> [--auto-failover] [--gone-after <minutes>] [--silent-after <minutes>] [--pause-after <count>]';
+  const id = num(dbIdStr, usage);
   if (id === null) return;
+  const waits = waitsOf(opts);
+  if ('error' in waits) {
+    error(waits.error);
+    process.exitCode = 1;
+    return;
+  }
   let s: DatabaseStandbyInfo;
-  try { s = await spinner('Building the standby', () => client.databases.standby.create(id, opts.autoFailover ? { autoFailover: true } : {})); } catch (err) { fail(err); return; }
+  try { s = await spinner('Building the standby', () => client.databases.standby.create(id, { autoFailover: opts.autoFailover === true, ...waits })); } catch (err) { fail(err); return; }
   success(`Standby #${s.id} is being built from base backup ${s.baseBackup || 'the newest one'}: its volume is a copy of the data directory.`);
   if (opts.autoFailover) info('It is armed for the automatic failover, and watched from the moment it is ready.');
+  if (Object.keys(waits).length) info(`Its waits: a primary gone for ${waitLabel(s.goneAfterSeconds)}, or silent for ${waitLabel(s.silentAfterSeconds)}; paused after ${s.pauseAfter} automatic failovers a day.`);
   info(`Follow it with: ninedeploy databases standby status ${id}`);
+}
+
+/** The three waits of a standby, as its row keeps them (the defaults while an older panel does not say). */
+function describeWaits(s: DatabaseStandbyInfo): void {
+  kv('A primary that is gone', `after ${waitLabel(s.goneAfterSeconds ?? 120)}`);
+  kv('A primary that is only silent', `after ${waitLabel(s.silentAfterSeconds ?? 600)}`);
+  kv('Paused after', `${s.pauseAfter ?? 3} automatic failovers of this database in 24 hours`);
+}
+
+/**
+ * `waits <dbId> [--gone-after <minutes>] [--silent-after <minutes>] [--pause-after <count>]`:
+ * the automatic failover's waits, shown; with an option, set.
+ */
+export async function standbyWaits(client: NineDeployClient, dbIdStr: string, opts: { goneAfter?: string; silentAfter?: string; pauseAfter?: string } = {}): Promise<void> {
+  const usage = 'Usage: ninedeploy databases standby waits <dbId> [--gone-after <minutes>] [--silent-after <minutes>] [--pause-after <count>]';
+  const id = num(dbIdStr, usage);
+  if (id === null) return;
+  let s: StandbyStatus;
+  try { s = await spinner('Reading the standby', () => client.databases.standby.status(id)); } catch (err) { fail(err); return; }
+  if (!s.standby || ['promoted', 'finalized', 'removed'].includes(s.standby.status)) {
+    error(s.standby ? `This database's standby is ${s.standby.status}: it has no waits to set.` : 'This database has no standby.');
+    process.exitCode = 1;
+    return;
+  }
+  const waits = waitsOf(opts);
+  if ('error' in waits) {
+    error(waits.error);
+    process.exitCode = 1;
+    return;
+  }
+  header('The waits of the automatic failover');
+  if (!Object.keys(waits).length) {
+    describeWaits(s.standby);
+    info(`Set them: ninedeploy databases standby waits ${id} --gone-after <minutes> [--silent-after <minutes>] [--pause-after <count>]`);
+    return;
+  }
+  let row: DatabaseStandbyInfo;
+  try { row = await spinner('Setting the waits', () => client.databases.standby.setAutoFailover(id, waits)); } catch (err) { fail(err); return; }
+  describeWaits(row);
+  success('The waits are saved.');
+  if (!row.autoFailover) info('The standby is not armed: the waits apply once it is (ninedeploy databases standby auto-failover <dbId> on).');
 }
 
 /** `auto-failover <dbId> <on|off>`: arming means the panel may promote the standby, and lose what the primary had not archived, without asking. */

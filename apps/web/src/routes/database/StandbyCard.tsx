@@ -3,9 +3,9 @@ import { useState } from 'react';
 import { Copy } from 'lucide-react';
 import type { DatabaseDetail, DatabaseStandbyInfo } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
-import { formatBytes, formatDateTime } from '../../lib/format.js';
+import { formatBytes, formatDateTime, formatWait } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
-import { Badge, Button, Card, CardBody, ConfirmDialog, Skeleton } from '../../components/ui.js';
+import { Badge, Button, Card, CardBody, ConfirmDialog, Input, Skeleton } from '../../components/ui.js';
 import { useT } from '../../lib/i18n.js';
 
 const message = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
@@ -32,13 +32,19 @@ type Confirm = null | 'create' | 'remove' | 'finalize' | 'planned' | 'unplanned'
  * automatic failover. A promotion with the handover loses nothing committed;
  * without it the primary does not answer, and what it had not archived is
  * missing. Armed, the panel promotes the standby by itself once the primary
- * is gone for two minutes. Admin on the database.
+ * is gone for two minutes, or silent for ten (until an admin sets other
+ * waits, here). Admin on the database.
  */
 export function StandbyCard({ db }: { db: DatabaseDetail }) {
   const t = useT();
   const qc = useQueryClient();
   const { toast } = useToast();
   const [confirm, setConfirm] = useState<Confirm>(null);
+  // The automatic failover's waits, while they are being changed: minutes and a count, as the form takes them.
+  const [waitsOpen, setWaitsOpen] = useState(false);
+  const [gone, setGone] = useState('2');
+  const [silent, setSilent] = useState('10');
+  const [pause, setPause] = useState('3');
 
   // A standby is offered for a PostgreSQL database on the panel host.
   const enabled = db.engine === 'postgres' && db.serverId == null;
@@ -86,7 +92,15 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
     onSuccess: () => settled(t('Previous volume deleted.')),
     onError: (err) => failed(err, t('Could not delete the previous volume')),
   });
-  const busy = create.isPending || promote.isPending || remove.isPending || finalize.isPending || arm.isPending;
+  const saveWaits = useMutation({
+    mutationFn: () => api.databases.standby.setAutoFailover(db.id, { goneAfterSeconds: Math.round(Number(gone) * 60), silentAfterSeconds: Math.round(Number(silent) * 60), pauseAfter: Number(pause) }),
+    onSuccess: () => {
+      setWaitsOpen(false);
+      settled(t('The waits are saved.'));
+    },
+    onError: (err) => failed(err, t('Could not save the waits')),
+  });
+  const busy = create.isPending || promote.isPending || remove.isPending || finalize.isPending || arm.isPending || saveWaits.isPending;
 
   if (!enabled) return null;
   const data = status.data;
@@ -94,7 +108,7 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
   const phase = (key: string | null) => phaseLabel(t, key);
   const canCreate = !!data && !data.refusal;
   const downtime = t('The database stops for a few seconds; its hostname and password do not change.');
-  const arming = t('The panel asks the primary every thirty seconds. One that does not answer and whose container was stopped is started again; one that is still gone two minutes later (ten when its container keeps running without answering) hands the database to the standby. What the primary had not archived (up to a minute of changes) is then missing, and its volume keeps it. Nothing asks you first.');
+  const arming = t('The panel asks the primary every thirty seconds. One that does not answer and whose container was stopped or removed is started again; one that is still gone two minutes later (ten when its container keeps running without answering) hands the database to the standby. What the primary had not archived (up to a minute of changes) is then missing, and its volume keeps it. Nothing asks you first.');
 
   return (
     <Card className="overflow-hidden">
@@ -157,6 +171,40 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
             {s.autoFailover && !data.failover && (
               <p className="text-xs text-slate-400" data-testid="standby-armed">{t('Automatic failover is armed.')}</p>
             )}
+            {!waitsOpen && (
+              <p className="text-xs text-slate-400" data-testid="standby-waits">
+                {t('Waits: a primary gone for {gone}, or silent for {silent}; paused after {pause} automatic failovers a day.', {
+                  gone: formatWait(s.goneAfterSeconds),
+                  silent: formatWait(s.silentAfterSeconds),
+                  pause: s.pauseAfter,
+                })}
+              </p>
+            )}
+            {waitsOpen && (
+              <div className="space-y-2 rounded-lg bg-white/[0.03] p-3 text-xs text-slate-300" data-testid="standby-waits-form">
+                <label className="block">
+                  <span className="text-slate-400">{t('A primary that is gone, after (minutes)')}</span>
+                  <Input type="number" min={0.5} step={0.5} value={gone} onChange={(e) => setGone(e.target.value)} className="mt-1 h-8" />
+                </label>
+                <label className="block">
+                  <span className="text-slate-400">{t('A primary that is only silent, after (minutes)')}</span>
+                  <Input type="number" min={0.5} step={0.5} value={silent} onChange={(e) => setSilent(e.target.value)} className="mt-1 h-8" />
+                </label>
+                <label className="block">
+                  <span className="text-slate-400">{t('Paused after (automatic failovers a day)')}</span>
+                  <Input type="number" min={1} step={1} value={pause} onChange={(e) => setPause(e.target.value)} className="mt-1 h-8" />
+                </label>
+                <p className="text-slate-500">{t('A primary that only does not answer is never given less time than a gone one. The shortest wait is half a minute.')}</p>
+                <div className="flex gap-2">
+                  <Button size="sm" onClick={() => saveWaits.mutate()} disabled={busy}>
+                    {t('Save the waits')}
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => setWaitsOpen(false)} disabled={busy}>
+                    {t('Cancel')}
+                  </Button>
+                </div>
+              </div>
+            )}
             {data.promoteRefusal && (
               <p className="rounded-lg bg-amber-500/10 p-2 text-xs text-amber-200" data-testid="standby-promote-refusal">
                 {data.promoteRefusal.message}
@@ -171,6 +219,19 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
                   {t('Promote without the handover')}
                 </Button>
               )}
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setGone(String((s.goneAfterSeconds ?? 120) / 60));
+                  setSilent(String((s.silentAfterSeconds ?? 600) / 60));
+                  setPause(String(s.pauseAfter ?? 3));
+                  setWaitsOpen(true);
+                }}
+                disabled={busy}
+              >
+                {t('Change the waits')}
+              </Button>
               <Button size="sm" variant="secondary" onClick={() => (s.autoFailover ? arm.mutate(false) : setConfirm('arm'))} disabled={busy}>
                 {s.autoFailover ? t('Disarm automatic failover') : t('Arm automatic failover')}
               </Button>

@@ -1,17 +1,17 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
-import type { Database, DatabaseStandby } from '@ninedeploy/db';
-import { databaseStandbyAutoFailover, databaseStandbyCreate, databaseStandbyPromote } from '@ninedeploy/schemas';
+import type { Database } from '@ninedeploy/db';
+import { databaseStandbyAutoFailover, databaseStandbyCreate, databaseStandbyPromote, standbyWaitsMs } from '@ninedeploy/schemas';
 import { conflict, parseId, unprocessable } from '../lib/errors.js';
 import { assertDatabaseRole, loadDatabaseForUser } from '../lib/resourceAccess.js';
-import { createStandby, finalizeStandby, promoteStandby, removeStandby, setAutoFailover, standbyStatus } from '../lib/databaseStandby.js';
+import { configureFailover, createStandby, finalizeStandby, promoteStandby, removeStandby, standbyInfo, standbyStatus } from '../lib/databaseStandby.js';
 
 /**
  * N12: a standby replica of a PostgreSQL database, its manual promotion and
  * its automatic failover (lib/databaseStandby.ts). Mounted under /databases.
  *
- *   GET    /:id/standby            the standby, why none can be made, why it cannot be promoted, a failover in waiting (viewer)
- *   POST   /:id/standby            build one, armed for automatic failover or not; 202, the build runs in the background (admin)
- *   PUT    /:id/standby            arm or disarm the automatic failover (admin)
+ *   GET    /:id/standby            the standby, why none can be made, why it cannot be promoted, a failover in waiting, the volume a promotion left (viewer)
+ *   POST   /:id/standby            build one, armed for the automatic failover or not, with its waits; 202, the build runs in the background (admin)
+ *   PUT    /:id/standby            arm or disarm the automatic failover, and set its waits (admin)
  *   DELETE /:id/standby            remove a standby that is ready (admin)
  *   POST   /:id/standby/promote    promote it, with or without the handover; 202 (admin)
  *   POST   /:id/standby/finalize   delete the volume the database ran on before the promotion (admin)
@@ -46,20 +46,21 @@ export const databaseStandbyRoutes: FastifyPluginAsync = async (app) => {
     if (!body.success) throw unprocessable(body.error.issues[0]!.message);
     if (admitting.has(d.id)) throw conflict('A standby of this database is being created.');
     admitting.add(d.id);
-    let row: DatabaseStandby;
+    let row: Awaited<ReturnType<typeof createStandby>>;
     try {
-      row = await createStandby(app.db, d, req.user!.id, log, undefined, { autoFailover: body.data.autoFailover });
+      row = await createStandby(app.db, d, req.user!.id, log, undefined, { autoFailover: body.data.autoFailover, settings: standbyWaitsMs.parse(body.data) });
     } finally {
       admitting.delete(d.id);
     }
-    return reply.code(202).send({ databaseId: d.id, standby: row });
+    return reply.code(202).send({ databaseId: d.id, standby: standbyInfo(row) });
   });
 
   app.put('/:id/standby', async (req) => {
     const d = await load(req, 'admin');
     const body = databaseStandbyAutoFailover.safeParse(req.body ?? {});
     if (!body.success) throw unprocessable(body.error.issues[0]!.message);
-    return { databaseId: d.id, standby: await setAutoFailover(app.db, d, req.user!.id, body.data.autoFailover) };
+    const patch = { ...standbyWaitsMs.parse(body.data), ...(body.data.autoFailover === undefined ? {} : { autoFailover: body.data.autoFailover }) };
+    return { databaseId: d.id, standby: standbyInfo(await configureFailover(app.db, d, req.user!.id, patch)) };
   });
 
   app.delete('/:id/standby', async (req) => {
@@ -74,7 +75,7 @@ export const databaseStandbyRoutes: FastifyPluginAsync = async (app) => {
     if (!body.success) throw unprocessable(body.error.issues[0]!.message);
     if (admitting.has(d.id)) throw conflict('A standby of this database is being created.');
     const row = await promoteStandby(app.db, d, body.data, req.user!.id, log);
-    return reply.code(202).send({ databaseId: d.id, standby: row });
+    return reply.code(202).send({ databaseId: d.id, standby: standbyInfo(row) });
   });
 
   app.post('/:id/standby/finalize', async (req) => {
