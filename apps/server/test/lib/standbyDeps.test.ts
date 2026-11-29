@@ -119,11 +119,12 @@ describe('standbyDeps', () => {
 
   it('a discarded standby loses its container and, when it has one, its volume', async () => {
     engine.calls = [];
-    await discardStandby({ containerName: 'nd-db-main-standby', volumeName: 'nd-db-main-data-sb4' }, () => undefined);
+    // The database is the panel host's: its own hands are the default ones.
+    await discardStandby({} as never, { id: 1, serverId: null } as never, { containerName: 'nd-db-main-standby', volumeName: 'nd-db-main-data-sb4' }, () => undefined);
     expect(engine.calls).toEqual(['stopAndRemoveStandby(nd-db-main-standby)', 'volumeExists(nd-db-main-data-sb4)', 'removeVolume(nd-db-main-data-sb4)']);
     engine.calls = [];
     engine.exists = false;
-    await discardStandby({ containerName: 'nd-db-main-standby', volumeName: 'nd-db-main-data-sb5' }, () => undefined);
+    await discardStandby({} as never, { id: 1, serverId: null } as never, { containerName: 'nd-db-main-standby', volumeName: 'nd-db-main-data-sb5' }, () => undefined);
     expect(engine.calls).toEqual(['stopAndRemoveStandby(nd-db-main-standby)', 'volumeExists(nd-db-main-data-sb5)']);
     engine.exists = true;
   });

@@ -9,6 +9,7 @@ import { audit } from '../lib/audit.js';
 import { config } from '../config.js';
 import { backupVolume, createBackupReadStream, restoreVolume, volumeExists } from '../engine/database.js';
 import { pitrArchiveOf } from '../engine/pitrArchive.js';
+import { hostView } from '../lib/databaseUpgradeNames.js';
 import { loadServiceForUser } from '../lib/serviceAccess.js';
 import { badRequest, conflict, HttpError, notFound, parseId as num } from '../lib/errors.js';
 import { capture } from '../lib/exec.js';
@@ -185,8 +186,8 @@ async function authorizeVolume(
   const owningDatabase = dbRows.find((d) => {
     if ((d.serverId ?? null) !== serverId) return false;
     const data = serverId === null ? d.volumeName : d.nodeVolumeName ?? `nd-db-${d.slug}-data`;
-    // On the panel host the archive is the one the primary wrote (a promoted standby's database keeps it).
-    return data != null && serverId === null ? volumeName === data || volumeName === pitrArchiveOf(d) : data != null && (volumeName === data || volumeName === `${data}-wal`);
+    // The archive is the one the primary wrote (a promoted standby's database keeps it): the name the row gives, else `<data volume>-wal`.
+    return data != null && (volumeName === data || volumeName === pitrArchiveOf(hostView(d)));
   }) ?? (resolved?.owner.kind === 'database' ? dbRows.find((d) => d.id === resolved.owner.refId && (d.serverId ?? null) === serverId) : undefined);
   const pitrDatabase = owningDatabase?.pitrEnabled ? owningDatabase.name : null;
   return { serviceIds, databaseContainer, pitrDatabase };

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ fault: '', archive: true, calls: [] as string[][], runs: [] as string[][], listing: '', files: new Map<string, Buffer>() }));
+const h = vi.hoisted(() => ({ fault: '', archive: true, calls: [] as string[][], runs: [] as string[][], listing: '', files: new Map<string, Buffer>(), /** The data volume the database's container mounts (a database promoted from a standby runs on the standby's volume). */ volume: 'nd-db-main-data' }));
 vi.mock('../src/lib/exec.js', async (original) => ({
   ...await original<typeof import('../src/lib/exec.js')>(),
   capture: vi.fn(async (_exe: string, args: string[]) => {
@@ -18,7 +18,7 @@ vi.mock('../src/lib/exec.js', async (original) => ({
     if (args[0] === 'inspect') {
       if (args[1] !== 'nd-db-main') return 'true';
       return JSON.stringify([{ Config: { Image: h.fault === 'image' ? 'postgres:17' : 'postgres:18', Labels: { 'ninedeploy.managed': 'database', 'ninedeploy.database.id': h.fault === 'container owner' ? '99' : '42', 'ninedeploy.database.slug': 'main' }, Cmd: h.fault === 'flags' ? [] : ['-c', 'archive_mode=on', '-c', archiveCommand, '-c', 'archive_timeout=60'] }, Mounts: [
-        { Name: 'nd-db-main-data', Destination: h.fault === 'data mount' ? '/other' : '/var/lib/postgresql', RW: true },
+        { Name: h.volume, Destination: h.fault === 'data mount' ? '/other' : '/var/lib/postgresql', RW: true },
         { Name: h.fault === 'archive mount' ? 'nd-db-other-data-wal' : 'nd-db-main-data-wal', Destination: '/nd-wal-archive', RW: true },
       ] }]);
     }
@@ -65,7 +65,7 @@ async function exported(selection: Record<string, unknown>) {
   const file = path.join(dir, `wire-${Math.random()}`); await writeFile(file, Buffer.concat(chunks)); return file;
 }
 beforeEach(async () => {
-  dir = await mkdtemp(path.join(tmpdir(), 'nd-node-pitr-test-')); h.fault = ''; h.archive = true; h.calls = []; h.runs = []; h.files.clear();
+  dir = await mkdtemp(path.join(tmpdir(), 'nd-node-pitr-test-')); h.fault = ''; h.archive = true; h.calls = []; h.runs = []; h.files.clear(); h.volume = 'nd-db-main-data';
   const wal = gzipSync(Buffer.alloc(16 * 1024 * 1024)); const base = gzipSync(Buffer.from('fixture base'));
   h.files.set(`wal/${segment}.gz`, wal); h.files.set(`wal/${segment}.00000028.backup.gz`, gzipSync(Buffer.from('history')));
   h.files.set(`base/${label}/base.tar.gz`, base); h.files.set(`base/${label}/backup_manifest`, Buffer.from('{"System-Identifier":12345678901234567890,"Files":[]}'));
@@ -136,5 +136,39 @@ describe('node PostgreSQL archive authority', () => {
     if (fault === 'trailing') await writeFile(file, Buffer.concat([good, Buffer.from('x')]));
     if (fault === 'corrupt content') { good[good.length - 1] ^= 1; await writeFile(file, good); }
     await expect(unpackPitrWal(file, path.join(dir, 'bad'), fault === 'changed selection' ? ['000000010000000000000004'] : [segment])).rejects.toThrow(/Truncated|trailing|selection|integrity/);
+  });
+  it('binds to the archive the request names: a database promoted from a standby keeps the one its primary wrote (N12)', async () => {
+    const promoted = { ...target, volume: 'nd-db-main-data-sb7', archive: 'nd-db-main-data-wal' };
+    h.volume = 'nd-db-main-data-sb7';
+    const verify = async (database: Record<string, unknown>) => {
+      const lines: string[] = [];
+      const code = await runRegisteredOp('db.pitr', { database, action: 'verify' }, (s) => lines.push(s), { sealed: true });
+      return { code, value: JSON.parse(lines.find((s) => s.startsWith(NODE_PITR_REPLY))!.slice(NODE_PITR_REPLY.length)) };
+    };
+    // The row names the archive: that one is checked, not `<data volume>-wal`.
+    expect(await verify(promoted)).toEqual({ code: 0, value: { verified: true } });
+    const changed = { code: 1, value: { error: { code: 'node_pitr_identity', message: 'The PostgreSQL container is not running with the expected WAL archive configuration' } } };
+    expect(await verify({ ...promoted, archive: 'nd-db-main-data-sb7-wal' })).toMatchObject(changed);
+    // Without a name the archive is taken to be the data volume's: not what this container mounts.
+    const { archive: _archive, ...unnamed } = promoted;
+    expect(await verify(unnamed)).toMatchObject(changed);
+  });
+  it('keeps what a live standby still replays from, and the WAL after it (N12 `keepBases`)', async () => {
+    const old = 'nd-20261110T090000000Z', oldSegment = '000000010000000000000002';
+    h.listing = [
+      `W wal/${oldSegment}.gz 100 1794400000`, `B base/${old}/base.tar.gz 100 1794400000`, `H wal/${oldSegment}.00000028.backup.gz`,
+      `| START WAL LOCATION: 0/2000028 (file ${oldSegment})`, '| START TIME: 2026-11-10 09:00:00 UTC', `| LABEL: ${old}`, '| STOP TIME: 2026-11-10 09:01:00 UTC', '',
+      ...h.listing.split('\n'),
+    ].join('\n');
+    const scriptOf = () => h.calls.map((args) => args.at(-1)!).find((text) => text.includes('pg_archivecleanup -x .gz') || text.includes('rm -rf "base/')) ?? '';
+    // Retention alone: every base backup is past it; the newest stays, the other goes with the WAL before it.
+    expect((await op('prune', { retentionDays: 1 })).code).toBe(0);
+    expect(scriptOf()).toContain(`rm -rf "base/${old}"`);
+    h.calls = [];
+    // A standby built from the older one still replays from it: it stays, and the WAL after it with it.
+    expect(await op('prune', { retentionDays: 1, keepBases: [old] })).toMatchObject({ code: 0, value: { removedBases: [] } });
+    expect(scriptOf()).not.toContain(`rm -rf "base/${old}"`);
+    // The field is taken with `prune` only.
+    await expect(op('inventory', { keepBases: [old] })).rejects.toThrow();
   });
 });

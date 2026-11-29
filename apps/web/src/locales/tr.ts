@@ -6404,7 +6404,7 @@ export const TR: Readonly<Record<string, string>> = {
   'Version set to {version}. The first start tries it.': 'Sürüm {version} olarak belirlendi. İlk başlatma bu sürümü dener.',
   // N12: a standby replica of a database and its manual promotion (database/StandbyCard.tsx).
   'Standby replica': 'Yedek kopya (standby)',
-  'A second copy of this database on the panel host, replaying its WAL archive. A committed change is on it within about a minute. You promote it by hand, or arm it to take over when the primary does not come back.': 'Bu veritabanının panel sunucusundaki ikinci kopyası; WAL arşivini uygular. Kaydedilen bir değişiklik yaklaşık bir dakika içinde üzerinde olur. Elle tanıtırsınız, ya da birincil geri gelmediğinde devralması için silahlandırırsınız.',
+  'A second copy of this database beside it, on the host it runs on, replaying its WAL archive. A committed change is on it within about a minute. You promote it by hand, or arm it to take over when the primary does not come back.': 'Bu veritabanının, çalıştığı sunucudaki yanındaki ikinci kopyası; WAL arşivini uygular. Kaydedilen bir değişiklik yaklaşık bir dakika içinde üzerinde olur. Elle tanıtırsınız, ya da birincil geri gelmediğinde devralması için silahlandırırsınız.',
   'Create standby': 'Yedek kopya oluştur',
   'Building the standby: {phase}…': 'Yedek kopya kuruluyor: {phase}…',
   'Promoting: {phase}…': 'Tanıtım sürüyor: {phase}…',

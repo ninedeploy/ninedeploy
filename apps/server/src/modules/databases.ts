@@ -635,6 +635,15 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
           const sidecar = `nd-pgb-${d.slug}`;
           orphanedOnNode = (orphanedOnNode ? orphanedOnNode + ' ' : '') + `The PgBouncer sidecar ${sidecar} may still run on node #${d.serverId}: remove it there with docker rm -f ${sidecar}.`;
         }
+        // N12: a standby is a copy, not a backup. On a node too its container and its volume go with the database, before anything else is removed there.
+        const nodeStandby = await liveStandby(app.db, d.id);
+        if (nodeStandby) {
+          try { await discardStandby(app.db, d, nodeStandby, dbLog); }
+          catch {
+            if (!force) throw new HttpError(502, 'node_standby_cleanup_unconfirmed', 'The node could not confirm removing the standby; the database record and data were retained. Retry when the node is back, or pass ?force=true to delete the record and leave the standby on the node.');
+            orphanedOnNode = (orphanedOnNode ? orphanedOnNode + ' ' : '') + `The standby ${nodeStandby.containerName} (volume ${nodeStandby.volumeName}) may still run on node #${d.serverId}: remove it there.`;
+          }
+        }
         try {
           await runtime.remove({ purgeVolume: (req.query as { purgeVolume?: string }).purgeVolume === 'true' }, dbLog);
         } catch (err) {
@@ -654,7 +663,7 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
         // go with the database. The volume a promoted standby brought is the
         // database's own, and stays like any data volume.
         const standby = await liveStandby(app.db, d.id);
-        if (standby) await discardStandby(standby, dbLog);
+        if (standby) await discardStandby(app.db, d, standby, dbLog);
         // r183: the sidecars go with it. Only `nd-db-<slug>` used to be removed:
         // the studio (which holds the credentials) and PgBouncer kept running
         // with the old password, and a later database reusing the slug found

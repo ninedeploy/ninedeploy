@@ -1,0 +1,263 @@
+import { z } from 'zod';
+import type { Database, DB } from '@ninedeploy/db';
+import { agentOp, agentRequestTimeoutMs } from './agentClient.js';
+import { assertNodeCapability } from './agentCapabilities.js';
+import { NODE_STANDBY_CAPABILITY, NODE_STANDBY_FEATURE, NODE_STANDBY_REPLY, nodeStandbyIdentity, type NodeStandbyIdentity, type StandbyStatementName, type StandbyTarget } from './databaseStandbyNames.js';
+import { decrypt } from './crypto.js';
+import { HttpError } from './errors.js';
+import { agentReplyOf } from './nodeAgentReply.js';
+import { nodeContainerOf, nodeDatabaseNetwork, nodeDatabaseRuntime, nodeDatabaseVolumeLabels, type NodeDatabaseAgent, type NodeDatabaseDeps } from './nodeDatabase.js';
+import { confirmedNodeEnvFile } from './nodeEnvReceipt.js';
+import { nodePitrBaseBackupShape, nodePitrInventoryShape, nodePitrTimeoutMs } from './nodePitr.js';
+import { NODE_PITR_CAPABILITY, NODE_PITR_REPLY, nodeArchiveOf, nodePitrTarget } from './nodePitrContract.js';
+import { ENGINES, resolveVolumePath, withDatabaseOperationLock } from '../engine/database.js';
+import { PITR_ARCHIVE_MOUNT } from '../engine/pitrArchive.js';
+import type { ContainerFacts } from '../engine/postgresStandby.js';
+import { standbyContainerName, standbyLabels, standbyServerArgs, standbyVolumeName } from '../engine/standbySpec.js';
+import type { StandbyDeps } from './databaseStandby.js';
+
+/**
+ * N12: {@link StandbyDeps} for a database on a NODE — the hands of the
+ * standby journal (lib/databaseStandby.ts) on the node's Docker. The journal
+ * itself does not know the difference: it asks for the same things it asks of
+ * the panel host — a statement, what Docker says of a container, a base
+ * backup, a stop, a start — and this module performs each through the node's
+ * agent (`db.standby`, capability `db.standby`; an agent too old for it is
+ * told to update before anything is built).
+ *
+ * The standby is built where its primary is, on the node's own Docker: the
+ * WAL archive is a volume there, the standby mounts it, and the standby's
+ * volume starts under the primary's name after a promotion, on the database's
+ * own bridge, so every service attached to it keeps its hostname.
+ *
+ * What differs from the panel host, and why:
+ *
+ *  - A statement goes by NAME (lib/databaseStandbyNames.ts): the agent builds
+ *    the text from the catalogue it shares with the panel host. A request
+ *    never carries SQL.
+ *  - The standby's container is started the way the node starts the database
+ *    itself (`file.writeEnv`, then `docker.runSpec` on the database's bridge),
+ *    so the promoted volume later starts exactly as the standby ran.
+ *  - The row's archive is named in every request (`nodeArchiveOf`): a database
+ *    promoted from a standby keeps the archive its primary wrote.
+ *  - Services reach a node database through its own bridge by container name,
+ *    and the container keeps its name: there are no service bridges to rejoin.
+ *
+ * Locks: the database's operation lock (`database-<id>`), the one its
+ * backups, restores and imports take — held across a build or a promotion.
+ * The node keeps its own lifecycle lock for what writes (a base backup, the
+ * standby's volume, a stop).
+ */
+
+/** The agent caller (tests inject one): an op with its output lines and its budget. */
+export type NodeStandbyAgent = (
+  op: string,
+  params: Record<string, unknown>,
+  sink: (line: string) => void,
+  opts?: { tolerateExit?: boolean; timeoutMs?: number },
+) => Promise<{ exitCode: number; lines: string[] }>;
+
+export interface NodeDatabaseStandbyOptions {
+  agent?: NodeStandbyAgent;
+  /** Capability check (default: the queue-time `assertNodeCapability`, cached 5 min). */
+  assertCapable?: NodeDatabaseDeps['assertCapable'];
+  /** Whether the node's agent can build a standby at all (default: the capability check of `db.standby`). */
+  assertHost?: (d: Database) => Promise<void>;
+  wait?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+
+/** How long `deps.waitReady` waits for a server, as on the panel host (`waitForPostgres(container, 90, 2_000)`). */
+export const NODE_READY_ATTEMPTS = 90;
+export const NODE_READY_POLL_MS = 2_000;
+
+const quiet = () => undefined;
+const factsShape = z.object({ facts: z.object({ status: z.string().min(1).max(32), restartCount: z.number().int().nonnegative(), startedAt: z.string().min(1) }).strict().nullable() }).strict();
+const sqlShape = z.object({ out: z.string().max(4 * 1024 * 1024) }).strict();
+const measureShape = z.object({ lines: z.array(z.string().max(4096)).max(16) }).strict();
+const preparedShape = z.object({ prepared: z.literal(true) }).strict();
+const stoppedShape = z.object({ stopped: z.boolean() }).strict();
+const inventoryShape = z.object({ inventory: nodePitrInventoryShape }).strict();
+
+const defaultAssert: NonNullable<NodeDatabaseDeps['assertCapable']> = (db, serverId, caps, feature) => assertNodeCapability(db, serverId, { cap: caps, feature, sealedRequired: true });
+
+/** A row the journal hands over in its reading shape, as the node's runtime and contract read it (the names in the `node_*` columns). */
+const nodeRow = (x: Database): Database => ({ ...x, containerName: null, volumeName: null, nodeContainerName: x.containerName || x.nodeContainerName, nodeVolumeName: x.volumeName || x.nodeVolumeName });
+
+/** The journal's deps for `row`, a database on a node. */
+export function nodeDatabaseStandbyDeps(db: DB, row: Database, opts: NodeDatabaseStandbyOptions = {}): StandbyDeps {
+  const serverId = row.serverId;
+  if (serverId == null) throw new Error('not a node database');
+  const agent: NodeStandbyAgent = opts.agent ?? ((op, params, sink, o) => agentOp(db, serverId, op, params, sink, o));
+  /** The node's answer, or `502 node_unreachable` when it could not be reached: a failure to reach a node is never read as a fact about a container. */
+  const ask = async (op: string, params: Record<string, unknown>, sink: (line: string) => void, o?: { tolerateExit?: boolean; timeoutMs?: number }): Promise<{ exitCode: number; lines: string[] }> => {
+    try {
+      return await agent(op, params, sink, o);
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(502, 'node_unreachable', `The node could not be reached: ${err instanceof Error ? err.message : String(err)}`.slice(0, 500));
+    }
+  };
+  const plain: NodeDatabaseAgent = (op, params, o) => ask(op, params, quiet, o);
+  const runtimeOpts: NodeDatabaseDeps = { agent: plain, assertCapable: opts.assertCapable };
+  const wait = opts.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
+  // The row as the journal last named it. It changes under a promotion (the row points at the standby's volume), so every request is bound anew.
+  let latest = nodeRow(row);
+  /** The row's container, once the row is the latest known. */
+  const primaryOf = (x: Database): string => {
+    latest = nodeRow(x);
+    return nodeContainerOf(latest);
+  };
+  const identity = (): NodeStandbyIdentity => nodeStandbyIdentity.parse({ ...nodePitrTarget(latest), archive: nodeArchiveOf(latest) });
+  const targetOf = (container: string): StandbyTarget => {
+    if (container === standbyContainerName(latest.slug)) return 'standby';
+    if (container === nodeContainerOf(latest)) return 'database';
+    throw new Error(`${container} is neither this database's container nor its standby's`);
+  };
+  const call = async <T>(log: (line: string) => void, action: string, params: Record<string, unknown>, shape: z.ZodType<T>): Promise<T> => {
+    const request = { action, ...params };
+    const res = await ask('db.standby', { database: identity(), ...request }, log, { tolerateExit: true, timeoutMs: agentRequestTimeoutMs('db.standby', request) });
+    return agentReplyOf(res, { prefix: NODE_STANDBY_REPLY, shape, unconfirmed: { code: 'node_standby_unconfirmed', message: 'The node did not confirm the standby operation' } });
+  };
+  const statement = async (container: string, name: StandbyStatementName, log: (line: string) => void = quiet): Promise<string> =>
+    (await call(log, 'sql', { target: targetOf(container), statement: name }, sqlShape)).out;
+  const facts = async (container: string): Promise<ContainerFacts | null> => (await call(quiet, 'facts', { target: targetOf(container) }, factsShape)).facts;
+  const measure = async (what: 'size' | 'free'): Promise<string[]> => (await call(quiet, 'measure', { what }, measureShape)).lines;
+  /** `db.pitr` on the node: a base backup, or the archive's inventory. */
+  const pitr = async <T>(log: (line: string) => void, action: 'baseBackup' | 'inventory', shape: z.ZodType<T>): Promise<T> => {
+    await (opts.assertCapable ?? defaultAssert)(db, serverId, ['db.manage', NODE_PITR_CAPABILITY], 'archive PostgreSQL WAL on a node');
+    const res = await ask('db.pitr', { database: nodePitrTarget(latest), action }, log, { tolerateExit: true, timeoutMs: nodePitrTimeoutMs(action) });
+    return agentReplyOf(res, { prefix: NODE_PITR_REPLY, shape, unconfirmed: { code: 'node_pitr_unconfirmed', message: 'The node did not confirm the PostgreSQL archive operation' } });
+  };
+
+  return {
+    containerRunning: async (container) => (await facts(container))?.status === 'running',
+    containerFacts: (container) => facts(container),
+    switchWal: async (x) => (await statement(primaryOf(x), 'standby.switchWal')).trim(),
+    primaryLsn: async (x) => (await statement(primaryOf(x), 'standby.currentLsn')).trim(),
+    state: async (container) => {
+      let out: string;
+      try {
+        out = await statement(container, 'standby.replayState');
+      } catch {
+        return null; // starting, or down
+      }
+      const [inRecovery, replayLsn] = out.trim().split('|');
+      if (inRecovery !== 't' && inRecovery !== 'f') return null;
+      return { inRecovery: inRecovery === 't', replayLsn: replayLsn || null };
+    },
+    setReadOnly: async (x, readOnly) => {
+      await statement(primaryOf(x), readOnly ? 'standby.readOnlyOn' : 'standby.readOnlyOff');
+    },
+    waitReady: async (container) => {
+      for (let i = 0; i < NODE_READY_ATTEMPTS; i++) {
+        try {
+          if ((await statement(container, 'standby.ping')).trim() === '1') return;
+        } catch {
+          /* still starting */
+        }
+        await wait(NODE_READY_POLL_MS);
+      }
+      throw new Error(`PostgreSQL in ${container} did not accept connections`);
+    },
+    promote: async (container) => {
+      const answer = (await statement(container, 'standby.promote')).trim();
+      if (answer !== 't') throw new Error(`pg_promote() answered ${answer || 'nothing'}`);
+    },
+    removePrimary: async (x, log) => {
+      primaryOf(x);
+      await call(log, 'stop', { target: 'database' }, stoppedShape);
+    },
+    stopStandby: (container, log) => call(log, 'stop', { target: targetOf(container) }, stoppedShape).then(() => undefined),
+    start: async (x, log) => {
+      primaryOf(x);
+      await nodeDatabaseRuntime(db, latest, runtimeOpts).start(log);
+    },
+    resetRestoreSetting: async (x) => {
+      await statement(primaryOf(x), 'standby.resetRestoreSetting');
+    },
+    probe: (x) => {
+      primaryOf(x);
+      return nodeDatabaseRuntime(db, latest, runtimeOpts).probeCredentials(45, 2_000);
+    },
+    // Services join the database's own bridge on the node by container name, which does not change.
+    attachBridges: async () => undefined,
+    maintenance: (x, log, op) => {
+      primaryOf(x);
+      return withDatabaseOperationLock(x.id, log, op);
+    },
+    // For a caller that holds the locks: the node's lifecycle lock is the agent's own to take.
+    baseBackup: async (x, log) => {
+      primaryOf(x);
+      return (await pitr(log, 'baseBackup', nodePitrBaseBackupShape)).label;
+    },
+    inventory: async (x) => {
+      primaryOf(x);
+      return (await pitr(quiet, 'inventory', inventoryShape)).inventory;
+    },
+    createVolume: async (x, standbyId) => {
+      primaryOf(x);
+      const name = standbyVolumeName(latest.slug, standbyId);
+      const labels = nodeDatabaseVolumeLabels(latest, { ...standbyLabels(latest, standbyId), 'ninedeploy.database.container': standbyContainerName(latest.slug) });
+      const res = await plain('docker.volumeCreate', { name, labels, ifExists: 'fail' }, { tolerateExit: true });
+      if (res.exitCode === 0) return;
+      if (res.lines.some((l) => l.startsWith('ND-VOLUME-EXISTS'))) throw new Error(`A volume named ${name} already exists.`);
+      throw new Error(`the node could not create volume ${name}${res.lines.length > 0 ? `: ${res.lines.join(' ').slice(-300)}` : ` (exit ${res.exitCode})`}`);
+    },
+    prepareVolume: async (x, standbyId, label, log) => {
+      primaryOf(x);
+      await call(log, 'prepare', { standbyId, label }, preparedShape);
+    },
+    startStandby: async (x, standbyId, log) => {
+      primaryOf(x);
+      const cfg = ENGINES.postgres!;
+      const image = cfg.image(latest.version ?? undefined);
+      const name = standbyContainerName(latest.slug);
+      log(`Pulling database image ${image} on node #${serverId} …`);
+      await plain('docker.pull', { image });
+      // A leftover (stopped) container of the same name; the volume keeps the data.
+      await plain('docker.rm', { name }, { tolerateExit: true });
+      // The password reaches the node as a 0600 env file, as the database's own does.
+      const envFile = confirmedNodeEnvFile(await plain('file.writeEnv', { name, env: cfg.env(decrypt(latest.passwordEncrypted)) }), name);
+      try {
+        await ask(
+          'docker.runSpec',
+          {
+            name, image, restart: 'unless-stopped', network: nodeDatabaseNetwork(latest.slug),
+            volumes: [{ name: standbyVolumeName(latest.slug, standbyId), mount: resolveVolumePath(cfg, latest.version) }, { name: nodeArchiveOf(latest), mount: PITR_ARCHIVE_MOUNT }],
+            labels: { 'ninedeploy.database.slug': latest.slug, 'ninedeploy.database.id': String(latest.id), 'ninedeploy.database.standby': String(standbyId), 'ninedeploy.database.container': name },
+            managed: 'database', envFile, cmd: standbyServerArgs(),
+            ...(latest.cpuShares > 0 ? { cpuShares: latest.cpuShares } : {}),
+            ...(latest.cpuLimitMilli > 0 ? { cpuLimitMilli: latest.cpuLimitMilli } : {}),
+            ...(latest.memLimitMb > 0 ? { memLimitMb: latest.memLimitMb } : {}),
+          },
+          log,
+        );
+      } finally {
+        await plain('file.deleteEnv', { name }).catch(() => undefined);
+      }
+    },
+    volumeExists: async (name) => (await plain('docker.volumeInspect', { name }, { tolerateExit: true })).exitCode === 0,
+    // Resolves only when the volume is gone: a finalize says it deleted the previous volume.
+    removeVolume: async (name, log) => {
+      await ask('docker.volumeRm', { name }, log, { tolerateExit: true });
+      if ((await plain('docker.volumeInspect', { name }, { tolerateExit: true })).exitCode === 0) throw new Error(`Volume ${name} is still on node #${serverId}`);
+    },
+    dataDirBytes: async (x) => {
+      primaryOf(x);
+      const n = Number.parseInt((await measure('size')).join(' ').trim().split(/\s+/)[0] ?? '', 10);
+      if (!Number.isFinite(n)) throw new Error(`could not measure the data directory of ${x.name}`);
+      return n;
+    },
+    freeBytes: async (x) => {
+      primaryOf(x);
+      const n = Number.parseInt(((await measure('free')).at(-1) ?? '').trim().split(/\s+/)[3] ?? '', 10);
+      if (!Number.isFinite(n)) throw new Error(`could not read the free space of the data directory of ${x.name}`);
+      return n;
+    },
+    sleep: (ms) => wait(ms),
+    now: opts.now ?? (() => Date.now()),
+    assertHost: opts.assertHost ?? ((x) => assertNodeCapability(db, x.serverId!, { cap: [NODE_STANDBY_CAPABILITY], feature: NODE_STANDBY_FEATURE, sealedRequired: true })),
+  };
+}

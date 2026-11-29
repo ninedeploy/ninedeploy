@@ -10,7 +10,7 @@ import { withNodeDatabaseLifecycle } from '../lib/nodeDatabaseLifecycle.js';
 import { NODE_PITR_CAPABILITY, NODE_PITR_REPLY, nodePitrExport, nodePitrRequest, type NodePitrIdentity } from '../lib/nodePitrContract.js';
 import { ENGINES, resolveVolumePath, volumeExists } from '../engine/database.js';
 import { ensurePitrArchive, PITR_ARCHIVE_MOUNT, pitrArchiveVolume, pitrServerArgs } from '../engine/pitrArchive.js';
-import { pitrPreflight, pitrArchiverStats, takePitrBaseBackup, prunePitrArchive, readPitrInventory, removePitrArchive } from '../engine/postgresPitr.js';
+import { pitrPreflight, pitrArchiverStats, takePitrBaseBackupHeld, prunePitrArchive, readPitrInventory, removePitrArchive } from '../engine/postgresPitr.js';
 import { copyPitrWal, createPitrCheckpoint } from '../engine/pitrCheckpoint.js';
 import { packPitrWal } from '../engine/pitrWalTransfer.js';
 import type { AgentOpModule } from './index.js';
@@ -29,6 +29,8 @@ async function bound(input: NodePitrIdentity, archive: boolean, requireContainer
   const data = JSON.parse(await capture('docker', ['volume', 'inspect', input.volume])) as Array<{ Labels?: Record<string, string> }>;
   const labels = data[0]?.Labels;
   if (labels?.['ninedeploy.managed'] !== 'database' || labels['ninedeploy.database.id'] !== String(input.databaseId) || labels['ninedeploy.database.slug'] !== input.slug || labels['ninedeploy.database.engine'] !== 'postgres') throw refuse('The data volume is not this managed PostgreSQL database');
+  // The archive the request names, when it names one: a promoted standby's database keeps the archive its primary wrote (N12), which is not `<volume>-wal`.
+  const wal = input.archive ?? pitrArchiveVolume(input.volume);
   const containerText = await capture('docker', ['inspect', input.container]).catch(() => null);
   const container = containerText === null ? null : (JSON.parse(containerText) as InspectedContainer[])[0];
   if (requireContainer && !container) throw refuse('The managed PostgreSQL container is missing');
@@ -36,15 +38,16 @@ async function bound(input: NodePitrIdentity, archive: boolean, requireContainer
     const c = container.Config;
     if (c.Labels?.['ninedeploy.managed'] !== 'database' || c.Labels['ninedeploy.database.id'] !== String(input.databaseId) || c.Labels['ninedeploy.database.slug'] !== input.slug || c.Image !== ENGINES.postgres!.image(input.version)) throw refuse('The PostgreSQL container identity or image changed');
     if (!container.Mounts?.some((m) => m.Name === input.volume && m.Destination === resolveVolumePath(ENGINES.postgres!, input.version) && m.RW)) throw refuse('The PostgreSQL data mount changed');
-    if (archive && (!container.Mounts.some((m) => m.Name === pitrArchiveVolume(input.volume) && m.Destination === PITR_ARCHIVE_MOUNT && m.RW) || JSON.stringify(c.Cmd) !== JSON.stringify(pitrServerArgs()))) throw refuse('The PostgreSQL container is not running with the expected WAL archive configuration');
+    if (archive && (!container.Mounts.some((m) => m.Name === wal && m.Destination === PITR_ARCHIVE_MOUNT && m.RW) || JSON.stringify(c.Cmd) !== JSON.stringify(pitrServerArgs()))) throw refuse('The PostgreSQL container is not running with the expected WAL archive configuration');
   }
-  const wal = pitrArchiveVolume(input.volume), exists = await volumeExists(wal);
+  const exists = await volumeExists(wal);
   if (exists) {
     const inspected = JSON.parse(await capture('docker', ['volume', 'inspect', wal])) as Array<{ Labels?: Record<string, string> }>;
     const a = inspected[0]?.Labels;
     if (a?.['ninedeploy.managed'] !== 'pitr-archive' || a['ninedeploy.database.id'] !== String(input.databaseId) || a['ninedeploy.database.slug'] !== input.slug) throw refuse('The WAL archive belongs to another database');
   } else if (archive) throw refuse('The node WAL archive is missing');
-  return { id: input.databaseId, slug: input.slug, name: input.slug, engine: 'postgres', serverId: null, volumeName: input.volume, containerName: input.container, version: input.version, username: input.username, dbName: input.dbName, ownerUserId: null, pitrEnabled: archive } as Database;
+  // The row's archive, where the engine's functions look for it (`pitrArchiveOf`).
+  return { id: input.databaseId, slug: input.slug, name: input.slug, engine: 'postgres', serverId: null, volumeName: input.volume, containerName: input.container, version: input.version, username: input.username, dbName: input.dbName, ownerUserId: null, pitrEnabled: archive, pitrArchiveVolume: input.archive ?? null } as Database;
 }
 
 export const pitrOps: AgentOpModule = {
@@ -60,11 +63,15 @@ export const pitrOps: AgentOpModule = {
           case 'prepare': await ensurePitrArchive(d, ENGINES.postgres!.image(d.version!), log, volumeExists, { 'ninedeploy.database.id': String(d.id) }); return { prepared: true };
           case 'verify': return { verified: true };
           case 'preflight': return { refusal: await pitrPreflight(d) };
-          case 'archiveExists': return { exists: await volumeExists(pitrArchiveVolume(d.volumeName!)) };
+          case 'archiveExists': return { exists: await volumeExists(request.database.archive ?? pitrArchiveVolume(request.database.volume)) };
           case 'inventory': return { inventory: await readPitrInventory(d) };
           case 'archiver': return { archiver: await pitrArchiverStats(d) };
-          case 'baseBackup': return { label: await takePitrBaseBackup(d, log) };
-          case 'prune': return await prunePitrArchive(d, request.retentionDays!, log);
+          // The node's lifecycle lock below is what serialises a base backup here. Not the panel's operation lock too
+          // (`withDatabaseOperationLock`, the panel's queue per database id): the panel holds that very lock across the
+          // build of a standby while it asks for this backup, so an agent that took it as well would wait for itself.
+          case 'baseBackup': return { label: await takePitrBaseBackupHeld(d, log) };
+          // N12: what a live standby still replays from stays, with the WAL after it (the panel host's retention does the same).
+          case 'prune': return await prunePitrArchive(d, request.retentionDays!, log, new Date(), request.keepBases ?? []);
           case 'removeArchive': await removePitrArchive(d, log); return { removed: true };
         }
       };

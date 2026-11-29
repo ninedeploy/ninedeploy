@@ -386,7 +386,7 @@ export const databasesSpecs: RouteSpecMap = {
   'GET /v1/databases/:id/standby': {
     summary: "A database's standby replica: its state and lag, why none can be made, why it cannot be promoted, and a failover in waiting",
     description:
-      'N12: a standby is a second copy of a PostgreSQL database on the panel host, built from the newest base backup and replaying its WAL archive (point-in-time recovery must be on). A commit is on it within about a minute. `failover` is set while an armed standby waits for a primary that does not answer. `previous` names the volume the database ran on before its newest promotion, while it is kept. The row carries the automatic failover’s waits in seconds (`goneAfterSeconds`, `silentAfterSeconds`) and its `pauseAfter`.',
+      'N12: a standby is a second copy of a PostgreSQL database beside it, on the panel host or on its node, built from the newest base backup and replaying its WAL archive (point-in-time recovery must be on). A commit is on it within about a minute. A node builds one through its agent: with an agent too old for `db.standby`, or one that cannot be reached, `refusal` says so (`node_agent_outdated`, `node_unreachable`). `failover` is set while an armed standby waits for a primary that does not answer. `previous` names the volume the database ran on before its newest promotion, while it is kept. The row carries the automatic failover’s waits in seconds (`goneAfterSeconds`, `silentAfterSeconds`) and its `pauseAfter`.',
     tag: 'databases',
     floor: 'viewer',
     responseType: 'StandbyStatus',
@@ -394,7 +394,7 @@ export const databasesSpecs: RouteSpecMap = {
   'POST /v1/databases/:id/standby': {
     summary: 'Build a standby from the newest base backup, armed for the automatic failover or not, with its waits; 202, the build runs in the background',
     description:
-      'Its volume holds a copy of the data directory; its container answers read-only queries while it replays the archive. With `autoFailover` true it is watched from the moment it is ready (PUT /v1/databases/:id/standby says what that means, and takes the same waits).',
+      'Its volume holds a copy of the data directory; its container answers read-only queries while it replays the archive. On a node the build runs through its agent, and an agent too old for `db.standby` is refused here (422 `node_agent_outdated`) before a row is written. With `autoFailover` true it is watched from the moment it is ready (PUT /v1/databases/:id/standby says what that means, and takes the same waits).',
     tag: 'databases',
     floor: 'admin',
     successStatuses: [202],

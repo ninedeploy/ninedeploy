@@ -4,6 +4,7 @@ import { request as httpRequest } from 'node:http';
 import { isIPv6 } from 'node:net';
 import { servers, type DB } from '@ninedeploy/db';
 import { type UpgradeStatementName, UPGRADE_STATEMENTS } from './databaseUpgradeSql.js';
+import { STANDBY_STATEMENTS } from './databaseStandbyNames.js';
 import { decrypt, randomToken } from './crypto.js';
 import { open as openSealed, seal } from './agentSeal.js';
 import { sha256 } from './crypto.js';
@@ -79,9 +80,27 @@ function upgradeRequestTimeoutMs(params: Record<string, unknown>): number | unde
   return undefined;
 }
 
+/**
+ * N12: the same for a standby of a node's database (`db.standby`). `prepare`
+ * extracts a base backup into the standby's volume (a copy of the data
+ * directory: as long as a base backup's bound); `stop` is a clean stop (two
+ * minutes); `sql` is a statement of the standby's catalogue, whose own bound
+ * is the wait. The rest is short.
+ */
+function standbyRequestTimeoutMs(params: Record<string, unknown>): number | undefined {
+  if (params['action'] === 'prepare') return 6 * 60 * 60_000 + 240_000;
+  if (params['action'] === 'stop') return (120 + 240) * 1000;
+  if (params['action'] === 'sql') {
+    const name = params['statement'];
+    if (typeof name === 'string' && Object.hasOwn(STANDBY_STATEMENTS, name)) return STANDBY_STATEMENTS[name as keyof typeof STANDBY_STATEMENTS].timeoutMs + 120_000;
+  }
+  return undefined;
+}
+
 /** How long the panel waits for `op`'s answer. */
 export function agentRequestTimeoutMs(op: string, params: Record<string, unknown> = {}): number {
   if (op === 'db.upgrade') return upgradeRequestTimeoutMs(params) ?? SHORT_OP_REQUEST_MS;
+  if (op === 'db.standby') return standbyRequestTimeoutMs(params) ?? SHORT_OP_REQUEST_MS;
   if (op === 'db.pitr' && params['action'] === 'baseBackup') return 6 * 60 * 60_000 + 240_000;
   if (op === 'db.pitr' && params['action'] === 'prune') return 13 * 60_000;
   if (op === 'docker.lifecycle') return 35_000;
@@ -291,7 +310,7 @@ async function supportsSealed(serverId: number, host: string, port: number, sign
  * the first place.
  */
 export const SEALED_ONLY_AGENT_OPS: ReadonlySet<string> = new Set(['swarm.info', 'swarm.join', 'swarm.leave', 'docker.probe', 'docker.readiness', 'docker.logsSince', 'proxy.confirmRouting', 'proxy.writeOrderedConfig', 'docker.identity', 'docker.retire', 'docker.containerTool', 'volume.fileTool', 'db.client.prepare', 'terminal.open']);
-export const isSealedOnlyAgentOp = (op: string): boolean => SEALED_ONLY_AGENT_OPS.has(op) || op === 'db.pitr' || op === 'db.upgrade' || op.startsWith('swarm.') || op.startsWith('db.studio.') ||
+export const isSealedOnlyAgentOp = (op: string): boolean => SEALED_ONLY_AGENT_OPS.has(op) || op === 'db.pitr' || op === 'db.upgrade' || op === 'db.standby' || op.startsWith('swarm.') || op.startsWith('db.studio.') ||
   op.startsWith('proxy.traffic.') || op.startsWith('proxy.servingTraffic.') || op.startsWith('proxy.idleWatch.') || op.startsWith('wake.');
 
 /**

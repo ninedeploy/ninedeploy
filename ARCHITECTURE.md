@@ -785,7 +785,7 @@ daemon is real. Guides:
   and remove; compose up, config, pull, down, ps; git clone, fetch, checkout,
   rev-parse, reset), 12 more handled directly there (ping, stats, env-file and
   workspace writes, the compose restart policy, `git.ensure`, proxy write and
-  ensure, terminal open, workspace removal), and 86 registered in 37 modules
+  ensure, terminal open, workspace removal), and 88 registered in 39 modules
   under `agentOps/`:
 
 | Module | Operations |
@@ -799,6 +799,7 @@ daemon is real. Guides:
 | containerReadiness | `docker.readiness` |
 | containerTools | `docker.containerTool` |
 | databaseClient | `db.client.prepare` |
+| databaseStandby | `db.standby` |
 | databaseUpgrade | `db.upgrade` |
 | databases | `docker.restart`, `db.exec` |
 | deployHooks | `docker.hookRun` |
@@ -1268,7 +1269,7 @@ Work that is planned but not implemented, tracked as packages in the
 [November 16 work plan](docs/plans/PROJECT_REVIEW_2026-11-16.md):
 
 - Panel sign-in (forward auth) on nodes — N11; the design record is `docs/plans/node-forward-auth.md` and the implementation is open
-- Database high availability — N12. Done: major upgrades on nodes and for MongoDB (`lib/nodeDatabaseUpgrade.ts` over `agentOps/databaseUpgrade.ts`, statements by name from `lib/databaseUpgradeSql.ts`), and a standby replica of a PostgreSQL database on the panel host with a manual promotion and an automatic failover (`lib/databaseStandby.ts`: built from the WAL archive; promoted by hand, or by the panel once an admin arms the standby and its primary is gone for two minutes; an armed standby is built again after it takes over). Open: a standby on a node, streaming replication, a way back to the previous volume, and Redis/Valkey.
+- Database high availability — N12. Done: major upgrades on nodes and for MongoDB (`lib/nodeDatabaseUpgrade.ts` over `agentOps/databaseUpgrade.ts`, statements by name from `lib/databaseUpgradeSql.ts`), and a standby replica of a PostgreSQL database, on the panel host or on a node (`lib/nodeDatabaseStandby.ts` over `agentOps/databaseStandby.ts`, statements by name from `lib/databaseStandbyNames.ts`), with a manual promotion and an automatic failover (`lib/databaseStandby.ts`: built from the WAL archive; promoted by hand, or by the panel once an admin arms the standby and its primary is gone for two minutes; an armed standby is built again after it takes over). Open: streaming replication, a standby on another host than its database, a way back to the previous volume, and Redis/Valkey.
 - Preview database copies only for PostgreSQL and the Redis family on the
   panel host — N13
 - GitOps covers projects, services, domains and grants and never deletes;

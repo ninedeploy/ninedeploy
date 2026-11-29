@@ -104,6 +104,7 @@ const FEATURES: Record<MultiNodeCapability, string> = {
   'host.packages': 'read and change OS updates',
   'agent.rekey': 'rotate its agent key',
   'db.upgrade': 'upgrade a database to a new major version',
+  'db.standby': 'build a standby replica of a database',
   'db.dump.extra': 'back up and restore clickhouse on a node',
   'image.scan': 'scan images for vulnerabilities',
   'volume.compose': 'move a compose stack with its volumes',

@@ -149,14 +149,18 @@ const PLANNED = ['read-only true', 'switch-wal', 'remove-primary', 'promote', 's
 const UNPLANNED = ['remove-primary', 'promote', 'stop-standby', `start ${SB_VOLUME}`, 'ready nd-db-orders', 'reset-restore', 'bridges ', 'base-backup'];
 
 describe('what can have a standby', () => {
-  it('a PostgreSQL database on the panel host with point-in-time recovery on; nothing else', async () => {
+  it('a PostgreSQL database with point-in-time recovery on, on the panel host or on a node; nothing else', async () => {
     expect(standbyRefusal(await insertDb())).toBeNull();
     const refusal = (e: HttpError | null) => (e ? [e.statusCode, e.code] : null);
     expect(refusal(standbyRefusal(await insertDb({ engine: 'mysql' })))).toEqual([422, 'standby_engine']);
     expect(refusal(standbyRefusal(await insertDb({ pitrEnabled: false })))).toEqual([409, 'standby_pitr']);
     expect(refusal(standbyRefusal(await insertDb({ previewCopyOf: 3 })))).toEqual([409, 'standby_preview']);
     expect(refusal(standbyRefusal(await insertDb({ containerName: null })))).toEqual([409, 'standby_unmanaged']);
-    expect(refusal(standbyRefusal({ ...(await insertDb()), serverId: 3 }))).toEqual([409, 'standby_node']);
+    // A node's database is not refused by what it is: whether its agent can build one is asked of the node (test/lib/databaseStandbyNode.test.ts).
+    const onNode = { ...(await insertDb()), serverId: 3, containerName: null, volumeName: null, nodeContainerName: 'nd-db-orders', nodeVolumeName: 'nd-db-orders-data' };
+    expect(standbyRefusal(onNode)).toBeNull();
+    expect(refusal(standbyRefusal({ ...onNode, engine: 'mysql' }))).toEqual([422, 'standby_engine']);
+    expect(refusal(standbyRefusal({ ...onNode, pitrEnabled: false }))).toEqual([409, 'standby_pitr']);
   });
 
   it('the page is told why none can be made', async () => {

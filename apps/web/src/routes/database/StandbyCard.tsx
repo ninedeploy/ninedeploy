@@ -27,13 +27,14 @@ const LIVE = ['building', 'ready', 'promoting'];
 type Confirm = null | 'create' | 'remove' | 'finalize' | 'planned' | 'unplanned' | 'arm';
 
 /**
- * N12, Database → Backups: a standby replica of a PostgreSQL database on the
- * panel host, built from its WAL archive, its manual promotion and its
- * automatic failover. A promotion with the handover loses nothing committed;
- * without it the primary does not answer, and what it had not archived is
- * missing. Armed, the panel promotes the standby by itself once the primary
- * is gone for two minutes, or silent for ten (until an admin sets other
- * waits, here). Admin on the database.
+ * N12, Database → Backups: a standby replica of a PostgreSQL database, built
+ * where the database runs (on the panel host, or on its node when the node's
+ * agent is new enough: the status says so when it is not), from its WAL
+ * archive; its manual promotion and its automatic failover. A promotion with
+ * the handover loses nothing committed; without it the primary does not
+ * answer, and what it had not archived is missing. Armed, the panel promotes
+ * the standby by itself once the primary is gone for two minutes, or silent
+ * for ten (until an admin sets other waits, here). Admin on the database.
  */
 export function StandbyCard({ db }: { db: DatabaseDetail }) {
   const t = useT();
@@ -46,8 +47,8 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
   const [silent, setSilent] = useState('10');
   const [pause, setPause] = useState('3');
 
-  // A standby is offered for a PostgreSQL database on the panel host.
-  const enabled = db.engine === 'postgres' && db.serverId == null;
+  // A standby is offered for a PostgreSQL database wherever it runs; the status says why a node cannot have one.
+  const enabled = db.engine === 'postgres';
   const status = useQuery({
     queryKey: ['database-standby', db.id],
     queryFn: () => api.databases.standby.status(db.id),
@@ -124,7 +125,7 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
       </div>
       <CardBody className="space-y-4">
         <p className="text-xs text-slate-400">
-          {t('A second copy of this database on the panel host, replaying its WAL archive. A committed change is on it within about a minute. You promote it by hand, or arm it to take over when the primary does not come back.')}
+          {t('A second copy of this database beside it, on the host it runs on, replaying its WAL archive. A committed change is on it within about a minute. You promote it by hand, or arm it to take over when the primary does not come back.')}
         </p>
 
         {status.isLoading ? (

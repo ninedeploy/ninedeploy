@@ -15,6 +15,7 @@ import { buildOps } from './builds.js';
 import { observabilityOps } from './observability.js';
 import { databaseOps } from './databases.js';
 import { databaseUpgradeOps } from './databaseUpgrade.js';
+import { databaseStandbyOps } from './databaseStandby.js';
 import { pitrOps } from './pitr.js';
 import { fileMountOps } from './fileMounts.js';
 import { gitKeyOps } from './gitCredential.js';
@@ -141,6 +142,8 @@ export const AGENT_OP_MODULES: readonly AgentOpModule[] = [
   deployHookOps,
   // N12 major upgrades of a node database (agentOps/databaseUpgrade.ts)
   databaseUpgradeOps,
+  // N12 a standby replica of a node's database (agentOps/databaseStandby.ts)
+  databaseStandbyOps,
 ];
 
 /**
@@ -189,6 +192,8 @@ export const AGENT_KILL_SWITCHES: Readonly<Partial<Record<MultiNodeCapability, r
   'db.dump.extra': ['NINEDEPLOY_AGENT_DATABASES'],
   // N12: a major upgrade of a node database is a database operation like the rest.
   'db.upgrade': ['NINEDEPLOY_AGENT_DATABASES'],
+  // N12: a standby replays the archive and runs a database: both of the node owner's switches apply.
+  'db.standby': ['NINEDEPLOY_AGENT_DATABASES', 'NINEDEPLOY_AGENT_PITR'],
   // G5.1: Trivy on the node is the node owner's call.
   'image.scan': ['NINEDEPLOY_AGENT_IMAGE_SCAN'],
   // G3.1: compose volume transfers are the node owner's call.

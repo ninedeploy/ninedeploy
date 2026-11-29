@@ -19,6 +19,7 @@ import type { PitrDeps } from './pitr.js';
 
 const iso = z.string().datetime();
 const segment = z.string().regex(/^[0-9A-F]{24}$/);
+const baseLabel = z.string().regex(/^nd-[0-9TZ]{16,24}$/);
 const inventory = z.object({
   segments: z.array(z.object({ name: segment, timeline: z.number().int().positive(), ordinal: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), sizeBytes: z.number().int().nonnegative(), archivedAt: iso }).strict()).max(200_000),
   baseBackups: z.array(checkpointManifest.shape.base).max(10_000),
@@ -33,6 +34,13 @@ const inventory = z.object({
 }));
 const archiver = z.object({ archivedCount: z.number().nonnegative(), failedCount: z.number().nonnegative(), lastArchivedAt: iso.nullable(), lastFailedAt: iso.nullable() }).strict().nullable().transform((s) => s && ({ ...s, lastArchivedAt: s.lastArchivedAt ? new Date(s.lastArchivedAt) : null, lastFailedAt: s.lastFailedAt ? new Date(s.lastFailedAt) : null }));
 
+/** What `db.pitr inventory` answers inside its reply: the archive's segments and base backups. Shared with the standby's hands (lib/nodeDatabaseStandby.ts). */
+export const nodePitrInventoryShape = inventory;
+/** What `db.pitr baseBackup` answers inside its reply: the label of the base backup taken. */
+export const nodePitrBaseBackupShape = z.object({ label: baseLabel });
+/** How long the panel waits for a `db.pitr` action: a base backup's own bound (six hours), a prune's, and a short one for the rest. */
+export const nodePitrTimeoutMs = (action: string): number => (action === 'baseBackup' ? 6 * 60 * 60_000 + 240_000 : action === 'prune' ? 13 * 60_000 : 11 * 60_000);
+
 export async function assertNodePitrCapable(db: DB, d: Database) {
   if (d.serverId == null) return;
   await assertNodeCapability(db, d.serverId, { cap: ['db.manage', 'stream', NODE_PITR_CAPABILITY], feature: 'archive PostgreSQL WAL on a node', sealedRequired: true });
@@ -40,7 +48,7 @@ export async function assertNodePitrCapable(db: DB, d: Database) {
 async function call<T>(db: DB, d: Database, action: string, shape: z.ZodType<T>, extra: Record<string, unknown> = {}) {
   await assertNodePitrCapable(db, d);
   return agentReplyCall(db, d.serverId!, 'db.pitr', { database: nodePitrTarget(d), action, ...extra }, { prefix: NODE_PITR_REPLY, shape,
-    timeoutMs: action === 'baseBackup' ? 6 * 60 * 60_000 + 240_000 : action === 'prune' ? 13 * 60_000 : 11 * 60_000,
+    timeoutMs: nodePitrTimeoutMs(action),
     unconfirmed: { code: 'node_pitr_unconfirmed', message: 'The node did not confirm the PostgreSQL archive operation' } });
 }
 export const nodePitrInventory = async (db: DB, d: Database) => (await call(db, d, 'inventory', z.object({ inventory }))).inventory;
@@ -78,8 +86,9 @@ export function nodePitrDeps(db: DB, d: Database): PitrDeps {
     preflight: async () => (await call(db, d, 'preflight', z.object({ refusal: z.string().nullable() }))).refusal,
     archiveExists: async () => (await call(db, d, 'archiveExists', z.object({ exists: z.boolean() }))).exists,
     removeArchive: async () => { await call(db, d, 'removeArchive', z.object({ removed: z.literal(true) })); },
-    baseBackup: () => mutate(async () => (await call(db, d, 'baseBackup', z.object({ label: z.string().regex(/^nd-[0-9TZ]{16,24}$/) }))).label),
-    prune: (_d, days) => mutate(() => call(db, d, 'prune', z.object({ removedBases: z.array(z.string()) }), { retentionDays: days })),
+    baseBackup: () => mutate(async () => (await call(db, d, 'baseBackup', nodePitrBaseBackupShape)).label),
+    // N12: what a live standby still replays from stays, with the WAL after it, as on the panel host. An agent older than N12 takes no `keepBases`, so it is sent only when there is one.
+    prune: (_d, days, _log, keepBases = []) => mutate(() => call(db, d, 'prune', z.object({ removedBases: z.array(z.string()) }), { retentionDays: days, ...(keepBases.length > 0 ? { keepBases: [...keepBases] } : {}) })),
     inventory: () => nodePitrInventory(db, d), archiver: async () => (await call(db, d, 'archiver', z.object({ archiver }))).archiver,
     volumeExists: async () => { throw new Error('Node volume adoption is unavailable'); }, removeVolume: async () => { throw new Error('Node volume removal is unavailable'); },
     recover: async () => { throw new Error('Use offline remote archive recovery'); },

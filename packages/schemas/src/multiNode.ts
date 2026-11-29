@@ -97,6 +97,8 @@ export const MULTI_NODE_CAPABILITIES = [
   'db.pitr.archive',
   // N12: a major upgrade of a node database — the panel's journal, the node's hands (stop, copy, compare, switch, rollback).
   'db.upgrade',
+  // N12: a standby replica of a node's PostgreSQL database — the panel's journal, the node's hands (facts, a statement by name, a measure, the standby's volume, a stop).
+  'db.standby',
 ] as const;
 export const multiNodeCapability = z.enum(MULTI_NODE_CAPABILITIES);
 export type MultiNodeCapability = z.infer<typeof multiNodeCapability>;

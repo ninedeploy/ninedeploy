@@ -4,8 +4,8 @@ import type { Readable } from 'node:stream';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { type Database, databases, databaseUpgrades, type DB } from '@ninedeploy/db';
-import { NODE_PITR_CAPABILITY, NODE_PITR_REPLY, nodePitrTarget } from './nodePitrContract.js';
-import { PITR_ARCHIVE_MOUNT, pitrArchiveVolume, pitrServerArgs } from '../engine/pitrArchive.js';
+import { NODE_PITR_CAPABILITY, NODE_PITR_REPLY, nodeArchiveOf, nodePitrTarget } from './nodePitrContract.js';
+import { PITR_ARCHIVE_MOUNT, pitrServerArgs } from '../engine/pitrArchive.js';
 import { eq, isNotNull } from 'drizzle-orm';
 import type { MultiNodeCapability } from '@ninedeploy/schemas';
 import {
@@ -296,7 +296,8 @@ export function nodeDatabaseRuntime(db: DB, d: Database, deps: NodeDatabaseDeps 
         image,
         restart: 'unless-stopped',
         network,
-        volumes: [{ name: volume, mount: resolveVolumePath(cfg, d.version) }, ...(archiving ? [{ name: pitrArchiveVolume(volume), mount: PITR_ARCHIVE_MOUNT }] : [])],
+        // N12: the archive the row names. A database promoted from a standby keeps the archive its primary wrote, which is not `<volume>-wal`.
+        volumes: [{ name: volume, mount: resolveVolumePath(cfg, d.version) }, ...(archiving ? [{ name: nodeArchiveOf(d), mount: PITR_ARCHIVE_MOUNT }] : [])],
         labels,
         managed: 'database',
         ...(envFile ? { envFile } : {}),

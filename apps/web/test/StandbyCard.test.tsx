@@ -38,11 +38,19 @@ beforeEach(() => {
 });
 
 describe('StandbyCard', () => {
-  it('renders nothing for another engine, nor for a database on a node', () => {
+  it('renders nothing for another engine, and asks a database on a node for its status as well', async () => {
     const { container } = renderCard({ id: 7, name: 'cache', engine: 'redis' });
     expect(container.textContent).toBe('');
-    renderCard({ id: 7, name: 'orders', engine: 'postgres', serverId: 3 });
     expect(standby.status).not.toHaveBeenCalled();
+    renderCard({ id: 7, name: 'orders', engine: 'postgres', serverId: 3 });
+    await waitFor(() => expect(standby.status).toHaveBeenCalledTimes(1));
+  });
+
+  it('says why a node cannot have one: its agent is too old', async () => {
+    standby.status.mockResolvedValue({ databaseId: 7, standby: null, refusal: { code: 'node_agent_outdated', message: 'The agent on node edge-1 (version 0.20.4) cannot build a standby replica of a database. Update it.' }, promoteRefusal: null, failover: null, previous: null });
+    renderCard({ id: 7, name: 'orders', engine: 'postgres', serverId: 3 });
+    await waitFor(() => expect(screen.getByText(/cannot build a standby replica of a database/)).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Create standby' })).toBeNull();
   });
 
   it('offers a standby when there is none, and creates it after a confirmation', async () => {
