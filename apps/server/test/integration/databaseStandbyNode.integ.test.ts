@@ -27,7 +27,7 @@
  * Like the other files here: excluded from the default run, gated on
  * RUN_INTEGRATION=1 + Docker.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -57,7 +57,7 @@ const { encrypt: encryptSecret } = await import('../../src/lib/crypto.js');
 const { PITR_ARCHIVE_MOUNT, PITR_HELPER_FLAGS } = await import('../../src/engine/pitrArchive.js');
 const { retentionPlan } = await import('../../src/engine/postgresPitr.js');
 const { standbyConninfo, standbyContainerName, standbyVolumeName } = await import('../../src/engine/standbySpec.js');
-const { createStandby, finalizeStandby, liveStandby, measureStandby, pinnedBaseBackups, promoteStandby, removeStandby, standbyTick } = await import('../../src/lib/databaseStandby.js');
+const { createStandby, finalizeStandby, liveStandby, measureStandby, pinnedBaseBackups, promoteStandby, removeStandby, rewindStandby, standbyTick } = await import('../../src/lib/databaseStandby.js');
 const { nodeDatabaseRuntime } = await import('../../src/lib/nodeDatabase.js');
 const { nodeDatabaseStandbyDeps } = await import('../../src/lib/nodeDatabaseStandby.js');
 const { NODE_PITR_REPLY, nodePitrTarget } = await import('../../src/lib/nodePitrContract.js');
@@ -280,10 +280,43 @@ describe.skipIf(!ENABLED)('a standby of a node’s database (real Docker, the ag
       const after = await inventoryOf(row);
       expect(after.segments.some((s) => s.timeline === 2)).toBe(true);
       expect(after.baseBackups.at(-1)).toMatchObject({ timeline: 2 });
-      // The previous volume is kept until the finalize, which deletes it on the node.
+      // The previous volume is kept: it is brought back as the standby through the agent, on that same volume (no copy is made), streaming.
       expect((await capture('docker', ['volume', 'inspect', `nd-db-${slug}-data`, '--format', '{{.Name}}'])).trim()).toBe(`nd-db-${slug}-data`);
-      await finalizeStandby(db, row, 1, log, deps);
-      expect(await capture('docker', ['volume', 'inspect', `nd-db-${slug}-data`, '--format', '{{.Name}}']).then(() => true, () => false)).toBe(false);
+      const kept = `nd-db-${slug}-data`;
+      const rewindDeps = depsFor(row);
+      const rewindAt = Date.now();
+      const back = await rewindStandby(db, row, 1, log, rewindDeps);
+      expect(back).toMatchObject({ status: 'building', phase: 'rewind', volumeName: kept, baseBackup: '' });
+      await waitStatus(back.id, 'ready');
+      console.log(`[standby node integ] the previous volume was brought back in ${Date.now() - rewindAt} ms, through the agent`);
+      expect(await standby(back.id)).toMatchObject({ status: 'ready', phase: null, volumeName: kept, baseBackup: '', streaming: true, error: null });
+      // The standby's container runs on the previous volume, and names it; the agent binds its statements to that.
+      expect(await mountsOf(stand)).toEqual([`${kept}=/var/lib/postgresql`, `${archive}=${PITR_ARCHIVE_MOUNT}`].sort());
+      expect((await capture('docker', ['inspect', stand, '--format', '{{index .Config.Labels "ninedeploy.database.volume"}}'])).trim()).toBe(kept);
+      expect(await totals(stand)).toBe(before);
+      // The helper's env file, which carried the password, is gone; the agent's env dir keeps none of it.
+      const envDir = path.join(process.cwd(), '.agent-env');
+      if (existsSync(envDir)) expect(readdirSync(envDir).filter((name) => name.startsWith('standby-rewind-'))).toEqual([]);
+      // A commit is on it within seconds.
+      await sql(container, 'INSERT INTO public.orders (n) VALUES (999999)', 'app');
+      await until('the commit is on the returned standby', async () => (await sql(stand, 'SELECT count(*) FROM public.orders WHERE n = 999999', 'app')) === '1', 30_000);
+      await sql(container, 'DELETE FROM public.orders WHERE n = 999999', 'app');
+      await until('the returned standby is back at the rows before', async () => (await sql(stand, 'SELECT count(*) FROM public.orders', 'app')) === '500', 30_000);
+
+      // Promoted again, with the handover: the database runs on the volume it ran on before all this, and takes writes: the handover's
+      // read-only switch did not come back with the volume. Now the standby's former volume is the kept one, until the finalize, which deletes it on the node.
+      const again = await promoteStandby(db, row, { handover: 'planned' }, 1, log, rewindDeps);
+      await waitStatus(again.id, 'promoted');
+      row = await rowOf(row.id);
+      expect(row).toMatchObject({ status: 'running', nodeVolumeName: kept, pitrArchiveVolume: archive });
+      expect(await sql(container, "SELECT current_setting('default_transaction_read_only')")).toBe('off');
+      await sql(container, 'INSERT INTO public.orders (n) VALUES (777777)', 'app');
+      expect(await totals(container)).toBe('501|903027');
+      expect(await standby(again.id)).toMatchObject({ status: 'promoted', handover: 'planned', previousVolume: sbVolume, phase: null, error: null });
+      expect(await mountsOf(container)).toEqual([`${kept}=/var/lib/postgresql`, `${archive}=${PITR_ARCHIVE_MOUNT}`].sort());
+      await finalizeStandby(db, row, 1, log, depsFor(row));
+      expect((await capture('docker', ['volume', 'inspect', sbVolume, '--format', '{{.Name}}']).then(() => true, () => false))).toBe(false);
+      expect((await capture('docker', ['volume', 'inspect', kept, '--format', '{{.Name}}'])).trim()).toBe(kept);
     },
     900_000,
   );

@@ -38,7 +38,7 @@ const ENABLED = process.env.RUN_INTEGRATION === '1';
 // Generated per run (test-only, never reused) so no credential is hardcoded.
 const PASSWORD = `integ-${process.pid}-${Math.random().toString(36).slice(2)}`;
 const READER_PASSWORD = `reader-${process.pid}-${Math.random().toString(36).slice(2)}`;
-const SLUGS = ['it-sb-planned', 'it-sb-unplanned', 'it-sb-crash', 'it-sb-build', 'it-sb-loop', 'it-sb-killed', 'it-sb-stream'];
+const SLUGS = ['it-sb-planned', 'it-sb-unplanned', 'it-sb-crash', 'it-sb-build', 'it-sb-loop', 'it-sb-killed', 'it-sb-stream', 'it-sb-rewound', 'it-sb-rewound-crash'];
 /** The standby polls the archive every 5 s; a base backup of a small cluster takes seconds. */
 const MINUTE = 60_000;
 
@@ -58,7 +58,7 @@ const {
   createStandbyVolume, promoteStandby: promoteContainer, removePrimaryContainer, standbyContainerName, standbySpec, standbyState, standbyVolumeName, startStandby,
 } = await import('../../src/engine/postgresStandby.js');
 const {
-  FAILOVER_GRACE_MS, createStandby, finalizeStandby, keptVolume, liveStandby, measureStandby, promoteStandby, recoverInterruptedStandbys, removeStandby, standbyTick,
+  FAILOVER_GRACE_MS, createStandby, finalizeStandby, keptVolume, liveStandby, measureStandby, promoteStandby, recoverInterruptedStandbys, removeStandby, rewindStandby, standbyTick,
 } = await import('../../src/lib/databaseStandby.js');
 
 let db: DB;
@@ -275,6 +275,117 @@ describe.skipIf(!ENABLED)('a standby of a PostgreSQL database (real Docker)', ()
       await removeStandby(db, await database(d.id), 1, log);
     },
     600_000,
+  );
+
+  /** What a volume's `postgresql.auto.conf` holds, read through a one-off container of the image, as the image's postgres user. */
+  const autoConfOf = async (volume: string): Promise<string> =>
+    (await capture('docker', ['run', '--rm', '--user', 'postgres', '--network', 'none', '-v', `${volume}:/var/lib/postgresql`, '--entrypoint', 'sh', 'postgres:18', '-c', 'cat "$PGDATA/postgresql.auto.conf"'], { timeoutMs: 60_000 })).trim();
+
+  it(
+    'after a planned handover the previous volume is brought back as the standby, on that same volume, streaming; promoted again it takes writes',
+    async () => {
+      const slug = SLUGS[7]!;
+      const d = await seed(slug, [1, 1000]);
+      const s = await createStandby(db, d, 1, log);
+      await waitStatus(s.id, 'ready');
+      const promotedVolume = standbyVolumeName(slug, s.id);
+      await promoteStandby(db, await database(d.id), { handover: 'planned' }, 1, log);
+      await waitStatus(s.id, 'promoted');
+      const after = await database(d.id);
+      const kept = `nd-db-${slug}-data`;
+      expect(await keptVolume(db, after)).toMatchObject({ standbyId: s.id, volumeName: kept, automatic: false });
+      // The handover left the old primary read-only, in its own configuration file: a rewind that kept that would make a read-only primary of it one day.
+      expect(await autoConfOf(kept)).toMatch(/^default_transaction_read_only = 'on'$/m);
+      await more(after, [1001, 1200]);
+      const expected = await totals(after);
+
+      // Brought back: no base backup and no volume of its own; the row runs on the previous volume from the start.
+      const at = Date.now();
+      const back = await rewindStandby(db, after, 1, log);
+      expect(back).toMatchObject({ status: 'building', phase: 'rewind', volumeName: kept, baseBackup: '' });
+      expect(await keptVolume(db, after)).toBeNull();
+      await waitStatus(back.id, 'ready');
+      const took = Date.now() - at;
+      console.log(`[standby integ] the previous volume of a planned handover was brought back in ${took} ms`);
+      expect(took).toBeLessThan(2 * MINUTE);
+      const sb = standbyContainerName(slug);
+      expect(await standby(back.id)).toMatchObject({ status: 'ready', phase: null, volumeName: kept, baseBackup: '', streaming: true, error: null });
+      // The standby's container runs on that volume and names it; no other volume was made.
+      expect(await volumeExists(promotedVolume)).toBe(true);
+      expect((await capture('docker', ['volume', 'ls', '--format', '{{.Name}}'])).split('\n').map((n) => n.trim()).filter((n) => n.startsWith(`nd-db-${slug}-data`)).sort()).toEqual([kept, `${kept}-wal`, promotedVolume].sort());
+      expect((await capture('docker', ['inspect', '--format', '{{range .Mounts}}{{.Name}} {{end}}', sb], { timeoutMs: 15_000 })).trim().split(' ')).toContain(kept);
+      expect((await capture('docker', ['inspect', '--format', '{{index .Config.Labels "ninedeploy.database.volume"}}', sb], { timeoutMs: 15_000 })).trim()).toBe(kept);
+      // It is a standby of the database as it is now, with the read-only switch gone, and it streams from it.
+      expect(await sql(sb, 'SELECT count(*), sum(n) FROM public.orders', 'app')).toBe(expected);
+      expect((await standbyState(sb))?.inRecovery).toBe(true);
+      expect(await autoConfOf(kept)).not.toContain('default_transaction_read_only');
+      expect(await autoConfOf(kept)).toMatch(/^restore_command = /m);
+      await until('the returned standby streams', async () => (await standbyState(sb))?.receiver === 'streaming', MINUTE);
+      await sql(after.containerName!, 'INSERT INTO public.orders (n) VALUES (424242)', 'app');
+      await until('the commit is on the returned standby', async () => (await sql(sb, 'SELECT count(*) FROM public.orders WHERE n = 424242', 'app')) === '1', 30_000);
+      // The volume is the standby's now: nothing is left to finalize.
+      await expect(finalizeStandby(db, after, 1, log)).rejects.toThrow('no previous volume to delete');
+
+      // Promoted again, with the handover: the database runs on the volume it ran on before all this, and it takes writes.
+      await promoteStandby(db, await database(d.id), { handover: 'planned' }, 1, log);
+      await waitStatus(back.id, 'promoted');
+      const again = await database(d.id);
+      expect(again).toMatchObject({ volumeName: kept, pitrArchiveVolume: `${kept}-wal`, status: 'running' });
+      expect(await sql(again.containerName!, "SELECT current_setting('default_transaction_read_only')")).toBe('off');
+      await sql(again.containerName!, 'INSERT INTO public.orders (n) VALUES (777777)', 'app');
+      // 1,200 rows, the two single commits among them.
+      expect(await totals(again)).toBe('1202|1922619');
+      // The other volume is the kept one now, and the finalize deletes it.
+      expect(await keptVolume(db, again)).toMatchObject({ standbyId: back.id, volumeName: promotedVolume });
+      await finalizeStandby(db, again, 1, log);
+      expect(await volumeExists(promotedVolume)).toBe(false);
+      expect(await volumeExists(kept)).toBe(true);
+    },
+    900_000,
+  );
+
+  it(
+    'the primary crashed with work the standby never saw: after the promotion that volume is brought back rewound, from the database and the archive, without what it alone had',
+    async () => {
+      const slug = SLUGS[8]!;
+      const d = await seed(slug, [1, 1000]);
+      const s = await createStandby(db, d, 1, log);
+      await waitStatus(s.id, 'ready');
+      const sb = standbyContainerName(slug);
+      const kept = `nd-db-${slug}-data`;
+      // Everything so far is in the archive. The standby is stopped first, so that it does not receive what the primary commits next; the primary then dies with it.
+      await caughtUp(s.id, d);
+      await capture('docker', ['stop', '--time', '60', sb]);
+      await more(d, [1001, 1200]);
+      await capture('docker', ['kill', d.containerName!]);
+      await capture('docker', ['rm', '-f', '-v', d.containerName!]);
+      await capture('docker', ['start', sb]);
+      await promoteStandby(db, await database(d.id), { handover: 'unplanned' }, 1, log);
+      await waitStatus(s.id, 'promoted');
+      const after = await database(d.id);
+      // The 200 rows the primary committed on its own are missing from the database.
+      expect(await sql(after.containerName!, 'SELECT count(*), sum(n) FROM public.orders', 'app')).toBe('1000|500500');
+
+      // The crashed volume has a history of its own: this is a rewind in fact (it recovers the crash, and takes what it lacks from the archive).
+      const at = Date.now();
+      const back = await rewindStandby(db, after, 1, log);
+      await waitStatus(back.id, 'ready');
+      const took = Date.now() - at;
+      console.log(`[standby integ] a crashed primary's volume was brought back in ${took} ms`);
+      expect(took).toBeLessThan(3 * MINUTE);
+      expect(await standby(back.id)).toMatchObject({ status: 'ready', phase: null, volumeName: kept, baseBackup: '', streaming: true, error: null });
+      // What it alone had is gone; it is a standby of the database, on the database's timeline, and streams from it.
+      // (Its timeline is read from the segment it replays: the last checkpoint its control file names is still the old one until its first restartpoint.)
+      expect(await sql(sb, 'SELECT count(*), sum(n) FROM public.orders', 'app')).toBe('1000|500500');
+      expect((await standbyState(sb))?.inRecovery).toBe(true);
+      await until('the returned standby streams', async () => (await standbyState(sb))?.receiver === 'streaming', MINUTE);
+      // On the database's timeline: that is the one its WAL receiver takes from the primary.
+      expect(await sql(sb, 'SELECT received_tli FROM pg_stat_wal_receiver')).toBe('2');
+      await sql(after.containerName!, 'INSERT INTO public.orders (n) VALUES (999999)', 'app');
+      await until('the commit is on the returned standby', async () => (await sql(sb, 'SELECT count(*) FROM public.orders WHERE n = 999999', 'app')) === '1', 30_000);
+      expect(await proves(sb, 'nine', PASSWORD)).toBe(true);
+    },
+    900_000,
   );
 
   it(

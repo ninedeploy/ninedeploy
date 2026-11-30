@@ -384,9 +384,9 @@ export const databasesSpecs: RouteSpecMap = {
     responseType: 'LegacyVersionStatus',
   },
   'GET /v1/databases/:id/standby': {
-    summary: "A database's standby replica: its state, its lag and whether it streams, why none can be made, why it cannot be promoted, and a failover in waiting",
+    summary: "A database's standby replica: its state, its lag and whether it streams, why none can be made, why it cannot be promoted, a failover in waiting, and the volume a promotion left",
     description:
-      'N12: a standby is a second copy of a PostgreSQL database beside it, on the panel host or on its node, built from the newest base backup, replaying its WAL archive (point-in-time recovery must be on) and streaming from the primary where its host can. `streaming` says which it did at the last measure: then a commit is on it within a few tenths of a second; with the archive alone, within about a minute. A node builds one through its agent: with an agent too old for `db.standby`, or one that cannot be reached, `refusal` says so (`node_agent_outdated`, `node_unreachable`); with an agent too old to stream (0.22.0 or newer does), `streamingRefusal` says so, and the standby streams by itself once the agent is updated. `failover` is set while an armed standby waits for a primary that does not answer. `previous` names the volume the database ran on before its newest promotion, while it is kept. The row carries the automatic failover’s waits in seconds (`goneAfterSeconds`, `silentAfterSeconds`) and its `pauseAfter`.',
+      'N12: a standby is a second copy of a PostgreSQL database beside it, on the panel host or on its node, built from the newest base backup, replaying its WAL archive (point-in-time recovery must be on) and streaming from the primary where its host can. `streaming` says which it did at the last measure: then a commit is on it within a few tenths of a second; with the archive alone, within about a minute. A node builds one through its agent: with an agent too old for `db.standby`, or one that cannot be reached, `refusal` says so (`node_agent_outdated`, `node_unreachable`); with an agent too old to stream (0.22.0 or newer does), `streamingRefusal` says so, and the standby streams by itself once the agent is updated. `failover` is set while an armed standby waits for a primary that does not answer. `previous` names the volume the database ran on before its newest promotion, while it is kept, and `rewindRefusal` says why it cannot be brought back as the standby now when it cannot: a standby that is live, a database that is not running, an upgrade in progress, or a node whose agent is older than 0.22.0 (`standby_agent_rewind`). The row carries the automatic failover’s waits in seconds (`goneAfterSeconds`, `silentAfterSeconds`) and its `pauseAfter`.',
     tag: 'databases',
     floor: 'viewer',
     responseType: 'StandbyStatus',
@@ -429,9 +429,18 @@ export const databasesSpecs: RouteSpecMap = {
     validation: 'zod',
     responseType: 'DatabaseStandbyInfo',
   },
+  'POST /v1/databases/:id/standby/rewind': {
+    summary: 'Bring the volume the database ran on before the promotion back as its standby; 202, the rewind runs in the background',
+    description:
+      'The volume the newest promotion left (`previous`) becomes the standby again: it is rewound to the database as it is now (`pg_rewind`, taking from the database and from the archive) and started as a standby that streams from the primary. No copy of the data directory is made and no room for one is needed: measured at 1.5 s for a crashed primary of 62 MB, and no rewind at all for a volume a handover stopped cleanly. What that volume holds that the database never saw is lost: without the handover, the commits of the primary’s last moment. From then on the volume is the standby’s: removing the standby removes it, and finalize has nothing left to delete. A build that fails, or is cut by a restart of the panel, keeps the volume as it was kept before and the row says so; it may be unusable after a rewind that stopped half-way. 409 when no volume is kept (`standby_rewind_none`), when a standby is live, when the database is not running, when an upgrade is in progress, or on a node whose agent is older than 0.22.0 (`standby_agent_rewind`). The build takes the database’s operation locks, as a build from a base backup does; on a node it runs through its agent, in a sealed request, with the password in a 0600 env file and never on a command line.',
+    tag: 'databases',
+    floor: 'admin',
+    successStatuses: [202],
+    responseType: 'DatabaseStandbyInfo',
+  },
   'POST /v1/databases/:id/standby/finalize': {
     summary: 'Delete the volume the database ran on before its standby was promoted',
-    description: 'The newest promotion whose volume is still kept, whatever became of the standbys built since (one is built again after the promotion of an armed standby). Nothing leads back to it after this.',
+    description: 'The newest promotion whose volume is still kept, whatever became of the standbys built since (one is built again after the promotion of an armed standby). Nothing leads back to it after this. A volume brought back as the standby by a rewind is the standby’s, not kept any more: 409 here, and DELETE /v1/databases/:id/standby is what removes it.',
     tag: 'databases',
     floor: 'admin',
   },

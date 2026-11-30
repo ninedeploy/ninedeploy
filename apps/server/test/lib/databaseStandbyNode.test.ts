@@ -31,6 +31,8 @@ const h = vi.hoisted(() => ({
   rule: false,
   /** The agent cannot add the rule. */
   ruleFails: false,
+  /** The agent's rewind of the previous volume fails. */
+  rewindFails: false,
 }));
 
 vi.mock('../../src/lib/audit.js', () => ({ audit: vi.fn(async () => undefined) }));
@@ -59,7 +61,7 @@ vi.mock('../../src/lib/exec.js', async (importOriginal) => ({
 import { HttpError } from '../../src/lib/errors.js';
 import { encrypt } from '../../src/lib/crypto.js';
 import { ENGINES } from '../../src/engine/database.js';
-import { createStandby, discardStandby, finalizeStandby, liveStandby, promoteStandby, recoverInterruptedStandbys, removeStandby, standbyDepsFor, standbyStatus, standbyTick } from '../../src/lib/databaseStandby.js';
+import { createStandby, discardStandby, finalizeStandby, liveStandby, promoteStandby, recoverInterruptedStandbys, removeStandby, rewindStandby, standbyDepsFor, standbyStatus, standbyTick } from '../../src/lib/databaseStandby.js';
 import { nodeDatabaseStandbyDeps } from '../../src/lib/nodeDatabaseStandby.js';
 import { nodeArchiveOf, nodePitrTarget } from '../../src/lib/nodePitrContract.js';
 
@@ -208,6 +210,12 @@ async function standbyOp(params: Record<string, unknown>, answer: Answer) {
     case 'prepare':
       h.trace.push(`prepare sb${params['standbyId']} from ${params['label']} via ${id.archive}`);
       return answer(0, reply({ prepared: true }));
+    case 'rewind': {
+      // Keys only: a password is never written into a trace.
+      h.trace.push(`rewind ${params['volume']} of ${id.volume} archive=${id.archive} env=${Object.keys(params['env'] as Record<string, string>).sort().join(',')}`);
+      if (h.rewindFails) return fail('node_standby_failed', `The rewind of ${String(params['volume'])} failed (exit 1): pg_rewind: error: target server must be shut down cleanly`);
+      return answer(0, reply({ rewound: true }));
+    }
     case 'stop': {
       const c = h.containers.get(where);
       h.containers.delete(where);
@@ -285,6 +293,7 @@ beforeEach(async () => {
   h.baseBackups = 0;
   h.rule = false;
   h.ruleFails = false;
+  h.rewindFails = false;
   seq = 0;
   logs.length = 0;
   dir = mkdtempSync(path.join(os.tmpdir(), 'nd-node-standby-'));
@@ -424,6 +433,70 @@ describe('a standby of a database on a node', () => {
     expect(h.trace).toEqual([`volume- ${DATA}`]);
     expect(h.volumes.has(DATA)).toBe(false);
     expect((await standbyStatus(db, await rowOf(d.id))).previous).toBeNull();
+  });
+
+  /** A node database whose standby was promoted with the handover: it runs on the standby's volume, and the volume it ran on before is kept on the node. */
+  async function promotedOnNode() {
+    const { d, s } = await readyStandby();
+    await promoteStandby(db, d, { handover: 'planned' }, 7, log);
+    await until(async () => expect((await standbyRow(s.id)).phase).toBeNull());
+    expect(await standbyRow(s.id)).toMatchObject({ status: 'promoted', previousVolume: DATA, volumeName: SB_VOLUME });
+    return { d: await rowOf(d.id), s };
+  }
+
+  it('the previous volume is brought back as the standby on the node, through the agent: the rule, the rewind with the password in the sealed request, and the standby started on that volume', async () => {
+    const { d } = await promotedOnNode();
+    expect(await standbyStatus(db, d)).toMatchObject({ previous: { volumeName: DATA }, rewindRefusal: null });
+    h.trace.length = 0;
+    const back = await rewindStandby(db, d, 7, log);
+    expect(back).toMatchObject({ status: 'building', phase: 'rewind', containerName: STANDBY, volumeName: DATA, baseBackup: '' });
+    // No copy on the node: no measurement, no base backup, no volume.
+    await until(async () => expect((await standbyRow(back.id)).status).toBe('ready'));
+    expect(h.trace).toEqual([
+      `rule ${PRIMARY}`, `rewind ${DATA} of ${SB_VOLUME} archive=${ARCHIVE} env=PGPASSWORD`,
+      `pull ${IMAGE}`, `env ${STANDBY}: PGPASSWORD,POSTGRES_DB,POSTGRES_PASSWORD,POSTGRES_USER`,
+      `run ${STANDBY} [${DATA}>${DATA_MOUNT} ${ARCHIVE}>/nd-wal-archive] on nd-dbnet-orders streaming`,
+      'sql standby.ping@standby', 'sql standby.replayState@standby', 'sql standby.replayState@standby', 'sql standby.replayState@standby',
+    ]);
+    expect(await standbyRow(back.id)).toMatchObject({ status: 'ready', phase: null, volumeName: DATA, baseBackup: '', streaming: true });
+    expect(await rowOf(d.id)).toMatchObject({ nodeVolumeName: SB_VOLUME, pitrArchiveVolume: ARCHIVE });
+    expect(await standbyStatus(db, d)).toMatchObject({ previous: null, standby: { id: back.id, status: 'ready', volumeName: DATA } });
+    // The volume is the standby's now: removing the standby removes it on the node.
+    h.trace.length = 0;
+    await removeStandby(db, await rowOf(d.id), 7, log);
+    expect(h.trace).toEqual([`stop ${STANDBY}`, `volume- ${DATA}`]);
+    expect(h.volumes.has(DATA)).toBe(false);
+  });
+
+  it('a rewind the node could not do keeps the previous volume there, kept as before; the row says why', async () => {
+    const { d, s } = await promotedOnNode();
+    h.rewindFails = true;
+    h.trace.length = 0;
+    const back = await rewindStandby(db, d, 7, log);
+    await until(async () => expect((await standbyRow(back.id)).status).toBe('failed'));
+    expect(await standbyRow(back.id)).toMatchObject({
+      status: 'failed', volumeName: DATA,
+      error: 'The previous volume was not brought back: The rewind of nd-db-orders-data failed (exit 1): pg_rewind: error: target server must be shut down cleanly It is kept: delete it (finalize), or bring it back again.',
+    });
+    // Nothing was started on it, and it stays: the promotion names it again, and the node still has it.
+    expect(h.trace).toEqual([`rule ${PRIMARY}`, `rewind ${DATA} of ${SB_VOLUME} archive=${ARCHIVE} env=PGPASSWORD`, `stop ${STANDBY} (gone already)`]);
+    expect(h.volumes.has(DATA)).toBe(true);
+    expect(await standbyRow(s.id)).toMatchObject({ status: 'promoted', previousVolume: DATA });
+    expect(await standbyStatus(db, await rowOf(d.id))).toMatchObject({ previous: { volumeName: DATA }, rewindRefusal: null });
+  });
+
+  it('a node whose agent is too old to bring the previous volume back says so on the page, and refuses it before a row is written', async () => {
+    const { d, s } = await promotedOnNode();
+    await db.update(servers).set({ agentVersion: '0.21.0' }).where(eq(servers.id, 3));
+    const refusal = (await standbyStatus(db, d)).rewindRefusal!;
+    expect(refusal.code).toBe('standby_agent_rewind');
+    expect(refusal.message).toContain('0.22.0 or newer');
+    expect(await settled(rewindStandby(db, d, 7, log))).toEqual([409, 'standby_agent_rewind']);
+    expect(await live(d.id)).toBeNull();
+    expect(await standbyRow(s.id)).toMatchObject({ status: 'promoted', previousVolume: DATA });
+    // Deleting it is open all the same.
+    await finalizeStandby(db, d, 7, log);
+    expect(h.volumes.has(DATA)).toBe(false);
   });
 
   it('takes over by itself once its primary is gone for two minutes, as on the panel host', async () => {

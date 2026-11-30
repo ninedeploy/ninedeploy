@@ -3,22 +3,23 @@ import type { Database } from '@ninedeploy/db';
 import { databaseStandbyAutoFailover, databaseStandbyCreate, databaseStandbyPromote, standbyWaitsMs } from '@ninedeploy/schemas';
 import { conflict, parseId, unprocessable } from '../lib/errors.js';
 import { assertDatabaseRole, loadDatabaseForUser } from '../lib/resourceAccess.js';
-import { configureFailover, createStandby, finalizeStandby, promoteStandby, removeStandby, standbyInfo, standbyStatus } from '../lib/databaseStandby.js';
+import { configureFailover, createStandby, finalizeStandby, promoteStandby, removeStandby, rewindStandby, standbyInfo, standbyStatus } from '../lib/databaseStandby.js';
 
 /**
  * N12: a standby replica of a PostgreSQL database, its manual promotion and
  * its automatic failover (lib/databaseStandby.ts). Mounted under /databases.
  *
- *   GET    /:id/standby            the standby, why none can be made, why it cannot be promoted, a failover in waiting, the volume a promotion left (viewer)
+ *   GET    /:id/standby            the standby, why none can be made, why it cannot be promoted, a failover in waiting, the volume a promotion left, why that volume cannot be brought back (viewer)
  *   POST   /:id/standby            build one, armed for the automatic failover or not, with its waits; 202, the build runs in the background (admin)
  *   PUT    /:id/standby            arm or disarm the automatic failover, and set its waits (admin)
  *   DELETE /:id/standby            remove a standby that is ready (admin)
  *   POST   /:id/standby/promote    promote it, with or without the handover; 202 (admin)
+ *   POST   /:id/standby/rewind     bring the volume the database ran on before the promotion back as the standby; 202 (admin)
  *   POST   /:id/standby/finalize   delete the volume the database ran on before the promotion (admin)
  *
- * Creating, arming, removing, promoting and finalizing take the database's
- * admin role, like deleting it: a promotion stops the database for a moment,
- * and the automatic failover does so without asking.
+ * Creating, bringing back, arming, removing, promoting and finalizing take
+ * the database's admin role, like deleting it: a promotion stops the database
+ * for a moment, and the automatic failover does so without asking.
  */
 export const databaseStandbyRoutes: FastifyPluginAsync = async (app) => {
   // Resolved per request: the wiring guard mounts this module on a bare Fastify.
@@ -75,6 +76,19 @@ export const databaseStandbyRoutes: FastifyPluginAsync = async (app) => {
     if (!body.success) throw unprocessable(body.error.issues[0]!.message);
     if (admitting.has(d.id)) throw conflict('A standby of this database is being created.');
     const row = await promoteStandby(app.db, d, body.data, req.user!.id, log);
+    return reply.code(202).send({ databaseId: d.id, standby: standbyInfo(row) });
+  });
+
+  app.post('/:id/standby/rewind', async (req, reply) => {
+    const d = await load(req, 'admin');
+    if (admitting.has(d.id)) throw conflict('A standby of this database is being created.');
+    admitting.add(d.id);
+    let row: Awaited<ReturnType<typeof rewindStandby>>;
+    try {
+      row = await rewindStandby(app.db, d, req.user!.id, log);
+    } finally {
+      admitting.delete(d.id);
+    }
     return reply.code(202).send({ databaseId: d.id, standby: standbyInfo(row) });
   });
 

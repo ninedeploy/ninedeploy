@@ -5,7 +5,7 @@ import { createQueryClient, renderWithProviders } from './web-utils.js';
 const apiMock = vi.hoisted(() => ({
   api: {
     databases: {
-      standby: { status: vi.fn(), create: vi.fn(), remove: vi.fn(), promote: vi.fn(), finalize: vi.fn(), setAutoFailover: vi.fn() },
+      standby: { status: vi.fn(), create: vi.fn(), remove: vi.fn(), promote: vi.fn(), finalize: vi.fn(), rewind: vi.fn(), setAutoFailover: vi.fn() },
     },
   },
 }));
@@ -23,7 +23,10 @@ const info = (over: Record<string, unknown> = {}) => ({
   handover: null, autoFailover: false, goneAfterSeconds: 120, silentAfterSeconds: 600, pauseAfter: 3, failoverReason: null, error: null, createdAt: '2026-11-28T11:00:00.000Z', readyAt: '2026-11-28T11:00:08.000Z', promotedAt: null, finalizedAt: null,
   ...over,
 });
-const status = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({ databaseId: 7, standby: over === null ? null : info(over), refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null, ...rest });
+const status = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({ databaseId: 7, standby: over === null ? null : info(over), refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null, rewindRefusal: null, ...rest });
+/** A promotion that left the volume the database ran on before, kept. */
+const keptStatus = (rest: Record<string, unknown> = {}) =>
+  status({ status: 'promoted', previousVolume: 'nd-db-orders-data', handover: 'planned', promotedAt: '2026-11-28T11:05:00.000Z', lagBytes: null }, { previous: { standbyId: 4, volumeName: 'nd-db-orders-data', promotedAt: '2026-11-28T11:05:00.000Z', automatic: false }, ...rest });
 
 function renderCard(d: unknown = db) {
   return renderWithProviders(<StandbyCard db={d as never} />, {
@@ -131,13 +134,52 @@ describe('StandbyCard', () => {
     // The time is shown in the browser's zone: only its date is asserted (a runner may be in any zone).
     expect(block.textContent).toMatch(/^Promoted on 28 Nov 2026, \d\d:\d\d \(with the handover\)\. The database runs on nd-db-orders-data-sb4\.$/);
     const kept = await screen.findByTestId('standby-previous');
-    expect(kept.textContent).toMatch(/^The volume the database ran on before its last promotion, nd-db-orders-data, is kept until you delete it\. It must never be started again as this database/);
+    expect(kept.textContent).toMatch(/^The volume the database ran on before its last promotion, nd-db-orders-data, is kept until you delete it or bring it back as the standby\. It must never be started again as this database/);
     fireEvent.click(screen.getByRole('button', { name: 'Delete the previous volume' }));
     expect(await screen.findByText('Delete nd-db-orders-data?')).toBeTruthy();
     fireEvent.change(screen.getByPlaceholderText('orders'), { target: { value: 'orders' } });
     fireEvent.click(screen.getAllByRole('button', { name: 'Delete the previous volume' }).at(-1)!);
     await waitFor(() => expect(standby.finalize).toHaveBeenCalledWith(7));
     expect(await screen.findByText('Previous volume deleted.')).toBeTruthy();
+  });
+
+  it('the volume kept from before can be brought back as the standby: the name is typed, and the build is followed', async () => {
+    standby.status.mockResolvedValue(keptStatus());
+    standby.rewind.mockResolvedValue(info({ id: 5, status: 'building', phase: 'rewind', volumeName: 'nd-db-orders-data', baseBackup: '', lagBytes: null, replayLsn: null }));
+    renderCard();
+    const block = await screen.findByTestId('standby-previous');
+    expect(block.textContent).toContain('Brought back, it is rewound to the database as it is now, with no copy of the data directory to make; what only it had is lost.');
+    expect(screen.queryByTestId('standby-rewind-refusal')).toBeNull();
+    fireEvent.click(screen.getByTestId('standby-rewind'));
+    expect(await screen.findByText('Bring nd-db-orders-data back as the standby?')).toBeTruthy();
+    // The question says what it costs: the name is typed.
+    fireEvent.change(screen.getByPlaceholderText('orders'), { target: { value: 'orders' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Bring back as the standby' }).at(-1)!);
+    await waitFor(() => expect(standby.rewind).toHaveBeenCalledWith(7));
+    expect(await screen.findByText('The previous volume is being brought back as the standby.')).toBeTruthy();
+    expect(standby.finalize).not.toHaveBeenCalled();
+  });
+
+  it('says why the volume kept from before cannot be brought back, and offers it neither', async () => {
+    standby.status.mockResolvedValue(
+      status({ id: 6, status: 'ready', volumeName: 'nd-db-orders-data-sb6' }, { previous: { standbyId: 4, volumeName: 'nd-db-orders-data', promotedAt: '2026-11-28T11:05:00.000Z', automatic: true }, rewindRefusal: { code: 'standby_exists', message: 'This database already has a standby.' } }),
+    );
+    renderCard();
+    expect((await screen.findByTestId('standby-rewind-refusal')).textContent).toBe('This database already has a standby.');
+    expect((await screen.findByTestId('standby-rewind')).hasAttribute('disabled')).toBe(true);
+    // Deleting it stays open.
+    expect(screen.getByRole('button', { name: 'Delete the previous volume' }).hasAttribute('disabled')).toBe(false);
+  });
+
+  it('reports a rewind the panel refuses', async () => {
+    standby.status.mockResolvedValue(keptStatus());
+    standby.rewind.mockRejectedValue(new Error('A standby of this database is being created.'));
+    renderCard();
+    fireEvent.click(await screen.findByTestId('standby-rewind'));
+    await screen.findByText('Bring nd-db-orders-data back as the standby?');
+    fireEvent.change(screen.getByPlaceholderText('orders'), { target: { value: 'orders' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Bring back as the standby' }).at(-1)!);
+    expect(await screen.findByText('A standby of this database is being created.')).toBeTruthy();
   });
 
   it('after an armed standby took over, the standby built again is followed, and the old volume is named beside it and can be deleted', async () => {
@@ -180,11 +222,11 @@ describe('StandbyCard', () => {
 
   it('names every phase a build and a promotion go through', async () => {
     const phases: Array<[string, string]> = [
-      ['building', 'backup'], ['building', 'prepare'], ['building', 'start'],
+      ['building', 'rewind'], ['building', 'backup'], ['building', 'prepare'], ['building', 'start'],
       ['promoting', 'catchup'], ['promoting', 'drain'], ['promoting', 'stop-primary'], ['promoting', 'promote'], ['promoting', 'switch'], ['promoting', 'start'],
     ];
     const labels = [
-      'Taking a base backup', 'Extracting it into the standby’s volume', 'Starting the container',
+      'Rewinding the previous volume to the database', 'Taking a base backup', 'Extracting it into the standby’s volume', 'Starting the container',
       'Switching WAL and making the primary read-only', 'Waiting for the standby to catch up with the archive', 'Stopping the primary for good', 'Promoting the standby',
       'Pointing the database at the standby’s volume', 'Starting the container',
     ];

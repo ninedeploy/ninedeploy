@@ -477,8 +477,8 @@ describe('program registration', () => {
     // R3: `databases pitr` with status, enable, disable, base-backup, recover and recoveries.
     // A1: `import` with `plan <source>`.
     // O2: `databases upgrade` with status, start, rollback and finalize.
-    // N12: `databases version` with show and set; `databases standby` with status, create, auto-failover, waits, remove, promote and finalize.
-    expect(h.FakeCommand.instances).toHaveLength(369);
+    // N12: `databases version` with show and set; `databases standby` with status, create, auto-failover, waits, remove, promote, finalize and rewind.
+    expect(h.FakeCommand.instances).toHaveLength(370);
     expect(findCommand('ci').children.map((c) => c.cmdName)).toEqual([
       'runners', 'pipeline <service>', 'set <service> <file>', 'jobs <service>', 'run <service>', 'log <service> <job>', 'approve <service> <job>', 'cancel <service> <job>',
     ]);

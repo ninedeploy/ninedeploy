@@ -83,12 +83,13 @@ function upgradeRequestTimeoutMs(params: Record<string, unknown>): number | unde
 /**
  * N12: the same for a standby of a node's database (`db.standby`). `prepare`
  * extracts a base backup into the standby's volume (a copy of the data
- * directory: as long as a base backup's bound); `stop` is a clean stop (two
- * minutes); `sql` is a statement of the standby's catalogue, whose own bound
- * is the wait. The rest is short.
+ * directory: as long as a base backup's bound); `rewind` brings the previous
+ * volume back (it reads the whole volume: the same bound); `stop` is a clean
+ * stop (two minutes); `sql` is a statement of the standby's catalogue, whose
+ * own bound is the wait. The rest is short.
  */
 function standbyRequestTimeoutMs(params: Record<string, unknown>): number | undefined {
-  if (params['action'] === 'prepare') return 6 * 60 * 60_000 + 240_000;
+  if (params['action'] === 'prepare' || params['action'] === 'rewind') return 6 * 60 * 60_000 + 240_000;
   if (params['action'] === 'stop') return (120 + 240) * 1000;
   if (params['action'] === 'sql') {
     const name = params['statement'];

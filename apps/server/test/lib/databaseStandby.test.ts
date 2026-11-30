@@ -21,7 +21,7 @@ import type { HttpError } from '../../src/lib/errors.js';
 import type { ContainerFacts } from '../../src/engine/postgresStandby.js';
 import {
   FAILOVER_GRACE_MS, SILENT_GRACE_MS, assertNoStandbyPromotion, configureFailover, createStandby, failoverSettings, finalizeStandby, finishPromotion, keptVolume, liveStandby, measureStandby, newestPromotion, newestStandby, pinnedBaseBackups, promoteStandby,
-  recoverInterruptedStandbys, removeStandby, setAutoFailover, standbyInfo, standbyRefusal, standbyStatus, standbyTick, type StandbyDeps, pruneFinishedStandbys,
+  recoverInterruptedStandbys, removeStandby, rewindStandby, setAutoFailover, standbyInfo, standbyRefusal, standbyStatus, standbyTick, type StandbyDeps, pruneFinishedStandbys,
 } from '../../src/lib/databaseStandby.js';
 
 const MIGRATIONS = fileURLToPath(new URL('../../../../packages/db/src/migrations', import.meta.url));
@@ -31,6 +31,8 @@ let dir: string;
 
 const BASE = 'nd-20261128T110000000Z';
 const SB_VOLUME = 'nd-db-orders-data-sb1';
+/** The volume the database ran on before a promotion, kept until a finalize or a rewind. */
+const KEPT = 'nd-db-orders-data';
 /** The world's clock starts here. */
 const T0 = Date.UTC(2026, 10, 28, 11, 0);
 const bytes = (hex: string): number => Number.parseInt(hex, 16);
@@ -42,7 +44,7 @@ const bytes = (hex: string): number => Number.parseInt(hex, 16);
  * moves it, so a wait ends when the code decides, not when the test is tired.
  * `over` replaces a hand; `worldOver` sets what the world is like.
  */
-function world(over: Partial<StandbyDeps> = {}, worldOver: Partial<{ streams: boolean; configured: boolean; receiver: string | null }> = {}) {
+function world(over: Partial<StandbyDeps> = {}, worldOver: Partial<{ streams: boolean; configured: boolean; receiver: string | null; rewinds: boolean; rewindFails: string | null }> = {}) {
   const calls: string[] = [];
   const w = {
     primaryRunning: true,
@@ -59,6 +61,12 @@ function world(over: Partial<StandbyDeps> = {}, worldOver: Partial<{ streams: bo
     streams: true,
     /** Whether the standby's command streams, as Docker would say of it: it is, when it was started with streaming. */
     configured: false,
+    /** Whether the host can bring the previous volume back (the same agent release as streaming). */
+    rewinds: true,
+    /** What a rewind on this host fails with; null when it succeeds. */
+    rewindFails: null as string | null,
+    /** The volume the standby's container was last started on. */
+    startedOn: null as string | null,
     readOnly: false,
     clock: T0,
     /** What Docker would say of the primary's container; null when there is none, undefined when Docker itself does not answer. */
@@ -98,8 +106,9 @@ function world(over: Partial<StandbyDeps> = {}, worldOver: Partial<{ streams: bo
     }),
     createVolume: async (d, id) => { calls.push(`create-volume nd-db-${d.slug}-data-sb${id}`); w.volumes.add(`nd-db-${d.slug}-data-sb${id}`); },
     prepareVolume: async (_d, _id, label) => { calls.push(`prepare ${label}`); },
-    startStandby: async (_d, _id, _log, streaming) => {
+    startStandby: async (_d, _id, _log, streaming, volume) => {
       calls.push('start-standby');
+      w.startedOn = volume;
       w.standbyRunning = true;
       w.inRecovery = true;
       w.replay = '0/3000000';
@@ -109,6 +118,11 @@ function world(over: Partial<StandbyDeps> = {}, worldOver: Partial<{ streams: bo
     },
     canStream: async () => w.streams,
     allowStreaming: async () => { calls.push('allow-streaming'); return w.streams; },
+    rewind: async (_d, volume) => {
+      calls.push(`rewind ${volume}`);
+      if (w.rewindFails) throw new Error(w.rewindFails);
+    },
+    canRewind: async () => w.rewinds,
     volumeExists: async (name) => w.volumes.has(name),
     removeVolume: async (name) => { calls.push(`remove-volume ${name}`); w.volumes.delete(name); },
     dataDirBytes: async () => 1024 * 1024,
@@ -642,6 +656,212 @@ describe('removing and finalizing', () => {
     expect(await standbyRow(standbyId)).toMatchObject({ status: 'finalized', previousVolume: 'nd-db-orders-data' });
     // With no live standby, a new one can be built on the promoted database.
     expect((await standbyStatus(db, await database(d.id))).refusal).toBeNull();
+  });
+});
+
+describe('the previous volume brought back', () => {
+  const log = () => undefined;
+  const ready = (databaseId: number) => until(async () => expect((await liveStandby(db, databaseId))?.status).toBe('ready'));
+  const failed = (standbyId: number) => until(async () => expect((await standbyRow(standbyId)).status).toBe('failed'));
+  /** A database whose standby was promoted by hand: it runs on the standby's volume, and the volume it ran on before is kept. */
+  async function promotedDb(deps: StandbyDeps): Promise<{ d: Database; promotionId: number }> {
+    const { d, standbyId } = await readyStandby(deps);
+    await promoteStandby(db, d, { handover: 'planned' }, 7, log, deps);
+    await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
+    expect(await keptVolume(db, await database(d.id))).toMatchObject({ standbyId, volumeName: KEPT, automatic: false });
+    return { d: await database(d.id), promotionId: standbyId };
+  }
+
+  it('the page says whether the kept volume can be brought back, and why not when it cannot', async () => {
+    const { deps, w } = world();
+    const { d, promotionId } = await promotedDb(deps);
+    expect(await standbyStatus(db, d, deps)).toMatchObject({ previous: { volumeName: KEPT }, rewindRefusal: null });
+    // A node whose agent is too old for it.
+    w.rewinds = false;
+    const agent = (await standbyStatus(db, d, deps)).rewindRefusal!;
+    expect(agent.code).toBe('standby_agent_rewind');
+    expect(agent.message).toContain('0.22.0 or newer');
+    // A host that cannot say whether it can: that is what the page says, not a guess.
+    expect((await standbyStatus(db, d, world({ canRewind: async () => { throw new Error('the server row could not be read'); } }).deps)).rewindRefusal).toEqual({ code: 'conflict', message: 'the server row could not be read' });
+    w.rewinds = true;
+    // The database is not running, and an upgrade of it is (what the page is shown is read from the row as it is now).
+    await db.update(databases).set({ status: 'stopped' }).where(eq(databases.id, d.id));
+    expect((await standbyStatus(db, await database(d.id), deps)).rewindRefusal?.code).toBe('standby_not_running');
+    await db.update(databases).set({ status: 'running' }).where(eq(databases.id, d.id));
+    await db.insert(databaseUpgrades).values({
+      databaseId: d.id, engine: 'postgres', fromMajor: 17, toMajor: 18, targetVersion: '18', fromImage: 'postgres:17', toImage: 'postgres:18',
+      previousVolume: 'nd-db-orders-data-sb1', targetVolume: 'nd-db-orders-data-sb1-new', status: 'running',
+    });
+    expect((await standbyStatus(db, await database(d.id), deps)).rewindRefusal?.message).toContain('A major upgrade of this database is running');
+    await db.update(databaseUpgrades).set({ status: 'failed' }).where(eq(databaseUpgrades.databaseId, d.id));
+    // A standby is live: it is the same reason no standby can be created.
+    await createStandby(db, d, 7, log, deps);
+    await ready(d.id);
+    const status = await standbyStatus(db, d, deps);
+    expect(status.rewindRefusal).toEqual(status.refusal);
+    expect(status.rewindRefusal?.code).toBe('standby_exists');
+    // Nothing is kept: nothing is said.
+    await removeStandby(db, await database(d.id), 7, log, deps);
+    await db.update(databaseStandbys).set({ previousVolume: null }).where(eq(databaseStandbys.id, promotionId));
+    expect(await standbyStatus(db, d, deps)).toMatchObject({ previous: null, rewindRefusal: null });
+  });
+
+  it('brings it back as the standby: the primary admits the connection, the volume is rewound, and the standby is started on it, streaming; no copy is made', async () => {
+    const { deps, calls, w } = world();
+    const { d, promotionId } = await promotedDb(deps);
+    const before = calls.length;
+    const s = await rewindStandby(db, d, 7, log, deps);
+    expect(s).toMatchObject({ status: 'building', phase: 'rewind', containerName: 'nd-db-orders-standby', volumeName: KEPT, baseBackup: '', autoFailover: false });
+    // The volume is the standby's from here: no longer the one kept until a finalize, which must not delete it under the standby.
+    expect(await standbyRow(promotionId)).toMatchObject({ status: 'promoted', previousVolume: null });
+    expect(await standbyStatus(db, d, deps)).toMatchObject({ standby: { id: s.id, status: 'building', phase: 'rewind' }, previous: null, rewindRefusal: null });
+    await ready(d.id);
+    expect(calls.slice(before)).toEqual(['allow-streaming', `rewind ${KEPT}`, 'start-standby', 'ready nd-db-orders-standby']);
+    expect(w.startedOn).toBe(KEPT);
+    expect(await standbyRow(s.id)).toMatchObject({ status: 'ready', phase: null, volumeName: KEPT, baseBackup: '', streaming: true, lagBytes: bytes('5000000') - bytes('3000000'), error: null });
+    expect(audits).toContainEqual({ action: 'database.standby_rewind', detail: `orders: bringing back ${KEPT} as the standby`, meta: { databaseId: d.id, standbyId: s.id, volume: KEPT } });
+    // Nothing is kept now: a second one has nothing to bring back.
+    expect(await settled(rewindStandby(db, await database(d.id), 7, log, deps))).toEqual([409, 'standby_rewind_none', 'There is no previous volume to bring back: the database was not promoted, or that volume was deleted or brought back already.']);
+  });
+
+  it('is refused, and nothing changes, when no volume is kept, when it is gone from its host, when the host cannot rewind, when the database is not running, or while a standby is live', async () => {
+    const { deps, w } = world();
+    const d = await insertDb();
+    // Nothing was promoted.
+    expect(await settled(rewindStandby(db, d, 7, log, deps))).toEqual([409, 'standby_rewind_none', 'There is no previous volume to bring back: the database was not promoted, or that volume was deleted or brought back already.']);
+    const first = await createStandby(db, d, 7, log, deps);
+    await ready(d.id);
+    await promoteStandby(db, d, { handover: 'planned' }, 7, log, deps);
+    await until(async () => expect((await standbyRow(first.id)).status).toBe('promoted'));
+    // What the journal reads is the row as it is now.
+    const promoted = async () => database(d.id);
+    // The volume is no longer on its host.
+    w.volumes.delete(KEPT);
+    expect(await settled(rewindStandby(db, await promoted(), 7, log, deps))).toEqual([409, 'standby_rewind_volume', `The previous volume ${KEPT} is no longer on its host.`]);
+    w.volumes.add(KEPT);
+    // A node whose agent is too old for it.
+    expect(await settled(rewindStandby(db, await promoted(), 7, log, world({}, { rewinds: false }).deps))).toEqual([409, 'standby_agent_rewind', "The node's agent is too old to bring the previous volume back; update it to 0.22.0 or newer."]);
+    await db.update(databases).set({ status: 'stopped' }).where(eq(databases.id, d.id));
+    expect((await settled(rewindStandby(db, await promoted(), 7, log, deps)))[1]).toBe('standby_not_running');
+    await db.update(databases).set({ status: 'running' }).where(eq(databases.id, d.id));
+    // A standby is live: no second one, and not by a rewind either.
+    const live = await createStandby(db, await promoted(), 7, log, deps);
+    await ready(d.id);
+    expect((await settled(rewindStandby(db, await promoted(), 7, log, deps)))[1]).toBe('standby_exists');
+    expect(await liveStandby(db, d.id)).toMatchObject({ id: live.id, status: 'ready' });
+    // Through all of it the volume is kept, and on its host.
+    expect(await standbyRow(first.id)).toMatchObject({ status: 'promoted', previousVolume: KEPT });
+    expect(w.volumes.has(KEPT)).toBe(true);
+    expect(audits.map((a) => a.action)).not.toContain('database.standby_rewind');
+  });
+
+  it.each([
+    { what: 'the rewind itself', rewindFails: 'pg_rewind: error: target server must be shut down cleanly', startFails: false },
+    { what: 'the start of the volume', rewindFails: null, startFails: true },
+  ] as const)('a build that fails at $what keeps the volume and gives it back to the promotion; the row says so, and finalize is what is left for it', async ({ rewindFails, startFails }) => {
+    const { deps, calls, w } = world({}, { rewindFails });
+    // The start of the kept volume alone fails; the standby built from a base backup starts as ever.
+    const start = deps.startStandby;
+    if (startFails) deps.startStandby = async (d, id, l, streaming, volume) => {
+      if (volume === KEPT) throw new Error('the volume would not start');
+      await start(d, id, l, streaming, volume);
+    };
+    const { d, promotionId } = await promotedDb(deps);
+    const s = await rewindStandby(db, d, 7, log, deps);
+    await failed(s.id);
+    const why = rewindFails ?? 'the volume would not start';
+    expect(await standbyRow(s.id)).toMatchObject({ status: 'failed', volumeName: KEPT, error: `The previous volume was not brought back: ${why} It is kept: delete it (finalize), or bring it back again.` });
+    // Kept again, as before: the promotion names it, the page shows it, and it is still on its host.
+    expect(await standbyRow(promotionId)).toMatchObject({ previousVolume: KEPT });
+    expect(await standbyStatus(db, await database(d.id), deps)).toMatchObject({ previous: { standbyId: promotionId, volumeName: KEPT }, rewindRefusal: null });
+    expect(w.volumes.has(KEPT)).toBe(true);
+    expect(calls).not.toContain(`remove-volume ${KEPT}`);
+    // Brought back again.
+    const again = await rewindStandby(db, await database(d.id), 7, log, deps);
+    await failed(again.id);
+    expect(await standbyRow(again.id)).toMatchObject({ status: 'failed', volumeName: KEPT });
+    // Or deleted: that is what is left for it.
+    await finalizeStandby(db, await database(d.id), 7, log, deps);
+    expect(w.volumes.has(KEPT)).toBe(false);
+    expect(await standbyRow(promotionId)).toMatchObject({ status: 'finalized', previousVolume: KEPT });
+  });
+
+  it('the returned volume is a standby like any other: it can be promoted again, and then the other volume comes back the same way', async () => {
+    const { deps, calls, w } = world();
+    const { d } = await promotedDb(deps);
+    const back = await rewindStandby(db, d, 7, log, deps);
+    await ready(d.id);
+    await promoteStandby(db, await database(d.id), { handover: 'planned' }, 7, log, deps);
+    await until(async () => expect((await standbyRow(back.id)).status).toBe('promoted'));
+    expect(await database(d.id)).toMatchObject({ volumeName: KEPT, status: 'running' });
+    expect(await standbyRow(back.id)).toMatchObject({ volumeName: KEPT, baseBackup: '', previousVolume: SB_VOLUME });
+    expect(await keptVolume(db, await database(d.id))).toMatchObject({ standbyId: back.id, volumeName: SB_VOLUME, automatic: false });
+    const again = await rewindStandby(db, await database(d.id), 7, log, deps);
+    expect(again).toMatchObject({ status: 'building', phase: 'rewind', volumeName: SB_VOLUME });
+    await ready(d.id);
+    expect(w.startedOn).toBe(SB_VOLUME);
+    expect(calls).toContain(`rewind ${SB_VOLUME}`);
+  });
+
+  it('after a restart of the panel a build that was bringing the volume back is cut, wherever it stopped: the volume stays, kept as before, and it can be brought back again', async () => {
+    const { deps, w } = world();
+    const { d, promotionId } = await promotedDb(deps);
+    const s = await rewindStandby(db, d, 7, log, deps);
+    await ready(d.id);
+    // The build stays in its phase to the end: that is how a row is known for one that runs on the previous volume.
+    expect(await standbyRow(s.id)).toMatchObject({ status: 'ready', phase: null });
+    // What a restart leaves: the row still says building, and no process runs the build.
+    await db.update(databaseStandbys).set({ status: 'building', phase: 'rewind' }).where(eq(databaseStandbys.id, s.id));
+    const fresh = world();
+    expect(await recoverInterruptedStandbys(db, log, fresh.deps)).toBe(1);
+    expect(await standbyRow(s.id)).toMatchObject({ status: 'failed', volumeName: KEPT, error: 'Interrupted by a restart of the panel; the previous volume is kept, and may be unusable: delete it (finalize), or bring it back again.' });
+    expect(fresh.calls).toEqual(['stop-standby']);
+    expect(w.volumes.has(KEPT)).toBe(true);
+    expect(await standbyRow(promotionId)).toMatchObject({ previousVolume: KEPT });
+    expect(audits.map((a) => a.action)).toContain('database.standby_failure');
+    // Again, from the start.
+    const again = await rewindStandby(db, await database(d.id), 7, log, deps);
+    await ready(d.id);
+    expect(await standbyRow(again.id)).toMatchObject({ status: 'ready', volumeName: KEPT, streaming: true });
+  });
+
+  it('a build that belongs to no process any more is marked failed, and the volume it was bringing back stays kept', async () => {
+    const { deps, calls, w } = world();
+    const { d, promotionId } = await promotedDb(deps);
+    const s = await rewindStandby(db, d, 7, log, deps);
+    await ready(d.id);
+    await db.update(databaseStandbys).set({ status: 'building', phase: 'rewind', updatedAt: new Date(w.clock - 31 * 60_000) }).where(eq(databaseStandbys.id, s.id));
+    await standbyTick(db, log, deps);
+    expect(await standbyRow(s.id)).toMatchObject({ status: 'failed', error: 'The build stopped; the previous volume is kept, and may be unusable: delete it (finalize), or bring it back again.' });
+    expect(calls.slice(-1)).toEqual(['stop-standby']);
+    expect(w.volumes.has(KEPT)).toBe(true);
+    expect(await standbyRow(promotionId)).toMatchObject({ previousVolume: KEPT });
+  });
+
+  it('the returned volume is the standby’s: removing the standby removes it, and nothing is left to finalize', async () => {
+    const { deps, calls, w } = world();
+    const { d } = await promotedDb(deps);
+    const s = await rewindStandby(db, d, 7, log, deps);
+    await ready(d.id);
+    await removeStandby(db, await database(d.id), 7, log, deps);
+    expect(calls.slice(-2)).toEqual(['stop-standby', `remove-volume ${KEPT}`]);
+    expect(w.volumes.has(KEPT)).toBe(false);
+    expect(await standbyRow(s.id)).toMatchObject({ status: 'removed' });
+    expect(await settled(finalizeStandby(db, await database(d.id), 7, log, deps))).toEqual([409, 'conflict', 'There is no previous volume to delete: it was deleted, or brought back as a standby.']);
+  });
+
+  it('a returned standby that does not stream is started again on the volume it runs on, never on one of its own', async () => {
+    const { deps, calls, w } = world();
+    const { d } = await promotedDb(deps);
+    await rewindStandby(db, d, 7, log, deps);
+    await ready(d.id);
+    calls.length = 0;
+    // Docker says its command does not stream.
+    w.configured = false;
+    await measureStandby(db, (await liveStandby(db, d.id))!, deps);
+    expect(calls).toEqual(['allow-streaming', 'start-standby', 'ready nd-db-orders-standby']);
+    expect(w.startedOn).toBe(KEPT);
+    expect(w.volumes.has(SB_VOLUME)).toBe(true);
   });
 });
 

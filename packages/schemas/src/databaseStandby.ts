@@ -19,9 +19,9 @@ export const databaseStandby = z.object({
   phase: z.string().nullable(),
   containerName: z.string(),
   volumeName: z.string(),
-  /** The base backup of the archive the standby was built from. */
+  /** The base backup of the archive the standby was built from; empty for a standby that is the previous volume brought back (its `volumeName` is that volume's then). */
   baseBackup: z.string(),
-  /** After a promotion: the volume the database ran on before. Kept until finalized; never started again as this database. */
+  /** After a promotion: the volume the database ran on before. Kept until finalized, or until it is brought back as the standby again (POST /v1/databases/:id/standby/rewind); never started again as this database while it is kept. */
   previousVolume: z.string().nullable(),
   /** The standby's replayed LSN, and its distance to the primary in bytes, as last measured. */
   replayLsn: z.string().nullable(),
@@ -87,6 +87,13 @@ export const standbyStatus = z.object({
   previous: standbyKeptVolume.nullable(),
   /** Of a ready standby that does not stream because its node's agent is too old: why, and what makes it stream. Null otherwise. */
   streamingRefusal: refusal.nullable(),
+  /**
+   * Why the kept previous volume cannot be brought back as the standby now
+   * (POST /v1/databases/:id/standby/rewind): a standby that is live, a
+   * database that is not running, an upgrade in progress, or a node whose
+   * agent is too old for it. Null when it can, and when nothing is kept.
+   */
+  rewindRefusal: refusal.nullable(),
 });
 export type StandbyStatus = z.infer<typeof standbyStatus>;
 

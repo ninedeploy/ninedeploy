@@ -13,6 +13,7 @@ const message = (err: unknown, fallback: string) => (err instanceof Error ? err.
 /** Where a building or a promoting standby is; the keys are the journal's phases. */
 function phaseLabel(t: (key: string) => string, key: string | null): string {
   switch (key) {
+    case 'rewind': return t('Rewinding the previous volume to the database');
     case 'backup': return t('Taking a base backup');
     case 'prepare': return t('Extracting it into the standby’s volume');
     case 'catchup': return t('Switching WAL and making the primary read-only');
@@ -24,7 +25,7 @@ function phaseLabel(t: (key: string) => string, key: string | null): string {
   }
 }
 const LIVE = ['building', 'ready', 'promoting'];
-type Confirm = null | 'create' | 'remove' | 'finalize' | 'planned' | 'unplanned' | 'arm';
+type Confirm = null | 'create' | 'remove' | 'finalize' | 'rewind' | 'planned' | 'unplanned' | 'arm';
 
 /**
  * N12, Database → Backups: a standby replica of a PostgreSQL database, built
@@ -34,7 +35,10 @@ type Confirm = null | 'create' | 'remove' | 'finalize' | 'planned' | 'unplanned'
  * the handover loses nothing committed; without it the primary does not
  * answer, and what it had not archived is missing. Armed, the panel promotes
  * the standby by itself once the primary is gone for two minutes, or silent
- * for ten (until an admin sets other waits, here). Admin on the database.
+ * for ten (until an admin sets other waits, here). The volume a promotion
+ * leaves is deleted, or brought back as the standby: rewound to the database
+ * as it is now, with no copy of the data directory to make. Admin on the
+ * database.
  */
 export function StandbyCard({ db }: { db: DatabaseDetail }) {
   const t = useT();
@@ -93,6 +97,11 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
     onSuccess: () => settled(t('Previous volume deleted.')),
     onError: (err) => failed(err, t('Could not delete the previous volume')),
   });
+  const rewind = useMutation({
+    mutationFn: () => api.databases.standby.rewind(db.id),
+    onSuccess: () => settled(t('The previous volume is being brought back as the standby.')),
+    onError: (err) => failed(err, t('Could not bring the previous volume back')),
+  });
   const saveWaits = useMutation({
     mutationFn: () => api.databases.standby.setAutoFailover(db.id, { goneAfterSeconds: Math.round(Number(gone) * 60), silentAfterSeconds: Math.round(Number(silent) * 60), pauseAfter: Number(pause) }),
     onSuccess: () => {
@@ -101,7 +110,7 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
     },
     onError: (err) => failed(err, t('Could not save the waits')),
   });
-  const busy = create.isPending || promote.isPending || remove.isPending || finalize.isPending || arm.isPending || saveWaits.isPending;
+  const busy = create.isPending || promote.isPending || remove.isPending || finalize.isPending || rewind.isPending || arm.isPending || saveWaits.isPending;
 
   if (!enabled) return null;
   const data = status.data;
@@ -287,17 +296,29 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
             ) : null}
           </>
         )}
-        {/* The volume a promotion left, beside whichever standby is the newest now (one is built again after an armed standby took over). */}
+        {/* The volume a promotion left, beside whichever standby is the newest now (one is built again after an armed standby took over): deleted, or brought back as the standby. */}
         {data?.previous && (
           <div className="space-y-2 rounded-lg bg-white/[0.03] p-3 text-xs text-slate-300" data-testid="standby-previous">
             <p>
-              {t('The volume the database ran on before its last promotion, {volume}, is kept until you delete it. It must never be started again as this database: it holds the changes the standby had not replayed.', {
+              {t('The volume the database ran on before its last promotion, {volume}, is kept until you delete it or bring it back as the standby. It must never be started again as this database: it holds the changes the standby had not replayed.', {
                 volume: data.previous.volumeName,
               })}
             </p>
-            <Button size="sm" variant="secondary" onClick={() => setConfirm('finalize')} disabled={busy}>
-              {t('Delete the previous volume')}
-            </Button>
+            <p className="text-slate-400">
+              {t('Brought back, it is rewound to the database as it is now, with no copy of the data directory to make; what only it had is lost. From then on it is the standby’s volume.')}
+            </p>
+            {/* Why the panel would refuse it now (a standby is live, the database is not running, a node's agent is too old). */}
+            {data.rewindRefusal && (
+              <p className="text-amber-200" data-testid="standby-rewind-refusal">{data.rewindRefusal.message}</p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" onClick={() => setConfirm('rewind')} disabled={busy || !!data.rewindRefusal} data-testid="standby-rewind">
+                {t('Bring back as the standby')}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => setConfirm('finalize')} disabled={busy}>
+                {t('Delete the previous volume')}
+              </Button>
+            </div>
           </div>
         )}
       </CardBody>
@@ -358,6 +379,16 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
         confirmWord={db.name}
         confirmDisabled={busy}
         onConfirm={() => finalize.mutate()}
+        onClose={() => setConfirm(null)}
+      />
+      <ConfirmDialog
+        open={confirm === 'rewind'}
+        title={t('Bring {volume} back as the standby?', { volume: data?.previous?.volumeName ?? '' })}
+        message={t('The volume is rewound to the database as it is now and started as its standby; no copy of the data directory is made. What it holds that the database never saw is lost. From then on it is the standby’s volume: removing the standby deletes it.')}
+        confirmLabel={t('Bring back as the standby')}
+        confirmWord={db.name}
+        confirmDisabled={busy}
+        onConfirm={() => rewind.mutate()}
         onClose={() => setConfirm(null)}
       />
     </Card>

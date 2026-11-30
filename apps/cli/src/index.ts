@@ -40,7 +40,7 @@ import { databasePgbouncer } from './commands/pgbouncer.js';
 import { pitrBaseBackup, pitrDisable, pitrEnable, pitrRecover, pitrRecoveries, pitrStatus } from './commands/pitr.js';
 import { upgradeFinalize, upgradeRollback, upgradeStart, upgradeStatus } from './commands/databaseUpgrade.js';
 import { versionSet, versionShow } from './commands/databaseVersion.js';
-import { standbyAutoFailover, standbyCreate, standbyFinalize, standbyPromote, standbyRemove, standbyStatusCmd, standbyWaits } from './commands/databaseStandby.js';
+import { standbyAutoFailover, standbyCreate, standbyFinalize, standbyPromote, standbyRemove, standbyRewind, standbyStatusCmd, standbyWaits } from './commands/databaseStandby.js';
 import { backupPolicyGet, backupPolicySet } from './commands/backupPolicy.js';
 import { logsSearch } from './commands/logs.js';
 import {
@@ -422,6 +422,9 @@ standbyCmd.command('promote <dbId>').description('Promote the standby by hand: i
 standbyCmd.command('finalize <dbId>').description('Delete the volume the database ran on before the promotion; nothing leads back to it (database admin)')
   .option('-y, --yes', 'Skip the confirmation')
   .action((dbId: string, o: { yes?: boolean }) => standbyFinalize(getClient(), dbId, o));
+standbyCmd.command('rewind <dbId>').description('Bring the volume the database ran on before the promotion back as the standby: rewound to the database as it is now, with no copy to make (database admin)')
+  .option('-y, --yes', 'Skip the confirmation')
+  .action((dbId: string, o: { yes?: boolean }) => standbyRewind(getClient(), dbId, o));
 
 // ── PostgreSQL point-in-time recovery (R3) ───────────────────────────────
 const pitrCmd = databases

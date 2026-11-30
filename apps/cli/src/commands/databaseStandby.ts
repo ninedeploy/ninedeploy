@@ -18,6 +18,8 @@
  *                                        answers and nothing committed is lost; without it the
  *                                        primary does not answer, and what it had not archived is missing
  *   finalize <dbId> [--yes]              delete the volume the database ran on before the promotion
+ *   rewind <dbId> [--yes]                bring that volume back as the standby: rewound to the database
+ *                                        as it is now, with no copy of the data directory (database admin)
  *
  * Armed, the panel asks the primary every thirty seconds. One that does not
  * answer and whose container was stopped or removed is started again; one
@@ -83,6 +85,10 @@ const WHAT_IT_IS = 'A standby is a second copy of the database that replays its 
 const WHAT_ARMING_MEANS =
   'Armed, the panel asks the primary every thirty seconds: one that does not answer and whose container was stopped is started again, and one that is still gone two minutes later (ten when its container keeps running without answering) hands the database to the standby. What the primary had not passed on is then missing (with streaming, the commits of its last moment; with the archive alone, up to a minute), and its volume keeps them until finalize.';
 
+/** What a standby was built from: a base backup of the archive, or the previous volume of the database brought back by a rewind (such a row names no base backup, and is ready, being promoted or done). */
+const builtFrom = (s: DatabaseStandbyInfo): string =>
+  s.baseBackup ? `base backup ${s.baseBackup}` : s.phase === 'rewind' || ['ready', 'promoting', 'promoted', 'removed'].includes(s.status) ? `the previous volume ${s.volumeName}, rewound to the database` : c.dim('(none yet)');
+
 function describe(s: DatabaseStandbyInfo): void {
   kv('Status', s.status === 'building' || s.status === 'promoting' ? `${s.status} (${s.phase ?? '…'})` : s.status);
   if (s.status === 'ready') {
@@ -92,7 +98,7 @@ function describe(s: DatabaseStandbyInfo): void {
   }
   if (s.status === 'ready' || s.status === 'building') kv('Automatic failover', s.autoFailover ? (s.status === 'building' ? 'armed (watched once it is ready)' : 'armed') : 'off');
   if (s.status === 'ready') describeWaits(s);
-  kv('Built from', `base backup ${s.baseBackup || c.dim('(none yet)')}`);
+  kv('Built from', builtFrom(s));
   kv('Container', `${s.containerName} (volume ${s.volumeName})`);
   if (s.previousVolume) kv('Previous volume', `${s.previousVolume}: kept until finalize, and never to be started again as this database`);
   if (s.handover) {
@@ -125,15 +131,17 @@ export async function standbyStatusCmd(client: NineDeployClient, dbIdStr: string
     info(`Its waits: ninedeploy databases standby waits ${id}`);
   }
   // The volume kept from before the newest promotion, whatever became of the standbys built since (one is built again
-  // after an armed standby took over, so that the promotion is not the newest row any more).
-  if (s.previous && s.standby?.status !== 'promoted') {
-    kv('Previous volume', `${s.previous.volumeName}: kept until finalize, and never to be started again as this database`);
-    info(`Delete it: ninedeploy databases standby finalize ${id}`);
+  // after an armed standby took over, so that the promotion is not the newest row any more): deleted, or brought back as the standby.
+  if (s.previous) {
+    const back = s.rewindRefusal ? `It cannot be brought back as the standby now: ${s.rewindRefusal.message}` : `Bring it back as the standby, with no copy of the data directory: ninedeploy databases standby rewind ${id}`;
+    if (s.standby?.status === 'promoted') info(`Delete the previous volume: ninedeploy databases standby finalize ${id}`);
+    else {
+      kv('Previous volume', `${s.previous.volumeName}: kept until finalize, and never to be started again as this database`);
+      info(`Delete it: ninedeploy databases standby finalize ${id}`);
+    }
+    info(back);
   }
-  if (s.standby?.status === 'promoted') {
-    info(`Delete the previous volume: ninedeploy databases standby finalize ${id}`);
-    if (s.standby.failoverReason) info('There is no standby now: nothing takes over if the database fails again. Create one, and arm it.');
-  }
+  if (s.standby?.status === 'promoted' && s.standby.failoverReason) info('There is no standby now: nothing takes over if the database fails again. Create one, and arm it.');
 }
 
 export async function standbyCreate(
@@ -254,4 +262,30 @@ export async function standbyFinalize(client: NineDeployClient, dbIdStr: string,
   if (!opts.yes && !(await confirm('finalize', `The volume ${volume}, which the database ran on before the promotion, is deleted. Nothing leads back to it after this.`))) return;
   try { await spinner('Deleting the previous volume', () => client.databases.standby.finalize(id)); } catch (err) { fail(err); return; }
   success(`Deleted ${volume}.`);
+}
+
+/** `rewind <dbId> [--yes]`: the previous volume becomes the standby again, rewound to the database; what it alone held is lost. */
+export async function standbyRewind(client: NineDeployClient, dbIdStr: string, opts: { yes?: boolean } = {}): Promise<void> {
+  const id = num(dbIdStr, 'Usage: ninedeploy databases standby rewind <dbId> [--yes]');
+  if (id === null) return;
+  let s: StandbyStatus;
+  try { s = await spinner('Reading the standby', () => client.databases.standby.status(id)); } catch (err) { fail(err); return; }
+  const volume = s.previous?.volumeName ?? null;
+  if (!volume) {
+    error('This database has no volume kept from a promotion to bring back.');
+    process.exitCode = 1;
+    return;
+  }
+  // Said by the panel in its own words (a standby is live, the database is not running, a node's agent is too old): the call would be refused the same way.
+  if (s.rewindRefusal) {
+    error(`The previous volume cannot be brought back now: ${s.rewindRefusal.message}`);
+    process.exitCode = 1;
+    return;
+  }
+  const cost = `The volume ${volume}, which the database ran on before the promotion, is rewound to the database as it is now and started as its standby, with no copy of the data directory to make. What it holds that the database never saw is lost; from then on it is the standby\u2019s volume.`;
+  if (!opts.yes && !(await confirm('rewind', cost))) return;
+  let row: DatabaseStandbyInfo;
+  try { row = await spinner('Admitting the rewind', () => client.databases.standby.rewind(id)); } catch (err) { fail(err); return; }
+  success(`Standby #${row.id} is being built from the previous volume ${volume}: it is being rewound to the database, then started as the standby.`);
+  info(`Follow it with: ninedeploy databases standby status ${id}`);
 }

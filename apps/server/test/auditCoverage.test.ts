@@ -105,9 +105,10 @@ const EXEMPT: Record<string, string> = {
 // provisionDatabase (modules/databases.ts) audits database creation for both routes;
 // createServiceDomain and verifyServiceDomain audit both direct domain changes and cutovers;
 // createStandby, removeStandby, promoteStandby and finalizeStandby (lib/databaseStandby.ts) audit each admission and outcome;
+// rewindStandby (the same, the face createStandby has for the previous volume) audits the admission as database.standby_rewind;
 // configureFailover (the same; setAutoFailover is its one-boolean face) audits arming, disarming and the waits of the automatic failover.
 const HELPERS =
-  /\baudit\(|\bdeactivateUser\(|\bregisterAccount\(|\bcreateFirstAdmin\(|\bimportSystemArchive\(|\bstartPanelBackup\(|\brestorePanelBackup\(|\bsetPitr\(|\bsetLegacyVersion\(|\bconfigureRemotePitr\(|\brollbackDatabaseUpgrade\(|\bfinalizeDatabaseUpgrade\(|\bprovisionDatabase\(|\bcreateServiceDomain\(|\bverifyServiceDomain\(|\bcreateStandby\(|\bremoveStandby\(|\bpromoteStandby\(|\bfinalizeStandby\(|\bconfigureFailover\(/;
+  /\baudit\(|\bdeactivateUser\(|\bregisterAccount\(|\bcreateFirstAdmin\(|\bimportSystemArchive\(|\bstartPanelBackup\(|\brestorePanelBackup\(|\bsetPitr\(|\bsetLegacyVersion\(|\bconfigureRemotePitr\(|\brollbackDatabaseUpgrade\(|\bfinalizeDatabaseUpgrade\(|\bprovisionDatabase\(|\bcreateServiceDomain\(|\bverifyServiceDomain\(|\bcreateStandby\(|\bremoveStandby\(|\bpromoteStandby\(|\bfinalizeStandby\(|\brewindStandby\(|\bconfigureFailover\(/;
 const ROUTE = /\b(?:app|scope|api|r|instance|protectedScope|admin)\.(post|put|patch|delete)\b(?:<[\s\S]*?>)?\(\s*'([^']*)'/g;
 
 describe('audit coverage (r222)', () => {

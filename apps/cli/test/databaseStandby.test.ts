@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const prompts = vi.hoisted(() => ({ answer: '' }));
 vi.mock('../src/prompts.js', () => ({ prompt: vi.fn(async () => prompts.answer) }));
 
-import { standbyAutoFailover, standbyCreate, standbyFinalize, standbyPromote, standbyRemove, standbyStatusCmd, standbyWaits } from '../src/commands/databaseStandby.js';
+import { standbyAutoFailover, standbyCreate, standbyFinalize, standbyPromote, standbyRemove, standbyRewind, standbyStatusCmd, standbyWaits } from '../src/commands/databaseStandby.js';
 import { prompt } from '../src/prompts.js';
 
 /** N12: `ninedeploy databases standby …`. */
@@ -14,7 +14,7 @@ const info = (over: Record<string, unknown> = {}) => ({
   finalizedAt: null,
   ...over,
 });
-const status = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({ databaseId: 9, standby: info(over), refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null, ...rest });
+const status = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({ databaseId: 9, standby: info(over), refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null, rewindRefusal: null, ...rest });
 
 function client(over: Record<string, unknown> = {}) {
   const standby = {
@@ -79,10 +79,18 @@ describe('databases standby', () => {
     const down = client({ status: vi.fn(async () => status({}, { promoteRefusal: { code: 'standby_primary_down', message: 'The primary does not answer.' } })) });
     await standbyStatusCmd(down.client, '9');
     expect(text()).toContain('It cannot be promoted with the handover now: The primary does not answer.');
-    const promoted = client({ status: vi.fn(async () => status({ status: 'promoted', previousVolume: 'nd-db-orders-data', handover: 'planned', promotedAt: '2026-11-28T11:05:00.000Z' })) });
+    // The newest row is the promotion itself: the volume it kept can be deleted, or brought back.
+    const promoted = client({ status: vi.fn(async () => status({ status: 'promoted', previousVolume: 'nd-db-orders-data', handover: 'planned', promotedAt: '2026-11-28T11:05:00.000Z' }, { previous: { standbyId: 4, volumeName: 'nd-db-orders-data', promotedAt: '2026-11-28T11:05:00.000Z', automatic: false } })) });
     await standbyStatusCmd(promoted.client, '9');
     expect(text()).toContain('nd-db-orders-data: kept until finalize');
-    expect(text()).toContain('ninedeploy databases standby finalize 9');
+    expect(text()).toContain('Delete the previous volume: ninedeploy databases standby finalize 9');
+    expect(text()).toContain('ninedeploy databases standby rewind 9');
+    // Brought back already: the row still names the volume, but nothing is kept, and there is nothing to delete.
+    const brought = client({ status: vi.fn(async () => status({ status: 'promoted', previousVolume: 'nd-db-orders-data', handover: 'planned', promotedAt: '2026-11-28T11:05:00.000Z' })) });
+    const from = out.length;
+    await standbyStatusCmd(brought.client, '9');
+    expect(out.slice(from).join('\n')).not.toContain('ninedeploy databases standby finalize 9');
+    expect(out.slice(from).join('\n')).not.toContain('ninedeploy databases standby rewind 9');
   });
 
   it('create asks the panel and says the build runs in the background', async () => {
@@ -219,5 +227,67 @@ describe('databases standby', () => {
     await standbyPromote(c, '9', { yes: true });
     expect(text()).toContain('Promote without the handover');
     expect(process.exitCode).toBe(1);
+  });
+
+  it('rewind asks first, naming the volume; refuses when there is none to bring back and when the panel says it cannot be', async () => {
+    const kept = { standbyId: 4, volumeName: 'nd-db-orders-data', promotedAt: '2026-11-28T11:05:00.000Z', automatic: false };
+    const { client: c, standby } = client({
+      status: vi.fn(async () => status({ status: 'promoted', previousVolume: 'nd-db-orders-data' }, { previous: kept })),
+      rewind: vi.fn(async () => info({ id: 5, status: 'building', phase: 'rewind', volumeName: 'nd-db-orders-data', baseBackup: '' })),
+    });
+    // Another word: nothing is asked of the panel. The question names the volume and says what is lost.
+    prompts.answer = 'yes';
+    await standbyRewind(c, '9');
+    expect(standby.rewind).not.toHaveBeenCalled();
+    expect(text()).toContain('Aborted.');
+    const question = String(vi.mocked(prompt).mock.calls.at(-1)?.[0]);
+    expect(question).toContain('The volume nd-db-orders-data, which the database ran on before the promotion, is rewound to the database as it is now');
+    expect(question).toContain('What it holds that the database never saw is lost');
+    prompts.answer = 'rewind';
+    await standbyRewind(c, '9');
+    expect(standby.rewind).toHaveBeenCalledWith(9);
+    expect(text()).toContain('Standby #5 is being built from the previous volume nd-db-orders-data');
+    // With --yes, no word.
+    await standbyRewind(c, '9', { yes: true });
+    expect(standby.rewind).toHaveBeenCalledTimes(2);
+    // The status names both ways of the kept volume.
+    await standbyStatusCmd(c, '9');
+    expect(text()).toContain('Delete the previous volume: ninedeploy databases standby finalize 9');
+    expect(text()).toContain('Bring it back as the standby, with no copy of the data directory: ninedeploy databases standby rewind 9');
+    // Nothing is kept.
+    const none = client();
+    await standbyRewind(none.client, '9', { yes: true });
+    expect(text()).toContain('no volume kept from a promotion to bring back');
+    expect(process.exitCode).toBe(1);
+    // The panel says it cannot be brought back now, in its own words.
+    const old = { standbyId: 4, volumeName: 'nd-db-orders-data', promotedAt: null, automatic: true };
+    const refused = client({
+      status: vi.fn(async () => status({ id: 6, status: 'ready' }, { previous: old, rewindRefusal: { code: 'standby_exists', message: 'This database already has a standby.' } })),
+      rewind: vi.fn(),
+    });
+    await standbyRewind(refused.client, '9', { yes: true });
+    expect(refused.standby.rewind).not.toHaveBeenCalled();
+    expect(text()).toContain('The previous volume cannot be brought back now: This database already has a standby.');
+    expect(process.exitCode).toBe(1);
+    await standbyStatusCmd(refused.client, '9');
+    expect(text()).toContain('It cannot be brought back as the standby now: This database already has a standby.');
+    // And a refusal of the call itself.
+    const failing = client({
+      status: vi.fn(async () => status({ status: 'promoted', previousVolume: 'nd-db-orders-data' }, { previous: kept })),
+      rewind: vi.fn(async () => { throw new Error('A standby of this database is being created.'); }),
+    });
+    await standbyRewind(failing.client, '9', { yes: true });
+    expect(text()).toContain('A standby of this database is being created.');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('status shows a standby that is the previous volume brought back: what it is built from, and the phase while it is rewound', async () => {
+    const building = client({ status: vi.fn(async () => status({ id: 5, status: 'building', phase: 'rewind', volumeName: 'nd-db-orders-data', baseBackup: '' })) });
+    await standbyStatusCmd(building.client, '9');
+    expect(text()).toContain('the previous volume nd-db-orders-data, rewound to the database');
+    const ready = client({ status: vi.fn(async () => status({ id: 5, status: 'ready', volumeName: 'nd-db-orders-data', baseBackup: '' })) });
+    await standbyStatusCmd(ready.client, '9');
+    expect(text()).toContain('the previous volume nd-db-orders-data, rewound to the database');
+    expect(text()).toContain('(volume nd-db-orders-data)');
   });
 });

@@ -15,10 +15,12 @@ import { ensureDockerImage } from '../lib/dockerPull.js';
 import { capture, run } from '../lib/exec.js';
 import { writeSecretFile } from '../lib/secretFile.js';
 import { STANDBY_STATEMENTS, standbyPsqlArgs, standbyReplicationArgs, type StandbyStatement } from '../lib/databaseStandbyNames.js';
-import { containerRunning, createDockerVolume, databaseVolumeLabels, ENGINES } from './database.js';
+import { containerRunning, createDockerVolume, databaseVolumeLabels, ENGINES, resolveDataDir, resolveVolumePath, volumeLabels } from './database.js';
 import { NETWORK } from './proxy.js';
-import { PITR_ARCHIVE_MOUNT } from './pitrArchive.js';
-import { cmdStreams, standbyConninfo, standbyLabels, standbyServerArgs, type StandbySpec } from './standbySpec.js';
+import { PITR_ARCHIVE_MOUNT, pitrArchiveOf } from './pitrArchive.js';
+import {
+  REWIND_HELPER_ROLE, REWIND_TIMEOUT_MS, STANDBY_REWIND_FLAGS, cmdStreams, previousVolumeOf, standbyConninfo, standbyLabels, standbyRewindArgs, standbyServerArgs, type StandbySpec,
+} from './standbySpec.js';
 
 export { PREPARE_TIMEOUT_MS, prepareStandbyArgs, prepareStandbyVolume, standbyContainerName, standbyLabels, standbyServerArgs, standbySpec, standbySettings, standbyVolumeName, type StandbySpec } from './standbySpec.js';
 
@@ -35,7 +37,8 @@ export function runStandbyArgs(d: Database, spec: StandbySpec, standbyId: number
   if (d.cpuShares > 0) args.push('--cpu-shares', String(d.cpuShares));
   if (d.cpuLimitMilli > 0) args.push('--cpus', String(d.cpuLimitMilli / 1000));
   if (d.memLimitMb > 0) args.push('--memory', `${d.memLimitMb}m`, '--memory-swap', `${d.memLimitMb}m`);
-  for (const [key, value] of Object.entries(standbyLabels(d, standbyId))) args.push('--label', `${key}=${value}`);
+  // The volume the standby runs on is named in its labels: its own, or the previous volume brought back.
+  for (const [key, value] of Object.entries(standbyLabels(d, standbyId, spec.volume))) args.push('--label', `${key}=${value}`);
   args.push('-v', `${spec.volume}:${spec.mount}`, '-v', `${spec.archive}:${PITR_ARCHIVE_MOUNT}`);
   if (envFile) args.push('--env-file', envFile);
   if (streaming && !d.containerName) throw new Error('database has no container name');
@@ -105,6 +108,78 @@ export async function standbyState(container: string, user = 'nine'): Promise<St
 export async function primaryLsn(d: Database): Promise<string> {
   if (!d.containerName) throw new Error('database has no container name');
   return (await capture('docker', standbyPsqlArgs(d.containerName, userOf(d), STANDBY_STATEMENTS['standby.currentLsn']), { timeoutMs: 15_000 })).trim();
+}
+
+/**
+ * The docker argv that rewinds `volume`, the one the database ran on before
+ * its promotion, into a standby of the database (engine/standbySpec.ts
+ * `STANDBY_REWIND_SCRIPT`): a one-off container of the database's image, as
+ * the image's `postgres` user, with no capability, on the panel's network,
+ * where the database's container answers by name. The volume is written, the
+ * archive only read. The password travels in a 0600 env-file, as everywhere.
+ */
+export function rewindArgs(d: Database, volume: string, envFile: string): string[] {
+  if (!d.containerName) throw new Error('database has no container name');
+  const cfg = ENGINES.postgres!;
+  const archive = pitrArchiveOf(d);
+  if (!archive) throw new Error('database has no WAL archive');
+  return [
+    'run', '--rm', '-i', ...STANDBY_REWIND_FLAGS, '--label', REWIND_HELPER_ROLE, '--user', 'postgres', '--network', NETWORK, '--env-file', envFile,
+    '-v', `${volume}:${resolveVolumePath(cfg, d.version)}`, '-v', `${archive}:${PITR_ARCHIVE_MOUNT}:ro`, '--entrypoint', 'sh', cfg.image(d.version ?? undefined),
+    ...standbyRewindArgs(resolveDataDir(cfg, d.version), d.containerName, userOf(d)),
+  ];
+}
+
+/** The docker argv that lists the containers that mount `volume`, running or not; empty when none does. */
+export const volumeUsersArgs = (volume: string): string[] => ['ps', '-aq', '--filter', `volume=${volume}`];
+
+/**
+ * Nothing runs on `volume`: said by Docker, and asked before anything is
+ * done to a volume the database left (the rewind's script removes a stale
+ * `postmaster.pid`, which is safe only then). Throws when a container mounts
+ * it, and when Docker cannot say.
+ */
+export async function assertVolumeUnused(volume: string): Promise<void> {
+  const users = (await capture('docker', volumeUsersArgs(volume), { timeoutMs: 30_000 })).trim();
+  if (users !== '') throw new Error(`A container still mounts ${volume} (${users.split('\n').length}): it cannot be brought back while one does.`);
+}
+
+/**
+ * Bring `volume`, the previous volume of this database, back as a standby's:
+ * rewound to the fork (lib/databaseStandby.ts decides when). The volume must
+ * be this database's own and not the one it runs on; the helper's failure is
+ * thrown with what it said, and nothing is started then.
+ */
+export async function rewindPreviousVolume(d: Database, volume: string, log: (line: string) => void): Promise<void> {
+  if (!d.containerName) throw new Error('database has no container name');
+  if (volume === d.volumeName) throw new Error(`${volume} is the volume the database runs on; it cannot be brought back while it does.`);
+  if (!previousVolumeOf(await volumeLabels(volume), d)) throw new Error(`${volume} is not a volume of this database.`);
+  await assertVolumeUnused(volume);
+  const image = ENGINES.postgres!.image(d.version ?? undefined);
+  await ensureDockerImage(image, log);
+  const envFile = writeSecretFile('nd-db', 'rewind.env', `PGPASSWORD=${decrypt(d.passwordEncrypted)}\n`);
+  log(`Rewinding ${volume} to the database as it is now …`);
+  // The script says everything on stdout (engine/standbySpec.ts), and prints no secret: its connection takes the password from the env file.
+  // What it says is the journal's, without pg_rewind's progress ("36 MB (24%)"); its last words are what a failure says.
+  const tail: string[] = [];
+  const keep = (line: string) => {
+    if (/\(\d+%\)/.test(line)) return;
+    const said = line.trim().slice(0, 500);
+    if (!said) return;
+    log(said);
+    tail.push(said);
+    if (tail.length > 12) tail.shift();
+  };
+  try {
+    await run('docker', rewindArgs(d, volume, envFile.path), { timeoutMs: REWIND_TIMEOUT_MS, heartbeatMs: 60_000, heartbeatLabel: `Rewinding ${volume}` }, keep);
+  } catch (err) {
+    // How it ended, without the command line it ended in (the script is long, and the helper's own words matter more).
+    const message = err instanceof Error ? err.message : String(err);
+    const how = /exited with code \d+|was killed by signal \S+/.exec(message)?.[0] ?? message.slice(-200);
+    throw new Error(`The rewind of ${volume} failed (${how}): ${tail.join(' | ').slice(-400) || 'nothing was said'}`);
+  } finally {
+    envFile.cleanup();
+  }
 }
 
 /** `pg_switch_wal()`: ends the current segment, so the archive gets everything committed so far. Answers the LSN it switched at. */

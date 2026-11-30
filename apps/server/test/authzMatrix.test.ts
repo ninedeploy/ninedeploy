@@ -1427,6 +1427,9 @@ export const MATRIX: Record<string, Rule> = {
     body: () => ({}),
     note: 'the seeded database has no standby, so an admin gets the 409; the promotion is covered by test/lib/databaseStandby.test.ts',
   }),
+  'POST /v1/databases/:id/standby/rewind': R('admin', {
+    note: 'the seeded database has no promoted standby, so an admin gets the 409; the rewind is covered by test/lib/databaseStandby.test.ts',
+  }),
   'POST /v1/databases/:id/standby/finalize': R('admin', {
     note: 'the seeded database has no promoted standby, so an admin gets the 409; the cases are covered by test/lib/databaseStandby.test.ts',
   }),

@@ -55,6 +55,8 @@ function world() {
     createVolume: async (_d: unknown, id: number) => { w.volumes.add(`nd-db-orders-data-sb${id}`); },
     prepareVolume: async () => undefined,
     startStandby: async () => { calls.push('start-standby'); w.standbyRunning = true; w.inRecovery = true; w.replay = '0/3000000'; },
+    rewind: async (_d: unknown, volume: string) => { calls.push(`rewind ${volume}`); },
+    canRewind: async () => true,
     volumeExists: async (name: string) => w.volumes.has(name),
     removeVolume: async (name: string) => { calls.push(`remove-volume ${name}`); w.volumes.delete(name); },
     dataDirBytes: async () => 1024 * 1024,
@@ -99,7 +101,7 @@ describe('standby routes', () => {
     await db.update(databases).set({ pitrEnabled: false }).where(eq(databases.id, 10));
     const a = await app();
     expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toEqual({
-      databaseId: 10, standby: null, refusal: { code: 'standby_pitr', message: 'Turn on point-in-time recovery first: the standby replays the database’s WAL archive.' }, promoteRefusal: { code: 'conflict', message: 'This database has no standby to promote.' }, failover: null, previous: null, streamingRefusal: null,
+      databaseId: 10, standby: null, refusal: { code: 'standby_pitr', message: 'Turn on point-in-time recovery first: the standby replays the database’s WAL archive.' }, promoteRefusal: { code: 'conflict', message: 'This database has no standby to promote.' }, failover: null, previous: null, streamingRefusal: null, rewindRefusal: null,
     });
     expect((await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: {} })).json().error.code).toBe('standby_pitr');
   });
@@ -138,6 +140,67 @@ describe('standby routes', () => {
     expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toMatchObject({ standby: { status: 'finalized' }, previous: null });
     expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_create', 'orders', { databaseId: 10, standbyId: 1, autoFailover: false });
     expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_promote', 'orders: planned handover', { databaseId: 10, standbyId: 1 });
+  });
+
+  it('POST rewind brings the volume a promotion left back as the standby (202); 409 when there is none, and nothing to finalize afterwards', async () => {
+    const { w, calls } = world();
+    const a = await app();
+    // Nothing was promoted: nothing to bring back. A caller without a user is refused before that.
+    expect((await a.inject({ method: 'POST', url: `${standbyUrl}/rewind` })).statusCode).toBe(401);
+    const none = await a.inject({ method: 'POST', url: `${standbyUrl}/rewind`, headers: as });
+    expect(none.statusCode).toBe(409);
+    expect(none.json().error.code).toBe('standby_rewind_none');
+    await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: {} });
+    await settledReady();
+    // With the handover the primary answers again after the promotion: the database runs on the standby's volume from then on.
+    await a.inject({ method: 'POST', url: `${standbyUrl}/promote`, headers: as, payload: {} });
+    await vi.waitFor(async () => expect((await db.query.databaseStandbys.findFirst({ where: eq(databaseStandbys.databaseId, 10) }))?.status).toBe('promoted'), { timeout: 4000 });
+    expect(await row()).toMatchObject({ volumeName: 'nd-db-orders-data-sb1' });
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toMatchObject({ previous: { volumeName: 'nd-db-orders-data' }, rewindRefusal: null });
+
+    const before = calls.length;
+    const rewound = await a.inject({ method: 'POST', url: `${standbyUrl}/rewind`, headers: as });
+    expect(rewound.statusCode).toBe(202);
+    expect(rewound.json()).toEqual({ databaseId: 10, standby: expect.objectContaining({ id: 2, status: 'building', phase: 'rewind', volumeName: 'nd-db-orders-data', baseBackup: '' }) });
+    await vi.waitFor(async () => expect((await db.query.databaseStandbys.findFirst({ where: eq(databaseStandbys.id, 2) }))?.status).toBe('ready'), { timeout: 4000 });
+    expect(calls.slice(before)).toEqual(['rewind nd-db-orders-data', 'start-standby']);
+    expect(w.volumes.has('nd-db-orders-data')).toBe(true);
+    // The volume is the standby's now: nothing is kept, and finalize says so.
+    const status = (await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json();
+    expect(status).toMatchObject({ standby: { id: 2, status: 'ready', volumeName: 'nd-db-orders-data', baseBackup: '' }, previous: null, rewindRefusal: null });
+    const finalized = await a.inject({ method: 'POST', url: `${standbyUrl}/finalize`, headers: as, payload: {} });
+    expect(finalized.statusCode).toBe(409);
+    expect(finalized.json().error.message).toBe('There is no previous volume to delete: it was deleted, or brought back as a standby.');
+    expect((await a.inject({ method: 'POST', url: `${standbyUrl}/rewind`, headers: as })).json().error.code).toBe('standby_rewind_none');
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_rewind', 'orders: bringing back nd-db-orders-data as the standby', { databaseId: 10, standbyId: 2, volume: 'nd-db-orders-data' });
+    expect((await a.inject({ method: 'POST', url: '/v1/databases/999/standby/rewind', headers: as })).statusCode).toBe(404);
+  });
+
+  it('the page is told why the previous volume cannot be brought back: a standby is live, the database is not running, or the node\u2019s agent is too old', async () => {
+    const { w } = world();
+    const a = await app();
+    await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: {} });
+    await settledReady();
+    await a.inject({ method: 'POST', url: `${standbyUrl}/promote`, headers: as, payload: {} });
+    await vi.waitFor(async () => expect((await db.query.databaseStandbys.findFirst({ where: eq(databaseStandbys.databaseId, 10) }))?.status).toBe('promoted'), { timeout: 4000 });
+    // The database does not run.
+    await db.update(databases).set({ status: 'stopped' }).where(eq(databases.id, 10));
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json().rewindRefusal.code).toBe('standby_not_running');
+    await db.update(databases).set({ status: 'running' }).where(eq(databases.id, 10));
+    // A node whose agent is too old for it.
+    Object.assign(standbyDeps, { canRewind: async () => false });
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toMatchObject({ previous: { volumeName: 'nd-db-orders-data' }, rewindRefusal: { code: 'standby_agent_rewind', message: "The node's agent is too old to bring the previous volume back; update it to 0.22.0 or newer." } });
+    const refused = await a.inject({ method: 'POST', url: `${standbyUrl}/rewind`, headers: as });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error.code).toBe('standby_agent_rewind');
+    expect(w.volumes.has('nd-db-orders-data')).toBe(true);
+    // A standby is live: the one built from a base backup (the second row; the first is the promotion).
+    Object.assign(standbyDeps, { canRewind: async () => true });
+    await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: {} });
+    await vi.waitFor(async () => expect((await db.query.databaseStandbys.findFirst({ where: eq(databaseStandbys.id, 2) }))?.status).toBe('ready'), { timeout: 4000 });
+    const live = (await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json();
+    expect(live.rewindRefusal.code).toBe('standby_exists');
+    expect((await a.inject({ method: 'POST', url: `${standbyUrl}/rewind`, headers: as })).json().error.code).toBe('standby_exists');
   });
 
   it('after an armed standby took over, a new one is built and armed, and the old volume is finalized while it is live', async () => {

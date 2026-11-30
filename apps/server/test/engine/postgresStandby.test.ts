@@ -38,10 +38,11 @@ vi.mock('../../src/lib/exec.js', async () => {
 
 import {
   allowStandbyReplication, containerExists, containerFacts, createStandbyVolume, prepareStandbyArgs, prepareStandbyVolume, primaryLsn, promoteStandby, removePrimaryContainer, resetRestoreSetting,
-  runStandbyArgs, setPrimaryReadOnly, standbyContainerName, standbyServerArgs, standbySettings, standbySpec, standbyState, standbyVolumeName, startStandby, stopAndRemoveStandby, streamingNow, switchWal,
+  rewindArgs, rewindPreviousVolume, runStandbyArgs, setPrimaryReadOnly, standbyContainerName, standbyLabels, standbyServerArgs, standbySettings, standbySpec, standbyState, standbyVolumeName, startStandby,
+  stopAndRemoveStandby, streamingNow, switchWal,
 } from '../../src/engine/postgresStandby.js';
 import { PITR_ARCHIVE_COMMAND, PITR_RESTORE_COMMAND } from '../../src/engine/pitrArchive.js';
-import { cmdStreams, standbyCmdAsExpected, standbyConninfo } from '../../src/engine/standbySpec.js';
+import { STANDBY_REWIND_FLAGS, STANDBY_REWIND_SCRIPT, cmdStreams, previousVolumeOf, standbyCmdAsExpected, standbyConninfo, standbyRewindArgs } from '../../src/engine/standbySpec.js';
 import { STANDBY_REPLICATION_SCRIPT, standbyReplicationArgs } from '../../src/lib/databaseStandbyNames.js';
 
 const row = (over: Partial<Database> = {}): Database => ({
@@ -167,6 +168,92 @@ describe('the standby’s container', () => {
     await removePrimaryContainer(row(), () => undefined);
     expect(h.calls.map((c) => c.args)).toEqual([['stop', '--time', '120', 'nd-db-main'], ['rm', '-f', '-v', 'nd-db-main']]);
     expect(h.calls.some((c) => c.args[0] === 'volume')).toBe(false);
+  });
+});
+
+describe('the previous volume brought back', () => {
+  /** A database whose standby was promoted: it runs on the standby's volume, and keeps the archive its primary wrote. */
+  const promoted = row({ volumeName: 'nd-db-main-data-sb4', pitrArchiveVolume: 'nd-db-main-data-wal' });
+  const own = { 'ninedeploy.managed': 'database', 'ninedeploy.database.id': '7', 'ninedeploy.database.slug': 'main', 'ninedeploy.database.engine': 'postgres' };
+
+  it('is the standby’s volume, named in the container’s labels; a rewind is of this database’s own volume only', () => {
+    const spec = standbySpec(promoted, 9, 'nd-db-main-data');
+    expect(spec).toMatchObject({ name: 'nd-db-main-standby', image: 'postgres:18', volume: 'nd-db-main-data', archive: 'nd-db-main-data-wal', mount: '/var/lib/postgresql', dataDir: '/var/lib/postgresql/18/docker' });
+    const args = runStandbyArgs(promoted, spec, 9, null, true);
+    expect(args).toContain('--label', 'ninedeploy.database.volume=nd-db-main-data', '--label', 'ninedeploy.database.standby=9');
+    expect(args).toContain('-v', 'nd-db-main-data:/var/lib/postgresql');
+    // A standby on a volume of its own names that one.
+    expect(standbyLabels(row(), 4)['ninedeploy.database.volume']).toBe('nd-db-main-data-sb4');
+    // What counts as this database's previous volume: a managed PostgreSQL volume of that database (the panel host's labels name the slug, a node's the id too).
+    expect(previousVolumeOf(own, promoted)).toBe(true);
+    expect(previousVolumeOf({ 'ninedeploy.managed': 'database', 'ninedeploy.database.slug': 'main' }, promoted)).toBe(true);
+    expect(previousVolumeOf({ ...own, 'ninedeploy.database.id': '8' }, promoted)).toBe(false);
+    expect(previousVolumeOf({ ...own, 'ninedeploy.database.slug': 'other' }, promoted)).toBe(false);
+    expect(previousVolumeOf({ ...own, 'ninedeploy.database.engine': 'mysql' }, promoted)).toBe(false);
+    expect(previousVolumeOf({ 'ninedeploy.managed': 'database' }, promoted)).toBe(false);
+    expect(previousVolumeOf({ 'ninedeploy.managed': 'pitr-archive', 'ninedeploy.database.slug': 'main' }, promoted)).toBe(false);
+    expect(previousVolumeOf({}, promoted)).toBe(false);
+    expect(previousVolumeOf(null, promoted)).toBe(false);
+  });
+
+  it('is rewound by a one-off helper of the database’s image, as postgres and without a capability, with the volume, the archive read-only and the password in an env-file', async () => {
+    h.answers['volume inspect'] = JSON.stringify(own);
+    h.answers['--entrypoint sh'] = 'pg_rewind: no rewind required\n';
+    const said: string[] = [];
+    await rewindPreviousVolume(promoted, 'nd-db-main-data', (line) => said.push(line));
+    const call = h.calls.find((c) => c.args.includes('--entrypoint'))!;
+    expect(call.args).toEqual([
+      'run', '--rm', '-i', ...STANDBY_REWIND_FLAGS, '--label', 'ninedeploy.role=pitr-standby-rewind', '--user', 'postgres', '--network', 'ninedeploy', '--env-file', '<tmp>/rewind.env',
+      '-v', 'nd-db-main-data:/var/lib/postgresql', '-v', 'nd-db-main-data-wal:/nd-wal-archive:ro', '--entrypoint', 'sh', 'postgres:18',
+      '-c', STANDBY_REWIND_SCRIPT, 'rewind', '/var/lib/postgresql/18/docker', 'nd-db-main', 'nine',
+    ]);
+    expect(call.args).toEqual(rewindArgs(promoted, 'nd-db-main-data', '<tmp>/rewind.env'));
+    // The password is in the 0600 file the path points at, never on the argv; nothing else is in the file.
+    expect(h.envFiles).toEqual(['PGPASSWORD=secret\n']);
+    expect(call.args.some((a) => a.includes('secret'))).toBe(false);
+    expect(said).toEqual(['Rewinding nd-db-main-data to the database as it is now …']);
+    // Docker was asked what the volume is and whether anything mounts it, and only then the helper ran.
+    expect(h.calls.map((c) => c.args.slice(0, 2))).toEqual([['volume', 'inspect'], ['ps', '-aq'], ['run', '--rm']]);
+    expect(h.calls[1]!.args).toEqual(['ps', '-aq', '--filter', 'volume=nd-db-main-data']);
+    // The script: the restore setting first (pg_rewind takes the WAL it lacks from the archive), the stale pid file of a killed primary gone, the rewind, the settings again and the standby's signal.
+    const script = call.args.at(call.args.indexOf('-c') + 1)!;
+    expect(script.split('\n')[0]).toBe('set -eu');
+    expect(script).toContain(`restore_command = '${PITR_RESTORE_COMMAND}'`);
+    const pid = script.indexOf('rm -f "$1/postmaster.pid"');
+    expect(pid).toBeGreaterThan(script.indexOf('restore_command = '));
+    expect(pid).toBeLessThan(script.indexOf('pg_rewind -P'));
+    expect(script).toContain('pg_rewind -P --restore-target-wal --target-pgdata="$1" --source-server="host=$2 port=5432 user=$3 dbname=postgres"');
+    expect(script.endsWith('touch "$1/standby.signal"')).toBe(true);
+    // A user that is not a role's name, or a container that is not the database's, never reaches the script's arguments.
+    expect(() => standbyRewindArgs('/var/lib/postgresql/18/docker', 'other', 'nine')).toThrow('Not the container of a managed database');
+    expect(() => standbyRewindArgs('/var/lib/postgresql/18/docker', 'nd-db-main', 'nine; x')).toThrow('cannot go into a connection string');
+    expect(standbyRewindArgs('/var/lib/postgresql/18/docker', 'nd-db-main', 'app_owner')).toEqual(['-c', STANDBY_REWIND_SCRIPT, 'rewind', '/var/lib/postgresql/18/docker', 'nd-db-main', 'app_owner']);
+  });
+
+  it('refuses the volume the database runs on, a volume that is not this database’s, and one a container still mounts; a helper that fails is thrown with what it said', async () => {
+    h.answers['volume inspect'] = JSON.stringify(own);
+    await expect(rewindPreviousVolume(promoted, 'nd-db-main-data-sb4', () => undefined)).rejects.toThrow('is the volume the database runs on');
+    h.calls = [];
+    h.answers['volume inspect'] = JSON.stringify({ ...own, 'ninedeploy.database.id': '8' });
+    await expect(rewindPreviousVolume(promoted, 'nd-db-main-data', () => undefined)).rejects.toThrow('is not a volume of this database');
+    // A Docker that cannot say what the volume is: not this database's either, and nothing is run.
+    h.answers['volume inspect'] = '!Cannot connect to the Docker daemon';
+    await expect(rewindPreviousVolume(promoted, 'nd-db-main-data', () => undefined)).rejects.toThrow('is not a volume of this database');
+    expect(h.calls.some((c) => c.args.includes('--entrypoint'))).toBe(false);
+    // A container still mounts the volume (the script removes a stale pid file, which is safe only then): left alone, and a Docker that cannot say is not an answer either.
+    h.answers['volume inspect'] = JSON.stringify(own);
+    h.answers['-aq'] = '0f1e2d3c4b5a\n';
+    await expect(rewindPreviousVolume(promoted, 'nd-db-main-data', () => undefined)).rejects.toThrow('A container still mounts nd-db-main-data (1)');
+    h.answers['-aq'] = '!Cannot connect to the Docker daemon';
+    await expect(rewindPreviousVolume(promoted, 'nd-db-main-data', () => undefined)).rejects.toThrow('Cannot connect to the Docker daemon');
+    delete h.answers['-aq'];
+    expect(h.calls.some((c) => c.args.includes('--entrypoint'))).toBe(false);
+    expect(h.envFiles).toEqual([]);
+    await expect(rewindPreviousVolume(row({ containerName: null }), 'nd-db-main-data', () => undefined)).rejects.toThrow('no container name');
+    expect(() => rewindArgs(row({ volumeName: null, pitrArchiveVolume: null }), 'nd-db-main-data', '<tmp>/rewind.env')).toThrow('no WAL archive');
+    h.answers['volume inspect'] = JSON.stringify(own);
+    h.answers['--entrypoint sh'] = '!pg_rewind: error: target server must be shut down cleanly';
+    await expect(rewindPreviousVolume(promoted, 'nd-db-main-data', () => undefined)).rejects.toThrow('shut down cleanly');
   });
 });
 

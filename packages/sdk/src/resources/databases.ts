@@ -157,22 +157,29 @@ export interface DatabasesApi {
      * N12: a standby replica of a PostgreSQL database on the panel host, built
      * from its WAL archive, its manual promotion and its automatic failover.
      * `status` reads the standby, what can be done with it, and a failover in
-     * waiting; `create`, `setAutoFailover`, `remove`, `promote` and `finalize`
-     * need `admin` on the database. A promotion with the handover (the
-     * default) loses nothing committed; without it the primary does not
+     * waiting; `create`, `setAutoFailover`, `remove`, `promote`, `rewind` and
+     * `finalize` need `admin` on the database. A promotion with the handover
+     * (the default) loses nothing committed; without it the primary does not
      * answer, and what it had not archived is missing. Armed, the panel
      * promotes the standby by itself once the primary is gone for two minutes.
      */
     standby: {
       status: (id: number) => Promise<StandbyStatus>;
-      /** `autoFailover` arms the standby from its creation; it is watched from the moment it is ready. */
       /** `autoFailover` arms the standby from its creation, and the waits are its own from then on; it is watched from the moment it is ready. */
       create: (id: number, input?: Partial<DatabaseStandbyCreate>) => Promise<DatabaseStandbyInfo>;
-      /** Arm or disarm the automatic failover of the database's standby. */
       /** Arm or disarm the automatic failover, and set its waits (at least one field; a wait not given stays). */
       setAutoFailover: (id: number, input: boolean | DatabaseStandbyAutoFailover) => Promise<DatabaseStandbyInfo>;
       remove: (id: number) => Promise<{ ok: true }>;
       promote: (id: number, input?: { handover?: 'planned' | 'unplanned' }) => Promise<DatabaseStandbyInfo>;
+      /**
+       * Bring the volume the database ran on before the promotion back as its
+       * standby: rewound to the database as it is now (`pg_rewind`), with no
+       * copy of the data directory to make. What that volume holds that the
+       * database never saw is lost. 409 when nothing is kept (`status`
+       * says why, in `rewindRefusal`).
+       */
+      rewind: (id: number) => Promise<DatabaseStandbyInfo>;
+      /** Delete the volume the database ran on before the promotion; 409 once it was brought back by `rewind`. */
       finalize: (id: number) => Promise<{ ok: true }>;
     };
     /**
@@ -331,6 +338,7 @@ export function databasesApi(t: Transport): DatabasesApi {
         remove: (id) => send<{ ok: true }>('DELETE', `/v1/databases/${id}/standby`),
         promote: async (id, input = {}) =>
           (await send<{ databaseId: number; standby: DatabaseStandbyInfo }>('POST', `/v1/databases/${id}/standby/promote`, input)).standby,
+        rewind: async (id) => (await send<{ databaseId: number; standby: DatabaseStandbyInfo }>('POST', `/v1/databases/${id}/standby/rewind`, {})).standby,
         finalize: (id) => send<{ ok: true }>('POST', `/v1/databases/${id}/standby/finalize`, {}),
       },
       pgbouncerStatus: (id) => get<PgbouncerStatus>(`/v1/databases/${id}/pgbouncer`),

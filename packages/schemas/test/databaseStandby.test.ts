@@ -70,15 +70,26 @@ describe('a standby as the API shows it', () => {
     expect(databaseStandby.safeParse({ ...row, pauseAfter: 1.5 }).success).toBe(false);
   });
 
-  it('is read by the status, with a failover in waiting, the volume a promotion left, why it does not stream, or neither', () => {
-    expect(standbyStatus.parse({ databaseId: 9, standby: row, refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null })).toMatchObject({ standby: { autoFailover: true, goneAfterSeconds: 120, streaming: true } });
+  it('is read by the status, with a failover in waiting, the volume a promotion left, why it does not stream, why that volume cannot come back, or neither', () => {
+    expect(standbyStatus.parse({ databaseId: 9, standby: row, refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null, rewindRefusal: null })).toMatchObject({ standby: { autoFailover: true, goneAfterSeconds: 120, streaming: true } });
     expect(standbyStatus.parse({
       databaseId: 9, standby: null, refusal: { code: 'standby_pitr', message: 'Turn it on.' }, promoteRefusal: null,
       failover: { since: '2026-11-28T11:05:00.000Z', at: '2026-11-28T11:07:00.000Z', reason: 'its container is gone' },
       previous: { standbyId: 3, volumeName: 'nd-db-orders-data', promotedAt: null, automatic: true },
       streamingRefusal: { code: 'standby_agent_streams', message: 'The node\u2019s agent is too old to stream a standby from its primary.' },
-    })).toMatchObject({ failover: { reason: 'its container is gone' }, previous: { automatic: true }, streamingRefusal: { code: 'standby_agent_streams' } });
-    expect(standbyStatus.safeParse({ databaseId: 9, standby: row, refusal: null, promoteRefusal: null, failover: null }).success).toBe(false);
-    expect(standbyStatus.safeParse({ databaseId: 9, standby: row, refusal: null, promoteRefusal: null, failover: null, previous: null }).success).toBe(false);
+      rewindRefusal: { code: 'standby_agent_rewind', message: 'The node\u2019s agent is too old to bring the previous volume back; update it to 0.22.0 or newer.' },
+    })).toMatchObject({ failover: { reason: 'its container is gone' }, previous: { automatic: true }, streamingRefusal: { code: 'standby_agent_streams' }, rewindRefusal: { code: 'standby_agent_rewind' } });
+    // A standby that is the previous volume brought back runs on that volume and names no base backup: a row of the API all the same.
+    expect(standbyStatus.parse({
+      databaseId: 9, standby: { ...row, status: 'building', phase: 'rewind', volumeName: 'nd-db-orders-data', baseBackup: '' }, refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null, rewindRefusal: null,
+    }).standby).toMatchObject({ status: 'building', phase: 'rewind', volumeName: 'nd-db-orders-data', baseBackup: '' });
+    // Each of the status's own fields is said, even when there is nothing to say.
+    const whole = { databaseId: 9, standby: row, refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null, rewindRefusal: null };
+    const { rewindRefusal: _rewind, ...withoutRewind } = whole;
+    expect(standbyStatus.safeParse(withoutRewind).success).toBe(false);
+    const { streamingRefusal: _streaming, ...withoutStreaming } = whole;
+    expect(standbyStatus.safeParse(withoutStreaming).success).toBe(false);
+    const { previous: _previous, ...withoutPrevious } = whole;
+    expect(standbyStatus.safeParse(withoutPrevious).success).toBe(false);
   });
 });

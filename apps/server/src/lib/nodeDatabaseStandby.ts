@@ -89,6 +89,7 @@ const preparedShape = z.object({ prepared: z.literal(true) }).strict();
 const stoppedShape = z.object({ stopped: z.boolean() }).strict();
 const inventoryShape = z.object({ inventory: nodePitrInventoryShape }).strict();
 const ruleShape = z.object({ rule: z.enum(['added', 'present']) }).strict();
+const rewoundShape = z.object({ rewound: z.literal(true) }).strict();
 
 const defaultAssert: NonNullable<NodeDatabaseDeps['assertCapable']> = (db, serverId, caps, feature) => assertNodeCapability(db, serverId, { cap: caps, feature, sealedRequired: true });
 
@@ -221,7 +222,7 @@ export function nodeDatabaseStandbyDeps(db: DB, row: Database, opts: NodeDatabas
     createVolume: async (x, standbyId) => {
       primaryOf(x);
       const name = standbyVolumeName(latest.slug, standbyId);
-      const labels = nodeDatabaseVolumeLabels(latest, { ...standbyLabels(latest, standbyId), 'ninedeploy.database.container': standbyContainerName(latest.slug) });
+      const labels = nodeDatabaseVolumeLabels(latest, { ...standbyLabels(latest, standbyId, name), 'ninedeploy.database.container': standbyContainerName(latest.slug) });
       const res = await plain('docker.volumeCreate', { name, labels, ifExists: 'fail' }, { tolerateExit: true });
       if (res.exitCode === 0) return;
       if (res.lines.some((l) => l.startsWith('ND-VOLUME-EXISTS'))) throw new Error(`A volume named ${name} already exists.`);
@@ -231,7 +232,8 @@ export function nodeDatabaseStandbyDeps(db: DB, row: Database, opts: NodeDatabas
       primaryOf(x);
       await call(log, 'prepare', { standbyId, label }, preparedShape);
     },
-    startStandby: async (x, standbyId, log, streaming = false) => {
+    // Always on `volume`, the one the row names: the standby's own, or the previous volume brought back (then the labels say so, for the agent's own checks).
+    startStandby: async (x, standbyId, log, streaming, volume) => {
       primaryOf(x);
       if (streaming && !(await canStream())) throw new HttpError(409, 'standby_agent_streams', `The node's agent is too old to stream a standby from its primary; it needs ${AGENT_STANDBY_STREAMING_VERSION} or newer.`);
       const cfg = ENGINES.postgres!;
@@ -245,13 +247,15 @@ export function nodeDatabaseStandbyDeps(db: DB, row: Database, opts: NodeDatabas
       const password = decrypt(latest.passwordEncrypted);
       const env = streaming ? { ...cfg.env(password), PGPASSWORD: password } : cfg.env(password);
       const envFile = confirmedNodeEnvFile(await plain('file.writeEnv', { name, env }), name);
+      // `ninedeploy.managed` is the runSpec's own to set (a reserved label there, set from `managed`): the rest are the standby's, the volume it runs on among them.
+      const { 'ninedeploy.managed': _managed, ...standbyOwn } = standbyLabels(latest, standbyId, volume);
       try {
         await ask(
           'docker.runSpec',
           {
             name, image, restart: 'unless-stopped', network: nodeDatabaseNetwork(latest.slug),
-            volumes: [{ name: standbyVolumeName(latest.slug, standbyId), mount: resolveVolumePath(cfg, latest.version) }, { name: nodeArchiveOf(latest), mount: PITR_ARCHIVE_MOUNT }],
-            labels: { 'ninedeploy.database.slug': latest.slug, 'ninedeploy.database.id': String(latest.id), 'ninedeploy.database.standby': String(standbyId), 'ninedeploy.database.container': name },
+            volumes: [{ name: volume, mount: resolveVolumePath(cfg, latest.version) }, { name: nodeArchiveOf(latest), mount: PITR_ARCHIVE_MOUNT }],
+            labels: { ...standbyOwn, 'ninedeploy.database.container': name },
             managed: 'database', envFile, cmd: standbyServerArgs(streaming ? standbyConninfo(nodeContainerOf(latest), latest.username ?? 'nine') : null),
             ...(latest.cpuShares > 0 ? { cpuShares: latest.cpuShares } : {}),
             ...(latest.cpuLimitMilli > 0 ? { cpuLimitMilli: latest.cpuLimitMilli } : {}),
@@ -287,6 +291,18 @@ export function nodeDatabaseStandbyDeps(db: DB, row: Database, opts: NodeDatabas
     canStream: async (x) => {
       primaryOf(x);
       return canStream();
+    },
+    // The rewind comes with streaming in the same agent release: an agent too old for one is too old for the other.
+    canRewind: async (x) => {
+      primaryOf(x);
+      return canStream();
+    },
+    // The previous volume, brought back by the agent's own helper: the catalogue's script, the password in the sealed request.
+    rewind: async (x, volume, log) => {
+      primaryOf(x);
+      if (volume === nodePitrTarget(latest).volume) throw new HttpError(409, 'standby_rewind_volume', `${volume} is the volume the database runs on; it cannot be brought back while it does.`);
+      if (!(await canStream())) throw new HttpError(409, 'standby_agent_rewind', `The node's agent is too old to bring the previous volume back; it needs ${AGENT_STANDBY_STREAMING_VERSION} or newer.`);
+      await call(log, 'rewind', { volume, env: { PGPASSWORD: decrypt(latest.passwordEncrypted) } }, rewoundShape);
     },
     // The rule is the agent's to run, from the catalogue; an agent too old to stream is not asked.
     allowStreaming: async (x, log) => {

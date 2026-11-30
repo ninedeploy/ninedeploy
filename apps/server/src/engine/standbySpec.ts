@@ -32,6 +32,13 @@
  * timeline's history file reaches the archive at once only when the server
  * that promotes archives. Re-archiving what the standby replays changes
  * nothing (the archive command compares first).
+ *
+ * A standby can also be the volume the database ran on before a promotion,
+ * brought back: rewound to the fork by `pg_rewind` and started as a standby
+ * of the database that left it (`STANDBY_REWIND_SCRIPT`), with no copy of
+ * the data directory to make. Its container names its volume by label
+ * (`STANDBY_VOLUME_LABEL`): a node's agent binds that label to the labels
+ * of the volume itself before it runs a statement in such a standby.
  */
 import type { Database } from '@ninedeploy/db';
 import { capture } from '../lib/exec.js';
@@ -96,23 +103,123 @@ export interface StandbySpec {
   dataDir: string;
 }
 
-export function standbySpec(d: Database, standbyId: number): StandbySpec {
+/** The standby's volume: its own by default, or `volume`, the previous volume of the database brought back by a rewind. */
+export function standbySpec(d: Database, standbyId: number, volume: string = standbyVolumeName(d.slug, standbyId)): StandbySpec {
   const cfg = ENGINES.postgres!;
   const archive = pitrArchiveOf(d);
   if (!archive || !d.volumeName) throw new Error('database has no volume name');
   return {
     name: standbyContainerName(d.slug),
     image: cfg.image(d.version ?? undefined),
-    volume: standbyVolumeName(d.slug, standbyId),
+    volume,
     archive,
     mount: resolveVolumePath(cfg, d.version),
     dataDir: resolveDataDir(cfg, d.version),
   };
 }
 
-/** How the standby's container and volume are labelled: the database's own, and which standby it is. */
-export function standbyLabels(d: Pick<Database, 'id' | 'slug'>, standbyId: number): Record<string, string> {
-  return { 'ninedeploy.managed': 'database', 'ninedeploy.database.id': String(d.id), 'ninedeploy.database.slug': d.slug, 'ninedeploy.database.standby': String(standbyId) };
+/** The label by which a standby's container names the volume it runs on: its own, or the previous volume brought back ({@link STANDBY_REWIND_SCRIPT}). */
+export const STANDBY_VOLUME_LABEL = 'ninedeploy.database.volume';
+
+/**
+ * How the standby's container and volume are labelled: the database's own,
+ * which standby it is, and which volume it runs on.
+ */
+export function standbyLabels(d: Pick<Database, 'id' | 'slug'>, standbyId: number, volume: string = standbyVolumeName(d.slug, standbyId)): Record<string, string> {
+  return {
+    'ninedeploy.managed': 'database', 'ninedeploy.database.id': String(d.id), 'ninedeploy.database.slug': d.slug, 'ninedeploy.database.standby': String(standbyId), [STANDBY_VOLUME_LABEL]: volume,
+  };
+}
+
+/** How long the rewind of a previous volume may take: it reads the whole volume and copies what changed since the fork (the extraction's bound). */
+export const REWIND_TIMEOUT_MS = 6 * 60 * 60_000;
+/** The label of the one-off container that rewinds: it holds nothing to be found by its name. */
+export const REWIND_HELPER_ROLE = 'ninedeploy.role=pitr-standby-rewind';
+/** The rewind helper needs no capability: it runs as the image's `postgres` user and writes the volume it is given. */
+export const STANDBY_REWIND_FLAGS = ['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '256'] as const;
+
+/** The setting the standby starts with; appended to `postgresql.auto.conf` on stdin, and by the rewind. */
+export const standbySettings = `restore_command = '${PITR_RESTORE_COMMAND}'\n`;
+// The restore command holds quotes and `%`: it goes in through a quoted heredoc, never through printf's format.
+const appendSetting = `cat >> "$1/postgresql.auto.conf" <<'ND'\n${standbySettings.trimEnd()}\nND`;
+/**
+ * What the volume ends with, and starts with: only the restore command. A
+ * planned handover leaves the old primary read-only (`ALTER SYSTEM SET
+ * default_transaction_read_only = 'on'`, lib/databaseStandbyNames.ts) and
+ * `pg_rewind` does not take that back: promoted again, that volume refused
+ * every write (measured on postgres:18.7). A standby needs no such setting,
+ * and a primary must not have it.
+ */
+const rewindSettings = [
+  `sed -i -e '/^restore_command[[:space:]]*=/d' -e '/^default_transaction_read_only[[:space:]]*=/d' "$1/postgresql.auto.conf"`,
+  appendSetting,
+].join('\n');
+
+/**
+ * What brings the previous volume back as the standby of the database that
+ * left it (N12): the script the helper runs ({@link standbyRewindArgs}).
+ * Run as the image's `postgres` user in a container of the database's image,
+ * with that volume at the data path, the archive mounted read-only and the
+ * database's container within reach; the data directory, the database's
+ * container and the user are `$1..$3`. The password is never on the command
+ * line: the connection takes it from `PGPASSWORD` in the helper's env file.
+ *
+ * `pg_rewind` recovers a crashed cluster itself (single-user mode), and takes
+ * the WAL it needs from the archive through the target's `restore_command`
+ * (`--restore-target-wal`, so the setting is written first): once the
+ * recovery's checkpoint has run, a crashed primary's own `pg_wal` no longer
+ * holds every segment the rewind reads (measured on postgres:18.7). It then
+ * copies what changed since the fork from the database into the volume, with
+ * the database's configuration files: so the settings are written again. A
+ * volume the database simply left behind (a planned handover: no write of its
+ * own) needs no rewind, and the script says so and goes on. Last, the volume
+ * is made a standby (`standby.signal`). It is started as this standby only
+ * after this script succeeded: started without `standby.signal`, the previous
+ * volume is a primary of the old timeline with whatever the database never
+ * saw.
+ *
+ * Measured: 1.3 s for a crashed primary of 62 MB, "no rewind required" in
+ * 0.6 s for one that a handover stopped cleanly; the returned volume can be
+ * promoted again. Without data checksums and `wal_log_hints` (the image's
+ * clusters have the checksums) `pg_rewind` refuses, and touches nothing.
+ *
+ * A primary that was killed, not stopped, leaves its `postmaster.pid` behind,
+ * naming PID 1 (the postmaster is PID 1 in the image), and PID 1 is alive in
+ * the helper too: single-user mode would take the directory for in use and
+ * refuse it (measured: "lock file postmaster.pid already exists"). So the
+ * script removes that file first. That is safe only with nothing running on
+ * the volume, which both hosts make sure of before the helper starts
+ * (engine/postgresStandby.ts `rewindPreviousVolume`, agentOps/databaseStandby.ts
+ * `rewind`): the volume a promotion left has no container, and one that
+ * somehow does is left alone.
+ */
+export const STANDBY_REWIND_SCRIPT = [
+  // Everything the helper says goes to stdout: a node's agent streams that channel, and keeps stderr for a failure's words.
+  'set -eu', 'exec 2>&1',
+  rewindSettings,
+  'rm -f "$1/postmaster.pid"',
+  'pg_rewind -P --restore-target-wal --target-pgdata="$1" --source-server="host=$2 port=5432 user=$3 dbname=postgres"',
+  rewindSettings,
+  'touch "$1/standby.signal"',
+].join('\n');
+
+/** The last words of the helper's command: the script, then the data directory, the database's container and the database's user. */
+export function standbyRewindArgs(dataDir: string, primaryContainer: string, user: string): string[] {
+  if (!/^nd-db-[a-z0-9][a-z0-9_.-]*$/.test(primaryContainer)) throw new Error(`Not the container of a managed database: ${primaryContainer}`);
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(user)) throw new Error('The user of the database cannot go into a connection string');
+  return ['-c', STANDBY_REWIND_SCRIPT, 'rewind', dataDir, primaryContainer, user];
+}
+
+/**
+ * Whether `labels` are the ones the previous volume of this database carries:
+ * a managed PostgreSQL volume of that database (the panel host's labels name
+ * the slug, a node's the id too). A rewind is refused of any other volume.
+ */
+export function previousVolumeOf(labels: Record<string, string> | null | undefined, d: Pick<Database, 'id' | 'slug'>): boolean {
+  if (!labels || labels['ninedeploy.managed'] !== 'database' || labels['ninedeploy.database.slug'] !== d.slug) return false;
+  const id = labels['ninedeploy.database.id'];
+  const engine = labels['ninedeploy.database.engine'];
+  return (id === undefined || id === String(d.id)) && (engine === undefined || engine === 'postgres');
 }
 
 /** The docker argv that extracts base backup `label` into the standby's volume and makes it a standby. */
@@ -126,9 +233,6 @@ export function prepareStandbyArgs(spec: StandbySpec, label: string): string[] {
     'prepare', spec.dataDir, `${PITR_BASE_DIR}/${label}/base.tar.gz`, spec.mount,
   ];
 }
-
-/** The setting the standby starts with; appended to `postgresql.auto.conf` on stdin. */
-export const standbySettings = `restore_command = '${PITR_RESTORE_COMMAND}'\n`;
 
 /**
  * Fill the standby's volume from base backup `label`. Root only for the

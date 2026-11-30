@@ -33,6 +33,7 @@ vi.mock('../../src/engine/postgresStandby.js', async () => {
     prepareStandbyVolume: record('prepareStandbyVolume'),
     startStandby: record('startStandby'),
     allowStandbyReplication: record('allowStandbyReplication', 'added'),
+    rewindPreviousVolume: record('rewindPreviousVolume'),
   };
 });
 vi.mock('../../src/engine/postgresPitr.js', async () => {
@@ -68,6 +69,7 @@ vi.mock('../../src/lib/exec.js', async () => {
 });
 
 const { discardStandby, lsnOfSegment, standbyDeps } = await import('../../src/lib/databaseStandby.js');
+const engineModule = await import('../../src/engine/postgresStandby.js');
 
 describe('standbyDeps', () => {
   it('calls the engine functions, and reads the room for a copy inside the primary’s container', async () => {
@@ -96,9 +98,12 @@ describe('standbyDeps', () => {
     expect(await standbyDeps.inventory(d, 'nd-db-main-standby')).toEqual({ segments: [{ ordinal: 4 }] });
     await standbyDeps.createVolume(d, 4, log);
     await standbyDeps.prepareVolume(d, 4, 'nd-x', log);
-    await standbyDeps.startStandby(d, 4, log, true);
-    // The panel host always can stream: the primary's file is its own to change, and the journal is told whether the rule was new.
+    // On the volume the row names: the standby's own, or the previous volume brought back.
+    await standbyDeps.startStandby(d, 4, log, true, 'nd-db-main-data-sb4');
+    // The panel host always can stream, and always can bring the previous volume back: the primary's file is its own to change.
     expect(await standbyDeps.canStream(d)).toBe(true);
+    expect(await standbyDeps.canRewind(d)).toBe(true);
+    await standbyDeps.rewind(d, 'nd-db-main-data', log);
     const said: string[] = [];
     expect(await standbyDeps.allowStreaming(d, (line) => said.push(line))).toBe(true);
     expect(said).toEqual(['The primary now admits its standby’s replication connection.']);
@@ -114,10 +119,12 @@ describe('standbyDeps', () => {
       'containerRunning', 'containerFacts', 'switchWal', 'primaryLsn', 'standbyState', 'setPrimaryReadOnly', 'setPrimaryReadOnly', 'waitForPostgres', 'promoteStandby',
       'removePrimaryContainer', 'stopAndRemoveStandby', 'startDatabase', 'resetRestoreSetting', 'probeDatabaseCredentials', 'attachDatabaseToServiceBridges',
       'withDatabaseMaintenance', 'takePitrBaseBackupHeld', 'readPitrInventory', 'readPitrInventory', 'createStandbyVolume', 'prepareStandbyVolume', 'startStandby',
-      'allowStandbyReplication', 'volumeExists', 'removeVolume',
+      'rewindPreviousVolume', 'allowStandbyReplication', 'volumeExists', 'removeVolume',
     ]);
-    // The standby is started with streaming when the journal says so, and without when it does not.
+    // The standby is started with streaming when the journal says so, and without when it does not; on the volume it was told (the spec's).
     expect(engine.calls).toContain('startStandby(main,[object Object],4,true)');
+    expect(vi.mocked(engineModule.startStandby).mock.calls.at(-1)![1]).toMatchObject({ volume: 'nd-db-main-data-sb4' });
+    expect(engine.calls).toContain('rewindPreviousVolume(main,nd-db-main-data)');
     expect(engine.calls).toContain('standbyState(nd-db-main-standby,nine)');
     expect(engine.calls).toContain('containerFacts(nd-db-main)');
     expect(engine.calls).toContain('readPitrInventory(main,nd-db-main-standby)');

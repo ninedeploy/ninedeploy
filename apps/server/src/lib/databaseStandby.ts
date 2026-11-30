@@ -91,7 +91,7 @@ import { pitrArchiveOf } from '../engine/pitrArchive.js';
 import { attachDatabaseToServiceBridges, containerRunning, probeDatabaseCredentials, removeVolume, startDatabase, volumeExists, withDatabaseMaintenance } from '../engine/database.js';
 import {
   allowStandbyReplication, containerFacts, createStandbyVolume, prepareStandbyVolume, primaryLsn, promoteStandby as promoteStandbyContainer, removePrimaryContainer, resetRestoreSetting,
-  setPrimaryReadOnly, standbyContainerName, standbySpec, standbyState, standbyVolumeName, startStandby, stopAndRemoveStandby, switchWal, streamingNow, type ContainerFacts, type StandbyState,
+  rewindPreviousVolume, setPrimaryReadOnly, standbyContainerName, standbySpec, standbyState, standbyVolumeName, startStandby, stopAndRemoveStandby, switchWal, streamingNow, type ContainerFacts, type StandbyState,
 } from '../engine/postgresStandby.js';
 
 const logger = createLogger('database-standby');
@@ -164,8 +164,8 @@ export function failoverSettings(given: Partial<FailoverSettings> = {}, current:
   return settings;
 }
 
-/** Where a building or a promoting standby is. */
-export type StandbyPhase = 'backup' | 'prepare' | 'start' | 'catchup' | 'drain' | 'stop-primary' | 'promote' | 'switch' | 'start' | 'backup';
+/** Where a building or a promoting standby is. `rewind`: the previous volume is being brought back as this standby. */
+export type StandbyPhase = 'rewind' | 'backup' | 'prepare' | 'start' | 'catchup' | 'drain' | 'stop-primary' | 'promote' | 'switch' | 'backup';
 
 export const LIVE_STATUSES = ['building', 'ready', 'promoting'] as const;
 
@@ -206,8 +206,18 @@ export interface StandbyDeps {
   inventory(d: Database, from?: string): Promise<PitrInventory>;
   createVolume(d: Database, standbyId: number, log: (line: string) => void): Promise<void>;
   prepareVolume(d: Database, standbyId: number, label: string, log: (line: string) => void): Promise<void>;
-  /** Start the standby's container; with `streaming`, so that it streams from the primary (engine/standbySpec.ts). */
-  startStandby(d: Database, standbyId: number, log: (line: string) => void, streaming: boolean): Promise<void>;
+  /**
+   * Start the standby's container on `volume`, the one its row names: its
+   * own, or the previous volume brought back by a rewind; with `streaming`,
+   * so that it streams from the primary (engine/standbySpec.ts). Always the
+   * row's: a volume of the standby's own that does not exist would be
+   * created, empty, and started as a primary.
+   */
+  startStandby(d: Database, standbyId: number, log: (line: string) => void, streaming: boolean, volume: string): Promise<void>;
+  /** Bring `volume`, the previous volume of the database, back as a standby's (engine/standbySpec.ts `STANDBY_REWIND_SCRIPT`); a failure is thrown, and nothing is started then. */
+  rewind(d: Database, volume: string, log: (line: string) => void): Promise<void>;
+  /** Whether this host can bring the previous volume back (a node's agent may be too old). */
+  canRewind(d: Database): Promise<boolean>;
   /** Whether this host can stream a standby from its primary (a node's agent may be too old). */
   canStream(d: Database): Promise<boolean>;
   /**
@@ -253,7 +263,10 @@ export const standbyDeps: StandbyDeps = {
   inventory: (d, from) => readPitrInventory(d, from),
   createVolume: (d, standbyId, log) => createStandbyVolume(d, standbySpec(d, standbyId), standbyId, log),
   prepareVolume: (d, standbyId, label, log) => prepareStandbyVolume(standbySpec(d, standbyId), label, log),
-  startStandby: (d, standbyId, log, streaming) => startStandby(d, standbySpec(d, standbyId), standbyId, log, streaming),
+  startStandby: (d, standbyId, log, streaming, volume) => startStandby(d, standbySpec(d, standbyId, volume), standbyId, log, streaming),
+  // The panel host always can: the previous volume's file and the primary's are this host's to change.
+  rewind: (d, volume, log) => rewindPreviousVolume(d, volume, log),
+  canRewind: async () => true,
   // The panel host always can: the primary's file is this host's to change.
   canStream: async () => true,
   allowStreaming: async (d, log) => {
@@ -320,7 +333,7 @@ const asRefusal = (e: HttpError): { code: string; message: string } => ({ code: 
 /** A failure as the page shows it: the server's own refusal, or a conflict that says what went wrong. */
 const refusalOf = (err: unknown): HttpError => (err instanceof HttpError ? err : conflict(message(err)));
 
-/** What the page shows: the newest standby, why none can be created, why one cannot be promoted with the handover, a failover in waiting, the volume a promotion left, and why a standby does not stream when its host cannot. */
+/** What the page shows: the newest standby, why none can be created, why one cannot be promoted with the handover, a failover in waiting, the volume a promotion left, why a standby does not stream when its host cannot, and why the kept volume cannot be brought back when it cannot. */
 export async function standbyStatus(db: DB, d: Database, deps?: StandbyDeps): Promise<{
   databaseId: number;
   standby: DatabaseStandbyInfo | null;
@@ -329,6 +342,7 @@ export async function standbyStatus(db: DB, d: Database, deps?: StandbyDeps): Pr
   failover: FailoverPlan | null;
   previous: KeptVolume | null;
   streamingRefusal: { code: string; message: string } | null;
+  rewindRefusal: { code: string; message: string } | null;
 }> {
   const row = hostView(d);
   const hands = deps ?? (await standbyDepsFor(db, row));
@@ -373,15 +387,32 @@ export async function standbyStatus(db: DB, d: Database, deps?: StandbyDeps): Pr
       streamingRefusal = refusalOf(err);
     }
   }
+  // The volume the database ran on before its newest promotion, while it is kept.
+  const previous = await keptVolume(db, row);
+  // Of that volume: why it cannot be brought back as the standby now. Nothing to say when nothing is kept.
+  let rewindRefusal: HttpError | null = null;
+  if (previous) {
+    // What keeps a standby from being created at all (a live one, point-in-time recovery off, a host that cannot) keeps this too.
+    if (refusal) rewindRefusal = refusal;
+    else if (d.status !== 'running') rewindRefusal = refuse(409, 'standby_not_running', 'The database must be running: the previous volume is rewound to it.');
+    else {
+      try {
+        await assertNoRunningUpgrade(db, d.id);
+        if (!(await hands.canRewind(row))) rewindRefusal = refuse(409, 'standby_agent_rewind', `The node's agent is too old to bring the previous volume back; update it to ${AGENT_STANDBY_STREAMING_VERSION} or newer.`);
+      } catch (err) {
+        rewindRefusal = refusalOf(err);
+      }
+    }
+  }
   return {
     databaseId: d.id,
     standby: standby ? standbyInfo(standby) : null,
     refusal: refusal ? asRefusal(refusal) : null,
     promoteRefusal: promoteRefusal ? asRefusal(promoteRefusal) : null,
     failover: live?.status === 'ready' && live.autoFailover ? failoverPlan(live) : null,
-    // The volume the database ran on before its newest promotion, while it is kept.
-    previous: await keptVolume(db, row),
+    previous,
     streamingRefusal: streamingRefusal ? asRefusal(streamingRefusal) : null,
+    rewindRefusal: rewindRefusal ? asRefusal(rewindRefusal) : null,
   };
 }
 
@@ -472,7 +503,7 @@ export async function createStandby(
   actor: number | null,
   log: (line: string) => void,
   deps?: StandbyDeps,
-  opts: { autoFailover?: boolean; fromBaseBackup?: string; note?: string; settings?: Partial<FailoverSettings> } = {},
+  opts: { autoFailover?: boolean; fromBaseBackup?: string; note?: string; settings?: Partial<FailoverSettings>; rewind?: boolean } = {},
 ): Promise<DatabaseStandby> {
   const row = hostView(d);
   const why = standbyRefusal(row);
@@ -482,11 +513,19 @@ export async function createStandby(
   const hands = deps ?? (await standbyDepsFor(db, row));
   // A node whose agent cannot build a standby says so before a row is written.
   await hands.assertHost?.(row);
+  // The previous volume brought back: the one the newest promotion left and that is still kept — no other can.
+  let promotion: KeptVolume | null = null;
+  if (opts.rewind) {
+    promotion = await keptVolume(db, row);
+    if (!promotion) throw refuse(409, 'standby_rewind_none', 'There is no previous volume to bring back: the database was not promoted, or that volume was deleted or brought back already.');
+    if (!(await hands.volumeExists(promotion.volumeName))) throw refuse(409, 'standby_rewind_volume', `The previous volume ${promotion.volumeName} is no longer on its host.`);
+    if (!(await hands.canRewind(row))) throw refuse(409, 'standby_agent_rewind', `The node's agent is too old to bring the previous volume back; update it to ${AGENT_STANDBY_STREAMING_VERSION} or newer.`);
+  }
   const [inserted] = await db
     .insert(databaseStandbys)
     .values({
-      databaseId: d.id, containerName: standbyContainerName(d.slug), volumeName: '', baseBackup: opts.fromBaseBackup ?? '', status: 'building',
-      phase: opts.fromBaseBackup ? 'prepare' : 'backup', autoFailover: opts.autoFailover === true, ...failoverSettings(opts.settings), createdByUserId: actor,
+      databaseId: d.id, containerName: standbyContainerName(d.slug), volumeName: promotion?.volumeName ?? '', baseBackup: promotion ? '' : (opts.fromBaseBackup ?? ''), status: 'building',
+      phase: promotion ? 'rewind' : opts.fromBaseBackup ? 'prepare' : 'backup', autoFailover: opts.autoFailover === true, ...failoverSettings(opts.settings), createdByUserId: actor,
     })
     .returning()
     .catch((err: unknown) => {
@@ -496,9 +535,16 @@ export async function createStandby(
       throw err;
     });
   const standbyId = inserted!.id;
-  // The volume is named once the id is known: unique per standby, so a retry never meets a leftover.
-  await set(db, standbyId, { volumeName: standbyVolumeName(d.slug, standbyId) });
-  void audit(db, actor, 'database.standby_create', d.name, { databaseId: d.id, standbyId, autoFailover: opts.autoFailover === true });
+  if (promotion) {
+    // The volume is the standby's from here: no longer the one kept until a finalize, which must not delete it under the standby.
+    // A build that fails gives it back (runStandbyBuild); a panel that dies mid-build too (recoverInterruptedStandbys).
+    await set(db, promotion.standbyId, { previousVolume: null });
+    void audit(db, actor, 'database.standby_rewind', `${d.name}: bringing back ${promotion.volumeName} as the standby`, { databaseId: d.id, standbyId, volume: promotion.volumeName });
+  } else {
+    // The volume is named once the id is known: unique per standby, so a retry never meets a leftover.
+    await set(db, standbyId, { volumeName: standbyVolumeName(d.slug, standbyId) });
+    void audit(db, actor, 'database.standby_create', d.name, { databaseId: d.id, standbyId, autoFailover: opts.autoFailover === true });
+  }
   void runStandbyBuild(db, standbyId, log, hands)
     .then(async () => {
       if (!opts.note) return;
@@ -509,42 +555,87 @@ export async function createStandby(
 }
 
 /**
+ * Give the newest promotion its kept volume back: a build that was bringing
+ * that volume back as a standby failed or was cut, so the volume is the
+ * previous one again (kept until a finalize, which may be the only use left
+ * of it after a rewind that stopped half-way).
+ */
+async function keepPreviousVolumeAgain(db: DB, s: Pick<DatabaseStandby, 'databaseId' | 'volumeName'>): Promise<void> {
+  const promotion = await newestPromotion(db, s.databaseId);
+  // The promotion's own volume is never its previous one.
+  if (!promotion || promotion.volumeName === s.volumeName) return;
+  await set(db, promotion.id, { previousVolume: s.volumeName });
+}
+
+/**
+ * Whether a building standby is the previous volume of its database brought
+ * back by a rewind ({@link createStandby}): its build stays in the phase
+ * `rewind` until the standby is ready, and a failure or a cut leaves it
+ * there. Such a row runs on a volume that is data the database had: it is
+ * never removed with the build, and it is given back to the promotion as its
+ * kept volume.
+ */
+const broughtBack = (s: Pick<DatabaseStandby, 'phase'>): boolean => s.phase === 'rewind';
+
+/**
  * Build the standby: a base backup (unless the row names one), its volume,
  * its container, and a first measurement of the lag. A failure removes what
  * was built; the base backup stays (it is a base backup of the archive like
  * any other).
+ *
+ * A standby that is the previous volume brought back (`phase` `rewind`, kept
+ * until it is ready) takes no copy and no room for one: the database is made
+ * to admit the connection, the volume is rewound to it
+ * (engine/standbySpec.ts), and started as the standby with streaming. Only
+ * after the rewind succeeded: started without `standby.signal`, that volume
+ * is a primary of the old timeline. A failure removes the container, keeps
+ * the volume, and gives it back to the promotion as its kept volume.
  */
 export async function runStandbyBuild(db: DB, standbyId: number, log: (line: string) => void, deps?: StandbyDeps): Promise<void> {
   if (buildsRunning.has(standbyId)) return;
   buildsRunning.add(standbyId);
   let volumeCreated = false;
+  let rewinding = false;
   try {
     const s = await load(db, standbyId);
     const d = await loadDatabase(db, s.databaseId);
     const hands = deps ?? (await standbyDepsFor(db, d));
+    rewinding = broughtBack(s);
+    let builtFrom = `base backup ${s.baseBackup}`;
     await hands.maintenance(d, log, async () => {
-      const need = (await hands.dataDirBytes(d)) + FREE_SPACE_MARGIN_BYTES;
-      const free = await hands.freeBytes(d);
-      if (free < need) {
-        throw refuse(409, 'database_standby_disk', `Not enough room for a copy of the data directory: ${Math.round(free / 1024 ** 3)} GiB free, ${Math.ceil(need / 1024 ** 3)} GiB needed.`);
-      }
-      // A standby built again after a promotion starts from the base backup that promotion took on the new timeline: none is taken again.
-      let label = s.baseBackup;
-      if (label) {
-        await set(db, standbyId, { phase: 'prepare' });
+      let streaming: boolean;
+      if (rewinding) {
+        // The database admits the replication connection: the helper's, and the standby's after it.
+        streaming = await hands.allowStreaming(d, log);
+        if (!streaming) throw new Error('This host cannot stream a standby, so the previous volume was not rewound.');
+        await hands.rewind(d, s.volumeName, log);
+        builtFrom = `the previous volume ${s.volumeName}, rewound`;
+        await hands.startStandby(d, standbyId, log, true, s.volumeName);
       } else {
-        await set(db, standbyId, { phase: 'backup' });
-        label = await hands.baseBackup(d, log);
-        await set(db, standbyId, { baseBackup: label, phase: 'prepare' });
+        const need = (await hands.dataDirBytes(d)) + FREE_SPACE_MARGIN_BYTES;
+        const free = await hands.freeBytes(d);
+        if (free < need) {
+          throw refuse(409, 'database_standby_disk', `Not enough room for a copy of the data directory: ${Math.round(free / 1024 ** 3)} GiB free, ${Math.ceil(need / 1024 ** 3)} GiB needed.`);
+        }
+        // A standby built again after a promotion starts from the base backup that promotion took on the new timeline: none is taken again.
+        let label = s.baseBackup;
+        if (label) {
+          await set(db, standbyId, { phase: 'prepare' });
+        } else {
+          await set(db, standbyId, { phase: 'backup' });
+          label = await hands.baseBackup(d, log);
+          await set(db, standbyId, { baseBackup: label, phase: 'prepare' });
+        }
+        if (await hands.volumeExists(s.volumeName)) throw new Error(`A volume named ${s.volumeName} already exists.`);
+        await hands.createVolume(d, standbyId, log);
+        volumeCreated = true;
+        await hands.prepareVolume(d, standbyId, label, log);
+        await set(db, standbyId, { phase: 'start' });
+        // The primary admits its standby's connection where the host can stream; an agent too old for it is not asked.
+        streaming = await hands.allowStreaming(d, log);
+        builtFrom = `base backup ${label}`;
+        await hands.startStandby(d, standbyId, log, streaming, s.volumeName);
       }
-      if (await hands.volumeExists(s.volumeName)) throw new Error(`A volume named ${s.volumeName} already exists.`);
-      await hands.createVolume(d, standbyId, log);
-      volumeCreated = true;
-      await hands.prepareVolume(d, standbyId, label, log);
-      await set(db, standbyId, { phase: 'start' });
-      // The primary admits its standby's connection where the host can stream; an agent too old for it is not asked.
-      const streaming = await hands.allowStreaming(d, log);
-      await hands.startStandby(d, standbyId, log, streaming);
       await hands.waitReady(s.containerName);
       const state = await hands.state(s.containerName, userOf(d));
       if (!state?.inRecovery) throw new Error('The standby did not start in recovery; see its log.');
@@ -554,25 +645,46 @@ export async function runStandbyBuild(db: DB, standbyId: number, log: (line: str
       }
       const lag = await lagOf(d, s, hands);
       await set(db, standbyId, { status: 'ready', phase: null, readyAt: new Date(), error: null, ...lag });
-      log(`Standby ${s.containerName} is ready, built from base backup ${label}${lag.streaming ? ', streaming from the primary' : ''}`);
+      log(`Standby ${s.containerName} is ready, built from ${builtFrom}${lag.streaming ? ', streaming from the primary' : ''}`);
     });
   } catch (err) {
-    await removeBuilt(db, standbyId, log, deps, volumeCreated).catch((e: unknown) => warn(standbyId, 'could not remove a failed standby', e));
-    await set(db, standbyId, { status: 'failed', error: message(err) }).catch(() => undefined);
+    await failBuild(db, standbyId, log, deps, volumeCreated, rewinding ? `The previous volume was not brought back: ${message(err)} It is kept: delete it (finalize), or bring it back again.` : message(err));
     warn(standbyId, 'standby build failed', err);
   } finally {
     buildsRunning.delete(standbyId);
   }
 }
 
-/** The standby's container, and its volume when it was created: what a failed or interrupted build leaves. */
-async function removeBuilt(db: DB, standbyId: number, log: (line: string) => void, deps: StandbyDeps | undefined, volumeCreated: boolean): Promise<void> {
-  const s = await load(db, standbyId).catch(() => null);
-  if (!s) return;
+/**
+ * The standby's container, and its volume when it is the standby's own and
+ * `removeVolume` says so (this build created it, or no process owns the build
+ * any more). A volume that is the previous volume of the database, brought
+ * back by a rewind, is never removed here: it is data the database had.
+ */
+async function removeBuilt(db: DB, s: DatabaseStandby, log: (line: string) => void, deps: StandbyDeps | undefined, removeVolume: boolean): Promise<void> {
   const hands = deps ?? (await standbyDepsFor(db, await loadDatabase(db, s.databaseId)));
   await hands.stopStandby(s.containerName, log);
-  if (volumeCreated && s.volumeName && (await hands.volumeExists(s.volumeName))) await hands.removeVolume(s.volumeName, log);
+  if (removeVolume && !broughtBack(s) && s.volumeName && (await hands.volumeExists(s.volumeName))) await hands.removeVolume(s.volumeName, log);
 }
+
+/**
+ * Mark standby `standbyId` failed with `why`, after a build that failed or
+ * was cut. What was built goes ({@link removeBuilt}); a volume that is the
+ * previous volume of the database stays and is the promotion's kept one
+ * again, wherever the rewind stopped.
+ */
+async function failBuild(db: DB, standbyId: number, log: (line: string) => void, deps: StandbyDeps | undefined, removeVolume: boolean, why: string): Promise<void> {
+  const s = await load(db, standbyId).catch(() => null);
+  if (s) {
+    await removeBuilt(db, s, log, deps, removeVolume).catch((err: unknown) => warn(standbyId, 'could not remove a failed standby', err));
+    if (broughtBack(s)) await keepPreviousVolumeAgain(db, s).catch((err: unknown) => warn(standbyId, 'could not give the previous volume back to the promotion', err));
+  }
+  await set(db, standbyId, { status: 'failed', error: why }).catch(() => undefined);
+}
+
+/** What the row of a build that stopped says — a restart of the panel, a build no process owns — by whether it was bringing the previous volume back. */
+const stoppedBuildError = (rewind: boolean, lead: string): string =>
+  rewind ? `${lead} the previous volume is kept, and may be unusable: delete it (finalize), or bring it back again.` : `${lead} create the standby again.`;
 
 /** The lag of standby `s`: its replayed LSN, its distance to the primary's, and whether it streamed at this measure. An unreachable primary leaves the distance unknown, never zero. */
 async function lagOf(d: Database, s: Pick<DatabaseStandby, 'containerName'>, deps: StandbyDeps): Promise<{ replayLsn: string | null; lagBytes: number | null; measuredAt: Date; streaming: boolean }> {
@@ -607,7 +719,7 @@ async function startStreamingIfPossible(d: Database, s: DatabaseStandby, hands: 
   if (!(await hands.allowStreaming(d, log))) return;
   log(`Standby ${s.containerName} is started again, streaming from the primary.`);
   await hands.maintenance(d, log, async () => {
-    await hands.startStandby(d, s.id, log, true);
+    await hands.startStandby(d, s.id, log, true, s.volumeName);
     await hands.waitReady(s.containerName);
   });
 }
@@ -670,6 +782,16 @@ export async function configureFailover(db: DB, d: Database, actor: number | nul
 /** Arm or disarm the automatic failover, leaving its waits as they are. */
 export const setAutoFailover = (db: DB, d: Database, actor: number | null, on: boolean): Promise<DatabaseStandby> => configureFailover(db, d, actor, { autoFailover: on });
 
+/**
+ * Bring the previous volume of the database back as its standby: the one its
+ * newest promotion left and that is still kept, rewound to the database as
+ * it is now (engine/standbySpec.ts `STANDBY_REWIND_SCRIPT`). What that volume
+ * holds that the database never saw is lost; no copy of the data directory is
+ * made, and no room for one is needed. The build runs in the background.
+ */
+export const rewindStandby = (db: DB, d: Database, actor: number | null, log: (line: string) => void, deps?: StandbyDeps): Promise<DatabaseStandby> =>
+  createStandby(db, d, actor, log, deps, { rewind: true });
+
 /** A standby row as the API shows it: the waits in seconds, and none of the journal's own columns. */
 export function standbyInfo(s: DatabaseStandby): DatabaseStandbyInfo {
   const { goneAfterMs, silentAfterMs, ...row } = s;
@@ -683,7 +805,7 @@ export async function finalizeStandby(db: DB, d: Database, actor: number | null,
   const s = await newestPromotion(db, d.id);
   if (!s) throw conflict('There is no promoted standby to finalize.');
   // The volume the row names, whichever column keeps it.
-  if (!s.previousVolume || hostView(d).volumeName === s.previousVolume) throw conflict('The database still runs on that volume.');
+  if (!s.previousVolume || hostView(d).volumeName === s.previousVolume) throw conflict('There is no previous volume to delete: it was deleted, or brought back as a standby.');
   const hands = deps ?? (await standbyDepsFor(db, hostView(d)));
   if (await hands.volumeExists(s.previousVolume)) await hands.removeVolume(s.previousVolume, log);
   await set(db, s.id, { status: 'finalized', finalizedAt: new Date() });
@@ -1101,8 +1223,8 @@ export async function recoverInterruptedStandbys(db: DB, log: (line: string) => 
   let swept = 0;
   for (const s of rows) {
     if (s.status === 'building') {
-      await removeBuilt(db, s.id, log, deps, true).catch((err: unknown) => log(`Could not remove the standby being built: ${message(err)}`));
-      await set(db, s.id, { status: 'failed', error: 'Interrupted by a restart of the panel; create the standby again.' });
+      // A volume that was being brought back stays, the kept previous volume again, wherever the rewind stopped (failBuild).
+      await failBuild(db, s.id, log, deps, true, stoppedBuildError(broughtBack(s), 'Interrupted by a restart of the panel;')).catch((err: unknown) => log(`Could not remove the standby being built: ${message(err)}`));
       swept++;
     } else if (s.status === 'promoting') {
       void resumePromotion(db, s.id, log, deps);
@@ -1135,8 +1257,8 @@ export async function standbyTick(db: DB, log: (line: string) => void, deps?: St
     } else if (s.status === 'promoting') {
       void resumePromotion(db, s.id, log, await hands());
     } else if (s.status === 'building' && !buildsRunning.has(s.id) && (await hands()).now() - s.updatedAt.getTime() > STALE_BUILD_MS) {
-      await removeBuilt(db, s.id, log, await hands(), true).catch((err: unknown) => log(`Could not remove a stale standby build: ${message(err)}`));
-      await set(db, s.id, { status: 'failed', error: 'The build stopped; create the standby again.' });
+      // A volume that was being brought back stays too (failBuild): no process owns this build, but the volume is the database's.
+      await failBuild(db, s.id, log, await hands(), true, stoppedBuildError(broughtBack(s), 'The build stopped;')).catch((err: unknown) => log(`Could not remove a stale standby build: ${message(err)}`));
     }
   }
 }

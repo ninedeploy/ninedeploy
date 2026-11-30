@@ -454,6 +454,7 @@ POST /v1/databases/:id/restart member nd://scope/write/databases
 POST /v1/databases/:id/standby admin nd://scope/write/databases
 POST /v1/databases/:id/standby/finalize admin nd://scope/write/databases
 POST /v1/databases/:id/standby/promote admin nd://scope/write/databases
+POST /v1/databases/:id/standby/rewind admin nd://scope/write/databases
 POST /v1/databases/:id/start member nd://scope/write/databases
 POST /v1/databases/:id/stop member nd://scope/write/databases
 POST /v1/databases/:id/studio operator nd://scope/write/databases

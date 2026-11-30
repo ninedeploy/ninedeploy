@@ -29,13 +29,16 @@ describe('databases.standby', () => {
   it('reads the status, creates, promotes with and without the handover, finalizes and removes, on the documented paths', async () => {
     const { api, calls } = client((method, path) =>
       path.endsWith('/promote') ? { databaseId: 9, standby: info({ status: 'promoting', phase: 'catchup' }) }
-        : method === 'GET' ? { databaseId: 9, standby: info(), refusal: null, promoteRefusal: null }
-          : method === 'DELETE' || path.endsWith('/finalize') ? { ok: true }
-            : { databaseId: 9, standby: info() });
+        : path.endsWith('/rewind') ? { databaseId: 9, standby: info({ id: 5, status: 'building', phase: 'rewind', volumeName: 'nd-db-orders-data', baseBackup: '' }) }
+          : method === 'GET' ? { databaseId: 9, standby: info(), refusal: null, promoteRefusal: null }
+            : method === 'DELETE' || path.endsWith('/finalize') ? { ok: true }
+              : { databaseId: 9, standby: info() });
     expect((await api.databases.standby.status(9)).standby?.lagBytes).toBe(0);
     expect((await api.databases.standby.create(9)).volumeName).toBe('nd-db-orders-data-sb4');
     expect((await api.databases.standby.promote(9)).status).toBe('promoting');
     expect((await api.databases.standby.promote(9, { handover: 'unplanned' })).status).toBe('promoting');
+    // The previous volume, brought back as the standby: the row runs on that volume, and names no base backup.
+    expect(await api.databases.standby.rewind(9)).toMatchObject({ id: 5, status: 'building', phase: 'rewind', volumeName: 'nd-db-orders-data', baseBackup: '' });
     await api.databases.standby.finalize(9);
     await api.databases.standby.remove(9);
     expect(calls).toEqual([
@@ -43,6 +46,7 @@ describe('databases.standby', () => {
       'POST /v1/databases/9/standby {}',
       'POST /v1/databases/9/standby/promote {}',
       'POST /v1/databases/9/standby/promote {"handover":"unplanned"}',
+      'POST /v1/databases/9/standby/rewind {}',
       'POST /v1/databases/9/standby/finalize {}',
       'DELETE /v1/databases/9/standby',
     ]);

@@ -1,11 +1,15 @@
 import type { z } from 'zod';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { HttpError } from '../lib/errors.js';
 import { withNodeDatabaseLifecycle } from '../lib/nodeDatabaseLifecycle.js';
 import { spawnValidated, spawnValidatedStream } from '../lib/spawnValidated.js';
 import { NODE_STANDBY_CAPABILITY, NODE_STANDBY_REPLY, nodeStandbyRequest, resolveStandbyStatement, standbyPsqlArgs, standbyReplicationArgs, type NodeStandbyIdentity, type StandbyTarget } from '../lib/databaseStandbyNames.js';
 import { ENGINES, resolveDataDir, resolveVolumePath } from '../engine/database.js';
 import { PITR_ARCHIVE_MOUNT, pitrServerArgs } from '../engine/pitrArchive.js';
-import { cmdStreams, prepareStandbyVolume, standbyContainerName, standbyCmdAsExpected, standbyVolumeName } from '../engine/standbySpec.js';
+import {
+  REWIND_HELPER_ROLE, REWIND_TIMEOUT_MS, STANDBY_REWIND_FLAGS, STANDBY_VOLUME_LABEL, cmdStreams, prepareStandbyVolume, previousVolumeOf, standbyCmdAsExpected, standbyContainerName, standbyRewindArgs, standbyVolumeName,
+} from '../engine/standbySpec.js';
 import type { AgentOpModule } from './index.js';
 import { switchedOff } from './operands.js';
 
@@ -27,6 +31,11 @@ import { switchedOff } from './operands.js';
  *              lives, read in the database's own container;
  *  - `prepare`: the standby's volume, filled from a base backup of the
  *              archive (engine/standbySpec.ts, the panel host's own helper);
+ *  - `rewind`: the previous volume of the database, brought back as a
+ *              standby's by the catalogue's `pg_rewind` script against the
+ *              database's own container; the helper's env (the database's
+ *              password among it) comes in the sealed request and reaches it
+ *              as a 0600 env file, never as argv;
  *  - `replicationRule`: the line in the primary's `pg_hba.conf` that admits
  *              its standby's replication connection (the catalogue's own
  *              script: a request never carries a shell command either);
@@ -47,7 +56,10 @@ import { switchedOff } from './operands.js';
  * `ninedeploy.database.standby` label, and must run the way the product
  * starts it (its own volume, the archive, the standby's server flags: on the
  * archive alone, or streaming from the primary — both are accepted, so an
- * agent updated under a running standby does not refuse it).
+ * agent updated under a running standby does not refuse it). A standby that
+ * is the previous volume brought back mounts that volume, names it in its
+ * `ninedeploy.database.volume` label, and the volume's own labels must say it
+ * is this database's and not the one the database runs on.
  */
 
 /** Most a statement's or a measure's answer may be: the op channel carries lines, a larger answer would be cut. */
@@ -115,6 +127,8 @@ interface Inspected {
   cmd: string[];
   labels: Labels;
   mounts: Array<{ name: string; destination: string; rw: boolean }>;
+  /** The networks the container is on: the database answers by its container name on them. */
+  networks: string[];
 }
 
 /** What Docker says of container `name`: null when there is none. Throws when Docker itself cannot say. */
@@ -130,12 +144,14 @@ async function inspected(name: string): Promise<Inspected | null> {
       RestartCount: number;
       Config: { Image: string; Cmd?: string[] | null; Labels?: Labels | null };
       Mounts?: Array<{ Name?: string; Destination?: string; RW?: boolean }>;
+      NetworkSettings?: { Networks?: Record<string, unknown> | null };
     }>
   )[0];
   if (!c?.State) throw new Error(`Could not read the state of container ${name}`);
   return {
     status: c.State.Status, restartCount: c.RestartCount, startedAt: c.State.StartedAt, image: c.Config.Image, cmd: c.Config.Cmd ?? [], labels: c.Config.Labels ?? {},
     mounts: (c.Mounts ?? []).map((m) => ({ name: m.Name ?? '', destination: m.Destination ?? '', rw: m.RW === true })),
+    networks: Object.keys(c.NetworkSettings?.Networks ?? {}).sort(),
   };
 }
 
@@ -213,11 +229,22 @@ async function standbyContainer(id: NodeStandbyIdentity, b: Bound): Promise<stri
   const c = await containerOf('standby', id);
   if (!c) throw missing(`The standby container of database #${id.databaseId} does not exist on this node`);
   const name = standbyContainerName(id.slug);
-  if (c.image !== b.image || !mounts(c, standbyVolumeName(id.slug, Number(c.labels['ninedeploy.database.standby'])), b.mount)) throw refuse('The standby container identity, image or data mount changed');
+  // Its own volume at the data path; or the one its labels name, when the previous volume was brought back by a rewind —
+  // then that volume's own labels must say it is this database's, and it must not be the one the database runs on.
+  const named = c.labels[STANDBY_VOLUME_LABEL];
+      const broughtBack = named !== undefined && named !== id.volume && mounts(c, named, b.mount) && previousVolumeOf(await volumeLabels(named), { id: id.databaseId, slug: id.slug });
+  if (c.image !== b.image || !(mounts(c, standbyVolumeName(id.slug, Number(c.labels['ninedeploy.database.standby'])), b.mount) || broughtBack)) throw refuse('The standby container identity, image or data mount changed');
   // The command the product starts a standby with: on the archive alone, or streaming from this database's container as its user.
   if (!mounts(c, id.archive, PITR_ARCHIVE_MOUNT) || !standbyCmdAsExpected(c.cmd, id.container, id.username)) throw refuse('The standby container is not running with the expected configuration');
   return name;
 }
+
+/** Where the agent keeps the env files of the containers and helpers it starts (agent.ts `ENV_DIR`). */
+const envRoot = (): string => {
+  const root = path.join(process.cwd(), '.agent-env');
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  return root;
+};
 
 async function operation(req: z.infer<typeof nodeStandbyRequest>, onLine: (line: string) => void): Promise<Record<string, unknown>> {
   enabled();
@@ -259,6 +286,49 @@ async function operation(req: z.infer<typeof nodeStandbyRequest>, onLine: (line:
       if (code !== 0 || (answer !== 'added' && answer !== 'present')) throw failed(`The primary did not say whether it admits a replication connection: ${stderr.trim().slice(-300) || answer.slice(0, 120) || `exit ${code}`}`);
       return { rule: answer };
     }
+    case 'rewind': {
+      // The volume comes first: it is this database's own previous volume, never the one the database runs on.
+      const database = { id: id.databaseId, slug: id.slug };
+      if (req.volume === id.volume) throw refuse(`${req.volume} is the volume the database runs on; it cannot be brought back while it does`);
+      if (!previousVolumeOf(await volumeLabels(req.volume), database)) throw refuse(`Volume ${req.volume} is not a volume of database #${id.databaseId}; nothing was done to it`);
+      // Nothing may mount that volume: the script removes a stale postmaster.pid, which is safe only then. Docker is asked before anything of the database's is touched.
+      const users = await docker(['ps', '-aq', '--filter', `volume=${req.volume}`]);
+      if (users.code !== 0) throw failed(`Could not say whether a container mounts ${req.volume}: ${users.lines.join(' ').slice(-300)}`);
+      if (users.lines.some((l) => l.trim() !== '')) throw refuse(`A container still mounts ${req.volume}: it cannot be brought back while one does`);
+      // The helper's words are fixed here, as the prepare's are: checked before anything of the database's is touched.
+      const rewindOf = (dataDir: string) => standbyRewindArgs(dataDir, id.container, id.username);
+      const b = await bound(id);
+      if (!b.container) throw missing(`Container ${id.container} does not exist on this node`);
+      const network = b.container.networks[0];
+      if (!network) throw failed(`Container ${id.container} is on no network; the rewind could not reach it`);
+      // The password reaches the helper as a 0600 env file and never as argv; the file is gone whether or not the rewind runs.
+      const dir = mkdtempSync(path.join(envRoot(), 'standby-rewind-'));
+      try {
+        const file = path.join(dir, 'rewind.env');
+        writeFileSync(file, `${Object.entries(req.env).map(([k, v]) => `${k}=${v}`).join('\n')}\n`, { mode: 0o600 });
+        const argv = [
+          'run', '--rm', '-i', ...STANDBY_REWIND_FLAGS, '--label', REWIND_HELPER_ROLE, '--user', 'postgres', '--network', network, '--env-file', file,
+          '-v', `${req.volume}:${b.mount}`, '-v', `${id.archive}:${PITR_ARCHIVE_MOUNT}:ro`, '--entrypoint', 'sh', b.image, ...rewindOf(b.dataDir),
+        ];
+        onLine(`Rewinding ${req.volume} to the database as it is now …`);
+        const child = spawnValidatedStream('docker', argv, { timeoutMs: REWIND_TIMEOUT_MS, stdin: 'ignore' });
+        // The script says everything on stdout (engine/standbySpec.ts), and prints no secret: its connection takes the password from the env file.
+        // What it says is the journal's, without pg_rewind's progress; its last words are what a failure says.
+        const tail: string[] = [];
+        child.stdout.on('data', (chunk: Buffer) => {
+          for (const line of chunk.toString('utf8').split('\n').map((l) => l.replace(/\r$/, '').slice(0, 500)).filter((l) => l.trim() !== '' && !/\(\d+%\)/.test(l))) {
+            onLine(line);
+            tail.push(line);
+            if (tail.length > 12) tail.shift();
+          }
+        });
+        const { code, stderr } = await child.exit;
+        if (code !== 0) throw failed(`The rewind of ${req.volume} failed (exit ${code}): ${(tail.join(' | ') || stderr.trim()).slice(-400)}`);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+      return { rewound: true };
+    }
     case 'prepare': {
       const b = await bound(id);
       const volume = standbyVolumeName(id.slug, req.standbyId);
@@ -285,7 +355,7 @@ async function run(params: Record<string, unknown>, onLine: (line: string) => vo
   const req = nodeStandbyRequest.parse(params);
   try {
     const ask = () => operation(req, onLine);
-    const result = req.action === 'prepare' || req.action === 'stop' ? await withNodeDatabaseLifecycle(req.database.databaseId, ask) : await ask();
+    const result = req.action === 'prepare' || req.action === 'stop' || req.action === 'rewind' ? await withNodeDatabaseLifecycle(req.database.databaseId, ask) : await ask();
     onLine(`${NODE_STANDBY_REPLY}${JSON.stringify(result)}`);
     return 0;
   } catch (err) {

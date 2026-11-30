@@ -145,5 +145,16 @@ export const nodeStandbyRequest = z.discriminatedUnion('action', [
   z.object({ action: z.literal('prepare'), database: nodeStandbyIdentity, standbyId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), label: baseLabel }).strict(),
   /** Stop and remove the database's container, or its standby's; the volumes stay. */
   z.object({ action: z.literal('stop'), database: nodeStandbyIdentity, target }).strict(),
+  /**
+   * Bring `volume`, the previous volume of this database, back as a standby's: the catalogue's rewind
+   * (engine/standbySpec.ts `STANDBY_REWIND_SCRIPT`) against the database's own container. Sealed only,
+   * as the whole op is: `env` is the helper's environment, and carries the database's password.
+   */
+  z.object({
+    action: z.literal('rewind'),
+    database: nodeStandbyIdentity,
+    volume: managedName,
+    env: z.record(z.string().regex(/^[A-Z][A-Z0-9_]*$/), z.string().max(1024).refine((value) => !/[\r\n\0]/.test(value), 'Expected a single-line value')),
+  }).strict(),
 ]);
 export type NodeStandbyRequest = z.infer<typeof nodeStandbyRequest>;

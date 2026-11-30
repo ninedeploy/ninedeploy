@@ -1,9 +1,11 @@
 /** The standby op of a node at the process boundary: the real registry, the real request schema and the real catalogue; only the Docker process is replaced. */
+import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
+import path from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
-  containers: new Map<string, { labels: Record<string, string>; status: string; restartCount: number; startedAt: string; image: string; cmd: string[]; mounts: Array<{ Name: string; Destination: string; RW: boolean }> }>(),
+  containers: new Map<string, { labels: Record<string, string>; status: string; restartCount: number; startedAt: string; image: string; cmd: string[]; mounts: Array<{ Name: string; Destination: string; RW: boolean }>; networks: string[] }>(),
   volumes: new Map<string, Record<string, string>>(),
   /** What `spawnValidated` was asked (volume inspect, stop, rm). */
   argv: [] as string[][],
@@ -21,6 +23,10 @@ const h = vi.hoisted(() => ({
   rmExit: 0,
   /** What is wrong with `docker volume inspect`: a daemon that cannot answer, or labels that are not JSON. */
   volumeFault: '' as '' | 'daemon' | 'garbage',
+  /** The env files a one-off helper was started with, read while the helper ran: its path, its content and its mode. */
+  envFiles: [] as Array<{ path: string; content: string; mode: number }>,
+  /** A container mounts the volume a rewind is asked for. */
+  volumeUsers: false,
 }));
 
 vi.mock('../src/lib/spawnValidated.js', async (importOriginal) => ({
@@ -46,6 +52,11 @@ vi.mock('../src/lib/spawnValidated.js', async (importOriginal) => ({
       return 0;
     }
     if (verb === 'stop') return h.containers.has(rest.at(-1)!) ? 0 : 1;
+    // What Docker says of the containers that mount a volume (`ps -aq --filter volume=<name>`).
+    if (verb === 'ps') {
+      if (h.volumeUsers) onLine('0f1e2d3c4b5a');
+      return 0;
+    }
     if (verb === 'rm') {
       if (h.rmExit) return h.rmExit;
       h.containers.delete(rest.at(-1)!);
@@ -62,6 +73,11 @@ vi.mock('../src/lib/spawnValidated.js', async (importOriginal) => ({
         callback();
       },
     });
+    // A helper started with an env file: the file is read as the helper would read it, while it exists.
+    if (argv[0] === 'run') {
+      const file = argv[argv.indexOf('--env-file') + 1]!;
+      h.envFiles.push({ path: file, content: readFileSync(file, 'utf8'), mode: statSync(file).mode & 0o777 });
+    }
     // `docker inspect` answers from the fake node as it is asked; an exec answers what the test said.
     let answer = h.answer;
     if (argv[0] === 'inspect') {
@@ -71,7 +87,7 @@ vi.mock('../src/lib/spawnValidated.js', async (importOriginal) => ({
         : !c
           ? { out: '', stderr: `Error: No such object: ${argv.at(-1)}`, code: 1 }
           : {
-              out: JSON.stringify([{ State: { Status: c.status, StartedAt: c.startedAt }, RestartCount: c.restartCount, Config: { Image: c.image, Cmd: c.cmd, Labels: c.labels }, Mounts: c.mounts.map((m) => ({ Name: m.Name, Destination: m.Destination, RW: m.RW })) }]),
+              out: JSON.stringify([{ State: { Status: c.status, StartedAt: c.startedAt }, RestartCount: c.restartCount, Config: { Image: c.image, Cmd: c.cmd, Labels: c.labels }, Mounts: c.mounts.map((m) => ({ Name: m.Name, Destination: m.Destination, RW: m.RW })), NetworkSettings: { Networks: Object.fromEntries(c.networks.map((n) => [n, {}])) } }]),
               stderr: '', code: 0,
             };
     }
@@ -101,21 +117,34 @@ import { nodeStandbyRequest } from '../src/lib/databaseStandbyNames.js';
 import { agentRequestTimeoutMs, isLongAgentRequest, isSealedOnlyAgentOp } from '../src/lib/agentClient.js';
 import { pitrServerArgs } from '../src/engine/pitrArchive.js';
 import { STANDBY_REPLICATION_SCRIPT, STANDBY_STATEMENTS } from '../src/lib/databaseStandbyNames.js';
-import { standbyConninfo, standbyServerArgs } from '../src/engine/standbySpec.js';
+import { STANDBY_REWIND_FLAGS, STANDBY_REWIND_SCRIPT, STANDBY_VOLUME_LABEL, standbyConninfo, standbyServerArgs } from '../src/engine/standbySpec.js';
 
 const id = { databaseId: 42, slug: 'main', container: 'nd-db-main', volume: 'nd-db-main-data', archive: 'nd-db-main-data-wal', version: '18', username: 'nine', dbName: 'app' };
 const STANDBY = 'nd-db-main-standby';
 const SB_VOLUME = 'nd-db-main-data-sb7';
+/** The volume the database ran on before a promotion, kept: the one a rewind brings back. */
+const KEPT = 'nd-db-main-data-old';
 const MOUNT = '/var/lib/postgresql';
 const DATA_DIR = '/var/lib/postgresql/18/docker';
 const BASE = 'nd-20261128T110000000Z';
+const NETWORK = 'nd-dbnet-main';
 
 const own = (): Record<string, string> => ({ 'ninedeploy.managed': 'database', 'ninedeploy.database.id': '42', 'ninedeploy.database.slug': 'main', 'ninedeploy.database.engine': 'postgres' });
 const archiveLabels = (): Record<string, string> => ({ 'ninedeploy.managed': 'pitr-archive', 'ninedeploy.database.id': '42', 'ninedeploy.database.slug': 'main' });
-type Inspected = { labels: Record<string, string>; status: string; restartCount: number; startedAt: string; image: string; cmd: string[]; mounts: Array<{ Name: string; Destination: string; RW: boolean }> };
+type Inspected = { labels: Record<string, string>; status: string; restartCount: number; startedAt: string; image: string; cmd: string[]; mounts: Array<{ Name: string; Destination: string; RW: boolean }>; networks: string[] };
 const containerLabels = (): Record<string, string> => ({ 'ninedeploy.managed': 'database', 'ninedeploy.database.id': '42', 'ninedeploy.database.slug': 'main' });
-const primaryContainer = (): Inspected => ({ labels: containerLabels(), status: 'running', restartCount: 0, startedAt: '2026-11-28T10:00:00.000000000Z', image: 'postgres:18', cmd: pitrServerArgs(), mounts: [{ Name: id.volume, Destination: MOUNT, RW: true }, { Name: id.archive, Destination: '/nd-wal-archive', RW: true }] });
-const standbyContainer = (): Inspected => ({ labels: { ...containerLabels(), 'ninedeploy.database.standby': '7' }, status: 'running', restartCount: 0, startedAt: '2026-11-28T11:00:00.000000000Z', image: 'postgres:18', cmd: standbyServerArgs(), mounts: [{ Name: SB_VOLUME, Destination: MOUNT, RW: true }, { Name: id.archive, Destination: '/nd-wal-archive', RW: true }] });
+const primaryContainer = (): Inspected => ({ labels: containerLabels(), status: 'running', restartCount: 0, startedAt: '2026-11-28T10:00:00.000000000Z', image: 'postgres:18', cmd: pitrServerArgs(), mounts: [{ Name: id.volume, Destination: MOUNT, RW: true }, { Name: id.archive, Destination: '/nd-wal-archive', RW: true }], networks: [NETWORK] });
+const standbyContainer = (): Inspected => ({ labels: { ...containerLabels(), 'ninedeploy.database.standby': '7' }, status: 'running', restartCount: 0, startedAt: '2026-11-28T11:00:00.000000000Z', image: 'postgres:18', cmd: standbyServerArgs(), mounts: [{ Name: SB_VOLUME, Destination: MOUNT, RW: true }, { Name: id.archive, Destination: '/nd-wal-archive', RW: true }], networks: [NETWORK] });
+
+/** Where the agent keeps the env files of the helpers it starts (agent.ts): made by the rewind, and removed here when this file made it. */
+const envRoot = path.join(process.cwd(), '.agent-env');
+let envRootExisted = true;
+beforeAll(() => {
+  envRootExisted = existsSync(envRoot);
+});
+afterAll(() => {
+  if (!envRootExisted) rmSync(envRoot, { recursive: true, force: true });
+});
 
 beforeEach(() => {
   h.containers.clear();
@@ -125,6 +154,8 @@ beforeEach(() => {
   h.streamStdin.length = 0;
   h.runArgv.length = 0;
   h.runStdin.length = 0;
+  h.envFiles.length = 0;
+  h.volumeUsers = false;
   h.daemonDown = false;
   h.runExit = 0;
   h.rmExit = 0;
@@ -155,11 +186,14 @@ describe('db.standby: what the node is asked and what it answers', () => {
     expect(advertisedCapabilities({ NINEDEPLOY_AGENT_PITR: 'off' })).not.toContain('db.standby');
     expect(isSealedOnlyAgentOp('db.standby')).toBe(true);
     expect(agentRequestTimeoutMs('db.standby', { action: 'prepare' })).toBe(6 * 60 * 60_000 + 240_000);
+    // The rewind reads the whole previous volume: the extraction's bound.
+    expect(agentRequestTimeoutMs('db.standby', { action: 'rewind' })).toBe(6 * 60 * 60_000 + 240_000);
     expect(agentRequestTimeoutMs('db.standby', { action: 'stop' })).toBe((120 + 240) * 1000);
     expect(agentRequestTimeoutMs('db.standby', { action: 'sql', statement: 'standby.switchWal' })).toBe(STANDBY_STATEMENTS['standby.switchWal'].timeoutMs + 120_000);
     expect(agentRequestTimeoutMs('db.standby', { action: 'sql', statement: 'not in the catalogue' })).toBe(600_000);
     expect(agentRequestTimeoutMs('db.standby', { action: 'facts' })).toBe(600_000);
     expect(isLongAgentRequest('db.standby', { action: 'prepare' })).toBe(true);
+    expect(isLongAgentRequest('db.standby', { action: 'rewind' })).toBe(true);
     expect(isLongAgentRequest('db.standby', { action: 'facts' })).toBe(false);
   });
 
@@ -333,6 +367,98 @@ describe('db.standby: what the node is asked and what it answers', () => {
     expect(failure((await op({ database: id, action: 'prepare', standbyId: 7, label: BASE })).reply)).toMatchObject({ status: 502, code: 'node_standby_failed', message: 'docker run exited with 125' });
   });
 
+  it('rewinds the previous volume of the database by the catalogue’s script, in a one-off helper on the database’s own network; the password reaches it as a 0600 env file, never as argv', async () => {
+    h.containers.set(id.container, primaryContainer());
+    h.volumes.set(KEPT, own());
+    h.answer = { out: 'pg_rewind: connected to server\n50/100 kB (50%)\npg_rewind: no rewind required\n', stderr: '', code: 0 };
+    const run = await op({ database: id, action: 'rewind', volume: KEPT, env: { PGPASSWORD: 's3cret' } });
+    expect([run.code, run.reply]).toEqual([0, { rewound: true }]);
+    // The journal gets what the helper said, without its progress.
+    expect(run.lines).toEqual(['Rewinding nd-db-main-data-old to the database as it is now …', 'pg_rewind: connected to server', 'pg_rewind: no rewind required']);
+    const helper = h.streamArgv.find((argv) => argv[0] === 'run')!;
+    const envFile = helper[helper.indexOf('--env-file') + 1]!;
+    expect(helper).toEqual([
+      'run', '--rm', '-i', ...STANDBY_REWIND_FLAGS, '--label', 'ninedeploy.role=pitr-standby-rewind', '--user', 'postgres', '--network', NETWORK, '--env-file', envFile,
+      '-v', `${KEPT}:${MOUNT}`, '-v', `${id.archive}:/nd-wal-archive:ro`, '--entrypoint', 'sh', 'postgres:18', '-c', STANDBY_REWIND_SCRIPT, 'rewind', DATA_DIR, id.container, 'nine',
+    ]);
+    // The password: a 0600 file in its own directory under the agent's env dir, gone with it once the rewind is over; never a word on the command line, and not in the script either.
+    expect(path.relative(envRoot, envFile)).toMatch(/^standby-rewind-[^\\/]+[\\/]rewind\.env$/);
+    expect(h.envFiles).toEqual([{ path: envFile, content: 'PGPASSWORD=s3cret\n', mode: process.platform === 'win32' ? expect.any(Number) : 0o600 }]);
+    expect(existsSync(path.dirname(envFile))).toBe(false);
+    expect(helper.join(' ')).not.toContain('s3cret');
+    expect(STANDBY_REWIND_SCRIPT).not.toContain('s3cret');
+    expect(STANDBY_REWIND_SCRIPT).toContain('--source-server="host=$2 port=5432 user=$3 dbname=postgres"');
+    // What Docker was asked before the helper ran: the volume's labels first, then the database's own volume and archive, then its container.
+    expect(h.argv.filter((argv) => argv[0] === 'volume').map((argv) => argv.at(-1))).toEqual([KEPT, id.volume, id.archive]);
+    expect(h.streamArgv[0]).toEqual(['inspect', '--type', 'container', id.container]);
+  });
+
+  it('rewinds only the previous volume of this database, with the database’s container there to rewind to; a helper that fails is said to fail', async () => {
+    h.containers.set(id.container, primaryContainer());
+    // The volume the database runs on; one Docker does not know; another database's; the archive, which is not a volume of a database.
+    expect(failure((await op({ database: id, action: 'rewind', volume: id.volume, env: {} })).reply)).toMatchObject({ status: 409, code: 'node_standby_identity', message: expect.stringContaining('the volume the database runs on') });
+    expect(failure((await op({ database: id, action: 'rewind', volume: KEPT, env: {} })).reply)?.code).toBe('node_standby_identity');
+    h.volumes.set(KEPT, { ...own(), 'ninedeploy.database.id': '43' });
+    expect(failure((await op({ database: id, action: 'rewind', volume: KEPT, env: {} })).reply)?.code).toBe('node_standby_identity');
+    h.volumes.set(KEPT, archiveLabels());
+    expect(failure((await op({ database: id, action: 'rewind', volume: KEPT, env: {} })).reply)?.code).toBe('node_standby_identity');
+    // Nothing ran: only the volumes were looked at.
+    expect(h.streamArgv).toEqual([]);
+    expect(h.envFiles).toEqual([]);
+    expect(h.argv.filter((argv) => argv[0] === 'ps')).toEqual([]);
+    // A container still mounts it: Docker is asked, and it is left alone; the helper's script never runs.
+    h.volumes.set(KEPT, own());
+    h.volumeUsers = true;
+    expect(failure((await op({ database: id, action: 'rewind', volume: KEPT, env: {} })).reply)).toMatchObject({ status: 409, code: 'node_standby_identity', message: `A container still mounts ${KEPT}: it cannot be brought back while one does` });
+    expect(h.argv.filter((argv) => argv[0] === 'ps')).toEqual([['ps', '-aq', '--filter', `volume=${KEPT}`]]);
+    expect(h.streamArgv).toEqual([]);
+    h.volumeUsers = false;
+    h.volumes.delete(KEPT);
+    // Without the database's container there is nothing to rewind to; on a network it is not on, the helper could not reach it.
+    h.volumes.set(KEPT, own());
+    h.containers.delete(id.container);
+    expect(failure((await op({ database: id, action: 'rewind', volume: KEPT, env: {} })).reply)?.code).toBe('node_standby_missing');
+    h.containers.set(id.container, { ...primaryContainer(), networks: [] });
+    expect(failure((await op({ database: id, action: 'rewind', volume: KEPT, env: {} })).reply)).toMatchObject({ status: 502, code: 'node_standby_failed', message: expect.stringContaining('on no network') });
+    expect(h.envFiles).toEqual([]);
+    // A user that is not a role's name never reaches the script's arguments.
+    h.containers.set(id.container, primaryContainer());
+    expect(failure((await op({ database: { ...id, username: 'nine; x' }, action: 'rewind', volume: KEPT, env: {} })).reply)?.message).toBe('The user of the database cannot go into a connection string');
+    expect(h.streamArgv.filter((argv) => argv[0] === 'run')).toEqual([]);
+    // The helper fails: its last words are the failure, and the env file is gone all the same.
+    h.answer = { out: 'pg_rewind: connected to server\npg_rewind: error: target server must be shut down cleanly\n', stderr: '', code: 1 };
+    const failed = await op({ database: id, action: 'rewind', volume: KEPT, env: { PGPASSWORD: 's3cret' } });
+    expect(failed.code).toBe(1);
+    expect(failure(failed.reply)).toEqual({ status: 502, code: 'node_standby_failed', message: 'The rewind of nd-db-main-data-old failed (exit 1): pg_rewind: connected to server | pg_rewind: error: target server must be shut down cleanly' });
+    expect(h.envFiles).toHaveLength(1);
+    expect(existsSync(path.dirname(h.envFiles[0]!.path))).toBe(false);
+  });
+
+  it('a standby that is the previous volume brought back is recognised by the volume its labels name, bound to this database', async () => {
+    h.containers.set(id.container, primaryContainer());
+    h.volumes.set(KEPT, own());
+    const returned: Inspected = {
+      ...standbyContainer(), labels: { ...containerLabels(), 'ninedeploy.database.standby': '7', [STANDBY_VOLUME_LABEL]: KEPT },
+      mounts: [{ Name: KEPT, Destination: MOUNT, RW: true }, { Name: id.archive, Destination: '/nd-wal-archive', RW: true }],
+    };
+    h.containers.set(STANDBY, returned);
+    h.answer = { out: 't|0/3000000|streaming\n', stderr: '', code: 0 };
+    expect((await op({ database: id, action: 'sql', target: 'standby', statement: 'standby.replayState' })).reply).toEqual({ out: 't|0/3000000|streaming\n' });
+    expect(execs()).toEqual([query(STANDBY, "SELECT pg_is_in_recovery(), coalesce(pg_last_wal_replay_lsn()::text, ''), coalesce((SELECT status FROM pg_stat_wal_receiver), '')")]);
+    // The volume's labels say it is another database's: not this database's standby.
+    h.volumes.set(KEPT, { ...own(), 'ninedeploy.database.id': '43' });
+    expect(failure((await op({ database: id, action: 'sql', target: 'standby', statement: 'standby.promote' })).reply)?.code).toBe('node_standby_identity');
+    h.volumes.set(KEPT, own());
+    // The labels name a volume the container does not mount, and the one the database runs on.
+    returned.labels[STANDBY_VOLUME_LABEL] = 'nd-db-main-data-sb9';
+    expect(failure((await op({ database: id, action: 'sql', target: 'standby', statement: 'standby.promote' })).reply)?.code).toBe('node_standby_identity');
+    returned.labels[STANDBY_VOLUME_LABEL] = id.volume;
+    expect(failure((await op({ database: id, action: 'sql', target: 'standby', statement: 'standby.promote' })).reply)?.code).toBe('node_standby_identity');
+    // A stop asks only whose container it is: this database's standby's, so it is stopped and removed.
+    expect((await op({ database: id, action: 'stop', target: 'standby' })).reply).toEqual({ stopped: true });
+    expect(execs()).toHaveLength(1);
+  });
+
   it('stops and removes the database’s container, or its standby’s; a missing one is done', async () => {
     h.containers.set(id.container, primaryContainer());
     h.containers.set(STANDBY, standbyContainer());
@@ -426,6 +552,18 @@ describe('db.standby: what the node is asked and what it answers', () => {
     expect(nodeStandbyRequest.safeParse({ database: id, action: 'measure', what: 'swap' }).success).toBe(false);
     expect(nodeStandbyRequest.safeParse({ database: id, action: 'sql', target: 'database', statement: 'x'.repeat(65) }).success).toBe(false);
     expect(nodeStandbyRequest.safeParse({ database: id, action: 'sql', target: 'database', statement: 'standby.switchWal', sql: 'SELECT 1' }).success).toBe(false);
+    // The rewind: the volume and the helper's environment, and nothing else. A value is one line, and a key is what an env file takes.
+    const rewind = { database: id, action: 'rewind', volume: KEPT, env: { PGPASSWORD: 'x' } };
+    expect(nodeStandbyRequest.safeParse(rewind).success).toBe(true);
+    expect(nodeStandbyRequest.safeParse({ ...rewind, env: {} }).success).toBe(true);
+    expect(nodeStandbyRequest.safeParse({ ...rewind, script: 'rm -rf /' }).success).toBe(false);
+    expect(nodeStandbyRequest.safeParse({ ...rewind, volume: '/var/lib/postgresql' }).success).toBe(false);
+    const { env: _env, ...rewindWithoutEnv } = rewind;
+    expect(nodeStandbyRequest.safeParse(rewindWithoutEnv).success).toBe(false);
+    expect(nodeStandbyRequest.safeParse({ ...rewind, env: { pgpassword: 'x' } }).success).toBe(false);
+    expect(nodeStandbyRequest.safeParse({ ...rewind, env: { PGPASSWORD: 'a\nb' } }).success).toBe(false);
+    expect(nodeStandbyRequest.safeParse({ ...rewind, env: { PGPASSWORD: 'a\0b' } }).success).toBe(false);
+    expect(nodeStandbyRequest.safeParse({ ...rewind, env: { PGPASSWORD: 'x'.repeat(1025) } }).success).toBe(false);
     // The identity: the archive is named, and nothing else is taken.
     const { archive: _archive, ...withoutArchive } = id;
     expect(nodeStandbyRequest.safeParse({ ...facts, database: withoutArchive }).success).toBe(false);

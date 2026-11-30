@@ -240,14 +240,14 @@ describe('the standby journal’s hands for a node', () => {
     h.answers['file.writeEnv'] = async (params) => { h.asked.push({ op: 'env', params }); return { exitCode: 0, lines: [`wrote .agent-env/${params['name']}.env`] }; };
     h.answers['file.deleteEnv'] = async () => ok();
     h.answers['docker.runSpec'] = async (params) => { h.asked.push({ op: 'spec', params }); return ok(); };
-    await deps.startStandby(row, 7, () => undefined);
+    await deps.startStandby(row, 7, () => undefined, false, 'nd-db-orders-data-sb7');
     expect(h.asked.map((a) => a.op)).toEqual(['docker.pull', 'docker.rm', 'file.writeEnv', 'env', 'docker.runSpec', 'spec', 'file.deleteEnv']);
     // The file the agent confirms is what the container is given.
     expect(h.asked[3]?.params['env']).toEqual({ POSTGRES_USER: 'nine', POSTGRES_PASSWORD: 'the-password', POSTGRES_DB: 'app' });
     expect(h.asked[5]?.params).toEqual({
       name: 'nd-db-orders-standby', image: 'postgres:18', restart: 'unless-stopped', network: 'nd-dbnet-orders',
       volumes: [{ name: 'nd-db-orders-data-sb7', mount: '/var/lib/postgresql' }, { name: 'nd-db-orders-data-wal', mount: '/nd-wal-archive' }],
-      labels: { 'ninedeploy.database.slug': 'orders', 'ninedeploy.database.id': '42', 'ninedeploy.database.standby': '7', 'ninedeploy.database.container': 'nd-db-orders-standby' },
+      labels: { 'ninedeploy.database.slug': 'orders', 'ninedeploy.database.id': '42', 'ninedeploy.database.standby': '7', 'ninedeploy.database.container': 'nd-db-orders-standby', 'ninedeploy.database.volume': 'nd-db-orders-data-sb7' },
       managed: 'database', envFile: '.agent-env/nd-db-orders-standby.env', cmd: standbyServerArgs(), cpuShares: 512, cpuLimitMilli: 1500, memLimitMb: 256,
     });
     // Without limits, none are sent; a start that fails still deletes the file; an env file the node did not confirm is refused.
@@ -255,12 +255,12 @@ describe('the standby journal’s hands for a node', () => {
     row = (await db.query.databases.findFirst({ where: eq(databases.id, 42) }))!;
     h.asked = [];
     h.answers['docker.runSpec'] = async () => ({ exitCode: 1, lines: ['docker: Error response from daemon: driver failed programming external connectivity'] });
-    await expect(deps.startStandby(row, 7, () => undefined)).rejects.toThrow('agent docker.runSpec exited with 1');
+    await expect(deps.startStandby(row, 7, () => undefined, false, 'nd-db-orders-data-sb7')).rejects.toThrow('agent docker.runSpec exited with 1');
     expect(h.asked.at(-1)?.op).toBe('file.deleteEnv');
     expect(h.asked.find((a) => a.op === 'docker.runSpec')?.params).not.toHaveProperty('cpuShares');
     expect(h.asked.find((a) => a.op === 'docker.runSpec')?.params).not.toHaveProperty('memLimitMb');
     h.answers['file.writeEnv'] = async () => ({ exitCode: 0, lines: ['wrote somewhere-else.env'] });
-    await expect(deps.startStandby(row, 7, () => undefined)).rejects.toThrow();
+    await expect(deps.startStandby(row, 7, () => undefined, false, 'nd-db-orders-data-sb7')).rejects.toThrow();
   });
 
   it('with streaming: the password is PGPASSWORD in the env file too and the primary’s address in the command; only an agent new enough is asked, for the rule first', async () => {
@@ -270,7 +270,7 @@ describe('the standby journal’s hands for a node', () => {
     // Too old: nothing is asked of the agent, the primary is left alone, and a start with streaming is refused.
     expect(await deps.canStream(row)).toBe(false);
     expect(await deps.allowStreaming(row, () => undefined)).toBe(false);
-    expect(await code(deps.startStandby(row, 7, () => undefined, true))).toEqual([409, 'standby_agent_streams']);
+    expect(await code(deps.startStandby(row, 7, () => undefined, true, 'nd-db-orders-data-sb7'))).toEqual([409, 'standby_agent_streams']);
     expect(h.asked).toEqual([]);
     // New enough: the rule first, by name; what the rule did is said.
     version = '0.22.0';
@@ -289,13 +289,48 @@ describe('the standby journal’s hands for a node', () => {
     h.answers['file.writeEnv'] = async (params) => { h.asked.push({ op: 'env', params }); return { exitCode: 0, lines: [`wrote .agent-env/${params['name']}.env`] }; };
     h.answers['file.deleteEnv'] = async () => ok();
     h.answers['docker.runSpec'] = async (params) => { h.asked.push({ op: 'spec', params }); return ok(); };
-    await deps.startStandby(row, 7, () => undefined, true);
+    await deps.startStandby(row, 7, () => undefined, true, 'nd-db-orders-data-sb7');
     expect(h.asked.map((a) => a.op)).toEqual(['docker.pull', 'docker.rm', 'file.writeEnv', 'env', 'docker.runSpec', 'spec', 'file.deleteEnv']);
     expect(h.asked[3]?.params['env']).toEqual({ POSTGRES_USER: 'nine', POSTGRES_PASSWORD: 'the-password', POSTGRES_DB: 'app', PGPASSWORD: 'the-password' });
     const spec = h.asked[5]!.params;
     expect(spec['cmd']).toEqual(standbyServerArgs(standbyConninfo('nd-db-orders', 'nine')));
     expect(spec['cmd']).toContain(`primary_conninfo=host=nd-db-orders port=5432 user=nine`);
     expect(JSON.stringify(spec)).not.toContain('the-password');
+  });
+
+  it('brings the previous volume back through the agent, with the password in the sealed request: only an agent new enough is asked, never for the volume the database runs on; the standby is started on the volume it is told', async () => {
+    let version: string | null = '0.21.9';
+    const deps = hands({ agentVersion: async () => version });
+    // Too old: nothing is asked of the agent.
+    expect(await deps.canRewind(row)).toBe(false);
+    expect(await code(deps.rewind(row, 'nd-db-orders-data-sb3', () => undefined))).toEqual([409, 'standby_agent_rewind']);
+    expect(h.asked).toEqual([]);
+    version = '0.22.0';
+    expect(await deps.canRewind(row)).toBe(true);
+    // The volume the database runs on is refused here, before the node is asked.
+    expect(await code(deps.rewind(row, 'nd-db-orders-data', () => undefined))).toEqual([409, 'standby_rewind_volume']);
+    expect(h.asked).toEqual([]);
+    // By name; the password travels in the sealed request, and in nothing else.
+    h.answers['db.standby'] = async () => standby({ rewound: true });
+    await deps.rewind(row, 'nd-db-orders-data-sb3', () => undefined);
+    expect(h.asked).toEqual([{ op: 'db.standby', params: { database: identity, action: 'rewind', volume: 'nd-db-orders-data-sb3', env: { PGPASSWORD: 'the-password' } } }]);
+    // The agent's own refusal is kept as it is; an answer that does not say the volume was rewound is unconfirmed.
+    h.answers['db.standby'] = async () => refuse(409, 'node_standby_identity', 'Volume nd-db-orders-data-sb3 is not a volume of database #42; nothing was done to it');
+    expect(await code(deps.rewind(row, 'nd-db-orders-data-sb3', () => undefined))).toEqual([409, 'node_standby_identity']);
+    h.answers['db.standby'] = async () => standby({ prepared: true });
+    expect(await code(deps.rewind(row, 'nd-db-orders-data-sb3', () => undefined))).toEqual([502, 'node_standby_unconfirmed']);
+    // The standby is started on the volume it is told: that one is mounted, and named in the container's labels.
+    h.asked = [];
+    h.answers['docker.pull'] = async () => ok();
+    h.answers['docker.rm'] = async () => ok();
+    h.answers['file.writeEnv'] = async () => ({ exitCode: 0, lines: ['wrote .agent-env/nd-db-orders-standby.env'] });
+    h.answers['file.deleteEnv'] = async () => ok();
+    h.answers['docker.runSpec'] = async (params) => { h.asked.push({ op: 'spec', params }); return ok(); };
+    await deps.startStandby(row, 7, () => undefined, true, 'nd-db-orders-data-sb3');
+    const spec = h.asked.find((a) => a.op === 'spec')!.params;
+    expect(spec['volumes']).toEqual([{ name: 'nd-db-orders-data-sb3', mount: '/var/lib/postgresql' }, { name: 'nd-db-orders-data-wal', mount: '/nd-wal-archive' }]);
+    expect(spec['labels']).toMatchObject({ 'ninedeploy.database.standby': '7', 'ninedeploy.database.volume': 'nd-db-orders-data-sb3' });
+    expect(spec['cmd']).toEqual(standbyServerArgs(standbyConninfo('nd-db-orders', 'nine')));
   });
 
   it('the agent’s version is what the panel last heard of it: the server row says it once the agent was reached, and never before', async () => {
