@@ -1,27 +1,32 @@
 /**
- * `ninedeploy databases standby …` — N12: a standby replica of a PostgreSQL
- * database on the panel host, its manual promotion and its automatic
- * failover. The standby is built from the database's WAL archive
+ * `ninedeploy databases standby …` — N12: a standby replica of a database on
+ * the panel host, its manual promotion and, for PostgreSQL, its automatic
+ * failover. A PostgreSQL standby is built from the database's WAL archive
  * (point-in-time recovery must be on) and replays it; an operator promotes
  * it by hand, or arms it to take over by itself when the primary does not
- * come back.
+ * come back. A standby of a Redis or Valkey database is a replica that
+ * receives every write the primary acknowledges, with nothing copied for it,
+ * and is promoted by hand.
  *
  *   status <dbId>                        the standby, its lag, and what can be done with it
  *   create <dbId> [--auto-failover] [--gone-after <minutes>] [--silent-after <minutes>] [--pause-after <count>]
- *                                        build one from the newest base backup (database admin)
- *   auto-failover <dbId> <on|off>        arm or disarm the automatic failover (database admin)
+ *                                        build one: from the newest base backup for PostgreSQL, as a
+ *                                        replica for Redis and Valkey. The options are the automatic
+ *                                        failover's, for PostgreSQL (database admin)
+ *   auto-failover <dbId> <on|off>        arm or disarm the automatic failover (PostgreSQL; database admin)
  *   waits <dbId> [--gone-after <minutes>] [--silent-after <minutes>] [--pause-after <count>]
- *                                        the automatic failover's waits: shown, or set (database admin)
+ *                                        the automatic failover's waits: shown, or set (PostgreSQL; database admin)
  *   remove <dbId> [--yes]                remove a standby that is ready (database admin)
  *   promote <dbId> [--yes] [--no-handover]
  *                                        promote it (database admin). With the handover the primary
- *                                        answers and nothing committed is lost; without it the
- *                                        primary does not answer, and what it had not archived is missing
+ *                                        answers and nothing it acknowledged is lost; without it the
+ *                                        primary does not answer, and what it had not passed on is missing
  *   finalize <dbId> [--yes]              delete the volume the database ran on before the promotion
- *   rewind <dbId> [--yes]                bring that volume back as the standby: rewound to the database
- *                                        as it is now, with no copy of the data directory (database admin)
+ *   rewind <dbId> [--yes]                bring that volume back as the standby, with no copy of the
+ *                                        data directory: rewound to the database as it is now for
+ *                                        PostgreSQL, made its replica again for Redis and Valkey (database admin)
  *
- * Armed, the panel asks the primary every thirty seconds. One that does not
+ * Armed (PostgreSQL), the panel asks the primary every thirty seconds. One that does not
  * answer and whose container was stopped or removed is started again; one
  * that is gone (not running, or restarting again and again) for two minutes,
  * or silent for ten, hands the database to the standby without the handover,
@@ -81,24 +86,39 @@ const confirm = async (word: string, question: string): Promise<boolean> => {
   return true;
 };
 
-const WHAT_IT_IS = 'A standby is a second copy of the database that replays its WAL archive and streams from the primary where its host can; promoting it makes it the database.';
+/** A standby of a Redis or Valkey database: a replica that receives the primary's writes, promoted by hand. (A panel that does not say the engine has a PostgreSQL one.) */
+const isCache = (s: { engine?: string }): boolean => s.engine === 'redis' || s.engine === 'valkey';
+const whatItIs = (cache: boolean): string =>
+  cache
+    ? 'A standby is a replica of the database that receives every write the primary acknowledges; promoting it makes it the database. It is promoted by hand: the automatic failover is offered for PostgreSQL databases only.'
+    : 'A standby is a second copy of the database that replays its WAL archive and streams from the primary where its host can; promoting it makes it the database.';
 const WHAT_ARMING_MEANS =
   'Armed, the panel asks the primary every thirty seconds: one that does not answer and whose container was stopped is started again, and one that is still gone two minutes later (ten when its container keeps running without answering) hands the database to the standby. What the primary had not passed on is then missing (with streaming, the commits of its last moment; with the archive alone, up to a minute), and its volume keeps them until finalize.';
 
-/** What a standby was built from: a base backup of the archive, or the previous volume of the database brought back by a rewind (such a row names no base backup, and is ready, being promoted or done). */
-const builtFrom = (s: DatabaseStandbyInfo): string =>
-  s.baseBackup ? `base backup ${s.baseBackup}` : s.phase === 'rewind' || ['ready', 'promoting', 'promoted', 'removed'].includes(s.status) ? `the previous volume ${s.volumeName}, rewound to the database` : c.dim('(none yet)');
+/**
+ * What a standby was built from: a base backup of the archive, or the previous volume of the database brought back by a rewind (such a row names no base backup, and is ready, being promoted or done).
+ * A standby of a Redis or Valkey database is a replica: nothing was copied for it, or it is the previous volume made the replica again.
+ */
+const builtFrom = (s: DatabaseStandbyInfo, cache = false): string =>
+  cache
+    ? s.phase === 'rewind'
+      ? `the previous volume ${s.volumeName}, made the replica again`
+      : 'nothing copied: a replica of the primary, which received its data from it'
+    : s.baseBackup ? `base backup ${s.baseBackup}` : s.phase === 'rewind' || ['ready', 'promoting', 'promoted', 'removed'].includes(s.status) ? `the previous volume ${s.volumeName}, rewound to the database` : c.dim('(none yet)');
 
-function describe(s: DatabaseStandbyInfo): void {
+function describe(s: DatabaseStandbyInfo, cache = false): void {
   kv('Status', s.status === 'building' || s.status === 'promoting' ? `${s.status} (${s.phase ?? '…'})` : s.status);
   if (s.status === 'ready') {
-    kv('Receiving', s.streaming ? 'streaming from the primary (a commit is on it within a second)' : 'the WAL archive (about a minute behind)');
+    kv('Receiving', cache ? (s.streaming ? 'from the primary (a write is on it within a second of being acknowledged)' : 'nothing: its link to the primary is down, and it connects again by itself') : s.streaming ? 'streaming from the primary (a commit is on it within a second)' : 'the WAL archive (about a minute behind)');
     if (s.lagBytes != null) kv('Behind the primary', `${c.dim(String(s.lagBytes))} bytes${s.measuredAt ? ` (measured ${s.measuredAt})` : ''}`);
     else kv('Behind the primary', c.dim('unknown'));
   }
-  if (s.status === 'ready' || s.status === 'building') kv('Automatic failover', s.autoFailover ? (s.status === 'building' ? 'armed (watched once it is ready)' : 'armed') : 'off');
-  if (s.status === 'ready') describeWaits(s);
-  kv('Built from', builtFrom(s));
+  if (cache) kv('Automatic failover', 'not for this engine: promoted by hand');
+  else {
+    if (s.status === 'ready' || s.status === 'building') kv('Automatic failover', s.autoFailover ? (s.status === 'building' ? 'armed (watched once it is ready)' : 'armed') : 'off');
+    if (s.status === 'ready') describeWaits(s);
+  }
+  kv('Built from', builtFrom(s, cache));
   kv('Container', `${s.containerName} (volume ${s.volumeName})`);
   if (s.previousVolume) kv('Previous volume', `${s.previousVolume}: kept until finalize, and never to be started again as this database`);
   if (s.handover) {
@@ -113,12 +133,13 @@ export async function standbyStatusCmd(client: NineDeployClient, dbIdStr: string
   if (id === null) return;
   let s: StandbyStatus;
   try { s = await spinner('Reading the standby', () => client.databases.standby.status(id)); } catch (err) { fail(err); return; }
+  const cache = isCache(s);
   header('Standby replica');
   if (!s.standby) {
     info('This database has no standby.');
-    info(WHAT_IT_IS);
+    info(whatItIs(cache));
   } else {
-    describe(s.standby);
+    describe(s.standby, cache);
   }
   if (s.refusal) info(`No standby can be created now: ${s.refusal.message}`);
   else if (!s.standby || ['failed', 'finalized', 'removed'].includes(s.standby.status)) info(`Create one: ninedeploy databases standby create ${id}`);
@@ -126,9 +147,12 @@ export async function standbyStatusCmd(client: NineDeployClient, dbIdStr: string
     if (s.failover) info(`The primary has not answered since ${s.failover.since} (${s.failover.reason}). The standby is promoted at ${s.failover.at} unless the primary comes back.`);
     if (s.promoteRefusal) info(`It cannot be promoted with the handover now: ${s.promoteRefusal.message}`);
     else info(`Promote it: ninedeploy databases standby promote ${id}`);
-    if (s.streamingRefusal) info(s.streamingRefusal.message);
-    info(`Automatic failover: ninedeploy databases standby auto-failover ${id} ${s.standby.autoFailover ? 'off' : 'on'}`);
-    info(`Its waits: ninedeploy databases standby waits ${id}`);
+    // The automatic failover and its waits are a PostgreSQL standby's.
+    if (!cache) {
+      if (s.streamingRefusal) info(s.streamingRefusal.message);
+      info(`Automatic failover: ninedeploy databases standby auto-failover ${id} ${s.standby.autoFailover ? 'off' : 'on'}`);
+      info(`Its waits: ninedeploy databases standby waits ${id}`);
+    }
   }
   // The volume kept from before the newest promotion, whatever became of the standbys built since (one is built again
   // after an armed standby took over, so that the promotion is not the newest row any more): deleted, or brought back as the standby.
@@ -158,9 +182,14 @@ export async function standbyCreate(
     process.exitCode = 1;
     return;
   }
+  // The engine of the standby is read first: the panel's answer to the creation does not say it, and the words depend on it.
+  let before: StandbyStatus;
+  try { before = await spinner('Reading the standby', () => client.databases.standby.status(id)); } catch (err) { fail(err); return; }
+  const cache = isCache(before);
   let s: DatabaseStandbyInfo;
   try { s = await spinner('Building the standby', () => client.databases.standby.create(id, { autoFailover: opts.autoFailover === true, ...waits })); } catch (err) { fail(err); return; }
-  success(`Standby #${s.id} is being built from base backup ${s.baseBackup || 'the newest one'}: its volume is a copy of the data directory.`);
+  if (cache) success(`Standby #${s.id} is being built: a replica of the primary is started on a new volume and receives its data from it. Nothing is copied.`);
+  else success(`Standby #${s.id} is being built from base backup ${s.baseBackup || 'the newest one'}: its volume is a copy of the data directory.`);
   if (opts.autoFailover) info('It is armed for the automatic failover, and watched from the moment it is ready.');
   if (Object.keys(waits).length) info(`Its waits: a primary gone for ${waitLabel(s.goneAfterSeconds)}, or silent for ${waitLabel(s.silentAfterSeconds)}; paused after ${s.pauseAfter} automatic failovers a day.`);
   info(`Follow it with: ninedeploy databases standby status ${id}`);
@@ -185,6 +214,12 @@ export async function standbyWaits(client: NineDeployClient, dbIdStr: string, op
   try { s = await spinner('Reading the standby', () => client.databases.standby.status(id)); } catch (err) { fail(err); return; }
   if (!s.standby || ['promoted', 'finalized', 'removed'].includes(s.standby.status)) {
     error(s.standby ? `This database's standby is ${s.standby.status}: it has no waits to set.` : 'This database has no standby.');
+    process.exitCode = 1;
+    return;
+  }
+  // Said by the panel in its own words were the call made: the waits are the automatic failover's.
+  if (isCache(s)) {
+    error('A standby of a Redis or Valkey database is promoted by hand: the automatic failover and its waits are offered for PostgreSQL databases only.');
     process.exitCode = 1;
     return;
   }
@@ -226,7 +261,10 @@ export async function standbyAutoFailover(client: NineDeployClient, dbIdStr: str
 export async function standbyRemove(client: NineDeployClient, dbIdStr: string, opts: { yes?: boolean } = {}): Promise<void> {
   const id = num(dbIdStr, 'Usage: ninedeploy databases standby remove <dbId> [--yes]');
   if (id === null) return;
-  if (!opts.yes && !(await confirm('remove', 'The standby\u2019s container and its volume are deleted. The base backup it was built from stays in the archive.'))) return;
+  let before: StandbyStatus;
+  try { before = await spinner('Reading the standby', () => client.databases.standby.status(id)); } catch (err) { fail(err); return; }
+  // For a PostgreSQL standby the base backup stays in the archive; a replica of a Redis or Valkey database was not built from one.
+  if (!opts.yes && !(await confirm('remove', isCache(before) ? 'The standby\u2019s container and its volume are deleted.' : 'The standby\u2019s container and its volume are deleted. The base backup it was built from stays in the archive.'))) return;
   try { await spinner('Removing the standby', () => client.databases.standby.remove(id)); } catch (err) { fail(err); return; }
   success('Standby removed.');
 }
@@ -235,10 +273,17 @@ export async function standbyPromote(client: NineDeployClient, dbIdStr: string, 
   const usage = 'Usage: ninedeploy databases standby promote <dbId> [--yes] [--no-handover]';
   const id = num(dbIdStr, usage);
   if (id === null) return;
+  let before: StandbyStatus;
+  try { before = await spinner('Reading the standby', () => client.databases.standby.status(id)); } catch (err) { fail(err); return; }
   const handover = opts.handover !== false;
-  const cost = handover
-    ? 'With the handover the primary is made read-only, its last WAL reaches the standby, and nothing committed is lost.'
-    : 'Without the handover the primary does not answer: what it had not archived (up to a minute of commits) will be missing, and its volume keeps it.';
+  // What the handover gives is said in the engine's words: a read-only primary and its last WAL for PostgreSQL, held writes for a Redis or Valkey replica.
+  const cost = isCache(before)
+    ? handover
+      ? 'With the handover the primary\u2019s writes are held until the standby has the last of them, and nothing the primary acknowledged is lost.'
+      : 'Without the handover the primary does not answer: what it had not passed on will be missing, and its volume keeps it.'
+    : handover
+      ? 'With the handover the primary is made read-only, its last WAL reaches the standby, and nothing committed is lost.'
+      : 'Without the handover the primary does not answer: what it had not archived (up to a minute of commits) will be missing, and its volume keeps it.';
   if (!opts.yes && !(await confirm('promote', `The standby becomes the database and the database stops for a few seconds; its hostname and password do not change. ${cost} The volume it ran on before is kept until finalize.`))) return;
   let s: DatabaseStandbyInfo;
   try { s = await spinner('Admitting the promotion', () => client.databases.standby.promote(id, handover ? {} : { handover: 'unplanned' })); } catch (err) { fail(err); return; }
@@ -282,10 +327,14 @@ export async function standbyRewind(client: NineDeployClient, dbIdStr: string, o
     process.exitCode = 1;
     return;
   }
-  const cost = `The volume ${volume}, which the database ran on before the promotion, is rewound to the database as it is now and started as its standby, with no copy of the data directory to make. What it holds that the database never saw is lost; from then on it is the standby\u2019s volume.`;
+  const cache = isCache(s);
+  const cost = cache
+    ? `The volume ${volume}, which the database ran on before the promotion, is made the database\u2019s replica again, with no copy of the data directory to make: it is given what it missed since, or all of the data when the database no longer holds it. What it holds that the database never saw is lost; from then on it is the standby\u2019s volume.`
+    : `The volume ${volume}, which the database ran on before the promotion, is rewound to the database as it is now and started as its standby, with no copy of the data directory to make. What it holds that the database never saw is lost; from then on it is the standby\u2019s volume.`;
   if (!opts.yes && !(await confirm('rewind', cost))) return;
   let row: DatabaseStandbyInfo;
   try { row = await spinner('Admitting the rewind', () => client.databases.standby.rewind(id)); } catch (err) { fail(err); return; }
-  success(`Standby #${row.id} is being built from the previous volume ${volume}: it is being rewound to the database, then started as the standby.`);
+  if (cache) success(`Standby #${row.id} is being built from the previous volume ${volume}: it is started as the standby again and made the database\u2019s replica.`);
+  else success(`Standby #${row.id} is being built from the previous volume ${volume}: it is being rewound to the database, then started as the standby.`);
   info(`Follow it with: ninedeploy databases standby status ${id}`);
 }

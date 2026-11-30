@@ -19,25 +19,26 @@ export const databaseStandby = z.object({
   phase: z.string().nullable(),
   containerName: z.string(),
   volumeName: z.string(),
-  /** The base backup of the archive the standby was built from; empty for a standby that is the previous volume brought back (its `volumeName` is that volume's then). */
+  /** The base backup of the archive the standby was built from; empty for a standby that is the previous volume brought back (its `volumeName` is that volume's then), and for a standby of a Redis or Valkey database (nothing is copied for it). */
   baseBackup: z.string(),
   /** After a promotion: the volume the database ran on before. Kept until finalized, or until it is brought back as the standby again (POST /v1/databases/:id/standby/rewind); never started again as this database while it is kept. */
   previousVolume: z.string().nullable(),
-  /** The standby's replayed LSN, and its distance to the primary in bytes, as last measured. */
+  /** The standby's replayed position (a WAL location for PostgreSQL, the replication offset for Redis and Valkey), and its distance to the primary's in bytes, as last measured. */
   replayLsn: z.string().nullable(),
   lagBytes: z.number().int().nullable(),
   measuredAt: z.string().nullable(),
   /**
-   * Whether the standby streamed from the primary at the last measure: then
-   * a commit is on it within a few tenths of a second. False while it replays
-   * the archive alone, about a minute behind: on a node whose agent is too
-   * old to stream (the status says so), or until a connection that fell back
-   * is made again.
+   * Whether the standby was receiving from the primary at the last measure:
+   * then a change is on it within a second. For PostgreSQL, false while it
+   * replays the archive alone, about a minute behind (on a node whose agent is
+   * too old to stream, which the status says, or until a connection that fell
+   * back is made again). For Redis and Valkey, false while the link to the
+   * primary is down: it connects again by itself.
    */
   streaming: z.boolean(),
   /** How the primary was left at the promotion. */
   handover: z.enum(['planned', 'unplanned']).nullable(),
-  /** The panel promotes the standby by itself when the primary does not come back; off until an admin arms it. */
+  /** The panel promotes the standby by itself when the primary does not come back; off until an admin arms it. Always false for a standby of a Redis or Valkey database: it is promoted by hand. */
   autoFailover: z.boolean(),
   /** The automatic failover's waits: a primary gone this long hands the database to the standby, and one whose container only does not answer this long. */
   goneAfterSeconds: z.number().int(),
@@ -75,17 +76,23 @@ export type StandbyKeptVolume = z.infer<typeof standbyKeptVolume>;
 /** GET /v1/databases/:id/standby. */
 export const standbyStatus = z.object({
   databaseId: z.number().int(),
+  /**
+   * The engine of the database the standby is a replica of. The rest reads by
+   * it: PostgreSQL's replays a WAL archive and streams; Redis and Valkey
+   * replicate by themselves, and their standby is promoted by hand only.
+   */
+  engine: z.enum(['postgres', 'redis', 'valkey']),
   /** The newest standby, whatever became of it; null when there was none. */
   standby: databaseStandby.nullable(),
   /** Why no standby can be created now (null: one can). */
   refusal: refusal.nullable(),
   /** Why the standby cannot be promoted with the handover now (null: it can). */
   promoteRefusal: refusal.nullable(),
-  /** Of an armed standby whose primary does not answer: the failover in waiting. Null while the primary answers, and until the first look after a restart of the panel. */
+  /** Of an armed standby whose primary does not answer: the failover in waiting. Null while the primary answers, until the first look after a restart of the panel, and always for a standby of a Redis or Valkey database. */
   failover: standbyFailoverPlan.nullable(),
   /** The volume the database ran on before its newest promotion, while it is kept: whatever became of the standbys built since. Null when nothing is kept. */
   previous: standbyKeptVolume.nullable(),
-  /** Of a ready standby that does not stream because its node's agent is too old: why, and what makes it stream. Null otherwise. */
+  /** Of a ready standby that does not stream because its node's agent is too old: why, and what makes it stream. Null otherwise, and always for a standby of a Redis or Valkey database. */
   streamingRefusal: refusal.nullable(),
   /**
    * Why the kept previous volume cannot be brought back as the standby now

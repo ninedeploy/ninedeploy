@@ -393,21 +393,21 @@ versionCmd.command('set <dbId> <release>').description('Name the release the dat
   .option('-y, --yes', 'Skip the confirmation')
   .action((dbId: string, release: string, o: { yes?: boolean }) => versionSet(getClient(), dbId, release, o));
 
-// ── A standby replica of a PostgreSQL database (N12) ──────────────────────
+// ── A standby replica of a database (N12) ──────────────────────────────────
 const standbyCmd = databases
   .command('standby')
-  .description('A standby replica of a PostgreSQL database on the panel host, replaying its WAL archive: show it, build it, promote it by hand, or arm it to take over when the primary does not come back');
+  .description('A standby replica of a database on the panel host: a PostgreSQL one replays its WAL archive and may take over by itself when the primary does not come back; one of a Redis or Valkey database receives every write and is promoted by hand');
 standbyCmd.command('status <dbId>').description('The standby, how far behind the primary it is, and what can be done with it')
   .action((dbId: string) => standbyStatusCmd(getClient(), dbId));
-standbyCmd.command('create <dbId>').description('Build a standby from the newest base backup; the build runs in the background (database admin)')
+standbyCmd.command('create <dbId>').description('Build a standby: from the newest base backup for PostgreSQL, as a replica of the primary for Redis and Valkey; the build runs in the background (database admin). The options are the automatic failover\u2019s, for PostgreSQL')
   .option('--auto-failover', 'Arm it: it takes over when the primary does not come back')
   .option('--gone-after <minutes>', 'How long the primary must be gone before the armed standby takes over (2 by default)')
   .option('--silent-after <minutes>', 'How long a primary that only does not answer is given (10 by default; never less than --gone-after)')
   .option('--pause-after <count>', 'After this many automatic failovers of the database in 24 hours the standby built again is left unarmed (3 by default)')
   .action((dbId: string, o: { autoFailover?: boolean; goneAfter?: string; silentAfter?: string; pauseAfter?: string }) => standbyCreate(getClient(), dbId, o));
-standbyCmd.command('auto-failover <dbId> <on|off>').description('Arm or disarm the automatic failover: armed, the panel starts the primary again when it was stopped or removed, and promotes the standby if it does not come back (database admin)')
+standbyCmd.command('auto-failover <dbId> <on|off>').description('(PostgreSQL) Arm or disarm the automatic failover: armed, the panel starts the primary again when it was stopped or removed, and promotes the standby if it does not come back (database admin)')
   .action((dbId: string, onOff: string) => standbyAutoFailover(getClient(), dbId, onOff));
-standbyCmd.command('waits <dbId>').description('The automatic failover\u2019s waits: shown, or set with the options (database admin)')
+standbyCmd.command('waits <dbId>').description('(PostgreSQL) The automatic failover\u2019s waits: shown, or set with the options (database admin)')
   .option('--gone-after <minutes>', 'How long the primary must be gone before the armed standby takes over')
   .option('--silent-after <minutes>', 'How long a primary that only does not answer is given (never less than --gone-after)')
   .option('--pause-after <count>', 'After this many automatic failovers of the database in 24 hours the standby built again is left unarmed')
@@ -417,12 +417,12 @@ standbyCmd.command('remove <dbId>').description('Remove a standby that is ready:
   .action((dbId: string, o: { yes?: boolean }) => standbyRemove(getClient(), dbId, o));
 standbyCmd.command('promote <dbId>').description('Promote the standby by hand: it becomes the database (database admin)')
   .option('-y, --yes', 'Skip the confirmation')
-  .option('--no-handover', 'Promote although the primary does not answer: what it had not archived (up to a minute of commits) will be missing')
+  .option('--no-handover', 'Promote although the primary does not answer: what it had not passed on will be missing (up to a minute of commits for PostgreSQL)')
   .action((dbId: string, o: { yes?: boolean; handover?: boolean }) => standbyPromote(getClient(), dbId, o));
 standbyCmd.command('finalize <dbId>').description('Delete the volume the database ran on before the promotion; nothing leads back to it (database admin)')
   .option('-y, --yes', 'Skip the confirmation')
   .action((dbId: string, o: { yes?: boolean }) => standbyFinalize(getClient(), dbId, o));
-standbyCmd.command('rewind <dbId>').description('Bring the volume the database ran on before the promotion back as the standby: rewound to the database as it is now, with no copy to make (database admin)')
+standbyCmd.command('rewind <dbId>').description('Bring the volume the database ran on before the promotion back as the standby, with no copy to make: rewound to the database as it is now for PostgreSQL, made its replica again for Redis and Valkey (database admin)')
   .option('-y, --yes', 'Skip the confirmation')
   .action((dbId: string, o: { yes?: boolean }) => standbyRewind(getClient(), dbId, o));
 

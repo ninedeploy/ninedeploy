@@ -27,6 +27,7 @@ import type { SlugRow, SlugTable } from '../lib/slugAudit.js';
 import { auditSlugRows, slugTableInfo } from '../lib/slugAudit.js';
 import { eq } from 'drizzle-orm';
 import { getDiskUsage, executeAutoPrune } from './autoPrune.js';
+import { isReplicaEngine } from './redisStandby.js';
 import { ENGINES, defaultVersionTag, removeVolume, startDatabase, volumeExists, volumeLabels } from './database.js';
 import { parseHumanBytes, parseReclaimedBytes } from '../lib/imageInventory.js';
 import {
@@ -482,17 +483,20 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
   // second copy: one that is down protects nothing, and the lag on its row
   // is no longer measured.
   for (const s of readyStandbys) {
-    const name = dbs.find((d) => d.id === s.databaseId)?.name ?? `#${s.databaseId}`;
+    const owner = dbs.find((d) => d.id === s.databaseId);
+    const name = owner?.name ?? `#${s.databaseId}`;
     const c = containerByName.get(s.containerName);
     if (c ? c.state === 'running' || c.state === 'restarting' : await containerRunning(s.containerName)) continue;
+    // What it stopped doing: a standby of a Redis or Valkey database receives the database's writes; a PostgreSQL one replays its WAL archive.
+    const stopped = owner && isReplicaEngine(owner.engine) ? 'It stopped receiving the database\u2019s writes' : 'It stopped replaying the WAL archive';
     finding({
       id: `standby_down:${s.id}`,
       kind: 'standby_down',
       severity: 'warn',
       title: `The standby of "${name}" is not running (its container is ${c ? c.state : 'gone'})`,
       detail: s.autoFailover
-        ? 'It stopped replaying the WAL archive, so a promotion now would miss everything since, and the automatic failover cannot happen while it is down. Remove the standby and create it again.'
-        : 'It stopped replaying the WAL archive, so a promotion now would miss everything since. Remove the standby and create it again.',
+        ? `${stopped}, so a promotion now would miss everything since, and the automatic failover cannot happen while it is down. Remove the standby and create it again.`
+        : `${stopped}, so a promotion now would miss everything since. Remove the standby and create it again.`,
       target: { type: 'database', name, id: s.databaseId },
       action: null,
     });

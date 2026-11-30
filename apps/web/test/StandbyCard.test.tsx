@@ -42,7 +42,7 @@ beforeEach(() => {
 
 describe('StandbyCard', () => {
   it('renders nothing for another engine, and asks a database on a node for its status as well', async () => {
-    const { container } = renderCard({ id: 7, name: 'cache', engine: 'redis' });
+    const { container } = renderCard({ id: 7, name: 'shop', engine: 'mysql' });
     expect(container.textContent).toBe('');
     expect(standby.status).not.toHaveBeenCalled();
     renderCard({ id: 7, name: 'orders', engine: 'postgres', serverId: 3 });
@@ -386,5 +386,104 @@ describe('StandbyCard: the automatic failover', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save the waits' }));
     await waitFor(() => expect(standby.setAutoFailover).toHaveBeenCalledWith(7, { goneAfterSeconds: 5400, silentAfterSeconds: 1800, pauseAfter: 3 }));
     expect(await screen.findByText('The wait for a primary that only does not answer must not be shorter than the wait for a gone one.')).toBeTruthy();
+  });
+});
+
+describe('StandbyCard: a standby of a Redis or Valkey database', () => {
+  const cacheDb = { id: 7, name: 'cache', engine: 'redis' };
+  const replica = (over: Record<string, unknown> = {}) => info({ containerName: 'nd-db-cache-standby', volumeName: 'nd-db-cache-data-sb4', baseBackup: '', replayLsn: '3000', ...over });
+  const of = (over: Record<string, unknown> | null, rest: Record<string, unknown> = {}) => ({ engine: 'redis', databaseId: 7, standby: over === null ? null : replica(over), refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null, rewindRefusal: null, ...rest });
+
+  it('is offered, created after a confirmation that says a replica is started, and followed in its own phases', async () => {
+    standby.status.mockResolvedValue(of(null));
+    standby.create.mockResolvedValue(replica({ status: 'building', phase: 'start' }));
+    renderCard(cacheDb);
+    expect(await screen.findByText(/A replica of this database beside it, on the panel host/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Create standby' }));
+    expect(await screen.findByText('Create a standby?')).toBeTruthy();
+    expect(screen.getByText('A second server is started as the database’s replica, on a volume of its own, and receives the data from the database as it is written. Nothing is copied from the volume.')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Create standby' }).at(-1)!);
+    await waitFor(() => expect(standby.create).toHaveBeenCalledWith(7));
+    const phases: Array<[string, string]> = [['building', 'rewind'], ['building', 'start'], ['promoting', 'pause'], ['promoting', 'catchup'], ['promoting', 'persist'], ['promoting', 'stop-primary'], ['promoting', 'promote'], ['promoting', 'switch']];
+    const labels = ['Starting the previous volume as the replica again', 'Starting the replica', 'Holding the primary’s writes', 'Waiting for the standby to receive the last of the writes', 'Saving the dataset on the standby’s volume', 'Stopping the primary for good', 'Promoting the standby', 'Pointing the database at the standby’s volume'];
+    for (const [state, phase] of phases) {
+      standby.status.mockResolvedValue(of({ status: state, phase, lagBytes: null, replayLsn: null }));
+      const view = renderCard(cacheDb);
+      const shown = (await view.findByTestId('standby-phase')).textContent ?? '';
+      expect(shown.startsWith(state === 'building' ? 'Building the standby: ' : 'Promoting: ')).toBe(true);
+      expect(shown).toContain(labels[phases.findIndex(([s, p]) => s === state && p === phase)]!);
+      view.unmount();
+    }
+    // Valkey is the same standby.
+    standby.status.mockResolvedValue(of(null, { engine: 'valkey' }));
+    renderCard({ id: 7, name: 'cache', engine: 'valkey' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create standby' })).toBeTruthy());
+  });
+
+  it('a ready one receives from the primary, is promoted by hand, and offers neither the automatic failover nor its waits', async () => {
+    standby.status.mockResolvedValue(of({}));
+    standby.promote.mockResolvedValue(replica({ status: 'promoting', phase: 'pause', handover: 'planned' }));
+    const view = renderCard(cacheDb);
+    await screen.findByTestId('standby-ready');
+    expect(screen.getByTestId('standby-receiving').textContent).toBe('Receiving from the primary.');
+    expect(screen.getByTestId('standby-manual').textContent).toBe('Promoted by hand: the automatic failover is offered for PostgreSQL databases only.');
+    expect(screen.queryByRole('button', { name: 'Arm automatic failover' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Change the waits' })).toBeNull();
+    expect(screen.queryByTestId('standby-waits')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Promote the standby' }));
+    expect(await screen.findByText('Promote the standby?')).toBeTruthy();
+    expect(screen.getByText(/The database’s writes are held until the standby has the last of them, and the standby becomes the database\. Nothing the database acknowledged is lost\. The database stops/)).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText('cache'), { target: { value: 'cache' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Promote the standby' }).at(-1)!);
+    await waitFor(() => expect(standby.promote).toHaveBeenCalledWith(7, {}));
+    expect(standby.setAutoFailover).not.toHaveBeenCalled();
+    // Its link down: said, and no archive behind it.
+    view.unmount();
+    standby.status.mockResolvedValue(of({ streaming: false }));
+    renderCard(cacheDb);
+    expect((await screen.findByTestId('standby-receiving')).textContent).toBe('Its link to the primary is down; it connects again by itself.');
+  });
+
+  it('without the handover the cost is in this engine’s words; the removal asks without the archive', async () => {
+    standby.promote.mockResolvedValue(replica({ status: 'promoting', phase: 'promote', handover: 'unplanned' }));
+    standby.remove.mockResolvedValue({ ok: true });
+    standby.status.mockResolvedValue(of({}, { promoteRefusal: { code: 'standby_primary_down', message: 'The primary does not answer.' } }));
+    renderCard(cacheDb);
+    fireEvent.click(await screen.findByRole('button', { name: 'Promote without the handover' }));
+    expect(await screen.findByText('Promote without the handover?')).toBeTruthy();
+    expect(screen.getByText(/The primary does not answer, so its writes cannot be held: what it had not passed on will be missing, and its volume keeps it\. The database stops/)).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText('cache'), { target: { value: 'cache' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Promote without the handover' }).at(-1)!);
+    await waitFor(() => expect(standby.promote).toHaveBeenCalledWith(7, { handover: 'unplanned' }));
+    // Removed: nothing of a base backup.
+    standby.status.mockResolvedValue(of({}));
+    renderCard(cacheDb);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove standby' }));
+    expect(await screen.findByText('Remove the standby?')).toBeTruthy();
+    expect(screen.getByText('Its container and its volume are deleted.')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Remove standby' }).at(-1)!);
+    await waitFor(() => expect(standby.remove).toHaveBeenCalledWith(7));
+  });
+
+  it('the volume kept from before is brought back as the replica', async () => {
+    standby.status.mockResolvedValue(of({ status: 'promoted', previousVolume: 'nd-db-cache-data', handover: 'planned', promotedAt: '2026-11-28T11:05:00.000Z', lagBytes: null }, { previous: { standbyId: 4, volumeName: 'nd-db-cache-data', promotedAt: '2026-11-28T11:05:00.000Z', automatic: false } }));
+    standby.rewind.mockResolvedValue(replica({ id: 5, status: 'building', phase: 'rewind', volumeName: 'nd-db-cache-data', lagBytes: null, replayLsn: null }));
+    renderCard(cacheDb);
+    const block = await screen.findByTestId('standby-previous');
+    expect(block.textContent).toContain('Brought back, it is made the database’s replica again, with no copy of the data directory to make; what only it had is lost.');
+    expect(block.textContent).toContain('it holds the changes the standby had not received.');
+    fireEvent.click(screen.getByTestId('standby-rewind'));
+    expect(await screen.findByText('Bring nd-db-cache-data back as the standby?')).toBeTruthy();
+    expect(screen.getByText(/The volume is started as the database’s replica again; no copy of the data directory is made\. What it holds that the database never saw is lost\. From then on it is the standby’s volume: removing the standby deletes it\./)).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText('cache'), { target: { value: 'cache' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Bring back as the standby' }).at(-1)!);
+    await waitFor(() => expect(standby.rewind).toHaveBeenCalledWith(7));
+  });
+
+  it('says why a Redis database on a node cannot have one', async () => {
+    standby.status.mockResolvedValue(of(null, { refusal: { code: 'standby_host', message: 'A standby of a Redis or Valkey database is built on the panel host for now.' } }));
+    renderCard({ ...cacheDb, serverId: 3 });
+    expect((await screen.findByTestId('standby-refusal')).textContent).toBe('A standby of a Redis or Valkey database is built on the panel host for now.');
+    expect(screen.queryByRole('button', { name: 'Create standby' })).toBeNull();
   });
 });

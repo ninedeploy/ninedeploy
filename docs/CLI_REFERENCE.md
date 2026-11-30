@@ -408,7 +408,7 @@ The release of a database from an install before 0.18.28 that has no version, or
 ninedeploy databases standby [options] [command]
 ```
 
-A standby replica of a PostgreSQL database on the panel host, replaying its WAL archive: show it, build it, promote it by hand, or arm it to take over when the primary does not come back
+A standby replica of a database on the panel host: a PostgreSQL one replays its WAL archive and may take over by itself when the primary does not come back; one of a Redis or Valkey database receives every write and is promoted by hand
 
 ### `databases pitr`
 

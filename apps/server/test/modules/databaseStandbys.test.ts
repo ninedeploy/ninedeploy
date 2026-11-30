@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDb, databases, databaseStandbys, type DB, runMigrations, users } from '@ninedeploy/db';
+import { createDb, databases, databaseStandbys, type DB, runMigrations, servers, users } from '@ninedeploy/db';
 import { buildTestApp } from '../helpers.js';
 
 const audit = vi.hoisted(() => vi.fn(async () => undefined));
@@ -10,15 +10,18 @@ vi.mock('../../src/lib/audit.js', () => ({ audit }));
 /**
  * N12: the routes of a database's standby replica (modules/databaseStandbys.ts)
  * over a real migrated SQLite, with Docker's answers injected where the
- * library takes them, and the PITR switch refused while a standby replays.
+ * library takes them, and the PITR switch refused while a standby replays. A Redis
+ * database goes through the same routes with its own journal (the cache one).
  */
 const { standbyDeps, standbyTick } = await import('../../src/lib/databaseStandby.js');
+const { cacheStandbyDeps } = await import('../../src/lib/cacheStandby.js');
 const { databaseStandbyRoutes } = await import('../../src/modules/databaseStandbys.js');
 const { pitrRoutes } = await import('../../src/modules/pitr.js');
 const { databasesRoutes } = await import('../../src/modules/databases.js');
 
 let db: DB;
 const real = { ...standbyDeps };
+const realCache = { ...cacheStandbyDeps };
 
 /** The world the standby lives in (as in test/lib/databaseStandby.test.ts). */
 function world() {
@@ -70,6 +73,7 @@ function world() {
 beforeEach(async () => {
   audit.mockClear();
   Object.assign(standbyDeps, real);
+  Object.assign(cacheStandbyDeps, realCache);
   ({ db } = createDb({ url: ':memory:' }));
   await runMigrations(db, fileURLToPath(new URL('../../../../packages/db/src/migrations', import.meta.url)));
   await db.insert(users).values({ id: 1, email: 'op@example.com', passwordHash: 'x', isOperator: true } as never);
@@ -80,6 +84,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   Object.assign(standbyDeps, real);
+  Object.assign(cacheStandbyDeps, realCache);
 });
 
 async function app(opts: { pitr?: boolean; databases?: boolean } = {}) {
@@ -101,7 +106,7 @@ describe('standby routes', () => {
     await db.update(databases).set({ pitrEnabled: false }).where(eq(databases.id, 10));
     const a = await app();
     expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toEqual({
-      databaseId: 10, standby: null, refusal: { code: 'standby_pitr', message: 'Turn on point-in-time recovery first: the standby replays the database’s WAL archive.' }, promoteRefusal: { code: 'conflict', message: 'This database has no standby to promote.' }, failover: null, previous: null, streamingRefusal: null, rewindRefusal: null,
+      databaseId: 10, engine: 'postgres', standby: null, refusal: { code: 'standby_pitr', message: 'Turn on point-in-time recovery first: the standby replays the database’s WAL archive.' }, promoteRefusal: { code: 'conflict', message: 'This database has no standby to promote.' }, failover: null, previous: null, streamingRefusal: null, rewindRefusal: null,
     });
     expect((await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: {} })).json().error.code).toBe('standby_pitr');
   });
@@ -368,5 +373,112 @@ describe('standby routes', () => {
     expect(await row()).toMatchObject({ pitrEnabled: true, pitrDisabledAt: null });
     await a.inject({ method: 'DELETE', url: standbyUrl, headers: as });
     expect((await db.query.databaseStandbys.findFirst({ where: eq(databaseStandbys.databaseId, 10) }))?.status).toBe('removed');
+  });
+});
+
+/** A Redis database's primary and replica as the panel host would answer them. */
+function cacheWorld() {
+  const calls: string[] = [];
+  const data = 'nd-db-cache-data';
+  const standby = 'nd-db-cache-standby';
+  const w = { primaryRunning: true, replicaRunning: false, role: 'slave' as 'slave' | 'master', offset: 5000, held: false, volumes: new Set([data]) };
+  Object.assign(cacheStandbyDeps, {
+    containerRunning: async (container: string) => (container === 'nd-db-cache' ? w.primaryRunning : container === standby && w.replicaRunning),
+    // Linked at once; it has everything the primary acknowledges once its writes are held for the handover.
+    replicaState: async (_d: unknown, container: string) =>
+      container !== standby || !w.replicaRunning
+        ? null
+        : { role: w.role, linked: w.role === 'slave', syncing: false, masterOffset: w.offset, replicaOffset: w.role === 'master' || w.held ? w.offset : w.offset - 2000, lastIoSecondsAgo: w.role === 'slave' ? 0 : null },
+    primaryOffset: async () => {
+      if (!w.primaryRunning) throw new Error('The primary does not answer.');
+      return w.offset;
+    },
+    pauseWrites: async () => { calls.push('pause'); w.held = true; },
+    resumeWrites: async () => { calls.push('resume'); w.held = false; },
+    promote: async (_d: unknown, container: string) => { calls.push(`promote ${container}`); w.role = 'master'; },
+    persist: async () => { calls.push('persist'); },
+    maintenance: (_d: unknown, _log: unknown, op: () => Promise<unknown>) => op(),
+    createVolume: async (_d: unknown, id: number) => { w.volumes.add(`${data}-sb${id}`); },
+    startReplica: async () => { calls.push('start-replica'); w.replicaRunning = true; w.role = 'slave'; },
+    stopStandby: async (container: string) => { calls.push(`stop ${container}`); if (container === standby) w.replicaRunning = false; else w.primaryRunning = false; },
+    removePrimary: async () => { calls.push('remove-primary'); w.primaryRunning = false; },
+    start: async (d: { volumeName?: string | null }) => { calls.push(`start ${d.volumeName}`); w.primaryRunning = true; w.held = false; },
+    probe: async () => true,
+    attachBridges: async (_d: unknown, slugs: string[]) => { calls.push(`bridges ${slugs.join(',')}`); },
+    volumeExists: async (name: string) => w.volumes.has(name),
+    removeVolume: async (name: string) => { calls.push(`remove-volume ${name}`); w.volumes.delete(name); },
+    sleep: async () => undefined,
+    now: () => Date.now(),
+  } satisfies Partial<typeof cacheStandbyDeps>);
+  return { calls, w, data, standby };
+}
+
+describe('the standby routes of a Redis database', () => {
+  const asRedis = () =>
+    db.update(databases).set({ name: 'cache', slug: 'cache', engine: 'redis', version: '8', pitrEnabled: false, containerName: 'nd-db-cache', volumeName: 'nd-db-cache-data' }).where(eq(databases.id, 10));
+
+  it('GET offers a standby with no point-in-time recovery needed; it is built without a base backup, promoted by hand, and the previous volume comes back', async () => {
+    await asRedis();
+    const { calls, w, data, standby } = cacheWorld();
+    const a = await app({ pitr: true });
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toEqual({
+      databaseId: 10, engine: 'redis', standby: null, refusal: null, promoteRefusal: { code: 'conflict', message: 'This database has no standby to promote.' },
+      failover: null, previous: null, streamingRefusal: null, rewindRefusal: null,
+    });
+    // The automatic failover and its waits are not offered: said at the creation, with nothing written.
+    const armed = await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: { autoFailover: true } });
+    expect(armed.statusCode).toBe(409);
+    expect(armed.json().error.code).toBe('standby_engine');
+    expect((await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: { goneAfterSeconds: 30 } })).json().error.code).toBe('standby_engine');
+    expect((await db.query.databaseStandbys.findMany()).length).toBe(0);
+
+    const created = await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: {} });
+    expect(created.statusCode).toBe(202);
+    expect(created.json()).toMatchObject({ databaseId: 10, standby: { status: 'building', phase: 'start', containerName: standby, volumeName: `${data}-sb1`, baseBackup: '', autoFailover: false } });
+    await settledReady();
+    const status = (await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json();
+    expect(status).toMatchObject({ engine: 'redis', standby: { status: 'ready', replayLsn: '3000', lagBytes: 2000, streaming: true, autoFailover: false, baseBackup: '' }, refusal: { code: 'standby_exists' }, promoteRefusal: null, failover: null });
+    expect((await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { autoFailover: true } })).json().error.code).toBe('standby_engine');
+
+    // The handover needs the primary; without it the switch is refused while the primary runs.
+    expect((await a.inject({ method: 'POST', url: `${standbyUrl}/promote`, headers: as, payload: { handover: 'unplanned' } })).json().error.code).toBe('standby_primary_running');
+    const promoted = await a.inject({ method: 'POST', url: `${standbyUrl}/promote`, headers: as, payload: {} });
+    expect(promoted.statusCode).toBe(202);
+    expect(promoted.json().standby).toMatchObject({ status: 'promoting', handover: 'planned' });
+    await vi.waitFor(async () => expect((await db.query.databaseStandbys.findFirst({ where: eq(databaseStandbys.databaseId, 10) }))?.status).toBe('promoted'), { timeout: 4000 });
+    // The primary's writes are held until the replica has them; the old primary is removed, never unpaused.
+    expect(calls.filter((c) => !c.startsWith('state'))).toEqual(['start-replica', 'pause', 'remove-primary', `promote ${standby}`, 'persist', `stop ${standby}`, `start ${data}-sb1`, 'bridges ']);
+    expect(await row()).toMatchObject({ volumeName: `${data}-sb1`, pitrArchiveVolume: null, status: 'running' });
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toMatchObject({
+      engine: 'redis', previous: { standbyId: 1, volumeName: data, promotedAt: expect.any(String), automatic: false }, rewindRefusal: null, streamingRefusal: null,
+    });
+
+    // The previous volume is brought back as the replica: no copy, the phase says so.
+    const before = calls.length;
+    const rewound = await a.inject({ method: 'POST', url: `${standbyUrl}/rewind`, headers: as });
+    expect(rewound.statusCode).toBe(202);
+    expect(rewound.json()).toMatchObject({ databaseId: 10, standby: { id: 2, status: 'building', phase: 'rewind', volumeName: data, baseBackup: '' } });
+    await vi.waitFor(async () => expect((await db.query.databaseStandbys.findFirst({ where: eq(databaseStandbys.id, 2) }))?.status).toBe('ready'), { timeout: 4000 });
+    expect(calls.slice(before).filter((c) => !c.startsWith('state'))).toEqual(['start-replica']);
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toMatchObject({ standby: { id: 2, status: 'ready', volumeName: data }, previous: null });
+
+    // Removed: the volume the standby runs on goes, and the one the database runs on stays.
+    expect((await a.inject({ method: 'DELETE', url: standbyUrl, headers: as })).statusCode).toBe(200);
+    expect(calls.slice(-2)).toEqual([`stop ${standby}`, `remove-volume ${data}`]);
+    expect(w.volumes.has(`${data}-sb1`)).toBe(true);
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toMatchObject({ standby: { id: 2, status: 'removed' }, previous: null });
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_create', 'cache', { databaseId: 10, standbyId: 1, autoFailover: false });
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_promote', 'cache: planned handover', { databaseId: 10, standbyId: 1 });
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_rewind', `cache: bringing back ${data} as the standby`, { databaseId: 10, standbyId: 2, volume: data });
+  });
+
+  it('a Redis database on a node is told the standby is built on the panel host for now', async () => {
+    await asRedis();
+    await db.insert(servers).values({ id: 3, name: 'edge-1', host: '10.0.0.5', port: 4600, tokenEncrypted: 'x', status: 'online' } as never);
+    await db.update(databases).set({ serverId: 3, containerName: null, volumeName: null, nodeContainerName: 'nd-db-cache' }).where(eq(databases.id, 10));
+    const a = await app();
+    const said = { code: 'standby_host', message: 'A standby of a Redis or Valkey database is built on the panel host for now.' };
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toMatchObject({ engine: 'redis', refusal: said });
+    expect((await a.inject({ method: 'POST', url: standbyUrl, headers: as })).json().error).toMatchObject(said);
   });
 });

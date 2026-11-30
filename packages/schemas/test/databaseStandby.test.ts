@@ -71,9 +71,9 @@ describe('a standby as the API shows it', () => {
   });
 
   it('is read by the status, with a failover in waiting, the volume a promotion left, why it does not stream, why that volume cannot come back, or neither', () => {
-    expect(standbyStatus.parse({ databaseId: 9, standby: row, refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null, rewindRefusal: null })).toMatchObject({ standby: { autoFailover: true, goneAfterSeconds: 120, streaming: true } });
+    expect(standbyStatus.parse({ databaseId: 9, engine: 'postgres', standby: row, refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null, rewindRefusal: null })).toMatchObject({ standby: { autoFailover: true, goneAfterSeconds: 120, streaming: true } });
     expect(standbyStatus.parse({
-      databaseId: 9, standby: null, refusal: { code: 'standby_pitr', message: 'Turn it on.' }, promoteRefusal: null,
+      databaseId: 9, engine: 'postgres', standby: null, refusal: { code: 'standby_pitr', message: 'Turn it on.' }, promoteRefusal: null,
       failover: { since: '2026-11-28T11:05:00.000Z', at: '2026-11-28T11:07:00.000Z', reason: 'its container is gone' },
       previous: { standbyId: 3, volumeName: 'nd-db-orders-data', promotedAt: null, automatic: true },
       streamingRefusal: { code: 'standby_agent_streams', message: 'The node\u2019s agent is too old to stream a standby from its primary.' },
@@ -81,10 +81,21 @@ describe('a standby as the API shows it', () => {
     })).toMatchObject({ failover: { reason: 'its container is gone' }, previous: { automatic: true }, streamingRefusal: { code: 'standby_agent_streams' }, rewindRefusal: { code: 'standby_agent_rewind' } });
     // A standby that is the previous volume brought back runs on that volume and names no base backup: a row of the API all the same.
     expect(standbyStatus.parse({
-      databaseId: 9, standby: { ...row, status: 'building', phase: 'rewind', volumeName: 'nd-db-orders-data', baseBackup: '' }, refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null, rewindRefusal: null,
+      databaseId: 9, engine: 'postgres', standby: { ...row, status: 'building', phase: 'rewind', volumeName: 'nd-db-orders-data', baseBackup: '' }, refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null, rewindRefusal: null,
     }).standby).toMatchObject({ status: 'building', phase: 'rewind', volumeName: 'nd-db-orders-data', baseBackup: '' });
+    // A standby of a Redis or Valkey database: the engine says so, nothing was copied for it, it is never armed, and the two fields that are PostgreSQL's alone are null.
+    for (const engine of ['redis', 'valkey'] as const) {
+      const cache = standbyStatus.parse({
+        databaseId: 9, engine, standby: { ...row, status: 'ready', baseBackup: '', replayLsn: '14', autoFailover: false }, refusal: { code: 'standby_exists', message: 'This database already has a standby.' }, promoteRefusal: null,
+        failover: null, previous: null, streamingRefusal: null, rewindRefusal: null,
+      });
+      expect(cache).toMatchObject({ engine, standby: { baseBackup: '', replayLsn: '14', autoFailover: false }, failover: null, streamingRefusal: null });
+    }
     // Each of the status's own fields is said, even when there is nothing to say.
-    const whole = { databaseId: 9, standby: row, refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null, rewindRefusal: null };
+    const whole = { databaseId: 9, engine: 'postgres', standby: row, refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null, rewindRefusal: null };
+    const { engine: _engine, ...withoutEngine } = whole;
+    expect(standbyStatus.safeParse(withoutEngine).success).toBe(false);
+    expect(standbyStatus.safeParse({ ...whole, engine: 'mysql' }).success).toBe(false);
     const { rewindRefusal: _rewind, ...withoutRewind } = whole;
     expect(standbyStatus.safeParse(withoutRewind).success).toBe(false);
     const { streamingRefusal: _streaming, ...withoutStreaming } = whole;

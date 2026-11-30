@@ -76,13 +76,19 @@
  * large database may take longer than ten minutes to recover, and is given
  * as long as it needs.
  */
-import { and, desc, eq, gt, inArray, isNotNull, lt } from 'drizzle-orm';
-import { databaseAttachments, databases, databaseStandbys, services, type Database, type DatabaseStandby, type DB } from '@ninedeploy/db';
+import { and, eq, gt, inArray, isNotNull, lt } from 'drizzle-orm';
+import { databases, databaseStandbys, type Database, type DatabaseStandby, type DB } from '@ninedeploy/db';
 import { audit } from './audit.js';
-import { conflict, HttpError } from './errors.js';
+import { conflict, type HttpError } from './errors.js';
 import { createLogger } from './log.js';
 import type { DatabaseStandbyInfo } from '@ninedeploy/schemas';
+// The engine-neutral part of a standby's journal (a leaf: this journal and the one of a Redis or Valkey standby share it without loading each other).
+import { asRefusal, attachedSlugs, type KeptVolume, keptVolume, LIVE_STATUSES, liveStandby, load, loadDatabase, message, newestPromotion, newestStandby, refuse, refusalOf, set, standbyInfo, standbyRefusal } from './standbyJournal.js';
 import { assertNoRunningUpgrade } from './databaseUpgrade.js';
+import { isReplicaEngine } from '../engine/redisStandby.js';
+import {
+  CACHE_NO_FAILOVER, cacheStandbyDeps, cacheStandbyStatus, cacheStandbyTick, createCacheStandby, finalizeCacheStandby, promoteCacheStandby, recoverCacheStandby, removeCacheStandby, type CacheStandbyDeps,
+} from './cacheStandby.js';
 import { hostView, volumeSet } from './databaseUpgradeNames.js';
 import { AGENT_STANDBY_STREAMING_VERSION } from './agentCapabilities.js';
 import { capture } from './exec.js';
@@ -167,11 +173,13 @@ export function failoverSettings(given: Partial<FailoverSettings> = {}, current:
 /** Where a building or a promoting standby is. `rewind`: the previous volume is being brought back as this standby. */
 export type StandbyPhase = 'rewind' | 'backup' | 'prepare' | 'start' | 'catchup' | 'drain' | 'stop-primary' | 'promote' | 'switch' | 'backup';
 
-export const LIVE_STATUSES = ['building', 'ready', 'promoting'] as const;
-
-const refuse = (status: 409 | 422, code: string, message: string): HttpError => new HttpError(status, code, message);
-const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+export { LIVE_STATUSES, liveStandby, newestPromotion, newestStandby, standbyInfo, standbyRefusal, keptVolume, type KeptVolume } from './standbyJournal.js';
 const userOf = (d: Pick<Database, 'username'>): string => d.username ?? 'nine';
+
+/** The engine of a standby's database: the journal that deals with its row (a Redis or Valkey database has its own, lib/cacheStandby.ts). */
+async function engineOf(db: DB, databaseId: number): Promise<string> {
+  return (await db.query.databases.findFirst({ where: eq(databases.id, databaseId), columns: { engine: true } }))?.engine ?? 'postgres';
+}
 
 export interface StandbyDeps {
   containerRunning(container: string): Promise<boolean>;
@@ -305,37 +313,11 @@ export async function standbyDepsFor(db: DB, d: Pick<Database, 'serverId'>): Pro
   return nodeDatabaseStandbyDeps(db, d as Database);
 }
 
-// ── rows ───────────────────────────────────────────────────────────────────
-
-async function load(db: DB, standbyId: number): Promise<DatabaseStandby> {
-  const row = await db.query.databaseStandbys.findFirst({ where: eq(databaseStandbys.id, standbyId) });
-  if (!row) throw conflict('The standby is gone.');
-  return row;
-}
-
-/** A database row as the journal reads it: a node's names where the journal expects them (lib/databaseUpgradeNames.ts `hostView`). Never written back in this shape. */
-async function loadDatabase(db: DB, id: number): Promise<Database> {
-  const row = await db.query.databases.findFirst({ where: eq(databases.id, id) });
-  if (!row) throw conflict('The database is gone.');
-  return hostView(row);
-}
-
-async function set(db: DB, standbyId: number, values: Partial<typeof databaseStandbys.$inferInsert>): Promise<void> {
-  await db.update(databaseStandbys).set(values).where(eq(databaseStandbys.id, standbyId));
-}
-
-/** The standby of a database that is live (being built, ready or promoting), or null. */
-export async function liveStandby(db: DB, databaseId: number): Promise<DatabaseStandby | null> {
-  return (await db.query.databaseStandbys.findFirst({ where: and(eq(databaseStandbys.databaseId, databaseId), inArray(databaseStandbys.status, [...LIVE_STATUSES])) })) ?? null;
-}
-
-const asRefusal = (e: HttpError): { code: string; message: string } => ({ code: e.code ?? 'conflict', message: e.message });
-/** A failure as the page shows it: the server's own refusal, or a conflict that says what went wrong. */
-const refusalOf = (err: unknown): HttpError => (err instanceof HttpError ? err : conflict(message(err)));
-
 /** What the page shows: the newest standby, why none can be created, why one cannot be promoted with the handover, a failover in waiting, the volume a promotion left, why a standby does not stream when its host cannot, and why the kept volume cannot be brought back when it cannot. */
 export async function standbyStatus(db: DB, d: Database, deps?: StandbyDeps): Promise<{
   databaseId: number;
+  /** Which engine's standby this is about: the rest reads by it. */
+  engine: 'postgres' | 'redis' | 'valkey';
   standby: DatabaseStandbyInfo | null;
   refusal: { code: string; message: string } | null;
   promoteRefusal: { code: string; message: string } | null;
@@ -344,6 +326,8 @@ export async function standbyStatus(db: DB, d: Database, deps?: StandbyDeps): Pr
   streamingRefusal: { code: string; message: string } | null;
   rewindRefusal: { code: string; message: string } | null;
 }> {
+  // A standby of a Redis or Valkey database has its own journal; the page shows the same things of it.
+  if (isReplicaEngine(d.engine)) return cacheStandbyStatus(db, d, deps as unknown as CacheStandbyDeps | undefined);
   const row = hostView(d);
   const hands = deps ?? (await standbyDepsFor(db, row));
   const standby = await newestStandby(db, d.id);
@@ -406,6 +390,7 @@ export async function standbyStatus(db: DB, d: Database, deps?: StandbyDeps): Pr
   }
   return {
     databaseId: d.id,
+    engine: 'postgres',
     standby: standby ? standbyInfo(standby) : null,
     refusal: refusal ? asRefusal(refusal) : null,
     promoteRefusal: promoteRefusal ? asRefusal(promoteRefusal) : null,
@@ -414,43 +399,6 @@ export async function standbyStatus(db: DB, d: Database, deps?: StandbyDeps): Pr
     streamingRefusal: streamingRefusal ? asRefusal(streamingRefusal) : null,
     rewindRefusal: rewindRefusal ? asRefusal(rewindRefusal) : null,
   };
-}
-
-/** The newest standby row of a database, whatever its status: what the page shows. */
-export async function newestStandby(db: DB, databaseId: number): Promise<DatabaseStandby | null> {
-  return (await db.query.databaseStandbys.findFirst({ where: eq(databaseStandbys.databaseId, databaseId), orderBy: [desc(databaseStandbys.id)] })) ?? null;
-}
-
-/** The newest promotion of a database (a row still `promoted`, so not finalized), whatever became of the standbys built since. */
-export async function newestPromotion(db: DB, databaseId: number): Promise<DatabaseStandby | null> {
-  return (await db.query.databaseStandbys.findFirst({ where: and(eq(databaseStandbys.databaseId, databaseId), eq(databaseStandbys.status, 'promoted')), orderBy: [desc(databaseStandbys.id)] })) ?? null;
-}
-
-/** The volume the database ran on before its newest promotion, while it is kept. */
-export interface KeptVolume {
-  standbyId: number;
-  volumeName: string;
-  promotedAt: Date | null;
-  /** The panel promoted the standby itself (the automatic failover). */
-  automatic: boolean;
-}
-
-export async function keptVolume(db: DB, d: Pick<Database, 'id' | 'slug' | 'volumeName' | 'nodeVolumeName'>): Promise<KeptVolume | null> {
-  const s = await newestPromotion(db, d.id);
-  // The volume the row names, whichever column keeps it.
-  const current = d.volumeName ?? d.nodeVolumeName ?? `nd-db-${d.slug}-data`;
-  if (!s?.previousVolume || s.previousVolume === current) return null;
-  return { standbyId: s.id, volumeName: s.previousVolume, promotedAt: s.promotedAt, automatic: !!s.failoverReason };
-}
-
-/** Why a standby cannot be created for `d`, as a refusal; null when it can. */
-export function standbyRefusal(d: Database): HttpError | null {
-  const row = hostView(d);
-  if (d.engine !== 'postgres') return refuse(422, 'standby_engine', 'A standby is offered for PostgreSQL databases.');
-  if (d.previewCopyOf != null || d.previewServiceId != null) return refuse(409, 'standby_preview', "A preview's database copy does not archive its WAL, so it has nothing to replay.");
-  if (!d.pitrEnabled) return refuse(409, 'standby_pitr', 'Turn on point-in-time recovery first: the standby replays the database\u2019s WAL archive.');
-  if (!row.containerName || !row.volumeName) return refuse(409, 'standby_unmanaged', 'This database has no container or volume.');
-  return null;
 }
 
 /** Refuse a lifecycle change of a database while its standby is being promoted. */
@@ -470,19 +418,11 @@ export async function pinnedBaseBackups(db: DB, databaseId: number): Promise<str
 
 /** A database is being deleted: its standby is a copy, not a backup. The container and the volume go, where the standby is. */
 export async function discardStandby(db: DB, d: Database, s: Pick<DatabaseStandby, 'containerName' | 'volumeName'>, log: (line: string) => void, deps?: StandbyDeps): Promise<void> {
-  const hands = deps ?? (await standbyDepsFor(db, d));
+  // A standby of a Redis or Valkey database goes by its own journal's hands: chosen by the engine, not because the calls coincide.
+  const hands = isReplicaEngine(d.engine) ? ((deps as unknown as CacheStandbyDeps | undefined) ?? cacheStandbyDeps) : (deps ?? (await standbyDepsFor(db, d)));
   await hands.stopStandby(s.containerName, log);
   if (await hands.volumeExists(s.volumeName)) await hands.removeVolume(s.volumeName, log);
 }
-
-const attachedSlugs = async (db: DB, databaseId: number): Promise<string[]> => {
-  const rows = await db
-    .select({ slug: services.slug })
-    .from(databaseAttachments)
-    .innerJoin(services, eq(services.id, databaseAttachments.serviceId))
-    .where(eq(databaseAttachments.databaseId, databaseId));
-  return rows.map((r) => r.slug);
-};
 
 // ── build ──────────────────────────────────────────────────────────────────
 
@@ -505,6 +445,8 @@ export async function createStandby(
   deps?: StandbyDeps,
   opts: { autoFailover?: boolean; fromBaseBackup?: string; note?: string; settings?: Partial<FailoverSettings>; rewind?: boolean } = {},
 ): Promise<DatabaseStandby> {
+  // A standby of a Redis or Valkey database has its own journal: nothing is copied for it, and its previous volume comes back as any volume would.
+  if (isReplicaEngine(d.engine)) return createCacheStandby(db, d, actor, log, deps as unknown as CacheStandbyDeps | undefined, { rewind: opts.rewind, autoFailover: opts.autoFailover, settings: opts.settings });
   const row = hostView(d);
   const why = standbyRefusal(row);
   if (why) throw why;
@@ -754,6 +696,8 @@ export async function removeStandby(db: DB, d: Database, actor: number | null, l
     if (s?.status === 'promoting') throw refuse(409, 'database_standby_promoting', 'A promotion of the standby is running; wait until it is done.');
     throw conflict('This database has no standby to remove.');
   }
+  // A standby of a Redis or Valkey database has its own journal.
+  if (isReplicaEngine(d.engine)) return removeCacheStandby(db, d, actor, log, deps as unknown as CacheStandbyDeps | undefined);
   const hands = deps ?? (await standbyDepsFor(db, hostView(d)));
   await hands.stopStandby(s.containerName, log);
   if (await hands.volumeExists(s.volumeName)) await hands.removeVolume(s.volumeName, log);
@@ -770,6 +714,7 @@ export async function removeStandby(db: DB, d: Database, actor: number | null, l
  * forward to the next look; one that is lengthened pushes it back.
  */
 export async function configureFailover(db: DB, d: Database, actor: number | null, patch: FailoverPatch): Promise<DatabaseStandby> {
+  if (isReplicaEngine(d.engine)) throw refuse(409, 'standby_engine', CACHE_NO_FAILOVER);
   const s = await liveStandby(db, d.id);
   if (!s) throw conflict('This database has no standby.');
   if (s.status === 'promoting') throw refuse(409, 'database_standby_promoting', 'A promotion of the standby is running; wait until it is done.');
@@ -800,16 +745,11 @@ export const setAutoFailover = (db: DB, d: Database, actor: number | null, on: b
 export const rewindStandby = (db: DB, d: Database, actor: number | null, log: (line: string) => void, deps?: StandbyDeps): Promise<DatabaseStandby> =>
   createStandby(db, d, actor, log, deps, { rewind: true });
 
-/** A standby row as the API shows it: the waits in seconds, and none of the journal's own columns. */
-export function standbyInfo(s: DatabaseStandby): DatabaseStandbyInfo {
-  const { goneAfterMs, silentAfterMs, ...row } = s;
-  // The dates become strings on the wire, as the type says.
-  return { ...row, goneAfterSeconds: goneAfterMs / 1000, silentAfterSeconds: silentAfterMs / 1000 } as unknown as DatabaseStandbyInfo;
-}
-
 /** Delete the volume the database ran on before its newest promotion. Nothing leads back to it after this. */
 export async function finalizeStandby(db: DB, d: Database, actor: number | null, log: (line: string) => void, deps?: StandbyDeps): Promise<void> {
   // Whatever became of the standbys built since: a standby built again after a failover must not keep the old volume here for good.
+  // A standby of a Redis or Valkey database has its own journal.
+  if (isReplicaEngine(d.engine)) return finalizeCacheStandby(db, d, actor, log, deps as unknown as CacheStandbyDeps | undefined);
   const s = await newestPromotion(db, d.id);
   if (!s) throw conflict('There is no promoted standby to finalize.');
   // The volume the row names, whichever column keeps it.
@@ -838,6 +778,8 @@ export async function promoteStandby(
   log: (line: string) => void,
   deps?: StandbyDeps,
 ): Promise<DatabaseStandby> {
+  // A standby of a Redis or Valkey database has its own journal.
+  if (isReplicaEngine(d.engine)) return promoteCacheStandby(db, d, { handover: input.handover }, actor, log, deps as unknown as CacheStandbyDeps | undefined);
   const row = hostView(d);
   const s = await liveStandby(db, d.id);
   if (!s || s.status !== 'ready') {
@@ -1230,6 +1172,12 @@ export async function recoverInterruptedStandbys(db: DB, log: (line: string) => 
   const rows = await db.select().from(databaseStandbys).where(inArray(databaseStandbys.status, [...LIVE_STATUSES]));
   let swept = 0;
   for (const s of rows) {
+    // A standby of a Redis or Valkey database has its own journal: what the previous process left of it is dealt with there.
+    if (isReplicaEngine(await engineOf(db, s.databaseId))) {
+      await recoverCacheStandby(db, s, log, deps as unknown as CacheStandbyDeps | undefined);
+      if (s.status === 'building') swept++;
+      continue;
+    }
     if (s.status === 'building') {
       // A volume that was being brought back stays, the kept previous volume again, wherever the rewind stopped (failBuild).
       await failBuild(db, s.id, log, deps, true, stoppedBuildError(broughtBack(s), 'Interrupted by a restart of the panel;')).catch((err: unknown) => log(`Could not remove the standby being built: ${message(err)}`));
@@ -1256,6 +1204,11 @@ export async function recoverInterruptedStandbys(db: DB, log: (line: string) => 
 export async function standbyTick(db: DB, log: (line: string) => void, deps?: StandbyDeps): Promise<void> {
   const rows = await db.select().from(databaseStandbys).where(inArray(databaseStandbys.status, [...LIVE_STATUSES]));
   for (const s of rows) {
+    // A standby of a Redis or Valkey database has its own journal.
+    if (isReplicaEngine(await engineOf(db, s.databaseId))) {
+      await cacheStandbyTick(db, s, log, deps as unknown as CacheStandbyDeps | undefined);
+      continue;
+    }
     // This standby's hands, chosen once for its database's host.
     let chosen: StandbyDeps | undefined;
     const hands = async (): Promise<StandbyDeps> => (chosen ??= deps ?? (await standbyDepsFor(db, await loadDatabase(db, s.databaseId))));

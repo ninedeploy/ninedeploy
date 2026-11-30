@@ -214,6 +214,11 @@ describe('doctor scan', () => {
     for (const s of [standby({ status: 'building' }), standby({ status: 'promoting' }), standby({ status: 'promoted' })]) {
       expect(await scan([s]), JSON.stringify(s)).toEqual([]);
     }
+    // A standby of a Redis database receives the database's writes: said in its words (Valkey the same).
+    for (const engine of ['redis', 'valkey']) {
+      const replica = await scanDoctor(createFakeDb({ select: { databases: [dbRow({ engine })], databaseStandbys: [standby()] } }));
+      expect(replica.findings.find((x) => x.kind === 'standby_down')?.detail, engine).toBe('It stopped receiving the database\u2019s writes, so a promotion now would miss everything since. Remove the standby and create it again.');
+    }
   });
   it('names a database that failed over by itself and has no standby, and says of an armed one that the panel acts (N12)', async () => {
     const standby = (over: Record<string, unknown> = {}) => ({

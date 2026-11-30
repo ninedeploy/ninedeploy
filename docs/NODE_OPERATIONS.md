@@ -437,6 +437,8 @@ Deleting the database is refused while the node cannot confirm the standby is go
 
 Requires agent 0.21.0 or newer (`db.standby`) and a sealed transport; 0.22.0 or newer for the standby to stream from the primary and to bring the previous volume back (an agent of 0.21.0 gets the standby on the archive alone, and the card says so). The node owner turns it off with `NINEDEPLOY_AGENT_DATABASES=off` or `NINEDEPLOY_AGENT_PITR=off`, like every other node database feature.
 
+A Redis or Valkey database on a node has no standby yet: its card and the CLI say that one is built on the panel host for now (`standby_host`), and nothing is built.
+
 ## OS security updates (G4.2)
 
 Operators can see each host's pending package updates and turn automatic **security** updates on or off:

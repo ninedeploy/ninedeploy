@@ -281,6 +281,87 @@ describe('databases standby', () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it('a standby of a Redis database: received from the primary, built with nothing copied, promoted by hand, and not armed', async () => {
+    const replica = (over: Record<string, unknown> = {}) => info({ containerName: 'nd-db-cache-standby', volumeName: 'nd-db-cache-data-sb4', baseBackup: '', replayLsn: '3000', ...over });
+    const of = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({ databaseId: 9, engine: 'redis', standby: replica(over), refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null, rewindRefusal: null, ...rest });
+    const { client: c, standby } = client({ status: vi.fn(async () => of()), create: vi.fn(async () => replica({ status: 'building', phase: 'start' })) });
+    await standbyStatusCmd(c, '9');
+    expect(text()).toContain('from the primary (a write is on it within a second of being acknowledged)');
+    expect(text()).toContain('Built from');
+    expect(text()).toContain('nothing copied: a replica of the primary, which received its data from it');
+    expect(text()).toContain('Automatic failover');
+    expect(text()).toContain('not for this engine: promoted by hand');
+    expect(text()).toContain('ninedeploy databases standby promote 9');
+    expect(text()).not.toContain('ninedeploy databases standby auto-failover');
+    expect(text()).not.toContain('ninedeploy databases standby waits');
+    expect(text()).not.toContain('WAL');
+    expect(text()).not.toContain('A primary that is gone');
+    // Its link down: how it receives is said, and still no archive.
+    const linkDown = client({ status: vi.fn(async () => of({ streaming: false })) });
+    await standbyStatusCmd(linkDown.client, '9');
+    expect(text()).toContain('nothing: its link to the primary is down, and it connects again by itself');
+    expect(text()).not.toContain('the WAL archive');
+    // Valkey is the same standby; a panel that does not say the engine is read as PostgreSQL (every other test here).
+    const valkey = client({ status: vi.fn(async () => of({}, { engine: 'valkey', standby: null })) });
+    await standbyStatusCmd(valkey.client, '9');
+    expect(text()).toContain('It is promoted by hand: the automatic failover is offered for PostgreSQL databases only.');
+    // Created: the engine is read first, and nothing is said of a base backup or of a copy.
+    const from_ = out.length;
+    await standbyCreate(c, '9');
+    expect(standby.status).toHaveBeenCalled();
+    expect(out.slice(from_).join('\n')).toContain('a replica of the primary is started on a new volume and receives its data from it. Nothing is copied.');
+    expect(out.slice(from_).join('\n')).not.toContain('base backup');
+    // The waits are not this engine's: said before anything is asked of the panel.
+    await standbyWaits(c, '9', { goneAfter: '1' });
+    expect(standby.setAutoFailover).not.toHaveBeenCalled();
+    expect(text()).toContain('A standby of a Redis or Valkey database is promoted by hand: the automatic failover and its waits are offered for PostgreSQL databases only.');
+    expect(process.exitCode).toBe(1);
+    process.exitCode = 0;
+    // The cost of a promotion in this engine's words, with the handover and without it.
+    prompts.answer = 'promote';
+    await standbyPromote(c, '9');
+    expect(standby.promote).toHaveBeenLastCalledWith(9, {});
+    const question = String(vi.mocked(prompt).mock.calls.at(-1)?.[0]);
+    expect(question).toContain('With the handover the primary\u2019s writes are held until the standby has the last of them, and nothing the primary acknowledged is lost.');
+    expect(question).not.toContain('read-only');
+    const bare = out.length;
+    await standbyPromote(c, '9', { yes: true, handover: false });
+    expect(standby.promote).toHaveBeenLastCalledWith(9, { handover: 'unplanned' });
+    expect(out.slice(bare).join('\n')).toContain('Without the handover the primary does not answer: what it had not passed on will be missing, and its volume keeps it.');
+    expect(out.slice(bare).join('\n')).not.toContain('up to a minute of commits');
+    // Removed without the archive's sentence.
+    prompts.answer = 'remove';
+    await standbyRemove(c, '9', {});
+    expect(standby.remove).toHaveBeenCalledWith(9);
+    expect(String(vi.mocked(prompt).mock.calls.at(-1)?.[0])).toContain('The standby\u2019s container and its volume are deleted. Type "remove" to continue');
+    expect(String(vi.mocked(prompt).mock.calls.at(-1)?.[0])).not.toContain('base backup');
+  });
+
+  it('the previous volume of a Redis database brought back as its replica: what the rewind says, and what such a standby is built from', async () => {
+    const replica = (over: Record<string, unknown> = {}) => info({ containerName: 'nd-db-cache-standby', volumeName: 'nd-db-cache-data-sb4', baseBackup: '', ...over });
+    const kept = { standbyId: 4, volumeName: 'nd-db-cache-data', promotedAt: '2026-11-28T11:05:00.000Z', automatic: false };
+    const { client: c, standby } = client({
+      status: vi.fn(async () => ({ databaseId: 9, engine: 'redis', standby: replica({ status: 'promoted', previousVolume: 'nd-db-cache-data', handover: 'planned', promotedAt: '2026-11-28T11:05:00.000Z' }), refusal: null, promoteRefusal: null, failover: null, previous: kept, streamingRefusal: null, rewindRefusal: null })),
+      rewind: vi.fn(async () => replica({ id: 5, status: 'building', phase: 'rewind', volumeName: 'nd-db-cache-data' })),
+    });
+    prompts.answer = 'rewind';
+    await standbyRewind(c, '9');
+    expect(standby.rewind).toHaveBeenCalledWith(9);
+    const question = String(vi.mocked(prompt).mock.calls.at(-1)?.[0]);
+    expect(question).toContain('The volume nd-db-cache-data, which the database ran on before the promotion, is made the database\u2019s replica again, with no copy of the data directory to make');
+    expect(question).toContain('What it holds that the database never saw is lost');
+    expect(question).not.toContain('is rewound to the database as it is now');
+    expect(text()).toContain('Standby #5 is being built from the previous volume nd-db-cache-data: it is started as the standby again and made the database\u2019s replica.');
+    expect(text()).not.toContain('then started as the standby');
+    // While it is brought back, and once it is the replica: no copy, no rewind of a data directory.
+    const back = client({ status: vi.fn(async () => ({ databaseId: 9, engine: 'valkey', standby: replica({ id: 5, status: 'building', phase: 'rewind', volumeName: 'nd-db-cache-data' }), refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null, rewindRefusal: null })) });
+    await standbyStatusCmd(back.client, '9');
+    expect(text()).toContain('building (rewind)');
+    expect(text()).toContain('Built from');
+    expect(text()).toContain('the previous volume nd-db-cache-data, made the replica again');
+    expect(text()).not.toContain('rewound');
+  });
+
   it('status shows a standby that is the previous volume brought back: what it is built from, and the phase while it is rewound', async () => {
     const building = client({ status: vi.fn(async () => status({ id: 5, status: 'building', phase: 'rewind', volumeName: 'nd-db-orders-data', baseBackup: '' })) });
     await standbyStatusCmd(building.client, '9');

@@ -59,6 +59,7 @@ import { decrypt } from './crypto.js';
 import { mysqlClientConfig } from './databaseCommands.js';
 import { COUNT_CHUNK, SEP, mongoSetFeatureCompatibility, mongoStatementArgv, pingStatement, tableCountStatement, upgradeStatement, type UpgradeStatement, type UpgradeTable } from './databaseUpgradeSql.js';
 import { copierName, fenceName, helperName, hostView, stagingName, upgradeVolumeName, volumeOf, volumeSet } from './databaseUpgradeNames.js';
+import { liveStandby } from './standbyJournal.js';
 import {
   copyDockerVolume,
   createDockerVolume,
@@ -681,6 +682,9 @@ export function serializeUpgrade(r: DatabaseUpgrade) {
 
 /** Admit an upgrade: record it and return the row. The caller starts {@link runDatabaseUpgrade}. */
 export async function admitUpgrade(db: DB, d: Database, plan: UpgradePlan, actorId: number | null) {
+  // A standby is a replica of the server an upgrade stops and replaces, and of data it moves to another volume: there is none while one is live.
+  // (A PostgreSQL standby never meets an upgrade: point-in-time recovery is off for one, and the standby needs it on. Redis and Valkey do.)
+  if (await liveStandby(db, d.id)) throw new HttpError(409, 'standby_exists', 'This database has a standby, a replica of the server the upgrade replaces. Remove the standby first, or promote it.');
   const [row] = await db
     .insert(databaseUpgrades)
     .values({
