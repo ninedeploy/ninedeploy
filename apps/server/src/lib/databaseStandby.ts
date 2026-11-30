@@ -639,7 +639,15 @@ export async function runStandbyBuild(db: DB, standbyId: number, log: (line: str
       await hands.waitReady(s.containerName);
       const state = await hands.state(s.containerName, userOf(d));
       if (!state?.inRecovery) throw new Error('The standby did not start in recovery; see its log.');
-      if (streaming) {
+      if (streaming && rewinding) {
+        // Insisted on for a volume brought back: it goes on from where the promotion left it, and has nothing to fall back to but the
+        // WAL since then, on the database or in the archive. Once the retention removed it (with the base backups before the newest),
+        // the database answers "requested WAL segment … has already been removed" and the standby never moves again (measured: a rewind
+        // after a prune to the base backup taken after the promotion). A standby built from a base backup is never in that place.
+        await waitFor(hands, async () => streamingNow(await hands.state(s.containerName, userOf(d))), STREAM_START_TIMEOUT_MS, 'not connected').catch(() => {
+          throw new Error(`the volume did not connect to the database within ${STREAM_START_TIMEOUT_MS / 1000} seconds: the WAL it needs since the promotion may be gone from the database and from the archive (the retention removes it with the base backups before the newest). Create a standby from a base backup instead`);
+        });
+      } else if (streaming) {
         // Not insisted on: a standby that does not connect is no worse off than one on the archive alone (it catches up from there), and the page says which it is.
         await waitFor(hands, async () => streamingNow(await hands.state(s.containerName, userOf(d))), STREAM_START_TIMEOUT_MS, 'not connected').catch(() => log(`Standby ${s.containerName} has not connected to the primary yet; it replays the archive until it does.`));
       }

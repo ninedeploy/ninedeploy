@@ -786,6 +786,30 @@ describe('the previous volume brought back', () => {
     expect(await standbyRow(promotionId)).toMatchObject({ status: 'finalized', previousVolume: KEPT });
   });
 
+  it('a returned standby that does not connect to the database fails the build, and the volume is kept: it has nothing to fall back on but the WAL since the promotion', async () => {
+    const { deps, calls, w } = world();
+    // Docker would say of this standby that its receiver keeps trying and never streams: the database answers that the segment it asks for is gone.
+    const start = deps.startStandby;
+    deps.startStandby = async (d, id, l, streaming, volume) => {
+      await start(d, id, l, streaming, volume);
+      w.receiver = 'connect';
+    };
+    const { d, promotionId } = await promotedDb(deps);
+    const before = w.clock;
+    const s = await rewindStandby(db, d, 7, log, deps);
+    await failed(s.id);
+    // Half a minute is given for the connection; then it is said, where a standby built from a base backup would be ready all the same.
+    expect(w.clock - before).toBe(30_000);
+    expect(await standbyRow(s.id)).toMatchObject({
+      status: 'failed',
+      error: 'The previous volume was not brought back: the volume did not connect to the database within 30 seconds: the WAL it needs since the promotion may be gone from the database and from the archive (the retention removes it with the base backups before the newest). Create a standby from a base backup instead It is kept: delete it (finalize), or bring it back again.',
+    });
+    expect(await standbyRow(promotionId)).toMatchObject({ previousVolume: KEPT });
+    expect(w.volumes.has(KEPT)).toBe(true);
+    expect(calls).toContain('stop-standby');
+    expect(calls).not.toContain(`remove-volume ${KEPT}`);
+  });
+
   it('the returned volume is a standby like any other: it can be promoted again, and then the other volume comes back the same way', async () => {
     const { deps, calls, w } = world();
     const { d } = await promotedDb(deps);

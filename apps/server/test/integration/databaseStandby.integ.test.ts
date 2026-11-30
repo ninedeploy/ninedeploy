@@ -38,7 +38,7 @@ const ENABLED = process.env.RUN_INTEGRATION === '1';
 // Generated per run (test-only, never reused) so no credential is hardcoded.
 const PASSWORD = `integ-${process.pid}-${Math.random().toString(36).slice(2)}`;
 const READER_PASSWORD = `reader-${process.pid}-${Math.random().toString(36).slice(2)}`;
-const SLUGS = ['it-sb-planned', 'it-sb-unplanned', 'it-sb-crash', 'it-sb-build', 'it-sb-loop', 'it-sb-killed', 'it-sb-stream', 'it-sb-rewound', 'it-sb-rewound-crash'];
+const SLUGS = ['it-sb-planned', 'it-sb-unplanned', 'it-sb-crash', 'it-sb-build', 'it-sb-loop', 'it-sb-killed', 'it-sb-stream', 'it-sb-rewound', 'it-sb-rewound-crash', 'it-sb-rewound-pruned'];
 /** The standby polls the archive every 5 s; a base backup of a small cluster takes seconds. */
 const MINUTE = 60_000;
 
@@ -360,6 +360,8 @@ describe.skipIf(!ENABLED)('a standby of a PostgreSQL database (real Docker)', ()
       await capture('docker', ['kill', d.containerName!]);
       await capture('docker', ['rm', '-f', '-v', d.containerName!]);
       await capture('docker', ['start', sb]);
+      // Started again, it answers when it is up: on a slow runner that is not at once (the first hosted run of this test promoted it before it did).
+      await waitForPostgres(sb, 90, 2_000);
       await promoteStandby(db, await database(d.id), { handover: 'unplanned' }, 1, log);
       await waitStatus(s.id, 'promoted');
       const after = await database(d.id);
@@ -384,6 +386,46 @@ describe.skipIf(!ENABLED)('a standby of a PostgreSQL database (real Docker)', ()
       await sql(after.containerName!, 'INSERT INTO public.orders (n) VALUES (999999)', 'app');
       await until('the commit is on the returned standby', async () => (await sql(sb, 'SELECT count(*) FROM public.orders WHERE n = 999999', 'app')) === '1', 30_000);
       expect(await proves(sb, 'nine', PASSWORD)).toBe(true);
+    },
+    900_000,
+  );
+
+  it(
+    'once the retention removed the WAL since the promotion, the previous volume cannot come back: the build fails, says why, and keeps the volume',
+    async () => {
+      const slug = SLUGS[9]!;
+      const d = await seed(slug, [1, 300]);
+      const s = await createStandby(db, d, 1, log);
+      await waitStatus(s.id, 'ready');
+      await promoteStandby(db, await database(d.id), { handover: 'planned' }, 1, log);
+      await waitStatus(s.id, 'promoted');
+      const after = await database(d.id);
+      const kept = `nd-db-${slug}-data`;
+      // The retention keeps the newest base backup only, the one taken after the promotion, and the WAL after it: the WAL from the promotion to
+      // that backup is gone from the archive. The database forgets the old segments too once later ones are archived past a checkpoint.
+      await prunePitrArchive(after, 0, log);
+      expect((await readPitrInventory(after)).baseBackups.map((b) => b.timeline)).toEqual([2]);
+      for (let i = 0; i < 3; i++) {
+        await sql(after.containerName!, 'SELECT pg_switch_wal()');
+        await sql(after.containerName!, 'CHECKPOINT');
+      }
+      // The volume goes on from where the promotion left it, and has nothing to fall back on: the build says so instead of leaving a standby that never moves.
+      const back = await rewindStandby(db, after, 1, log);
+      await until('the build failed', async () => {
+        const status = (await standby(back.id))?.status;
+        if (status === 'ready') throw new Error('the previous volume came back after all: the WAL since the promotion was still somewhere');
+        return status === 'failed';
+      }, 2 * MINUTE);
+      expect((await standby(back.id))?.error).toBe(
+        'The previous volume was not brought back: the volume did not connect to the database within 30 seconds: the WAL it needs since the promotion may be gone from the database and from the archive (the retention removes it with the base backups before the newest). Create a standby from a base backup instead It is kept: delete it (finalize), or bring it back again.',
+      );
+      // Kept again, as before, and nothing runs on it: a standby from a base backup is the way, or deleting the volume.
+      expect(await keptVolume(db, after)).toMatchObject({ standbyId: s.id, volumeName: kept });
+      expect(await volumeExists(kept)).toBe(true);
+      expect(await standbyState(standbyContainerName(slug))).toBeNull();
+      expect((await capture('docker', ['ps', '-aq', '--filter', `volume=${kept}`])).trim()).toBe('');
+      await finalizeStandby(db, after, 1, log);
+      expect(await volumeExists(kept)).toBe(false);
     },
     900_000,
   );
