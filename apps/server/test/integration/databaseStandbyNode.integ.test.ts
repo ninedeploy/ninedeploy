@@ -19,6 +19,11 @@
  * and nothing of a node row touches the panel host's Docker through the
  * journal's own hands.
  *
+ * Streaming (the tenth slice), through the agent: the primary admits its
+ * standby's connection (the catalogue's script, run on the node); the
+ * standby's command names the primary and carries no secret, and its env
+ * file gave the WAL receiver the password; a commit is on it within seconds.
+ *
  * Like the other files here: excluded from the default run, gated on
  * RUN_INTEGRATION=1 + Docker.
  */
@@ -51,7 +56,7 @@ const { capture } = await import('../../src/lib/exec.js');
 const { encrypt: encryptSecret } = await import('../../src/lib/crypto.js');
 const { PITR_ARCHIVE_MOUNT, PITR_HELPER_FLAGS } = await import('../../src/engine/pitrArchive.js');
 const { retentionPlan } = await import('../../src/engine/postgresPitr.js');
-const { standbyContainerName, standbyVolumeName } = await import('../../src/engine/standbySpec.js');
+const { standbyConninfo, standbyContainerName, standbyVolumeName } = await import('../../src/engine/standbySpec.js');
 const { createStandby, finalizeStandby, liveStandby, measureStandby, pinnedBaseBackups, promoteStandby, removeStandby, standbyTick } = await import('../../src/lib/databaseStandby.js');
 const { nodeDatabaseRuntime } = await import('../../src/lib/nodeDatabase.js');
 const { nodeDatabaseStandbyDeps } = await import('../../src/lib/nodeDatabaseStandby.js');
@@ -182,7 +187,8 @@ describe.skipIf(!ENABLED)('a standby of a node’s database (real Docker, the ag
     ({ db } = createDb({ url: ':memory:' }));
     await runMigrations(db, fileURLToPath(new URL('../../../../packages/db/src/migrations', import.meta.url)));
     await db.insert(users).values({ id: 1, email: 'owner@example.com', passwordHash: 'x' });
-    await db.insert(servers).values({ id: 3, name: 'edge-1', host: '10.0.0.5', port: 4600, tokenEncrypted: encryptSecret('t'), status: 'online' } as never);
+    // The node's agent, as the panel last heard it: new enough to stream a standby.
+    await db.insert(servers).values({ id: 3, name: 'edge-1', host: '10.0.0.5', port: 4600, tokenEncrypted: encryptSecret('t'), status: 'online', agentVersion: '0.22.0', agentCaps: [], agentCheckedAt: new Date() } as never);
     await capture('docker', ['pull', 'postgres:18']);
   }, 900_000);
 
@@ -219,6 +225,26 @@ describe.skipIf(!ENABLED)('a standby of a node’s database (real Docker, the ag
       expect(await proves(stand, 'nine', 'not-the-password')).toBe(false);
       expect(await proves(stand, 'reader', READER_PASSWORD)).toBe(true);
       await expect(sql(stand, 'CREATE TABLE public.never (x int)', 'app')).rejects.toThrow(/read-only/);
+
+      // Streaming, through the agent: the primary admits its standby's connection with one line, once (the catalogue's script ran on the node);
+      // the standby's command names the primary and carries no secret; its env file gave the WAL receiver the password; a commit is on it within seconds.
+      expect((await capture('docker', ['exec', container, 'sh', '-c', 'grep -c "ninedeploy: standby streaming" "$PGDATA/pg_hba.conf"'], { timeoutMs: 30_000 })).trim()).toBe('1');
+      const command = (await capture('docker', ['inspect', stand, '--format', '{{json .Config.Cmd}}'])).trim();
+      expect(command).toContain(`primary_conninfo=${standbyConninfo(container, 'nine')}`);
+      expect(command).not.toContain(PASSWORD);
+      const env = (await capture('docker', ['inspect', stand, '--format', '{{range .Config.Env}}{{println .}}{{end}}'], { timeoutMs: 15_000 })).trim().split('\n');
+      expect(env.filter((line) => line.startsWith('PGPASSWORD='))).toEqual([`PGPASSWORD=${PASSWORD}`]);
+      await until('the standby streams', async () => {
+        await measureStandby(db, (await standby(created.id))!, deps);
+        return (await standby(created.id))?.streaming === true;
+      }, MINUTE);
+      const at = Date.now();
+      await sql(container, 'INSERT INTO public.orders (n) VALUES (999999)', 'app');
+      await until('the commit is on the standby', async () => (await sql(stand, 'SELECT count(*) FROM public.orders WHERE n = 999999', 'app')) === '1', 30_000);
+      console.log(`[standby node integ] a commit reached the standby in ${Date.now() - at} ms, no WAL switch`);
+      // Back to the rows the rest of this scenario counts on, on both.
+      await sql(container, 'DELETE FROM public.orders WHERE n = 999999', 'app');
+      await until('the standby is back at the rows before', async () => (await sql(stand, 'SELECT count(*) FROM public.orders', 'app')) === '500', 30_000);
 
       // The retention of the node keeps what a live standby still replays from. A second base backup is taken, and the one the standby
       // was built from is made to read three days old: the retention alone would remove it now.

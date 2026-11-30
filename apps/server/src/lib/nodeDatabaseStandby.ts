@@ -1,7 +1,8 @@
 import { z } from 'zod';
-import type { Database, DB } from '@ninedeploy/db';
+import { eq } from 'drizzle-orm';
+import { servers, type Database, type DB } from '@ninedeploy/db';
 import { agentOp, agentRequestTimeoutMs } from './agentClient.js';
-import { assertNodeCapability } from './agentCapabilities.js';
+import { AGENT_STANDBY_STREAMING_VERSION, agentVersionAtLeast, assertNodeCapability, nodeAgentInfo } from './agentCapabilities.js';
 import { NODE_STANDBY_CAPABILITY, NODE_STANDBY_FEATURE, NODE_STANDBY_REPLY, nodeStandbyIdentity, type NodeStandbyIdentity, type StandbyStatementName, type StandbyTarget } from './databaseStandbyNames.js';
 import { decrypt } from './crypto.js';
 import { HttpError } from './errors.js';
@@ -13,7 +14,7 @@ import { NODE_PITR_CAPABILITY, NODE_PITR_REPLY, nodeArchiveOf, nodePitrTarget } 
 import { ENGINES, resolveVolumePath, withDatabaseOperationLock } from '../engine/database.js';
 import { PITR_ARCHIVE_MOUNT } from '../engine/pitrArchive.js';
 import type { ContainerFacts } from '../engine/postgresStandby.js';
-import { standbyContainerName, standbyLabels, standbyServerArgs, standbyVolumeName } from '../engine/standbySpec.js';
+import { standbyConninfo, standbyContainerName, standbyLabels, standbyServerArgs, standbyVolumeName } from '../engine/standbySpec.js';
 import type { StandbyDeps } from './databaseStandby.js';
 
 /**
@@ -42,6 +43,12 @@ import type { StandbyDeps } from './databaseStandby.js';
  *    promoted from a standby keeps the archive its primary wrote.
  *  - Services reach a node database through its own bridge by container name,
  *    and the container keeps its name: there are no service bridges to rejoin.
+ *  - Streaming (lib/databaseStandbyNames.ts `STANDBY_REPLICATION_SCRIPT`,
+ *    engine/standbySpec.ts `standbyConninfo`) needs an agent of
+ *    {@link AGENT_STANDBY_STREAMING_VERSION} or newer: it admits the standby's
+ *    connection on the primary, and accepts the standby's command with
+ *    `primary_conninfo` in it. An older agent gets the standby on the archive
+ *    alone, as before, and the status says why.
  *
  * Locks: the database's operation lock (`database-<id>`), the one its
  * backups, restores and imports take — held across a build or a promotion.
@@ -63,6 +70,8 @@ export interface NodeDatabaseStandbyOptions {
   assertCapable?: NodeDatabaseDeps['assertCapable'];
   /** Whether the node's agent can build a standby at all (default: the capability check of `db.standby`). */
   assertHost?: (d: Database) => Promise<void>;
+  /** The version of the node's agent (default: what the panel last heard from it). Tests inject one. */
+  agentVersion?: () => Promise<string | null>;
   wait?: (ms: number) => Promise<void>;
   now?: () => number;
 }
@@ -72,17 +81,25 @@ export const NODE_READY_ATTEMPTS = 90;
 export const NODE_READY_POLL_MS = 2_000;
 
 const quiet = () => undefined;
-const factsShape = z.object({ facts: z.object({ status: z.string().min(1).max(32), restartCount: z.number().int().nonnegative(), startedAt: z.string().min(1) }).strict().nullable() }).strict();
+// `streaming` is optional: an agent of 0.21.0 does not say it (its standbys do not stream).
+const factsShape = z.object({ facts: z.object({ status: z.string().min(1).max(32), restartCount: z.number().int().nonnegative(), startedAt: z.string().min(1), streaming: z.boolean().optional() }).strict().nullable() }).strict();
 const sqlShape = z.object({ out: z.string().max(4 * 1024 * 1024) }).strict();
 const measureShape = z.object({ lines: z.array(z.string().max(4096)).max(16) }).strict();
 const preparedShape = z.object({ prepared: z.literal(true) }).strict();
 const stoppedShape = z.object({ stopped: z.boolean() }).strict();
 const inventoryShape = z.object({ inventory: nodePitrInventoryShape }).strict();
+const ruleShape = z.object({ rule: z.enum(['added', 'present']) }).strict();
 
 const defaultAssert: NonNullable<NodeDatabaseDeps['assertCapable']> = (db, serverId, caps, feature) => assertNodeCapability(db, serverId, { cap: caps, feature, sealedRequired: true });
 
 /** A row the journal hands over in its reading shape, as the node's runtime and contract read it (the names in the `node_*` columns). */
 const nodeRow = (x: Database): Database => ({ ...x, containerName: null, volumeName: null, nodeContainerName: x.containerName || x.nodeContainerName, nodeVolumeName: x.volumeName || x.nodeVolumeName });
+
+/** The version of node `serverId`'s agent as the panel last heard it: the cached answer of its last sealed ping when there is one, else the server row. */
+async function heardAgentVersion(db: DB, serverId: number): Promise<string | null> {
+  const row = await db.query.servers.findFirst({ where: eq(servers.id, serverId), columns: { agentVersion: true, agentCaps: true, agentCheckedAt: true } });
+  return row ? (nodeAgentInfo({ id: serverId, ...row })?.version ?? null) : null;
+}
 
 /** The journal's deps for `row`, a database on a node. */
 export function nodeDatabaseStandbyDeps(db: DB, row: Database, opts: NodeDatabaseStandbyOptions = {}): StandbyDeps {
@@ -122,8 +139,13 @@ export function nodeDatabaseStandbyDeps(db: DB, row: Database, opts: NodeDatabas
   };
   const statement = async (container: string, name: StandbyStatementName, log: (line: string) => void = quiet): Promise<string> =>
     (await call(log, 'sql', { target: targetOf(container), statement: name }, sqlShape)).out;
-  const facts = async (container: string): Promise<ContainerFacts | null> => (await call(quiet, 'facts', { target: targetOf(container) }, factsShape)).facts;
+  const facts = async (container: string): Promise<ContainerFacts | null> => {
+    const f = (await call(quiet, 'facts', { target: targetOf(container) }, factsShape)).facts;
+    return f ? { status: f.status, restartCount: f.restartCount, startedAt: f.startedAt, streaming: f.streaming === true } : null;
+  };
   const measure = async (what: 'size' | 'free'): Promise<string[]> => (await call(quiet, 'measure', { what }, measureShape)).lines;
+  /** Whether this node's agent is new enough to stream a standby from its primary. */
+  const canStream = async (): Promise<boolean> => agentVersionAtLeast(await (opts.agentVersion ?? (() => heardAgentVersion(db, serverId)))(), AGENT_STANDBY_STREAMING_VERSION);
   /** `db.pitr` on the node: a base backup, or the archive's inventory. */
   const pitr = async <T>(log: (line: string) => void, action: 'baseBackup' | 'inventory', shape: z.ZodType<T>): Promise<T> => {
     await (opts.assertCapable ?? defaultAssert)(db, serverId, ['db.manage', NODE_PITR_CAPABILITY], 'archive PostgreSQL WAL on a node');
@@ -143,9 +165,9 @@ export function nodeDatabaseStandbyDeps(db: DB, row: Database, opts: NodeDatabas
       } catch {
         return null; // starting, or down
       }
-      const [inRecovery, replayLsn] = out.trim().split('|');
+      const [inRecovery, replayLsn, receiver] = out.trim().split('|');
       if (inRecovery !== 't' && inRecovery !== 'f') return null;
-      return { inRecovery: inRecovery === 't', replayLsn: replayLsn || null };
+      return { inRecovery: inRecovery === 't', replayLsn: replayLsn || null, receiver: receiver || null };
     },
     setReadOnly: async (x, readOnly) => {
       await statement(primaryOf(x), readOnly ? 'standby.readOnlyOn' : 'standby.readOnlyOff');
@@ -209,8 +231,9 @@ export function nodeDatabaseStandbyDeps(db: DB, row: Database, opts: NodeDatabas
       primaryOf(x);
       await call(log, 'prepare', { standbyId, label }, preparedShape);
     },
-    startStandby: async (x, standbyId, log) => {
+    startStandby: async (x, standbyId, log, streaming = false) => {
       primaryOf(x);
+      if (streaming && !(await canStream())) throw new HttpError(409, 'standby_agent_streams', `The node's agent is too old to stream a standby from its primary; it needs ${AGENT_STANDBY_STREAMING_VERSION} or newer.`);
       const cfg = ENGINES.postgres!;
       const image = cfg.image(latest.version ?? undefined);
       const name = standbyContainerName(latest.slug);
@@ -218,8 +241,10 @@ export function nodeDatabaseStandbyDeps(db: DB, row: Database, opts: NodeDatabas
       await plain('docker.pull', { image });
       // A leftover (stopped) container of the same name; the volume keeps the data.
       await plain('docker.rm', { name }, { tolerateExit: true });
-      // The password reaches the node as a 0600 env file, as the database's own does.
-      const envFile = confirmedNodeEnvFile(await plain('file.writeEnv', { name, env: cfg.env(decrypt(latest.passwordEncrypted)) }), name);
+      // The password reaches the node as a 0600 env file, as the database's own does; when the standby streams, it is PGPASSWORD there too (the WAL receiver's).
+      const password = decrypt(latest.passwordEncrypted);
+      const env = streaming ? { ...cfg.env(password), PGPASSWORD: password } : cfg.env(password);
+      const envFile = confirmedNodeEnvFile(await plain('file.writeEnv', { name, env }), name);
       try {
         await ask(
           'docker.runSpec',
@@ -227,7 +252,7 @@ export function nodeDatabaseStandbyDeps(db: DB, row: Database, opts: NodeDatabas
             name, image, restart: 'unless-stopped', network: nodeDatabaseNetwork(latest.slug),
             volumes: [{ name: standbyVolumeName(latest.slug, standbyId), mount: resolveVolumePath(cfg, latest.version) }, { name: nodeArchiveOf(latest), mount: PITR_ARCHIVE_MOUNT }],
             labels: { 'ninedeploy.database.slug': latest.slug, 'ninedeploy.database.id': String(latest.id), 'ninedeploy.database.standby': String(standbyId), 'ninedeploy.database.container': name },
-            managed: 'database', envFile, cmd: standbyServerArgs(),
+            managed: 'database', envFile, cmd: standbyServerArgs(streaming ? standbyConninfo(nodeContainerOf(latest), latest.username ?? 'nine') : null),
             ...(latest.cpuShares > 0 ? { cpuShares: latest.cpuShares } : {}),
             ...(latest.cpuLimitMilli > 0 ? { cpuLimitMilli: latest.cpuLimitMilli } : {}),
             ...(latest.memLimitMb > 0 ? { memLimitMb: latest.memLimitMb } : {}),
@@ -259,5 +284,17 @@ export function nodeDatabaseStandbyDeps(db: DB, row: Database, opts: NodeDatabas
     sleep: (ms) => wait(ms),
     now: opts.now ?? (() => Date.now()),
     assertHost: opts.assertHost ?? ((x) => assertNodeCapability(db, x.serverId!, { cap: [NODE_STANDBY_CAPABILITY], feature: NODE_STANDBY_FEATURE, sealedRequired: true })),
+    canStream: async (x) => {
+      primaryOf(x);
+      return canStream();
+    },
+    // The rule is the agent's to run, from the catalogue; an agent too old to stream is not asked.
+    allowStreaming: async (x, log) => {
+      primaryOf(x);
+      if (!(await canStream())) return false;
+      const { rule } = await call(log, 'replicationRule', {}, ruleShape);
+      log(rule === 'added' ? 'The primary admits its standby\u2019s replication connection.' : 'The primary already admits its standby\u2019s replication connection.');
+      return true;
+    },
   };
 }

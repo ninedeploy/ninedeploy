@@ -79,13 +79,14 @@ const confirm = async (word: string, question: string): Promise<boolean> => {
   return true;
 };
 
-const WHAT_IT_IS = 'A standby is a second copy of the database that replays its WAL archive; promoting it makes it the database.';
+const WHAT_IT_IS = 'A standby is a second copy of the database that replays its WAL archive and streams from the primary where its host can; promoting it makes it the database.';
 const WHAT_ARMING_MEANS =
-  'Armed, the panel asks the primary every thirty seconds: one that does not answer and whose container was stopped is started again, and one that is still gone two minutes later (ten when its container keeps running without answering) hands the database to the standby. What the primary had not archived (up to a minute of commits) is then missing, and its volume keeps them until finalize.';
+  'Armed, the panel asks the primary every thirty seconds: one that does not answer and whose container was stopped is started again, and one that is still gone two minutes later (ten when its container keeps running without answering) hands the database to the standby. What the primary had not passed on is then missing (with streaming, the commits of its last moment; with the archive alone, up to a minute), and its volume keeps them until finalize.';
 
 function describe(s: DatabaseStandbyInfo): void {
   kv('Status', s.status === 'building' || s.status === 'promoting' ? `${s.status} (${s.phase ?? '…'})` : s.status);
   if (s.status === 'ready') {
+    kv('Receiving', s.streaming ? 'streaming from the primary (a commit is on it within a second)' : 'the WAL archive (about a minute behind)');
     if (s.lagBytes != null) kv('Behind the primary', `${c.dim(String(s.lagBytes))} bytes${s.measuredAt ? ` (measured ${s.measuredAt})` : ''}`);
     else kv('Behind the primary', c.dim('unknown'));
   }
@@ -119,6 +120,7 @@ export async function standbyStatusCmd(client: NineDeployClient, dbIdStr: string
     if (s.failover) info(`The primary has not answered since ${s.failover.since} (${s.failover.reason}). The standby is promoted at ${s.failover.at} unless the primary comes back.`);
     if (s.promoteRefusal) info(`It cannot be promoted with the handover now: ${s.promoteRefusal.message}`);
     else info(`Promote it: ninedeploy databases standby promote ${id}`);
+    if (s.streamingRefusal) info(s.streamingRefusal.message);
     info(`Automatic failover: ninedeploy databases standby auto-failover ${id} ${s.standby.autoFailover ? 'off' : 'on'}`);
     info(`Its waits: ninedeploy databases standby waits ${id}`);
   }

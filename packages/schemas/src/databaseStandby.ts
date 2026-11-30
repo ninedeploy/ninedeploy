@@ -2,10 +2,10 @@ import { z } from 'zod';
 
 // ── A standby of a PostgreSQL database (N12) ──────────────────────────────
 // Request and response shapes for `/v1/databases/:id/standby`. A standby is a
-// second copy of the database on the panel host, replaying its WAL archive;
-// an operator promotes it by hand, or arms it to take over by itself when the
-// primary does not come back. Server side:
-// apps/server/src/lib/databaseStandby.ts.
+// second copy of the database beside it, replaying its WAL archive and
+// streaming from the primary where its host can; an operator promotes it by
+// hand, or arms it to take over by itself when the primary does not come
+// back. Server side: apps/server/src/lib/databaseStandby.ts.
 
 export const databaseStandbyStatus = z.enum(['building', 'ready', 'promoting', 'promoted', 'finalized', 'failed', 'removed']);
 export type DatabaseStandbyStatus = z.infer<typeof databaseStandbyStatus>;
@@ -27,6 +27,14 @@ export const databaseStandby = z.object({
   replayLsn: z.string().nullable(),
   lagBytes: z.number().int().nullable(),
   measuredAt: z.string().nullable(),
+  /**
+   * Whether the standby streamed from the primary at the last measure: then
+   * a commit is on it within a few tenths of a second. False while it replays
+   * the archive alone, about a minute behind: on a node whose agent is too
+   * old to stream (the status says so), or until a connection that fell back
+   * is made again.
+   */
+  streaming: z.boolean(),
   /** How the primary was left at the promotion. */
   handover: z.enum(['planned', 'unplanned']).nullable(),
   /** The panel promotes the standby by itself when the primary does not come back; off until an admin arms it. */
@@ -77,6 +85,8 @@ export const standbyStatus = z.object({
   failover: standbyFailoverPlan.nullable(),
   /** The volume the database ran on before its newest promotion, while it is kept: whatever became of the standbys built since. Null when nothing is kept. */
   previous: standbyKeptVolume.nullable(),
+  /** Of a ready standby that does not stream because its node's agent is too old: why, and what makes it stream. Null otherwise. */
+  streamingRefusal: refusal.nullable(),
 });
 export type StandbyStatus = z.infer<typeof standbyStatus>;
 

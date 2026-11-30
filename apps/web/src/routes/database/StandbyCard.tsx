@@ -109,7 +109,7 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
   const phase = (key: string | null) => phaseLabel(t, key);
   const canCreate = !!data && !data.refusal;
   const downtime = t('The database stops for a few seconds; its hostname and password do not change.');
-  const arming = t('The panel asks the primary every thirty seconds. One that does not answer and whose container was stopped or removed is started again; one that is still gone two minutes later (ten when its container keeps running without answering) hands the database to the standby. What the primary had not archived (up to a minute of changes) is then missing, and its volume keeps it. Nothing asks you first.');
+  const arming = t('The panel asks the primary every thirty seconds. One that does not answer and whose container was stopped or removed is started again; one that is still gone two minutes later (ten when its container keeps running without answering) hands the database to the standby. What the primary had not passed on is then missing (its last moment with streaming; up to a minute with the archive alone), and its volume keeps it. Nothing asks you first.');
 
   return (
     <Card className="overflow-hidden">
@@ -125,7 +125,7 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
       </div>
       <CardBody className="space-y-4">
         <p className="text-xs text-slate-400">
-          {t('A second copy of this database beside it, on the host it runs on, replaying its WAL archive. A committed change is on it within about a minute. You promote it by hand, or arm it to take over when the primary does not come back.')}
+          {t('A second copy of this database beside it, on the host it runs on, replaying its WAL archive and streaming from the primary where the host can: a committed change is on it within a second. You promote it by hand, or arm it to take over when the primary does not come back.')}
         </p>
 
         {status.isLoading ? (
@@ -150,6 +150,8 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
         ) : s?.status === 'ready' ? (
           <>
             <div className="space-y-1 text-xs text-slate-300" data-testid="standby-ready">
+              {/* How the standby gets its changes: from the primary within a second, or from the archive within a minute. */}
+              <p data-testid="standby-receiving">{s.streaming ? t('Streaming from the primary.') : t('Replaying the WAL archive, about a minute behind.')}</p>
               <p>
                 {t('Behind the primary')}:{' '}
                 {s.lagBytes != null
@@ -159,6 +161,12 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
               <p className="font-mono text-slate-400">{s.containerName}</p>
               {s.error && <p className="text-rose-300">{s.error}</p>}
             </div>
+            {/* A node whose agent is too old to stream: the standby is on the archive alone until the agent is updated. */}
+            {data.streamingRefusal && (
+              <p className="rounded-lg bg-amber-500/10 p-2 text-xs text-amber-200" data-testid="standby-streaming-refusal">
+                {data.streamingRefusal.message}
+              </p>
+            )}
             {/* An armed standby whose primary does not answer: what the panel saw, and when it acts unless the primary comes back. */}
             {data.failover && (
               <p className="rounded-lg bg-amber-500/10 p-2 text-xs text-amber-200" data-testid="standby-failover">

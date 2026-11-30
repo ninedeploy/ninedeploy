@@ -6,12 +6,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '@ninedeploy/db';
 
-const h = vi.hoisted(() => ({ calls: [] as Array<{ cmd: string; args: string[]; input?: string }>, answers: {} as Record<string, string> }));
+const h = vi.hoisted(() => ({ calls: [] as Array<{ cmd: string; args: string[]; input?: string }>, answers: {} as Record<string, string>, envFiles: [] as string[] }));
 
 vi.mock('../../src/lib/dockerPull.js', () => ({ ensureDockerImage: vi.fn(async () => undefined) }));
 vi.mock('../../src/lib/crypto.js', async () => {
   const actual = await vi.importActual<typeof import('../../src/lib/crypto.js')>('../../src/lib/crypto.js');
   return { ...actual, decrypt: (v: string) => v.replace(/^enc:/, '') };
+});
+// What the standby's env file holds is what this test is about: the file itself is not written.
+vi.mock('../../src/lib/secretFile.js', async () => {
+  const actual = await vi.importActual<typeof import('../../src/lib/secretFile.js')>('../../src/lib/secretFile.js');
+  return { ...actual, writeSecretFile: vi.fn((_dir: string, name: string, content: string) => { h.envFiles.push(content); return { path: `<tmp>/${name}`, cleanup: () => undefined }; }) };
 });
 vi.mock('../../src/lib/exec.js', async () => {
   const actual = await vi.importActual<typeof import('../../src/lib/exec.js')>('../../src/lib/exec.js');
@@ -32,11 +37,12 @@ vi.mock('../../src/lib/exec.js', async () => {
 });
 
 import {
-  containerExists, containerFacts, createStandbyVolume, prepareStandbyArgs, prepareStandbyVolume, primaryLsn, promoteStandby, removePrimaryContainer, resetRestoreSetting,
-  runStandbyArgs, setPrimaryReadOnly, standbyContainerName, standbyServerArgs, standbySettings, standbySpec, standbyState, standbyVolumeName, startStandby,
-  stopAndRemoveStandby, switchWal,
+  allowStandbyReplication, containerExists, containerFacts, createStandbyVolume, prepareStandbyArgs, prepareStandbyVolume, primaryLsn, promoteStandby, removePrimaryContainer, resetRestoreSetting,
+  runStandbyArgs, setPrimaryReadOnly, standbyContainerName, standbyServerArgs, standbySettings, standbySpec, standbyState, standbyVolumeName, startStandby, stopAndRemoveStandby, streamingNow, switchWal,
 } from '../../src/engine/postgresStandby.js';
 import { PITR_ARCHIVE_COMMAND, PITR_RESTORE_COMMAND } from '../../src/engine/pitrArchive.js';
+import { cmdStreams, standbyCmdAsExpected, standbyConninfo } from '../../src/engine/standbySpec.js';
+import { STANDBY_REPLICATION_SCRIPT, standbyReplicationArgs } from '../../src/lib/databaseStandbyNames.js';
 
 const row = (over: Partial<Database> = {}): Database => ({
   id: 7, name: 'main', slug: 'main', engine: 'postgres', version: '18', status: 'running', containerName: 'nd-db-main', volumeName: 'nd-db-main-data',
@@ -47,6 +53,7 @@ const row = (over: Partial<Database> = {}): Database => ({
 beforeEach(() => {
   h.calls = [];
   h.answers = {};
+  h.envFiles = [];
 });
 
 describe('names', () => {
@@ -59,8 +66,23 @@ describe('names', () => {
     expect(standbySpec(row({ version: '16', pitrArchiveVolume: 'nd-db-main-data-wal', volumeName: 'nd-db-main-data-sb2' }), 5)).toMatchObject({ archive: 'nd-db-main-data-wal', mount: '/var/lib/postgresql/data', dataDir: '/var/lib/postgresql/data' });
   });
 
-  it('the server archives while it is a standby, and answers reads', () => {
-    expect(standbyServerArgs()).toEqual(['-c', 'archive_mode=always', '-c', `archive_command=${PITR_ARCHIVE_COMMAND}`, '-c', 'hot_standby=on']);
+  it('the server archives while it is a standby, and answers reads; with streaming, the WAL receiver knows where the primary is', () => {
+    const alone = ['-c', 'archive_mode=always', '-c', `archive_command=${PITR_ARCHIVE_COMMAND}`, '-c', 'hot_standby=on'];
+    expect(standbyServerArgs()).toEqual(alone);
+    expect(standbyServerArgs(null)).toEqual(alone);
+    // The primary's container on the network they share, the image's port, and the database's own user; never the password.
+    const conninfo = standbyConninfo('nd-db-main', 'nine');
+    expect(conninfo).toBe('host=nd-db-main port=5432 user=nine');
+    expect(standbyServerArgs(conninfo)).toEqual([...alone, '-c', `primary_conninfo=${conninfo}`]);
+    expect(() => standbyConninfo('nd-db-main', 'nine; rm -rf /')).toThrow('cannot go into a connection string');
+    expect(() => standbyConninfo('other', 'nine')).toThrow('Not the container of a managed database');
+    // What Docker says of a command: whether it streams, and whether it is one the product starts a standby of with.
+    expect(cmdStreams(alone)).toBe(false);
+    expect(cmdStreams(standbyServerArgs(conninfo))).toBe(true);
+    expect(standbyCmdAsExpected(alone, 'nd-db-main', 'nine')).toBe(true);
+    expect(standbyCmdAsExpected(standbyServerArgs(conninfo), 'nd-db-main', 'nine')).toBe(true);
+    expect(standbyCmdAsExpected(standbyServerArgs(standbyConninfo('nd-db-other', 'nine')), 'nd-db-main', 'nine')).toBe(false);
+    expect(standbyCmdAsExpected(['-c', 'archive_mode=on'], 'nd-db-main', 'nine')).toBe(false);
   });
 });
 
@@ -117,6 +139,25 @@ describe('the standby’s container', () => {
     // The password is in the 0600 file the path points at, never on the argv.
     expect(run.some((a) => a.includes('secret'))).toBe(false);
     expect(h.calls.find((c) => c.args[0] === 'rm')!.args).toEqual(['rm', '-f', 'nd-db-main-standby']);
+    // On the archive alone: the database's own environment, and no more.
+    expect(h.envFiles).toEqual(['POSTGRES_USER=nine\nPOSTGRES_PASSWORD=secret\nPOSTGRES_DB=app\n']);
+  });
+
+  it('with streaming, the command names the primary and the env file carries the password once more for the WAL receiver', async () => {
+    const spec = standbySpec(row(), 4);
+    const conninfo = standbyConninfo('nd-db-main', 'nine');
+    const args = runStandbyArgs(row(), spec, 4, null, true);
+    expect(args.slice(args.indexOf('postgres:18') + 1)).toEqual(standbyServerArgs(conninfo));
+    expect(args.at(-1)).toBe(`primary_conninfo=${conninfo}`);
+    // Without a container of the primary there is nothing to stream to.
+    expect(() => runStandbyArgs(row({ containerName: null }), spec, 4, null, true)).toThrow('no container name');
+    await startStandby(row(), spec, 4, () => undefined, true);
+    const run = h.calls.find((c) => c.args[0] === 'run' && c.args.includes('-d'))!.args;
+    expect(run.some((a) => a.includes('secret'))).toBe(false);
+    // The same password the container already carries for the day it is promoted, nothing new.
+    expect(h.envFiles).toEqual(['POSTGRES_USER=nine\nPOSTGRES_PASSWORD=secret\nPOSTGRES_DB=app\nPGPASSWORD=secret\n']);
+    // A row that names its own user streams as that user.
+    expect(runStandbyArgs(row({ username: 'app_owner' }), spec, 4, null, true).at(-1)).toBe('primary_conninfo=host=nd-db-main port=5432 user=app_owner');
   });
 
   it('stops cleanly and is removed with its anonymous volumes; the primary’s container goes the same way, its volume stays', async () => {
@@ -132,16 +173,41 @@ describe('the standby’s container', () => {
 describe('what is asked of the servers', () => {
   const psql = (sql: string) => ['exec', '-u', 'postgres', 'nd-db-main-standby', 'psql', '-h', '/var/run/postgresql', '-U', 'nine', '-d', 'postgres', '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-c', sql];
 
-  it('the standby says whether it is in recovery and how far it has replayed; silence is null', async () => {
+  it('the standby says whether it is in recovery, how far it has replayed and how it receives; silence is null', async () => {
+    h.answers['pg_is_in_recovery()'] = 't|0/4000000|streaming\n';
+    expect(await standbyState('nd-db-main-standby')).toEqual({ inRecovery: true, replayLsn: '0/4000000', receiver: 'streaming' });
+    expect(streamingNow(await standbyState('nd-db-main-standby'))).toBe(true);
+    h.answers['pg_is_in_recovery()'] = 't|0/4000000|catchup\n';
+    expect(streamingNow(await standbyState('nd-db-main-standby'))).toBe(true);
+    // Still trying to connect: not streaming yet. Nothing after the replay: the archive alone (an agent of 0.21.0 answers two columns).
+    h.answers['pg_is_in_recovery()'] = 't|0/4000000|connect\n';
+    expect(streamingNow(await standbyState('nd-db-main-standby'))).toBe(false);
+    h.answers['pg_is_in_recovery()'] = 't|0/4000000|\n';
+    expect(await standbyState('nd-db-main-standby')).toEqual({ inRecovery: true, replayLsn: '0/4000000', receiver: null });
     h.answers['pg_is_in_recovery()'] = 't|0/4000000\n';
-    expect(await standbyState('nd-db-main-standby')).toEqual({ inRecovery: true, replayLsn: '0/4000000' });
+    expect(await standbyState('nd-db-main-standby')).toEqual({ inRecovery: true, replayLsn: '0/4000000', receiver: null });
+    expect(streamingNow(null)).toBe(false);
     h.answers['pg_is_in_recovery()'] = 'f|\n';
-    expect(await standbyState('nd-db-main-standby')).toEqual({ inRecovery: false, replayLsn: null });
+    expect(await standbyState('nd-db-main-standby')).toEqual({ inRecovery: false, replayLsn: null, receiver: null });
     h.answers['pg_is_in_recovery()'] = '!Cannot connect to the Docker daemon';
     expect(await standbyState('nd-db-main-standby')).toBeNull();
     delete h.answers['pg_is_in_recovery()'];
     expect(await standbyState('nd-db-main-standby')).toBeNull();
-    expect(h.calls[0]!.args).toEqual(psql("SELECT pg_is_in_recovery(), coalesce(pg_last_wal_replay_lsn()::text, '')"));
+    expect(h.calls[0]!.args).toEqual(psql("SELECT pg_is_in_recovery(), coalesce(pg_last_wal_replay_lsn()::text, ''), coalesce((SELECT status FROM pg_stat_wal_receiver), '')"));
+  });
+
+  it('the primary is made to admit its standby: the catalogue’s script in its container, once; an answer that is neither added nor present is an error', async () => {
+    h.answers['standby streaming'] = 'added\n';
+    expect(await allowStandbyReplication(row())).toBe('added');
+    h.answers['standby streaming'] = 'present\n';
+    expect(await allowStandbyReplication(row())).toBe('present');
+    expect(h.calls.at(-1)!.args).toEqual(['exec', '-u', 'postgres', 'nd-db-main', 'sh', '-c', STANDBY_REPLICATION_SCRIPT, 'standby', 'nine']);
+    expect(h.calls.at(-1)!.args).toEqual(standbyReplicationArgs('nd-db-main', 'nine'));
+    h.answers['standby streaming'] = 'psql: error: connection refused\n';
+    await expect(allowStandbyReplication(row())).rejects.toThrow('did not say whether it admits a replication connection');
+    // A user that is not a role's name never reaches a command line.
+    expect(() => standbyReplicationArgs('nd-db-main', 'nine; x')).toThrow('cannot go into the replication rule');
+    await expect(allowStandbyReplication(row({ containerName: null }))).rejects.toThrow('no container name');
   });
 
   it('the primary switches its WAL and says where it is; the standby is promoted once, and a refusal to promote is an error', async () => {
@@ -174,10 +240,16 @@ describe('what is asked of the servers', () => {
     expect(await containerExists('nd-db-main')).toBe(false);
   });
 
-  it('asks Docker what it says of a container: its state, how often the policy restarted it, when it last started; gone is null, a daemon that does not answer is an error', async () => {
+  it('asks Docker what it says of a container: its state, how often the policy restarted it, when it last started, and whether its command streams; gone is null, a daemon that does not answer is an error', async () => {
     const key = '{{.State.Status}}';
-    h.answers[key] = 'restarting|9|2026-11-28T16:01:36.019868309Z\n';
-    expect(await containerFacts('nd-db-main')).toEqual({ status: 'restarting', restartCount: 9, startedAt: '2026-11-28T16:01:36.019868309Z' });
+    const cmd = (json: string) => `|${json}`;
+    h.answers[key] = `restarting|9|2026-11-28T16:01:36.019868309Z${cmd('["-c","archive_mode=on"]')}\n`;
+    expect(await containerFacts('nd-db-main')).toEqual({ status: 'restarting', restartCount: 9, startedAt: '2026-11-28T16:01:36.019868309Z', streaming: false });
+    // A standby on the archive alone, and one that streams; the archive command holds a `|` of its own, which stays in the command.
+    h.answers[key] = `running|0|2026-11-28T11:00:00.000000000Z${cmd(JSON.stringify(standbyServerArgs()))}\n`;
+    expect(await containerFacts('nd-db-main-standby')).toMatchObject({ streaming: false });
+    h.answers[key] = `running|0|2026-11-28T11:00:00.000000000Z${cmd(JSON.stringify(standbyServerArgs(standbyConninfo('nd-db-main', 'nine'))))}\n`;
+    expect(await containerFacts('nd-db-main-standby')).toEqual({ status: 'running', restartCount: 0, startedAt: '2026-11-28T11:00:00.000000000Z', streaming: true });
     // Docker 29 says it in lower case, older ones in upper case.
     h.answers[key] = '!`docker inspect nd-db-main` exited 1: error: no such object: nd-db-main';
     expect(await containerFacts('nd-db-main')).toBeNull();
@@ -188,6 +260,6 @@ describe('what is asked of the servers', () => {
     await expect(containerFacts('nd-db-main')).rejects.toThrow('Cannot connect');
     delete h.answers[key];
     await expect(containerFacts('nd-db-main')).rejects.toThrow('said nothing useful');
-    expect(h.calls.at(-1)!.args).toEqual(['inspect', 'nd-db-main', '--format', '{{.State.Status}}|{{.RestartCount}}|{{.State.StartedAt}}']);
+    expect(h.calls.at(-1)!.args).toEqual(['inspect', 'nd-db-main', '--format', '{{.State.Status}}|{{.RestartCount}}|{{.State.StartedAt}}|{{json .Config.Cmd}}']);
   });
 });

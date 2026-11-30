@@ -425,15 +425,16 @@ Requires agent 0.21.0 or newer (`db.upgrade`) and a sealed transport. The node o
 A PostgreSQL database on a node with point-in-time recovery on can have a standby from the same card as one on the panel host: **Database → Backups → Standby replica**. The build, the handover, the promotion, the automatic failover and the standby built again are the same; [the database guide, section 13, "On a node"](DATABASES_BACKUPS.md) says what they do.
 
 This is how it works on a node.
-- The panel keeps the record of the standby and asks the agent for each step (`db.standby`) on the node's own Docker: what Docker says of the database's container or of its standby's, one statement at a time, the size of the data directory and the room free, the standby's volume filled from a base backup, and a clean stop.
-- A statement goes by its name; the agent builds its text from the catalogue both share. No SQL crosses to the node.
-- The data volume, the WAL archive and every container a statement runs in are touched only when they carry the database's id (`ninedeploy.database.id`). A standby's container is recognised by its `ninedeploy.database.standby` label and must run the way the product starts it (its own volume, the archive, the standby's server flags).
+- The panel keeps the record of the standby and asks the agent for each step (`db.standby`) on the node's own Docker: what Docker says of the database's container or of its standby's, one statement at a time, the line in the primary's `pg_hba.conf` that admits its standby's connection, the size of the data directory and the room free, the standby's volume filled from a base backup, and a clean stop.
+- A statement goes by its name; the agent builds its text from the catalogue both share. No SQL crosses to the node, and no shell command either: the rule for `pg_hba.conf` is the catalogue's own script.
+- The data volume, the WAL archive and every container a statement runs in are touched only when they carry the database's id (`ninedeploy.database.id`). A standby's container is recognised by its `ninedeploy.database.standby` label and must run the way the product starts it (its own volume, the archive, the standby's server flags: on the archive alone, or streaming from the database's own container as its user — both are accepted, so an agent updated under a running standby does not refuse it).
 - The standby's container is started the way the node starts the database itself, on the database's own bridge `nd-dbnet-<slug>`; after a promotion its volume runs under the database's name, so attached services keep their hostname.
+- A standby streams from the primary when the agent is 0.22.0 or newer: its command names the primary's container and the database's user, and its env file carries the database's password once more as `PGPASSWORD`, for the WAL receiver. The command holds no secret.
 - A database that was promoted keeps the archive its primary wrote: the archive is named in every archive operation from then on. The node's retention keeps the base backup a live standby still replays from.
 
 Deleting the database is refused while the node cannot confirm the standby is gone (`502 node_standby_cleanup_unconfirmed`); `?force=true` names what was left.
 
-Requires agent 0.21.0 or newer (`db.standby`) and a sealed transport. The node owner turns it off with `NINEDEPLOY_AGENT_DATABASES=off` or `NINEDEPLOY_AGENT_PITR=off`, like every other node database feature.
+Requires agent 0.21.0 or newer (`db.standby`) and a sealed transport; 0.22.0 or newer for the standby to stream from the primary (an agent of 0.21.0 gets the standby on the archive alone, and the card says so). The node owner turns it off with `NINEDEPLOY_AGENT_DATABASES=off` or `NINEDEPLOY_AGENT_PITR=off`, like every other node database feature.
 
 ## OS security updates (G4.2)
 

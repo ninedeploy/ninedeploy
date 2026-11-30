@@ -56,24 +56,29 @@ describe('the waits of the automatic failover', () => {
 describe('a standby as the API shows it', () => {
   const row = {
     id: 4, databaseId: 9, status: 'ready', phase: null, containerName: 'nd-db-orders-standby', volumeName: 'nd-db-orders-data-sb4', baseBackup: 'nd-20261128T110000000Z',
-    previousVolume: null, replayLsn: null, lagBytes: null, measuredAt: null, handover: null, autoFailover: true, goneAfterSeconds: 120, silentAfterSeconds: 600, pauseAfter: 3,
+    previousVolume: null, replayLsn: null, lagBytes: null, measuredAt: null, streaming: true, handover: null, autoFailover: true, goneAfterSeconds: 120, silentAfterSeconds: 600, pauseAfter: 3,
     failoverReason: null, error: null, createdAt: '2026-11-28T11:00:00.000Z', readyAt: null, promotedAt: null, finalizedAt: null,
   };
 
-  it('carries its waits in seconds and its pause after, and refuses a row without them', () => {
+  it('carries its waits in seconds and its pause after, whether it streams, and refuses a row without them', () => {
     expect(databaseStandby.parse(row)).toEqual(row);
+    expect(databaseStandby.parse({ ...row, streaming: false })).toMatchObject({ streaming: false });
+    expect(databaseStandby.safeParse({ ...row, streaming: undefined }).success).toBe(false);
+    expect(databaseStandby.safeParse({ ...row, streaming: 'yes' }).success).toBe(false);
     expect(databaseStandby.safeParse({ ...row, goneAfterSeconds: undefined }).success).toBe(false);
     expect(databaseStandby.safeParse({ ...row, silentAfterSeconds: '600' }).success).toBe(false);
     expect(databaseStandby.safeParse({ ...row, pauseAfter: 1.5 }).success).toBe(false);
   });
 
-  it('is read by the status, with a failover in waiting, the volume a promotion left, or neither', () => {
-    expect(standbyStatus.parse({ databaseId: 9, standby: row, refusal: null, promoteRefusal: null, failover: null, previous: null })).toMatchObject({ standby: { autoFailover: true, goneAfterSeconds: 120 } });
+  it('is read by the status, with a failover in waiting, the volume a promotion left, why it does not stream, or neither', () => {
+    expect(standbyStatus.parse({ databaseId: 9, standby: row, refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null })).toMatchObject({ standby: { autoFailover: true, goneAfterSeconds: 120, streaming: true } });
     expect(standbyStatus.parse({
       databaseId: 9, standby: null, refusal: { code: 'standby_pitr', message: 'Turn it on.' }, promoteRefusal: null,
       failover: { since: '2026-11-28T11:05:00.000Z', at: '2026-11-28T11:07:00.000Z', reason: 'its container is gone' },
       previous: { standbyId: 3, volumeName: 'nd-db-orders-data', promotedAt: null, automatic: true },
-    })).toMatchObject({ failover: { reason: 'its container is gone' }, previous: { automatic: true } });
+      streamingRefusal: { code: 'standby_agent_streams', message: 'The node\u2019s agent is too old to stream a standby from its primary.' },
+    })).toMatchObject({ failover: { reason: 'its container is gone' }, previous: { automatic: true }, streamingRefusal: { code: 'standby_agent_streams' } });
     expect(standbyStatus.safeParse({ databaseId: 9, standby: row, refusal: null, promoteRefusal: null, failover: null }).success).toBe(false);
+    expect(standbyStatus.safeParse({ databaseId: 9, standby: row, refusal: null, promoteRefusal: null, failover: null, previous: null }).success).toBe(false);
   });
 });

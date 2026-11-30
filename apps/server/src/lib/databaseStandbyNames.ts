@@ -38,11 +38,13 @@ export interface StandbyStatement {
 
 /**
  * Every statement a standby's upkeep runs. The standby's answers are read
- * with `-At`: `t|0/3000000` (in recovery, and replayed up to), `t` (`pg_promote`).
+ * with `-At`: `t|0/3000000|streaming` (in recovery, replayed up to, and how
+ * it receives: `streaming`, `catchup`, `startup` or `connect` from the
+ * primary, nothing when it replays the archive only), `t` (`pg_promote`).
  */
 export const STANDBY_STATEMENTS = {
-  /** `pg_is_in_recovery()` and `pg_last_wal_replay_lsn()` (empty before the standby replayed anything). */
-  'standby.replayState': { text: "SELECT pg_is_in_recovery(), coalesce(pg_last_wal_replay_lsn()::text, '')", timeoutMs: 15_000, target: 'standby', script: false },
+  /** `pg_is_in_recovery()`, `pg_last_wal_replay_lsn()` (empty before the standby replayed anything), and the WAL receiver's status. */
+  'standby.replayState': { text: "SELECT pg_is_in_recovery(), coalesce(pg_last_wal_replay_lsn()::text, ''), coalesce((SELECT status FROM pg_stat_wal_receiver), '')", timeoutMs: 15_000, target: 'standby', script: false },
   /** `pg_current_wal_lsn()` of the primary. */
   'standby.currentLsn': { text: 'SELECT pg_current_wal_lsn()', timeoutMs: 15_000, target: 'database', script: false },
   /** Ends the current segment, so the archive gets everything committed so far; answers the LSN it switched at. */
@@ -88,6 +90,39 @@ const target = z.enum(['database', 'standby']);
 const baseLabel = z.string().regex(/^nd-[0-9TZ]{16,24}$/);
 
 /**
+ * The line the primary's `pg_hba.conf` gets for its standby. The image's file
+ * admits a replication connection over the socket only. `all` for the host
+ * and the role gives nothing the file's last line (`host all all all
+ * scram-sha-256`) does not: a replication connection still needs a role with
+ * REPLICATION, and of those the database's own user is the only one.
+ */
+export const STANDBY_REPLICATION_RULE = 'host replication all all scram-sha-256';
+/** How the line is told from the image's own, so that it is added once. */
+const STANDBY_REPLICATION_MARK = 'ninedeploy: standby streaming';
+
+/**
+ * Run in the primary's container as the image's `postgres` user, with the
+ * database's user as `$1` ({@link standbyReplicationArgs}): appends the rule
+ * to the server's `hba_file` once, and makes the server read the file again.
+ * Answers `added` or `present`. The file is in the data directory, so every
+ * standby copy has the line: a promoted standby admits the standby built
+ * after it without another word.
+ */
+export const STANDBY_REPLICATION_SCRIPT = [
+  'set -eu',
+  'f="$(psql -h /var/run/postgresql -U "$1" -d postgres -X -At -c \'SHOW hba_file\')"',
+  '[ -s "$f" ]',
+  `if grep -q '${STANDBY_REPLICATION_MARK}' "$f"; then echo present; else printf '%s  # %s\\n' '${STANDBY_REPLICATION_RULE}' '${STANDBY_REPLICATION_MARK}' >> "$f"; echo added; fi`,
+  'psql -h /var/run/postgresql -U "$1" -d postgres -X -At -q -c \'SELECT pg_reload_conf()\' >/dev/null',
+].join('; ');
+
+/** `docker exec … sh` for the replication rule in `container`, as the image's `postgres` user; `user` is the database's own, a PostgreSQL role's name: nothing else may stand on that command line. */
+export function standbyReplicationArgs(container: string, user: string): string[] {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(user)) throw new Error('The user of the database cannot go into the replication rule');
+  return ['exec', '-u', 'postgres', container, 'sh', '-c', STANDBY_REPLICATION_SCRIPT, 'standby', user];
+}
+
+/**
  * The database a standby op is about. Its names are the row's on the node,
  * and `archive` is the volume its WAL is archived to: `<data volume>-wal`,
  * or the one a promoted standby's database keeps (the archive stays where
@@ -102,6 +137,8 @@ export const nodeStandbyRequest = z.discriminatedUnion('action', [
   z.object({ action: z.literal('facts'), database: nodeStandbyIdentity, target }).strict(),
   /** One statement of the catalogue. */
   z.object({ action: z.literal('sql'), database: nodeStandbyIdentity, target, statement: z.string().min(1).max(64) }).strict(),
+  /** The line in the primary's `pg_hba.conf` that admits its standby's replication connection; added once, and the file is read again. */
+  z.object({ action: z.literal('replicationRule'), database: nodeStandbyIdentity }).strict(),
   /** The size of the data directory, or the room free where it lives: both read in the database's own container. */
   z.object({ action: z.literal('measure'), database: nodeStandbyIdentity, what: z.enum(['size', 'free']) }).strict(),
   /** Fill standby `standbyId`'s volume from base backup `label`, and make it a standby. */

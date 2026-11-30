@@ -2306,6 +2306,8 @@ export const databaseStandbys = sqliteTable(
     replayLsn: text('replay_lsn'),
     lagBytes: integer('lag_bytes'),
     measuredAt: integer('measured_at', { mode: 'timestamp' }),
+    /** Whether the standby streamed from the primary at the last measure (a few tenths of a second behind); false while it replays the archive alone (a node's agent too old to stream, or a connection that fell back to the archive). */
+    streaming: integer('streaming', { mode: 'boolean' }).notNull().default(false),
     /** How the primary was left: `planned` (it answered and was stopped once the standby had caught up) or `unplanned` (it did not answer; what it had not archived is missing). */
     handover: text('handover'),
     /** The panel promotes the standby by itself when the primary does not come back (lib/databaseStandby.ts). Off until an admin arms it. */

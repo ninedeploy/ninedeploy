@@ -14,22 +14,23 @@ import { decrypt } from '../lib/crypto.js';
 import { ensureDockerImage } from '../lib/dockerPull.js';
 import { capture, run } from '../lib/exec.js';
 import { writeSecretFile } from '../lib/secretFile.js';
-import { STANDBY_STATEMENTS, standbyPsqlArgs, type StandbyStatement } from '../lib/databaseStandbyNames.js';
+import { STANDBY_STATEMENTS, standbyPsqlArgs, standbyReplicationArgs, type StandbyStatement } from '../lib/databaseStandbyNames.js';
 import { containerRunning, createDockerVolume, databaseVolumeLabels, ENGINES } from './database.js';
 import { NETWORK } from './proxy.js';
 import { PITR_ARCHIVE_MOUNT } from './pitrArchive.js';
-import { standbyLabels, standbyServerArgs, type StandbySpec } from './standbySpec.js';
+import { cmdStreams, standbyConninfo, standbyLabels, standbyServerArgs, type StandbySpec } from './standbySpec.js';
 
 export { PREPARE_TIMEOUT_MS, prepareStandbyArgs, prepareStandbyVolume, standbyContainerName, standbyLabels, standbyServerArgs, standbySpec, standbySettings, standbyVolumeName, type StandbySpec } from './standbySpec.js';
 
 const swallow = () => {};
+const userOf = (d: Pick<Database, 'username'>): string => d.username ?? 'nine';
 
 export async function createStandbyVolume(d: Database, spec: StandbySpec, standbyId: number, log: (line: string) => void): Promise<void> {
   await createDockerVolume(spec.volume, log, { ...databaseVolumeLabels(d), ...standbyLabels(d, standbyId), 'ninedeploy.database.container': spec.name });
 }
 
-/** The docker argv that starts the standby: it comes back with the daemon, and nothing but this panel stops it. */
-export function runStandbyArgs(d: Database, spec: StandbySpec, standbyId: number, envFile: string | null): string[] {
+/** The docker argv that starts the standby: it comes back with the daemon, and nothing but this panel stops it. With `streaming`, it also streams from the primary (engine/standbySpec.ts). */
+export function runStandbyArgs(d: Database, spec: StandbySpec, standbyId: number, envFile: string | null, streaming = false): string[] {
   const args = ['run', '-d', '--name', spec.name, '--network', NETWORK, '--restart', 'unless-stopped'];
   if (d.cpuShares > 0) args.push('--cpu-shares', String(d.cpuShares));
   if (d.cpuLimitMilli > 0) args.push('--cpus', String(d.cpuLimitMilli / 1000));
@@ -37,38 +38,64 @@ export function runStandbyArgs(d: Database, spec: StandbySpec, standbyId: number
   for (const [key, value] of Object.entries(standbyLabels(d, standbyId))) args.push('--label', `${key}=${value}`);
   args.push('-v', `${spec.volume}:${spec.mount}`, '-v', `${spec.archive}:${PITR_ARCHIVE_MOUNT}`);
   if (envFile) args.push('--env-file', envFile);
-  args.push(spec.image, ...standbyServerArgs());
+  if (streaming && !d.containerName) throw new Error('database has no container name');
+  args.push(spec.image, ...standbyServerArgs(streaming && d.containerName ? standbyConninfo(d.containerName, userOf(d)) : null));
   return args;
 }
 
-/** Start the standby. Its password travels in a 0600 env-file, as the primary's does. */
-export async function startStandby(d: Database, spec: StandbySpec, standbyId: number, log: (line: string) => void): Promise<void> {
+/**
+ * Start the standby. Its password travels in a 0600 env-file, as the primary's
+ * does. When it streams, the same password is also `PGPASSWORD` in that file:
+ * the WAL receiver takes it from the environment, so the container's command
+ * stays without a secret.
+ */
+export async function startStandby(d: Database, spec: StandbySpec, standbyId: number, log: (line: string) => void, streaming = false): Promise<void> {
   await ensureDockerImage(spec.image, log);
   await run('docker', ['rm', '-f', spec.name], {}, swallow).catch(() => undefined);
-  const vars = ENGINES.postgres!.env(decrypt(d.passwordEncrypted));
-  const envFile = writeSecretFile('nd-db', 'database.env', `${Object.entries(vars).map(([k, v]) => `${k}=${v}`).join('\n')}\n`);
-  log(`Starting standby ${spec.name} on ${spec.volume} …`);
+  const password = decrypt(d.passwordEncrypted);
+  const vars = ENGINES.postgres!.env(password);
+  const envFile = writeSecretFile('nd-db', 'database.env', `${Object.entries(streaming ? { ...vars, PGPASSWORD: password } : vars).map(([k, v]) => `${k}=${v}`).join('\n')}\n`);
+  log(`Starting standby ${spec.name} on ${spec.volume}${streaming ? ', streaming from the primary' : ''} …`);
   try {
-    await run('docker', runStandbyArgs(d, spec, standbyId, envFile.path), {}, log);
+    await run('docker', runStandbyArgs(d, spec, standbyId, envFile.path, streaming), {}, log);
   } finally {
     envFile.cleanup();
   }
+}
+
+/**
+ * The line in the primary's `pg_hba.conf` that admits its standby's
+ * replication connection, and the server reading the file again
+ * (lib/databaseStandbyNames.ts). Answers `added` or `present`.
+ */
+export async function allowStandbyReplication(d: Database): Promise<'added' | 'present'> {
+  if (!d.containerName) throw new Error('database has no container name');
+  const answer = (await capture('docker', standbyReplicationArgs(d.containerName, userOf(d)), { timeoutMs: 30_000 })).trim();
+  if (answer !== 'added' && answer !== 'present') throw new Error(`The primary did not say whether it admits a replication connection (it said: ${answer.slice(0, 120) || 'nothing'})`);
+  return answer;
 }
 
 export interface StandbyState {
   inRecovery: boolean;
   /** `pg_last_wal_replay_lsn()`; null before the standby replayed anything. */
   replayLsn: string | null;
+  /**
+   * How the standby receives from the primary: `streaming`, `catchup`,
+   * `startup` or `connect`; null when it replays the archive only (or an
+   * older agent answers, which cannot say).
+   */
+  receiver: string | null;
 }
 
-const userOf = (d: Pick<Database, 'username'>): string => d.username ?? 'nine';
+/** A state whose standby is connected to its primary and receiving from it. */
+export const streamingNow = (state: StandbyState | null): boolean => state?.receiver === 'streaming' || state?.receiver === 'catchup';
 
 /** What the standby's server says, or null while it does not answer (starting, or down). */
 export async function standbyState(container: string, user = 'nine'): Promise<StandbyState | null> {
   try {
-    const [inRecovery, replayLsn] = (await capture('docker', standbyPsqlArgs(container, user, STANDBY_STATEMENTS['standby.replayState']), { timeoutMs: 15_000 })).trim().split('|');
+    const [inRecovery, replayLsn, receiver] = (await capture('docker', standbyPsqlArgs(container, user, STANDBY_STATEMENTS['standby.replayState']), { timeoutMs: 15_000 })).trim().split('|');
     if (inRecovery !== 't' && inRecovery !== 'f') return null;
-    return { inRecovery: inRecovery === 't', replayLsn: replayLsn || null };
+    return { inRecovery: inRecovery === 't', replayLsn: replayLsn || null, receiver: receiver || null };
   } catch {
     return null;
   }
@@ -148,6 +175,8 @@ export interface ContainerFacts {
   restartCount: number;
   /** When the container last started: another value means another start (by the policy or by hand). */
   startedAt: string;
+  /** Whether the container's command streams from a primary (a standby started with `primary_conninfo`); false for a primary, and for a standby on the archive alone. */
+  streaming: boolean;
 }
 
 /**
@@ -161,9 +190,12 @@ export interface ContainerFacts {
  */
 export async function containerFacts(name: string): Promise<ContainerFacts | null> {
   try {
-    const [status, restartCount, startedAt] = (await capture('docker', ['inspect', name, '--format', '{{.State.Status}}|{{.RestartCount}}|{{.State.StartedAt}}'], { timeoutMs: 15_000 })).trim().split('|');
+    // The command comes last and may hold `|` itself (the archive command does): everything after the third is its JSON.
+    const [status, restartCount, startedAt, ...command] = (await capture('docker', ['inspect', name, '--format', '{{.State.Status}}|{{.RestartCount}}|{{.State.StartedAt}}|{{json .Config.Cmd}}'], { timeoutMs: 15_000 })).trim().split('|');
     if (!status || startedAt === undefined) throw new Error(`docker inspect said nothing useful about ${name}`);
-    return { status, restartCount: Number.parseInt(restartCount ?? '', 10) || 0, startedAt };
+    const cmd: string[] = command.length ? (JSON.parse(command.join('|')) as string[]) : [];
+    if (!Array.isArray(cmd)) throw new Error(`docker inspect said nothing useful about the command of ${name}`);
+    return { status, restartCount: Number.parseInt(restartCount ?? '', 10) || 0, startedAt, streaming: cmdStreams(cmd) };
   } catch (err) {
     if (/no such object/i.test(err instanceof Error ? err.message : String(err))) return null;
     throw err;

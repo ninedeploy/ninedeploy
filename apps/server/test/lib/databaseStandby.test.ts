@@ -40,8 +40,9 @@ const bytes = (hex: string): number => Number.parseInt(hex, 16);
  * the standby has replayed, and the volumes that exist. Every step the
  * library takes is written to `calls`. The clock is the world's own: a sleep
  * moves it, so a wait ends when the code decides, not when the test is tired.
+ * `over` replaces a hand; `worldOver` sets what the world is like.
  */
-function world(over: Partial<StandbyDeps> = {}) {
+function world(over: Partial<StandbyDeps> = {}, worldOver: Partial<{ streams: boolean; configured: boolean; receiver: string | null }> = {}) {
   const calls: string[] = [];
   const w = {
     primaryRunning: true,
@@ -52,16 +53,25 @@ function world(over: Partial<StandbyDeps> = {}) {
     standbyRunning: false,
     inRecovery: true,
     replay: null as string | null,
+    /** How the standby's WAL receiver says it receives from the primary; null when it replays the archive only. */
+    receiver: null as string | null,
+    /** Whether the host can stream a standby from its primary (a node's agent may be too old to). */
+    streams: true,
+    /** Whether the standby's command streams, as Docker would say of it: it is, when it was started with streaming. */
+    configured: false,
     readOnly: false,
     clock: T0,
     /** What Docker would say of the primary's container; null when there is none, undefined when Docker itself does not answer. */
-    facts: { status: 'running', restartCount: 0, startedAt: '2026-11-28T10:00:00Z' } as ContainerFacts | null | undefined,
+    facts: { status: 'running', restartCount: 0, startedAt: '2026-11-28T10:00:00Z', streaming: false } as ContainerFacts | null | undefined,
     volumes: new Set(['nd-db-orders-data']),
+    ...worldOver,
   };
   const deps: StandbyDeps = {
     containerRunning: async (container) => (container === 'nd-db-orders' ? w.primaryRunning : w.standbyRunning),
-    containerFacts: async () => {
+    containerFacts: async (container) => {
       if (w.facts === undefined) throw new Error('`docker inspect` exited 1: Cannot connect to the Docker daemon');
+      // The standby's own container runs when the standby does, and streams when it was started with it.
+      if (container === 'nd-db-orders-standby') return { status: w.standbyRunning ? 'running' : 'exited', restartCount: 0, startedAt: '2026-11-28T10:00:00Z', streaming: w.configured };
       return w.facts;
     },
     switchWal: async () => { calls.push('switch-wal'); w.replay = '0/4000000'; return '0/4000000'; },
@@ -70,7 +80,7 @@ function world(over: Partial<StandbyDeps> = {}) {
       if (!w.answers) throw new Error('`docker exec` exited 1: connection refused');
       return '0/5000000';
     },
-    state: async () => (w.standbyRunning ? { inRecovery: w.inRecovery, replayLsn: w.replay } : null),
+    state: async () => (w.standbyRunning ? { inRecovery: w.inRecovery, replayLsn: w.replay, receiver: w.receiver } : null),
     setReadOnly: async (_d, readOnly) => { calls.push(`read-only ${readOnly}`); w.readOnly = readOnly; },
     waitReady: async (container) => { calls.push(`ready ${container}`); },
     promote: async () => { calls.push('promote'); w.inRecovery = false; },
@@ -88,7 +98,17 @@ function world(over: Partial<StandbyDeps> = {}) {
     }),
     createVolume: async (d, id) => { calls.push(`create-volume nd-db-${d.slug}-data-sb${id}`); w.volumes.add(`nd-db-${d.slug}-data-sb${id}`); },
     prepareVolume: async (_d, _id, label) => { calls.push(`prepare ${label}`); },
-    startStandby: async () => { calls.push('start-standby'); w.standbyRunning = true; w.inRecovery = true; w.replay = '0/3000000'; },
+    startStandby: async (_d, _id, _log, streaming) => {
+      calls.push('start-standby');
+      w.standbyRunning = true;
+      w.inRecovery = true;
+      w.replay = '0/3000000';
+      w.configured = streaming;
+      // A standby started with streaming connects at once (measured: within a second).
+      w.receiver = streaming ? 'streaming' : null;
+    },
+    canStream: async () => w.streams,
+    allowStreaming: async () => { calls.push('allow-streaming'); return w.streams; },
     volumeExists: async (name) => w.volumes.has(name),
     removeVolume: async (name) => { calls.push(`remove-volume ${name}`); w.volumes.delete(name); },
     dataDirBytes: async () => 1024 * 1024,
@@ -185,9 +205,9 @@ describe('building a standby', () => {
     const s = await createStandby(db, d, 7, () => undefined, deps);
     expect(s).toMatchObject({ status: 'building', phase: 'backup', containerName: 'nd-db-orders-standby', volumeName: SB_VOLUME });
     await until(async () => expect((await liveStandby(db, d.id))?.status).toBe('ready'));
-    expect(calls).toEqual(['base-backup', `create-volume ${SB_VOLUME}`, `prepare ${BASE}`, 'start-standby', 'ready nd-db-orders-standby']);
+    expect(calls).toEqual(['base-backup', `create-volume ${SB_VOLUME}`, `prepare ${BASE}`, 'allow-streaming', 'start-standby', 'ready nd-db-orders-standby']);
     // The primary is at 0/5000000, the standby has replayed up to 0/3000000: 2 MiB behind.
-    expect(await liveStandby(db, d.id)).toMatchObject({ status: 'ready', phase: null, baseBackup: BASE, replayLsn: '0/3000000', lagBytes: bytes('5000000') - bytes('3000000'), error: null });
+    expect(await liveStandby(db, d.id)).toMatchObject({ status: 'ready', phase: null, baseBackup: BASE, replayLsn: '0/3000000', lagBytes: bytes('5000000') - bytes('3000000'), streaming: true, error: null });
     expect(w.volumes.has(SB_VOLUME)).toBe(true);
     expect(audits.map((a) => a.action)).toEqual(['database.standby_create']);
     // One live standby per database; its base backup is pinned against the retention.
@@ -231,6 +251,126 @@ describe('building a standby', () => {
   });
 });
 
+describe('streaming from the primary', () => {
+  it('the build has the primary admit the standby\u2019s connection, then starts the standby with streaming; the row says it streams', async () => {
+    const { deps, calls, w } = world();
+    const { d } = await readyStandby(deps);
+    expect(calls.slice(3, 5)).toEqual(['allow-streaming', 'start-standby']);
+    expect(w.configured).toBe(true);
+    expect(await liveStandby(db, d.id)).toMatchObject({ status: 'ready', streaming: true });
+  });
+
+  it('a host that cannot stream (a node whose agent is too old) gets the standby on the archive alone', async () => {
+    const { deps, calls, w } = world({}, { streams: false });
+    const { d } = await readyStandby(deps);
+    expect(w.configured).toBe(false);
+    expect(await liveStandby(db, d.id)).toMatchObject({ status: 'ready', streaming: false, error: null });
+    expect(calls).toContain('start-standby');
+  });
+
+  it('a primary that cannot be made to admit the connection fails the build, and nothing is started', async () => {
+    const { deps, calls } = world({ allowStreaming: async () => { throw new Error('The primary did not say whether it admits a replication connection (it said: nothing)'); } });
+    const d = await insertDb();
+    const s = await createStandby(db, d, 7, () => undefined, deps);
+    await until(async () => expect((await standbyRow(s.id)).status).toBe('failed'));
+    expect((await standbyRow(s.id)).error).toContain('admits a replication connection');
+    expect(calls).not.toContain('start-standby');
+  });
+
+  it('a standby built to stream that has not connected yet is ready all the same, and says it does not stream', async () => {
+    // The WAL receiver is given half a minute to connect; it is not insisted on, for the standby catches up from the archive until it does.
+    const { deps, w } = world({ startStandby: async () => { w.configured = true; w.standbyRunning = true; w.inRecovery = true; w.replay = '0/3000000'; } });
+    const { d } = await readyStandby(deps);
+    expect(w.clock - T0).toBe(30_000);
+    expect(await liveStandby(db, d.id)).toMatchObject({ status: 'ready', streaming: false });
+  });
+
+  it('a ready standby started without streaming is started again with it once its host can; the next pass only measures', async () => {
+    const { deps, calls, w } = world({}, { streams: false });
+    const { d } = await readyStandby(deps);
+    calls.length = 0;
+    // The node's agent was updated: the host can stream now.
+    w.streams = true;
+    await measureStandby(db, (await liveStandby(db, d.id))!, deps);
+    expect(calls).toEqual(['allow-streaming', 'start-standby', 'ready nd-db-orders-standby']);
+    expect(w.configured).toBe(true);
+    calls.length = 0;
+    await measureStandby(db, (await liveStandby(db, d.id))!, deps);
+    expect(calls).toEqual([]);
+    expect(await liveStandby(db, d.id)).toMatchObject({ status: 'ready', streaming: true });
+  });
+
+  it('a start that does not take is not repeated on every pass: once in ten minutes', async () => {
+    const { deps, w } = world();
+    const { d } = await readyStandby(deps);
+    let starts = 0;
+    deps.startStandby = async () => { starts++; };
+    // Docker keeps saying the standby's command does not stream: the start does not take.
+    w.configured = false;
+    const s = (await liveStandby(db, d.id))!;
+    await measureStandby(db, s, deps);
+    await measureStandby(db, s, deps);
+    expect(starts).toBe(1);
+    w.clock += 10 * 60_000;
+    await measureStandby(db, s, deps);
+    expect(starts).toBe(2);
+  });
+
+  it('a host that still cannot stream is asked once in ten minutes, and its primary is left alone', async () => {
+    const { deps, calls } = world({}, { streams: false });
+    const { d } = await readyStandby(deps);
+    calls.length = 0;
+    const s = (await liveStandby(db, d.id))!;
+    // Asked whether it can (for a node, the agent's version), and answered no: nothing is started.
+    await measureStandby(db, s, deps);
+    expect(calls).toEqual(['allow-streaming']);
+    await measureStandby(db, s, deps);
+    expect(calls).toEqual(['allow-streaming']);
+  });
+
+  it('a standby that streams and fell back to the archive is left alone: measured as not streaming until it receives again', async () => {
+    const { deps, calls, w } = world();
+    const { d } = await readyStandby(deps);
+    calls.length = 0;
+    w.receiver = null;
+    await measureStandby(db, (await liveStandby(db, d.id))!, deps);
+    expect(await liveStandby(db, d.id)).toMatchObject({ status: 'ready', streaming: false });
+    expect(calls).toEqual([]);
+    w.receiver = 'catchup';
+    await measureStandby(db, (await liveStandby(db, d.id))!, deps);
+    expect(await liveStandby(db, d.id)).toMatchObject({ streaming: true });
+    // Still trying to connect: not streaming yet.
+    w.receiver = 'connect';
+    await measureStandby(db, (await liveStandby(db, d.id))!, deps);
+    expect(await liveStandby(db, d.id)).toMatchObject({ streaming: false });
+  });
+
+  it('a standby that is not running is measured as not streaming, and says it is down', async () => {
+    const { deps, w } = world();
+    const { d } = await readyStandby(deps);
+    w.standbyRunning = false;
+    await measureStandby(db, (await liveStandby(db, d.id))!, deps);
+    expect(await liveStandby(db, d.id)).toMatchObject({ streaming: false, error: expect.stringContaining('not running') });
+  });
+
+  it('the page is told why a standby does not stream on a node whose agent is too old, and nothing else', async () => {
+    const { deps, w } = world({}, { streams: false });
+    const { d } = await readyStandby(deps);
+    const refusal = (await standbyStatus(db, d, deps)).streamingRefusal!;
+    expect(refusal.code).toBe('standby_agent_streams');
+    expect(refusal.message).toContain('0.22.0 or newer');
+    // A host that cannot say whether it can: that is what the page says, not a guess.
+    const unsure = await standbyStatus(db, d, world({ canStream: async () => { throw new Error('the server row could not be read'); } }).deps);
+    expect(unsure.streamingRefusal).toMatchObject({ code: 'conflict', message: 'the server row could not be read' });
+    // A host that can stream says nothing, whether the standby streams or fell back for now.
+    w.streams = true;
+    w.receiver = null;
+    expect((await standbyStatus(db, d, deps)).streamingRefusal).toBeNull();
+    w.receiver = 'streaming';
+    expect((await standbyStatus(db, d, deps)).streamingRefusal).toBeNull();
+  });
+});
+
 describe('a planned promotion loses nothing', () => {
   it('hands over in order, switches the row, starts the promoted volume under the primary’s name and takes a base backup on the new timeline', async () => {
     const { deps, calls, w } = world();
@@ -238,7 +378,7 @@ describe('a planned promotion loses nothing', () => {
     const admitted = await promoteStandby(db, d, { handover: 'planned' }, 7, () => undefined, deps);
     expect(admitted).toMatchObject({ status: 'promoting', phase: 'catchup', handover: 'planned' });
     await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
-    expect(calls.slice(5)).toEqual(PLANNED);
+    expect(calls.slice(6)).toEqual(PLANNED);
     expect(w.readOnly).toBe(true);
     // The archive stays where the primary wrote it, and the row names it now that the data volume is another.
     const after = await database(d.id);
@@ -277,7 +417,7 @@ describe('a promotion without the handover', () => {
     w.primaryRunning = false;
     await promoteStandby(db, d, { handover: 'unplanned' }, 7, () => undefined, deps);
     await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
-    expect(calls.slice(5)).toEqual(UNPLANNED);
+    expect(calls.slice(6)).toEqual(UNPLANNED);
     expect(w.readOnly).toBe(false);
     expect(await standbyRow(standbyId)).toMatchObject({ status: 'promoted', handover: 'unplanned', previousVolume: 'nd-db-orders-data', failoverReason: null });
   });
@@ -300,7 +440,7 @@ describe('a promotion without the handover replays the archive first', () => {
     deps.inventory = async (...args: unknown[]) => { inventories.push(args); return INVENTORY; };
     await promoteStandby(db, d, { handover: 'unplanned' }, 7, () => undefined, deps);
     await until(async () => expect((await standbyRow(standbyId)).status).toBe('promoted'));
-    expect(calls.slice(5)).toEqual(UNPLANNED);
+    expect(calls.slice(6)).toEqual(UNPLANNED);
     // Not through the primary's container: there is nothing to ask of it.
     expect(inventories).toHaveLength(1);
     expect(inventories[0]![1]).toBe('nd-db-orders-standby');
@@ -354,7 +494,7 @@ describe('a promotion that cannot go on', () => {
     await promoteStandby(db, d, { handover: 'planned' }, 7, () => undefined, deps);
     // It answered at the admission and died during the handover: nothing irreversible happened, so it is brought back.
     await until(async () => expect((await standbyRow(standbyId)).status).toBe('ready'));
-    expect(calls.slice(5)).toEqual(['read-only true', 'switch-wal', 'start nd-db-orders-data', 'ready nd-db-orders', 'read-only false']);
+    expect(calls.slice(6)).toEqual(['read-only true', 'switch-wal', 'start nd-db-orders-data', 'ready nd-db-orders', 'read-only false']);
     expect(w.readOnly).toBe(false);
     expect(await database(d.id)).toMatchObject({ volumeName: 'nd-db-orders-data', status: 'running' });
     expect((await standbyRow(standbyId)).error).toContain('the promotion was abandoned; the primary runs again');
@@ -370,7 +510,7 @@ describe('a promotion that cannot go on', () => {
     w.replay = '0/1000000';
     await promoteStandby(db, d, { handover: 'planned' }, 7, () => undefined, deps);
     await until(async () => expect((await standbyRow(standbyId)).status).toBe('ready'));
-    expect(calls.slice(5)).toEqual(['read-only true', 'switch-wal', 'read-only false']);
+    expect(calls.slice(6)).toEqual(['read-only true', 'switch-wal', 'read-only false']);
     expect(w.readOnly).toBe(false);
     expect(await database(d.id)).toMatchObject({ volumeName: 'nd-db-orders-data', status: 'running' });
     const row = await standbyRow(standbyId);
@@ -437,7 +577,7 @@ describe('after a restart of the panel', () => {
     const { standbyId } = await readyStandby(deps);
     await promoting(standbyId, 'drain', 'planned');
     await finishPromotion(db, standbyId, () => undefined, deps);
-    expect(calls.slice(5)).toEqual(PLANNED);
+    expect(calls.slice(6)).toEqual(PLANNED);
     expect((await standbyRow(standbyId)).status).toBe('promoted');
     void w;
   });
@@ -450,7 +590,7 @@ describe('after a restart of the panel', () => {
     w.replay = '0/4000000';
     await promoting(standbyId, 'stop-primary', 'planned');
     await finishPromotion(db, standbyId, () => undefined, deps);
-    expect(calls.slice(5)).toEqual(['remove-primary', ...UNPLANNED.slice(1)]);
+    expect(calls.slice(6)).toEqual(['remove-primary', ...UNPLANNED.slice(1)]);
     expect((await standbyRow(standbyId)).status).toBe('promoted');
   });
 
@@ -461,7 +601,7 @@ describe('after a restart of the panel', () => {
     w.inRecovery = false;
     await promoting(standbyId, 'promote', 'unplanned');
     await finishPromotion(db, standbyId, () => undefined, deps);
-    expect(calls.slice(5)).toEqual(['remove-primary', 'stop-standby', `start ${SB_VOLUME}`, 'ready nd-db-orders', 'reset-restore', 'bridges ', 'base-backup']);
+    expect(calls.slice(6)).toEqual(['remove-primary', 'stop-standby', `start ${SB_VOLUME}`, 'ready nd-db-orders', 'reset-restore', 'bridges ', 'base-backup']);
   });
 
   it('continues after the switch: only the start and the base backup are left', async () => {
@@ -474,7 +614,7 @@ describe('after a restart of the panel', () => {
       await tx.update(databaseStandbys).set({ status: 'promoting', phase: 'start', handover: 'unplanned', previousVolume: 'nd-db-orders-data' }).where(eq(databaseStandbys.id, standbyId));
     });
     await finishPromotion(db, standbyId, () => undefined, deps);
-    expect(calls.slice(5)).toEqual(['stop-standby', `start ${SB_VOLUME}`, 'ready nd-db-orders', 'reset-restore', 'bridges ', 'base-backup']);
+    expect(calls.slice(6)).toEqual(['stop-standby', `start ${SB_VOLUME}`, 'ready nd-db-orders', 'reset-restore', 'bridges ', 'base-backup']);
     expect((await standbyRow(standbyId)).status).toBe('promoted');
   });
 });
@@ -484,7 +624,7 @@ describe('removing and finalizing', () => {
     const { deps, calls, w } = world();
     const { d } = await readyStandby(deps);
     await removeStandby(db, d, 7, () => undefined, deps);
-    expect(calls.slice(5)).toEqual(['stop-standby', `remove-volume ${SB_VOLUME}`]);
+    expect(calls.slice(6)).toEqual(['stop-standby', `remove-volume ${SB_VOLUME}`]);
     expect(w.volumes.has(SB_VOLUME)).toBe(false);
     expect(await liveStandby(db, d.id)).toBeNull();
     expect(await settled(removeStandby(db, d, 7, () => undefined, deps))).toEqual([409, 'conflict', 'This database has no standby to remove.']);
@@ -536,7 +676,7 @@ describe('the edge cases of an abandoned handover', () => {
     w.replay = '0/4000000';
     await db.update(databaseStandbys).set({ status: 'promoting', phase: 'drain', handover: 'planned' }).where(eq(databaseStandbys.id, standbyId));
     await finishPromotion(db, standbyId, () => undefined, deps);
-    expect(calls.slice(5)).toEqual(['read-only true', 'remove-primary', 'stop-standby', `start ${SB_VOLUME}`, 'ready nd-db-orders', 'reset-restore', 'bridges ', 'base-backup']);
+    expect(calls.slice(6)).toEqual(['read-only true', 'remove-primary', 'stop-standby', `start ${SB_VOLUME}`, 'ready nd-db-orders', 'reset-restore', 'bridges ', 'base-backup']);
     expect((await standbyRow(standbyId)).status).toBe('promoted');
   });
 
@@ -551,7 +691,7 @@ describe('the edge cases of an abandoned handover', () => {
     w.standbyRunning = false;
     await promoteStandby(db, d, { handover: 'planned' }, 7, () => undefined, deps);
     await until(async () => expect((await standbyRow(standbyId)).status).toBe('failed'));
-    expect(calls.slice(5)).toEqual(['read-only true', 'switch-wal', 'read-only false', 'stop-standby', `remove-volume ${SB_VOLUME}`]);
+    expect(calls.slice(6)).toEqual(['read-only true', 'switch-wal', 'read-only false', 'stop-standby', `remove-volume ${SB_VOLUME}`]);
     expect(w.volumes.has(SB_VOLUME)).toBe(false);
     expect(await database(d.id)).toMatchObject({ volumeName: 'nd-db-orders-data', status: 'running' });
     expect((await standbyRow(standbyId)).error).toContain('the standby was removed');
@@ -918,7 +1058,7 @@ describe('after a promotion of an armed standby', () => {
   const EXITED: ContainerFacts = { status: 'exited', restartCount: 0, startedAt: 's0' };
   type World = ReturnType<typeof world>;
   /** What building a second standby from an existing base backup asks of the world: no base backup of its own. */
-  const REBUILT = ['create-volume nd-db-orders-data-sb2', `prepare ${BASE}`, 'start-standby', 'ready nd-db-orders-standby'];
+  const REBUILT = ['create-volume nd-db-orders-data-sb2', `prepare ${BASE}`, 'allow-streaming', 'start-standby', 'ready nd-db-orders-standby'];
   const PAUSED_NOTE = 'The automatic failover is paused: this database failed over by itself 3 times in 24 hours. Arm the standby again by hand once the cause is found.';
   const armed = async (deps: StandbyDeps) => {
     const r = await readyStandby(deps);
@@ -1053,7 +1193,7 @@ describe('after a promotion of an armed standby', () => {
     // The standby by hand is the one that lives: not armed, because nobody armed it.
     expect(await liveStandby(db, d.id)).toMatchObject({ id: standbyId + 1, status: 'ready', autoFailover: false });
     expect(audits.find((a) => a.action === 'database.standby_rebuild_refused')?.detail).toContain('This database already has a standby');
-    expect(byHand.calls.slice(0, 4)).toEqual(['base-backup', 'create-volume nd-db-orders-data-sb2', `prepare ${BASE}`, 'start-standby']);
+    expect(byHand.calls.slice(0, 5)).toEqual(['base-backup', 'create-volume nd-db-orders-data-sb2', `prepare ${BASE}`, 'allow-streaming', 'start-standby']);
   });
 
   it('the volume the database ran on before is deleted by a finalize while the standby built since is live', async () => {

@@ -9,12 +9,12 @@ import { prompt } from '../src/prompts.js';
 /** N12: `ninedeploy databases standby …`. */
 const info = (over: Record<string, unknown> = {}) => ({
   id: 4, databaseId: 9, status: 'ready', phase: null, containerName: 'nd-db-orders-standby', volumeName: 'nd-db-orders-data-sb4',
-  baseBackup: 'nd-20261128T110000000Z', previousVolume: null, replayLsn: '0/4000000', lagBytes: 4096, measuredAt: '2026-11-28T11:00:10.000Z',
+  baseBackup: 'nd-20261128T110000000Z', previousVolume: null, replayLsn: '0/4000000', lagBytes: 4096, measuredAt: '2026-11-28T11:00:10.000Z', streaming: true,
   handover: null, autoFailover: false, goneAfterSeconds: 120, silentAfterSeconds: 600, pauseAfter: 3, failoverReason: null, error: null, createdAt: '2026-11-28T11:00:00.000Z', readyAt: '2026-11-28T11:00:08.000Z', promotedAt: null,
   finalizedAt: null,
   ...over,
 });
-const status = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({ databaseId: 9, standby: info(over), refusal: null, promoteRefusal: null, failover: null, previous: null, ...rest });
+const status = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({ databaseId: 9, standby: info(over), refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null, ...rest });
 
 function client(over: Record<string, unknown> = {}) {
   const standby = {
@@ -44,14 +44,31 @@ afterEach(() => {
 const text = () => out.join('\n');
 
 describe('databases standby', () => {
-  it('status shows a ready standby, its lag and the next step', async () => {
+  it('status shows a ready standby, how it receives, its lag and the next step', async () => {
     const { client: c } = client();
     await standbyStatusCmd(c, '9');
     expect(text()).toContain('ready');
+    expect(text()).toContain('Receiving');
+    expect(text()).toContain('streaming from the primary (a commit is on it within a second)');
     expect(text()).toContain('4096');
     expect(text()).toContain('nd-db-orders-standby');
     expect(text()).toContain('ninedeploy databases standby promote 9');
     expect(text()).not.toContain('No standby can be created');
+  });
+
+  it('status says of a standby on the archive alone that it is about a minute behind, and why when its node’s agent is too old to stream', async () => {
+    const alone = client({ status: vi.fn(async () => status({ streaming: false }, { streamingRefusal: { code: 'standby_agent_streams', message: 'The node’s agent is too old to stream a standby from its primary.' } })) });
+    await standbyStatusCmd(alone.client, '9');
+    expect(text()).toContain('Receiving');
+    expect(text()).toContain('the WAL archive (about a minute behind)');
+    expect(text()).toContain('The node’s agent is too old to stream a standby from its primary.');
+  });
+
+  it('status says of a standby that fell back to the archive for now, on a host that can stream, how it receives and nothing more', async () => {
+    const fellBack = client({ status: vi.fn(async () => status({ streaming: false })) });
+    await standbyStatusCmd(fellBack.client, '9');
+    expect(text()).toContain('the WAL archive (about a minute behind)');
+    expect(text()).not.toContain('too old to stream');
   });
 
   it('status says why none can be made, and why one cannot be promoted with the handover', async () => {
@@ -87,7 +104,7 @@ describe('databases standby', () => {
     expect(standby.setAutoFailover).not.toHaveBeenCalled();
     expect(text()).toContain('Aborted');
     // The question says what arming costs.
-    expect(vi.mocked(prompt).mock.calls.at(-1)?.[0]).toContain('What the primary had not archived (up to a minute of commits) is then missing');
+    expect(vi.mocked(prompt).mock.calls.at(-1)?.[0]).toContain('What the primary had not passed on is then missing (with streaming, the commits of its last moment; with the archive alone, up to a minute)');
     prompts.answer = 'arm';
     await standbyAutoFailover(c, '9', 'on');
     expect(standby.setAutoFailover).toHaveBeenLastCalledWith(9, true);

@@ -25,18 +25,21 @@ function world() {
   const calls: string[] = [];
   const w = {
     primaryRunning: true, answers: true, standbyRunning: false, inRecovery: true, replay: null as string | null, clock: Date.UTC(2026, 10, 28, 11, 0),
-    facts: { status: 'running', restartCount: 0, startedAt: '2026-11-28T10:00:00Z' } as { status: string; restartCount: number; startedAt: string } | null,
+    facts: { status: 'running', restartCount: 0, startedAt: '2026-11-28T10:00:00Z', streaming: false } as { status: string; restartCount: number; startedAt: string; streaming: boolean } | null,
     volumes: new Set(['nd-db-orders-data']),
   };
   Object.assign(standbyDeps, {
     containerRunning: async (container: string) => (container === 'nd-db-orders' ? w.primaryRunning : w.standbyRunning),
-    containerFacts: async () => w.facts,
+    // The standby's container streams (it is started with streaming on the panel host).
+    containerFacts: async (container: string) => (container === 'nd-db-orders-standby' ? { status: w.standbyRunning ? 'running' : 'exited', restartCount: 0, startedAt: '2026-11-28T11:00:00Z', streaming: true } : w.facts),
+    canStream: async () => true,
+    allowStreaming: async () => true,
     switchWal: async () => { calls.push('switch-wal'); w.replay = '0/4000000'; return '0/4000000'; },
     primaryLsn: async () => {
       if (!w.answers) throw new Error('the primary does not answer');
       return '0/5000000';
     },
-    state: async () => (w.standbyRunning ? { inRecovery: w.inRecovery, replayLsn: w.replay } : null),
+    state: async () => (w.standbyRunning ? { inRecovery: w.inRecovery, replayLsn: w.replay, receiver: 'streaming' } : null),
     setReadOnly: async () => undefined,
     waitReady: async () => undefined,
     promote: async () => { calls.push('promote'); w.inRecovery = false; },
@@ -96,7 +99,7 @@ describe('standby routes', () => {
     await db.update(databases).set({ pitrEnabled: false }).where(eq(databases.id, 10));
     const a = await app();
     expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toEqual({
-      databaseId: 10, standby: null, refusal: { code: 'standby_pitr', message: 'Turn on point-in-time recovery first: the standby replays the database’s WAL archive.' }, promoteRefusal: { code: 'conflict', message: 'This database has no standby to promote.' }, failover: null, previous: null,
+      databaseId: 10, standby: null, refusal: { code: 'standby_pitr', message: 'Turn on point-in-time recovery first: the standby replays the database’s WAL archive.' }, promoteRefusal: { code: 'conflict', message: 'This database has no standby to promote.' }, failover: null, previous: null, streamingRefusal: null,
     });
     expect((await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: {} })).json().error.code).toBe('standby_pitr');
   });

@@ -100,8 +100,8 @@ import { advertisedCapabilities, runRegisteredOp } from '../src/agentOps/index.j
 import { nodeStandbyRequest } from '../src/lib/databaseStandbyNames.js';
 import { agentRequestTimeoutMs, isLongAgentRequest, isSealedOnlyAgentOp } from '../src/lib/agentClient.js';
 import { pitrServerArgs } from '../src/engine/pitrArchive.js';
-import { standbyServerArgs } from '../src/engine/standbySpec.js';
-import { STANDBY_STATEMENTS } from '../src/lib/databaseStandbyNames.js';
+import { STANDBY_REPLICATION_SCRIPT, STANDBY_STATEMENTS } from '../src/lib/databaseStandbyNames.js';
+import { standbyConninfo, standbyServerArgs } from '../src/engine/standbySpec.js';
 
 const id = { databaseId: 42, slug: 'main', container: 'nd-db-main', volume: 'nd-db-main-data', archive: 'nd-db-main-data-wal', version: '18', username: 'nine', dbName: 'app' };
 const STANDBY = 'nd-db-main-standby';
@@ -189,10 +189,44 @@ describe('db.standby: what the node is asked and what it answers', () => {
     h.containers.set(id.container, primary);
     h.containers.set(STANDBY, standbyContainer());
     const { code, reply } = await op({ database: id, action: 'facts', target: 'database' });
-    expect([code, reply]).toEqual([0, { facts: { status: 'restarting', restartCount: 3, startedAt: '2026-11-28T10:00:00.000000000Z' } }]);
+    expect([code, reply]).toEqual([0, { facts: { status: 'restarting', restartCount: 3, startedAt: '2026-11-28T10:00:00.000000000Z', streaming: false } }]);
     expect(h.streamArgv).toEqual([['inspect', '--type', 'container', id.container]]);
     // Only ownership is asked: a dying container's state is read without its mounts or command being judged.
-    expect((await op({ database: id, action: 'facts', target: 'standby' })).reply).toEqual({ facts: { status: 'running', restartCount: 0, startedAt: '2026-11-28T11:00:00.000000000Z' } });
+    expect((await op({ database: id, action: 'facts', target: 'standby' })).reply).toEqual({ facts: { status: 'running', restartCount: 0, startedAt: '2026-11-28T11:00:00.000000000Z', streaming: false } });
+  });
+
+  it('a standby that streams is recognised by its command, and one on the archive alone too: both are the product\u2019s own', async () => {
+    h.containers.set(id.container, primaryContainer());
+    const streaming = standbyContainer();
+    streaming.cmd = standbyServerArgs(standbyConninfo(id.container, 'nine'));
+    h.containers.set(STANDBY, streaming);
+    h.answer = { out: 't|0/3000000|streaming\n', stderr: '', code: 0 };
+    expect((await op({ database: id, action: 'sql', target: 'standby', statement: 'standby.replayState' })).reply).toEqual({ out: 't|0/3000000|streaming\n' });
+    expect((await op({ database: id, action: 'facts', target: 'standby' })).reply).toEqual({ facts: { status: 'running', restartCount: 0, startedAt: '2026-11-28T11:00:00.000000000Z', streaming: true } });
+    // Streaming to another database's container: not this database's standby.
+    streaming.cmd = standbyServerArgs(standbyConninfo('nd-db-other', 'nine'));
+    expect(failure((await op({ database: id, action: 'sql', target: 'standby', statement: 'standby.promote' })).reply)?.code).toBe('node_standby_identity');
+  });
+
+  it('adds the rule to the primary itself: the catalogue\u2019s script, in its container, as the image\u2019s postgres user', async () => {
+    h.containers.set(id.container, primaryContainer());
+    h.answer = { out: 'added\n', stderr: '', code: 0 };
+    const first = await op({ database: id, action: 'replicationRule' });
+    expect([first.code, first.reply]).toEqual([0, { rule: 'added' }]);
+    // The primary is bound first (its volume, its archive, its command), then the script runs; the user is its only argument.
+    expect(h.streamArgv).toEqual([['inspect', '--type', 'container', id.container], ['exec', '-u', 'postgres', id.container, 'sh', '-c', STANDBY_REPLICATION_SCRIPT, 'standby', 'nine']]);
+    h.answer = { out: 'present\n', stderr: '', code: 0 };
+    expect((await op({ database: id, action: 'replicationRule' })).reply).toEqual({ rule: 'present' });
+    // A user that is not a role's name never reaches the command line.
+    h.streamArgv.length = 0;
+    expect(failure((await op({ database: { ...id, username: "nine'; rm -rf /" }, action: 'replicationRule' })).reply)?.message).toBe('The user of the database cannot go into the replication rule');
+    expect(h.streamArgv).toEqual([]);
+    // An answer that is neither `added` nor `present` is a failure, with what the container said.
+    h.answer = { out: '', stderr: 'psql: error: connection refused', code: 1 };
+    expect(failure((await op({ database: id, action: 'replicationRule' })).reply)).toMatchObject({ status: 502, code: 'node_standby_failed', message: expect.stringContaining('admits a replication connection') });
+    // Without the primary's container: missing, and nothing runs.
+    h.containers.delete(id.container);
+    expect(failure((await op({ database: id, action: 'replicationRule' })).reply)?.code).toBe('node_standby_missing');
   });
 
   it('a missing container is an answer; a daemon that cannot say is not', async () => {
@@ -225,7 +259,7 @@ describe('db.standby: what the node is asked and what it answers', () => {
     h.containers.set(STANDBY, standby);
     h.answer = { out: 't|0/3000000\n', stderr: '', code: 0 };
     expect((await op({ database: id, action: 'sql', target: 'standby', statement: 'standby.replayState' })).reply).toEqual({ out: 't|0/3000000\n' });
-    expect(execs().at(-1)).toEqual(query(STANDBY, "SELECT pg_is_in_recovery(), coalesce(pg_last_wal_replay_lsn()::text, '')"));
+    expect(execs().at(-1)).toEqual(query(STANDBY, "SELECT pg_is_in_recovery(), coalesce(pg_last_wal_replay_lsn()::text, ''), coalesce((SELECT status FROM pg_stat_wal_receiver), '')"));
     // The standby's label says which one it is: its volume is read from it.
     expect(standby.mounts[0]!.Name).toBe(SB_VOLUME);
     // Started another way: refused.

@@ -19,11 +19,11 @@ const standby = apiMock.api.databases.standby;
 const db = { id: 7, name: 'orders', engine: 'postgres' };
 const info = (over: Record<string, unknown> = {}) => ({
   id: 4, databaseId: 7, status: 'ready', phase: null, containerName: 'nd-db-orders-standby', volumeName: 'nd-db-orders-data-sb4',
-  baseBackup: 'nd-20261128T110000000Z', previousVolume: null, replayLsn: '0/4000000', lagBytes: 4096, measuredAt: '2026-11-28T11:00:10.000Z',
+  baseBackup: 'nd-20261128T110000000Z', previousVolume: null, replayLsn: '0/4000000', lagBytes: 4096, measuredAt: '2026-11-28T11:00:10.000Z', streaming: true,
   handover: null, autoFailover: false, goneAfterSeconds: 120, silentAfterSeconds: 600, pauseAfter: 3, failoverReason: null, error: null, createdAt: '2026-11-28T11:00:00.000Z', readyAt: '2026-11-28T11:00:08.000Z', promotedAt: null, finalizedAt: null,
   ...over,
 });
-const status = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({ databaseId: 7, standby: over === null ? null : info(over), refusal: null, promoteRefusal: null, failover: null, previous: null, ...rest });
+const status = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({ databaseId: 7, standby: over === null ? null : info(over), refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null, ...rest });
 
 function renderCard(d: unknown = db) {
   return renderWithProviders(<StandbyCard db={d as never} />, {
@@ -78,6 +78,7 @@ describe('StandbyCard', () => {
     standby.promote.mockResolvedValue(info({ status: 'promoting', phase: 'catchup', handover: 'planned' }));
     renderCard();
     const ready = await screen.findByTestId('standby-ready');
+    expect(screen.getByTestId('standby-receiving').textContent).toBe('Streaming from the primary.');
     expect(ready.textContent).toContain('Behind the primary:');
     expect(ready.textContent).toContain('4.1 KB');
     expect(ready.textContent).toContain('28 Nov 2026');
@@ -89,6 +90,21 @@ describe('StandbyCard', () => {
     fireEvent.click(confirm);
     await waitFor(() => expect(standby.promote).toHaveBeenCalledWith(7, {}));
     expect(await screen.findByText('Promotion started.')).toBeTruthy();
+  });
+
+  it('a standby on the archive alone says so, and why when its node’s agent is too old to stream', async () => {
+    standby.status.mockResolvedValue(status({ streaming: false }, { streamingRefusal: { code: 'standby_agent_streams', message: 'The node’s agent is too old to stream a standby from its primary.' } }));
+    renderCard({ id: 7, name: 'orders', engine: 'postgres', serverId: 3 });
+    expect((await screen.findByTestId('standby-receiving')).textContent).toBe('Replaying the WAL archive, about a minute behind.');
+    expect(screen.getByTestId('standby-streaming-refusal').textContent).toBe('The node’s agent is too old to stream a standby from its primary.');
+  });
+
+  it('a standby that fell back to the archive for now, on a host that can stream, is said to receive from the archive and nothing more', async () => {
+    standby.status.mockResolvedValue(status({ streaming: false }));
+    renderCard();
+    await screen.findByTestId('standby-ready');
+    expect(screen.getByTestId('standby-receiving').textContent).toBe('Replaying the WAL archive, about a minute behind.');
+    expect(screen.queryByTestId('standby-streaming-refusal')).toBeNull();
   });
 
   it('when the primary does not answer, the handover is refused and promoting without it is offered', async () => {
@@ -236,7 +252,7 @@ describe('StandbyCard: the automatic failover', () => {
     renderCard();
     fireEvent.click(await screen.findByRole('button', { name: 'Arm automatic failover' }));
     expect(await screen.findByText('Arm the automatic failover?')).toBeTruthy();
-    expect(screen.getByText(/hands the database to the standby\. What the primary had not archived \(up to a minute of changes\) is then missing/)).toBeTruthy();
+    expect(screen.getByText(/hands the database to the standby\. What the primary had not passed on is then missing \(its last moment with streaming; up to a minute with the archive alone\)/)).toBeTruthy();
     expect((screen.getAllByRole('button', { name: 'Arm automatic failover' }).at(-1) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByPlaceholderText('orders'), { target: { value: 'orders' } });
     fireEvent.click(screen.getAllByRole('button', { name: 'Arm automatic failover' }).at(-1)!);

@@ -35,8 +35,10 @@ vi.mock('../../src/lib/agentClient.js', async (original) => ({
 }));
 
 import type { HttpError } from '../../src/lib/errors.js';
+import { resetNodeCapabilityCache } from '../../src/lib/agentCapabilities.js';
 import { encrypt } from '../../src/lib/crypto.js';
-import { standbyServerArgs } from '../../src/engine/standbySpec.js';
+import { streamingNow } from '../../src/engine/postgresStandby.js';
+import { standbyConninfo, standbyServerArgs } from '../../src/engine/standbySpec.js';
 import { nodeDatabaseStandbyDeps, NODE_READY_POLL_MS } from '../../src/lib/nodeDatabaseStandby.js';
 
 type Reply = { exitCode: number; lines: string[] };
@@ -92,7 +94,7 @@ const error = (p: Promise<unknown>) => p.then(() => null, (e: Error) => e.messag
 
 describe('the standby journal’s hands for a node', () => {
   it('read what Docker says of the database’s container and of its standby’s, by their names; nothing else is asked of', async () => {
-    h.answers['db.standby'] = async (params) => standby({ facts: params['target'] === 'database' ? { status: 'running', restartCount: 2, startedAt: '2026-11-29T10:00:00Z' } : null });
+    h.answers['db.standby'] = async (params) => standby({ facts: params['target'] === 'database' ? { status: 'running', restartCount: 2, startedAt: '2026-11-29T10:00:00Z', streaming: false } : null });
     const deps = hands();
     expect(await deps.containerRunning('nd-db-orders')).toBe(true);
     expect(await deps.containerFacts('nd-db-orders-standby')).toBeNull();
@@ -101,6 +103,11 @@ describe('the standby journal’s hands for a node', () => {
       { op: 'db.standby', params: { database: identity, action: 'facts', target: 'standby' } },
     ]);
     await expect(deps.containerRunning('nd-db-other')).rejects.toThrow("neither this database's container nor its standby's");
+    // Whether a standby's command streams comes with its facts; an agent of 0.21.0 does not say it, and its standbys do not stream.
+    h.answers['db.standby'] = async () => standby({ facts: { status: 'running', restartCount: 0, startedAt: '2026-11-29T11:00:00Z', streaming: true } });
+    expect(await deps.containerFacts('nd-db-orders-standby')).toMatchObject({ streaming: true });
+    h.answers['db.standby'] = async () => standby({ facts: { status: 'running', restartCount: 0, startedAt: '2026-11-29T11:00:00Z' } });
+    expect(await deps.containerFacts('nd-db-orders-standby')).toMatchObject({ streaming: false });
   });
 
   it('a node that cannot be reached is 502 node_unreachable; the agent’s own refusal is kept as it is; an answer without a result line is unconfirmed', async () => {
@@ -131,14 +138,19 @@ describe('the standby journal’s hands for a node', () => {
     ]);
   });
 
-  it('read the standby’s state, or nothing while it does not answer', async () => {
+  it('read the standby’s state, or nothing while it does not answer; how it receives comes with it', async () => {
     const deps = hands();
     h.answers['db.standby'] = async (params) => (params['statement'] === 'standby.replayState' ? standby({ out: 't|0/3000000\n' }) : ok());
-    expect(await deps.state('nd-db-orders-standby', 'nine')).toEqual({ inRecovery: true, replayLsn: '0/3000000' });
+    expect(await deps.state('nd-db-orders-standby', 'nine')).toEqual({ inRecovery: true, replayLsn: '0/3000000', receiver: null });
     // In the reading shape too (lib/databaseUpgradeNames.ts `hostView`): the node columns are what is read.
     expect(h.asked.at(-1)?.params['database']).toEqual(identity);
+    h.answers['db.standby'] = async () => standby({ out: 't|0/3000000|streaming\n' });
+    expect(await deps.state('nd-db-orders-standby', 'nine')).toEqual({ inRecovery: true, replayLsn: '0/3000000', receiver: 'streaming' });
+    expect(streamingNow(await deps.state('nd-db-orders-standby', 'nine'))).toBe(true);
+    h.answers['db.standby'] = async () => standby({ out: 't|0/3000000|connect\n' });
+    expect(streamingNow(await deps.state('nd-db-orders-standby', 'nine'))).toBe(false);
     h.answers['db.standby'] = async () => standby({ out: 'f|\n' });
-    expect(await deps.state('nd-db-orders-standby', 'nine')).toEqual({ inRecovery: false, replayLsn: null });
+    expect(await deps.state('nd-db-orders-standby', 'nine')).toEqual({ inRecovery: false, replayLsn: null, receiver: null });
     h.answers['db.standby'] = async () => standby({ out: 'the server is starting up\n' });
     expect(await deps.state('nd-db-orders-standby', 'nine')).toBeNull();
     h.answers['db.standby'] = async () => refuse(502, 'node_standby_statement_failed', 'psql: error: connection refused');
@@ -249,6 +261,55 @@ describe('the standby journal’s hands for a node', () => {
     expect(h.asked.find((a) => a.op === 'docker.runSpec')?.params).not.toHaveProperty('memLimitMb');
     h.answers['file.writeEnv'] = async () => ({ exitCode: 0, lines: ['wrote somewhere-else.env'] });
     await expect(deps.startStandby(row, 7, () => undefined)).rejects.toThrow();
+  });
+
+  it('with streaming: the password is PGPASSWORD in the env file too and the primary’s address in the command; only an agent new enough is asked, for the rule first', async () => {
+    let version: string | null = '0.21.0';
+    const deps = hands({ agentVersion: async () => version });
+    h.answers['db.standby'] = async (params) => (params['action'] === 'replicationRule' ? standby({ rule: 'added' }) : ok());
+    // Too old: nothing is asked of the agent, the primary is left alone, and a start with streaming is refused.
+    expect(await deps.canStream(row)).toBe(false);
+    expect(await deps.allowStreaming(row, () => undefined)).toBe(false);
+    expect(await code(deps.startStandby(row, 7, () => undefined, true))).toEqual([409, 'standby_agent_streams']);
+    expect(h.asked).toEqual([]);
+    // New enough: the rule first, by name; what the rule did is said.
+    version = '0.22.0';
+    expect(await deps.canStream(row)).toBe(true);
+    const said: string[] = [];
+    expect(await deps.allowStreaming(row, (line) => said.push(line))).toBe(true);
+    expect(h.asked).toEqual([{ op: 'db.standby', params: { database: identity, action: 'replicationRule' } }]);
+    expect(said).toEqual(['The primary admits its standby\u2019s replication connection.']);
+    h.answers['db.standby'] = async () => standby({ rule: 'present' });
+    await deps.allowStreaming(row, (line) => said.push(line));
+    expect(said.at(-1)).toBe('The primary already admits its standby\u2019s replication connection.');
+    // The start: the same env file as the database's own, with the password once more for the WAL receiver; the command names the primary and carries no secret.
+    h.asked = [];
+    h.answers['docker.pull'] = async () => ok();
+    h.answers['docker.rm'] = async () => ok();
+    h.answers['file.writeEnv'] = async (params) => { h.asked.push({ op: 'env', params }); return { exitCode: 0, lines: [`wrote .agent-env/${params['name']}.env`] }; };
+    h.answers['file.deleteEnv'] = async () => ok();
+    h.answers['docker.runSpec'] = async (params) => { h.asked.push({ op: 'spec', params }); return ok(); };
+    await deps.startStandby(row, 7, () => undefined, true);
+    expect(h.asked.map((a) => a.op)).toEqual(['docker.pull', 'docker.rm', 'file.writeEnv', 'env', 'docker.runSpec', 'spec', 'file.deleteEnv']);
+    expect(h.asked[3]?.params['env']).toEqual({ POSTGRES_USER: 'nine', POSTGRES_PASSWORD: 'the-password', POSTGRES_DB: 'app', PGPASSWORD: 'the-password' });
+    const spec = h.asked[5]!.params;
+    expect(spec['cmd']).toEqual(standbyServerArgs(standbyConninfo('nd-db-orders', 'nine')));
+    expect(spec['cmd']).toContain(`primary_conninfo=host=nd-db-orders port=5432 user=nine`);
+    expect(JSON.stringify(spec)).not.toContain('the-password');
+  });
+
+  it('the agent’s version is what the panel last heard of it: the server row says it once the agent was reached, and never before', async () => {
+    resetNodeCapabilityCache();
+    const deps = hands();
+    // Never reached: no version, and no streaming.
+    expect(await deps.canStream(row)).toBe(false);
+    await db.update(servers).set({ agentVersion: '0.22.0', agentCaps: [], agentCheckedAt: new Date('2026-11-30T10:00:00Z') }).where(eq(servers.id, 3));
+    expect(await deps.canStream(row)).toBe(true);
+    await db.update(servers).set({ agentVersion: '0.21.9' }).where(eq(servers.id, 3));
+    expect(await deps.canStream(row)).toBe(false);
+    // What cannot be parsed is never new enough.
+    await db.update(servers).set({ agentVersion: 'nightly' }).where(eq(servers.id, 3));
+    expect(await deps.canStream(row)).toBe(false);
   });
 
   it('a volume is gone only when the node says it is; a finalize is not told it deleted a volume that stayed', async () => {

@@ -12,12 +12,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Highlights**
 
 - A first-run setup no longer answers 500, "database is locked", when a background write begins while the admin password is hashed; a registration, a password reset and an SSO sign-in that enrolls an account had the same order.
+- A standby replica streams from its primary: a committed change is on it within a second instead of about a minute, on the panel host and on a node whose agent is 0.22.0 or newer.
 
 **Action needed:** No.
+
+### Added
+
+- **A standby replica streams from its primary.** A standby used to replay the database's WAL archive alone, so a committed change was on it within about a minute. It now streams from the primary too, and a committed change is on it within a second (`streaming` in `GET /v1/databases/:id/standby`, "Streaming from the primary" on the card and in `ninedeploy databases standby status`). The archive stays what the standby falls back to when the primary has recycled WAL it had not received, and what point-in-time recovery keeps. The primary is asked for one thing: one line in its `pg_hba.conf` that admits the standby's connection, added by the panel before the standby starts. There is no role and no password of its own: the standby connects as the database's own user, with the password its container already carries for the day it is promoted. On a node this needs the agent 0.22.0 or newer; with an agent that can build a standby but is too old to stream (0.21.0) the standby has the archive alone, and the status says so (`streamingRefusal`). A standby that was ready without streaming, built by an earlier release or on such a node, is started again with streaming by itself once its host can. A promotion without the handover now loses the primary's last moment at most, where it lost up to a minute.
 
 ### Fixed
 
 - **The first admin account is no longer created under a lock that a background write could trip over.** The password was hashed inside the transaction that creates the account, after it had read, and for the whole of the hash the transaction held the database's read lock. A write that began in the meantime (the metrics collector's sweep, every thirty seconds) took the write lock, could not commit, and the account could not go on: both waited out the five-second busy timeout, the sweep failed and the setup answered 500. A registration, a password reset and an SSO sign-in that enrolls an account had the same order. In each the password is hashed before the transaction opens, and every check keeps its order. The browser journeys found it on a first run (2026-11-29); `test/lib/passwordHashOutsideTransaction.test.ts` holds each of the four at its hash, on a database file.
+
+### Internal
+
+- The standby's streaming: `engine/standbySpec.ts` (`standbyConninfo`, `standbyServerArgs(streaming)` with `primary_conninfo`, and which commands a node's agent accepts), the catalogue's `STANDBY_REPLICATION_SCRIPT` and the agent's `db.standby` action `replicationRule` (lib/databaseStandbyNames.ts; no SQL and no shell command crosses to a node), `standby.replayState` with a third column (the WAL receiver's status), `database_standbys.streaming` (migration 0133), `AGENT_STANDBY_STREAMING_VERSION` (0.22.0, the release after 0.21.0; it must equal the release number), `facts` with `streaming`, the journal's pass starting a ready standby again with streaming (once in ten minutes at most), and `streamingRefusal` in the status. Tests: `test/engine/postgresStandby.test.ts`, `test/agentOpsDatabaseStandby.test.ts`, `test/lib/nodeDatabaseStandby.test.ts`, `test/lib/standbyDeps.test.ts`, `test/lib/databaseStandby.test.ts`, `test/lib/databaseStandbyNode.test.ts`, and real Docker on both hosts (`test/integration/databaseStandby.integ.test.ts`: a commit on the standby within seconds with no WAL switch, and a standby started on the archive alone streaming after the next pass; `test/integration/databaseStandbyNode.integ.test.ts`: through the agent). Measured on `postgres:18.7-alpine` before the design: the image's `pg_hba.conf` admits a replication connection over the socket only; one line and a reload admit it over TCP; the WAL receiver takes the password from `PGPASSWORD`; a commit is on the standby in 0.3 to 0.4 s; the fallback to the archive and back.
 
 ## [0.21.0] - 2026-11-29
 

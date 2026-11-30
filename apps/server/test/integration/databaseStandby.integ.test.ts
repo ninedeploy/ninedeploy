@@ -11,11 +11,17 @@
  * What the work item asks to be proved: identical data and roles on a clean
  * target (the standby's own volume); the stored credentials work and a wrong
  * password does not; a planned promotion loses nothing committed, an
- * unplanned one loses what the primary had not archived (and its volume keeps
+ * unplanned one loses at most the primary's last moment (and its volume keeps
  * it); the archive continues on a new timeline with its history file; the
  * previous volume is kept until finalized; and the panel "dying" in the
  * middle of a build or of a promotion is finished by the boot recovery, on
  * real containers.
+ *
+ * Streaming (the tenth slice): the primary admits its standby's connection
+ * with one line in its `pg_hba.conf`; the standby receives from the primary,
+ * so a commit is on it within seconds and with no WAL switch; a standby
+ * started on the archive alone (as 0.21.0 built it) is started again with
+ * streaming by the next pass, and keeps its data.
  *
  * Like the other files here: excluded from the default run, gated on
  * RUN_INTEGRATION=1 + Docker.
@@ -32,7 +38,7 @@ const ENABLED = process.env.RUN_INTEGRATION === '1';
 // Generated per run (test-only, never reused) so no credential is hardcoded.
 const PASSWORD = `integ-${process.pid}-${Math.random().toString(36).slice(2)}`;
 const READER_PASSWORD = `reader-${process.pid}-${Math.random().toString(36).slice(2)}`;
-const SLUGS = ['it-sb-planned', 'it-sb-unplanned', 'it-sb-crash', 'it-sb-build', 'it-sb-loop', 'it-sb-killed'];
+const SLUGS = ['it-sb-planned', 'it-sb-unplanned', 'it-sb-crash', 'it-sb-build', 'it-sb-loop', 'it-sb-killed', 'it-sb-stream'];
 /** The standby polls the archive every 5 s; a base backup of a small cluster takes seconds. */
 const MINUTE = 60_000;
 
@@ -49,7 +55,7 @@ const { probeDatabaseCredentials, startDatabase, volumeExists, volumeLabels } = 
 const { PITR_ARCHIVE_MOUNT, PITR_HELPER_FLAGS, pitrArchiveOf } = await import('../../src/engine/pitrArchive.js');
 const { prunePitrArchive, readPitrInventory, recoverableRanges, waitForPostgres } = await import('../../src/engine/postgresPitr.js');
 const {
-  createStandbyVolume, promoteStandby: promoteContainer, removePrimaryContainer, standbyContainerName, standbySpec, standbyState, standbyVolumeName,
+  createStandbyVolume, promoteStandby: promoteContainer, removePrimaryContainer, standbyContainerName, standbySpec, standbyState, standbyVolumeName, startStandby,
 } = await import('../../src/engine/postgresStandby.js');
 const {
   FAILOVER_GRACE_MS, createStandby, finalizeStandby, keptVolume, liveStandby, measureStandby, promoteStandby, recoverInterruptedStandbys, removeStandby, standbyTick,
@@ -177,6 +183,21 @@ describe.skipIf(!ENABLED)('a standby of a PostgreSQL database (real Docker)', ()
       expect(await proves(sb, 'reader', 'definitely-wrong')).toBe(false);
       await expect(sql(sb, 'INSERT INTO public.orders (n) VALUES (1)', 'app')).rejects.toThrow(/read-only/);
 
+      // Streaming. The primary admits its standby's connection with one line, once; the primary sees a sender; the standby receives from it.
+      const marked = await capture('docker', ['exec', d.containerName!, 'sh', '-c', 'grep -c "ninedeploy: standby streaming" "$PGDATA/pg_hba.conf"'], { timeoutMs: 30_000 });
+      expect(marked.trim()).toBe('1');
+      await until('the primary sees its standby streaming', async () => (await sql(d.containerName!, "SELECT count(*) FROM pg_stat_replication WHERE application_name = 'walreceiver' AND state = 'streaming'")) === '1', MINUTE);
+      await measureStandby(db, (await standby(s.id))!);
+      expect(await standby(s.id)).toMatchObject({ streaming: true });
+      expect((await standbyState(sb))?.receiver).toBe('streaming');
+      // A commit is on the standby within seconds, with no WAL switch (the archive alone takes up to a minute).
+      const at = Date.now();
+      await sql(d.containerName!, 'INSERT INTO public.orders (n) VALUES (999999)', 'app');
+      await until('the commit is on the standby', async () => (await sql(sb, 'SELECT count(*) FROM public.orders WHERE n = 999999', 'app')) === '1', 30_000);
+      const within = Date.now() - at;
+      console.log(`[standby integ] a commit reached the standby in ${within} ms, no WAL switch`);
+      expect(within).toBeLessThan(15_000);
+
       // More work on the primary: the standby replays it.
       await more(d, [1001, 1500]);
       await caughtUp(s.id, d);
@@ -229,16 +250,48 @@ describe.skipIf(!ENABLED)('a standby of a PostgreSQL database (real Docker)', ()
   );
 
   it(
-    'a promotion without the handover: the primary died with work it had not archived, which is missing and kept on its volume',
+    'a standby started on the archive alone (as 0.21.0 built it) is started again with streaming by the next pass, and keeps its data',
+    async () => {
+      const slug = SLUGS[6]!;
+      const d = await seed(slug, [1, 500]);
+      const s = await createStandby(db, d, 1, log);
+      await waitStatus(s.id, 'ready');
+      const sb = standbyContainerName(slug);
+      // Started again the way 0.21.0 did, without `primary_conninfo`: on the archive alone.
+      await startStandby(d, standbySpec(d, s.id), s.id, log, false);
+      await waitForPostgres(sb, 90, 2_000);
+      await measureStandby(db, (await standby(s.id))!);
+      expect(await standby(s.id)).toMatchObject({ streaming: false });
+      // The pass finds the standby's command without streaming and the host able: the standby is started again with it.
+      await until('the standby streams', async () => {
+        await measureStandby(db, (await standby(s.id))!);
+        return (await standby(s.id))?.streaming === true;
+      }, 3 * MINUTE);
+      expect((await standbyState(sb))?.receiver).toBe('streaming');
+      expect(await sql(sb, 'SELECT count(*), sum(n) FROM public.orders', 'app')).toBe(await totals(d));
+      // The next pass leaves it alone.
+      await measureStandby(db, (await standby(s.id))!);
+      expect(await standby(s.id)).toMatchObject({ status: 'ready', streaming: true });
+      await removeStandby(db, await database(d.id), 1, log);
+    },
+    600_000,
+  );
+
+  it(
+    'a promotion without the handover: the primary died with work it had not archived, which the standby received as it was committed; the previous volume keeps everything',
     async () => {
       const slug = SLUGS[1]!;
       const d = await seed(slug, [1, 800]);
       const s = await createStandby(db, d, 1, log);
       await waitStatus(s.id, 'ready');
+      const sb = standbyContainerName(slug);
       await more(d, [801, 1000]);
       await caughtUp(s.id, d);
       // Work the archive does not hold when the primary dies (killed, not stopped: nothing is archived on the way out).
+      // Streaming carries it to the standby as it is committed: the standby has it before the primary dies.
+      // (On the archive alone it was missing: 200 of 1,200 rows in the probe of the fifth slice.)
       await more(d, [1001, 1200]);
+      await until('the standby has the last commits', async () => (await sql(sb, 'SELECT count(*) FROM public.orders', 'app')) === '1200', MINUTE);
       await capture('docker', ['kill', d.containerName!]);
       await capture('docker', ['rm', '-f', '-v', d.containerName!]);
 
@@ -247,11 +300,11 @@ describe.skipIf(!ENABLED)('a standby of a PostgreSQL database (real Docker)', ()
       expect(await standby(s.id)).toMatchObject({ status: 'promoted', handover: 'unplanned', previousVolume: `nd-db-${slug}-data` });
       const after = await database(d.id);
       expect(after.volumeName).toBe(standbyVolumeName(slug, s.id));
-      // Exactly what was archived, and the credentials with it.
-      expect(await sql(after.containerName!, 'SELECT count(*) FROM public.orders', 'app')).toBe('1000');
+      // Everything committed is there, with the credentials: the 1,200 rows and their sum.
+      expect(await sql(after.containerName!, 'SELECT count(*), sum(n) FROM public.orders', 'app')).toBe('1200|720600');
       expect(await probeDatabaseCredentials(after, 10, 1_000)).toBe(true);
       expect(await proves(after.containerName!, 'nine', 'definitely-wrong')).toBe(false);
-      // The previous volume keeps the missing work: started by anything, it comes up as a primary on the old timeline with it.
+      // The previous volume keeps what it had: started by anything, it comes up as a primary on the old timeline.
       const old = `it-sb-old-${slug}`;
       await capture('docker', ['run', '-d', '--name', old, '--network', 'none', '-v', `nd-db-${slug}-data:/var/lib/postgresql`, 'postgres:18', '-c', 'archive_mode=off']);
       try {
@@ -335,7 +388,7 @@ describe.skipIf(!ENABLED)('a standby of a PostgreSQL database (real Docker)', ()
   }
 
   it(
-    'the automatic failover: the server cannot start again and keeps dying; once it has been gone for the wait that was set (sixty seconds here), the standby is the database, with everything the primary archived',
+    'the automatic failover: the server cannot start again and keeps dying; once it has been gone for the wait that was set (sixty seconds here), the standby is the database, with everything the primary committed',
     async () => {
       const slug = SLUGS[4]!;
       const d = await seed(slug, [1, 1000]);
@@ -344,8 +397,10 @@ describe.skipIf(!ENABLED)('a standby of a PostgreSQL database (real Docker)', ()
       await waitStatus(s.id, 'ready');
       await more(d, [1001, 1500]);
       await caughtUp(s.id, d);
-      // What the primary had not archived when it died.
+      // What the primary had not archived when it died. Streaming carries it to the standby as it is committed: the standby has it before the primary dies.
+      // (On the archive alone the last 200 rows were missing, and the primary's volume kept them.)
       await more(d, [1501, 1700]);
+      await until('the standby has the last commits', async () => (await sql(standbyContainerName(slug), 'SELECT count(*) FROM public.orders', 'app')) === '1700', MINUTE);
       // The server is made unable to start again (a library it must preload; harmless while it runs), then the postmaster
       // dies on its own: the restart policy starts the container again, and the server dies again every time.
       await sql(d.containerName!, "ALTER SYSTEM SET shared_preload_libraries = 'no_such_library_9'");
@@ -372,8 +427,8 @@ describe.skipIf(!ENABLED)('a standby of a PostgreSQL database (real Docker)', ()
       const after = await database(d.id);
       expect(await standby(s.id)).toMatchObject({ status: 'promoted', handover: 'unplanned', previousVolume: `nd-db-${slug}-data`, phase: null, error: null });
       expect(after).toMatchObject({ volumeName: standbyVolumeName(slug, s.id), pitrArchiveVolume: `nd-db-${slug}-data-wal`, status: 'running' });
-      // Exactly what the primary had archived: the last 200 rows were not, and its volume keeps them.
-      expect(await sql(after.containerName!, 'SELECT count(*), min(n), max(n) FROM public.orders', 'app')).toBe('1500|1|1500');
+      // Everything the primary committed, the last 200 rows too: they reached the standby as they were committed.
+      expect(await sql(after.containerName!, 'SELECT count(*), min(n), max(n) FROM public.orders', 'app')).toBe('1700|1|1700');
       expect(await probeDatabaseCredentials(after, 10, 1_000)).toBe(true);
       expect(await proves(after.containerName!, 'nine', 'definitely-wrong')).toBe(false);
       expect(await proves(after.containerName!, 'reader', READER_PASSWORD)).toBe(true);
@@ -391,7 +446,7 @@ describe.skipIf(!ENABLED)('a standby of a PostgreSQL database (real Docker)', ()
       await waitStatus(next.id, 'ready');
       const again = standbyContainerName(slug);
       // It replays what the database archived since: the same rows, read-only, with the credentials.
-      await until('the standby built again has the rows of the database', async () => (await sql(again, 'SELECT count(*) FROM public.orders', 'app')) === '1500', MINUTE);
+      await until('the standby built again has the rows of the database', async () => (await sql(again, 'SELECT count(*) FROM public.orders', 'app')) === '1700', MINUTE);
       expect((await standbyState(again))?.inRecovery).toBe(true);
       expect(await proves(again, 'nine', PASSWORD)).toBe(true);
       // The volume the database ran on before is kept, and is deleted by a finalize while the standby built since is live.

@@ -18,7 +18,7 @@ import { createDb, databases, databaseStandbys, servers, users, type Database, t
 const h = vi.hoisted(() => ({
   /** What the panel asked the node, in order, in words a reader can check. */
   trace: [] as string[],
-  containers: new Map<string, { status: string; restartCount: number; startedAt: string; answers: boolean; inRecovery: boolean; replay: string | null }>(),
+  containers: new Map<string, { status: string; restartCount: number; startedAt: string; answers: boolean; inRecovery: boolean; replay: string | null; streams: boolean }>(),
   volumes: new Map<string, Record<string, string>>(),
   /** The node cannot be reached at all. */
   unreachable: false,
@@ -27,6 +27,10 @@ const h = vi.hoisted(() => ({
   /** The agent is too old for `db.standby`. */
   outdated: false,
   baseBackups: 0,
+  /** Whether the primary's `pg_hba.conf` has the rule already (the agent says `added` once, `present` after). */
+  rule: false,
+  /** The agent cannot add the rule. */
+  ruleFails: false,
 }));
 
 vi.mock('../../src/lib/audit.js', () => ({ audit: vi.fn(async () => undefined) }));
@@ -59,9 +63,9 @@ import { createStandby, discardStandby, finalizeStandby, liveStandby, promoteSta
 import { nodeDatabaseStandbyDeps } from '../../src/lib/nodeDatabaseStandby.js';
 import { nodeArchiveOf, nodePitrTarget } from '../../src/lib/nodePitrContract.js';
 
-type Container = { status: string; restartCount: number; startedAt: string; answers: boolean; inRecovery: boolean; replay: string | null };
-const primary = (): Container => ({ status: 'running', restartCount: 0, startedAt: '2026-11-28T10:00:00Z', answers: true, inRecovery: false, replay: null });
-const standbyContainer = (): Container => ({ status: 'running', restartCount: 0, startedAt: '2026-11-28T11:00:00Z', answers: true, inRecovery: true, replay: null });
+type Container = { status: string; restartCount: number; startedAt: string; answers: boolean; inRecovery: boolean; replay: string | null; streams: boolean };
+const primary = (): Container => ({ status: 'running', restartCount: 0, startedAt: '2026-11-28T10:00:00Z', answers: true, inRecovery: false, replay: null, streams: false });
+const standbyContainer = (streams: boolean): Container => ({ status: 'running', restartCount: 0, startedAt: '2026-11-28T11:00:00Z', answers: true, inRecovery: true, replay: null, streams });
 
 type Opts = { tolerateExit?: boolean };
 type Reply = { exitCode: number; lines: string[] };
@@ -112,8 +116,10 @@ async function fakeAgent(op: string, params: Record<string, unknown>, opts?: Opt
     case 'docker.runSpec': {
       const spec = params as { name: string; volumes: Array<{ name: string; mount: string }>; network: string; cmd?: string[] };
       const standby = spec.cmd?.includes('archive_mode=always') === true;
-      h.containers.set(spec.name, standby ? standbyContainer() : primary());
-      h.trace.push(`run ${spec.name} [${spec.volumes.map((v) => `${v.name}>${v.mount}`).join(' ')}] on ${spec.network}`);
+      // The standby streams when its command says where the primary is.
+      const streams = spec.cmd?.some((arg) => arg.startsWith('primary_conninfo=')) === true;
+      h.containers.set(spec.name, standby ? standbyContainer(streams) : primary());
+      h.trace.push(`run ${spec.name} [${spec.volumes.map((v) => `${v.name}>${v.mount}`).join(' ')}] on ${spec.network}${streams ? ' streaming' : ''}`);
       return answer(0, ['cid']);
     }
     case 'db.exec':
@@ -165,7 +171,14 @@ async function standbyOp(params: Record<string, unknown>, answer: Answer) {
       if (h.dockerDown) return fail('node_standby_failed', 'Could not inspect container: Cannot connect to the Docker daemon');
       h.trace.push(`facts ${target}`);
       const c = h.containers.get(where);
-      return answer(0, reply({ facts: c ? { status: c.status, restartCount: c.restartCount, startedAt: c.startedAt } : null }));
+      return answer(0, reply({ facts: c ? { status: c.status, restartCount: c.restartCount, startedAt: c.startedAt, streaming: c.streams } : null }));
+    }
+    case 'replicationRule': {
+      h.trace.push(`rule ${id.container}`);
+      if (h.ruleFails) return fail('node_standby_failed', 'The primary did not say whether it admits a replication connection: psql: error: connection refused');
+      const rule = h.rule ? 'present' : 'added';
+      h.rule = true;
+      return answer(0, reply({ rule }));
     }
     case 'sql': {
       const statement = params['statement'] as string;
@@ -174,7 +187,7 @@ async function standbyOp(params: Record<string, unknown>, answer: Answer) {
       if (!c?.answers) return fail('node_standby_statement_failed', `The statement ${statement} failed in ${where}: psql: error: connection refused`);
       switch (statement) {
         case 'standby.replayState':
-          return answer(0, reply({ out: `${c.inRecovery ? 't' : 'f'}|${c.replay ?? ''}\n` }));
+          return answer(0, reply({ out: `${c.inRecovery ? 't' : 'f'}|${c.replay ?? ''}|${c.streams ? 'streaming' : ''}\n` }));
         case 'standby.currentLsn':
           return answer(0, reply({ out: '0/5000000\n' }));
         case 'standby.switchWal':
@@ -270,6 +283,8 @@ beforeEach(async () => {
   h.dockerDown = false;
   h.outdated = false;
   h.baseBackups = 0;
+  h.rule = false;
+  h.ruleFails = false;
   seq = 0;
   logs.length = 0;
   dir = mkdtempSync(path.join(os.tmpdir(), 'nd-node-standby-'));
@@ -278,7 +293,8 @@ beforeEach(async () => {
   close = () => created.client?.close();
   await migrate(db, { migrationsFolder: MIGRATIONS });
   await db.insert(users).values({ id: 7, email: 'op@example.com', passwordHash: 'x', isOperator: true } as never);
-  await db.insert(servers).values({ id: 3, name: 'edge-1', host: '10.0.0.5', port: 4600, tokenEncrypted: encrypt('t'), status: 'online' } as never);
+  // The node's agent, as the panel last heard it: new enough for a standby, and to stream one.
+  await db.insert(servers).values({ id: 3, name: 'edge-1', host: '10.0.0.5', port: 4600, tokenEncrypted: encrypt('t'), status: 'online', agentVersion: '0.22.0', agentCaps: [], agentCheckedAt: new Date('2026-11-28T11:00:00Z') } as never);
   await recoverInterruptedStandbys(db, log);
   h.containers.set(PRIMARY, primary());
   h.volumes.set(DATA, { 'ninedeploy.managed': 'database', 'ninedeploy.database.id': '1', 'ninedeploy.database.slug': 'orders' });
@@ -301,13 +317,14 @@ describe('a standby of a database on a node', () => {
     expect(h.trace).toEqual([
       'measure size', 'measure free', `base-backup of ${DATA} archive=-`,
       `volume+ ${SB_VOLUME} standby=1 of=1`, `prepare sb1 from ${BASE} via ${ARCHIVE}`,
-      `pull ${IMAGE}`, `env ${STANDBY}: POSTGRES_DB,POSTGRES_PASSWORD,POSTGRES_USER`,
-      `run ${STANDBY} [${SB_VOLUME}>${DATA_MOUNT} ${ARCHIVE}>/nd-wal-archive] on nd-dbnet-orders`,
-      'sql standby.ping@standby', 'sql standby.replayState@standby', 'sql standby.replayState@standby',
+      // The primary admits its standby's connection (the agent's own script), and the standby streams: the primary's address in its command, the password in its env file.
+      `rule ${PRIMARY}`, `pull ${IMAGE}`, `env ${STANDBY}: PGPASSWORD,POSTGRES_DB,POSTGRES_PASSWORD,POSTGRES_USER`,
+      `run ${STANDBY} [${SB_VOLUME}>${DATA_MOUNT} ${ARCHIVE}>/nd-wal-archive] on nd-dbnet-orders streaming`,
+      'sql standby.ping@standby', 'sql standby.replayState@standby', 'sql standby.replayState@standby', 'sql standby.replayState@standby',
     ]);
     // The volume is the database's own by its labels, and says which standby it is.
     expect(h.volumes.get(SB_VOLUME)).toMatchObject({ 'ninedeploy.managed': 'database', 'ninedeploy.database.id': '1', 'ninedeploy.database.slug': 'orders', 'ninedeploy.database.engine': 'postgres', 'ninedeploy.database.standby': '1', 'ninedeploy.database.container': STANDBY });
-    expect(await live(d.id)).toMatchObject({ status: 'ready', phase: null, baseBackup: BASE, replayLsn: null, lagBytes: null });
+    expect(await live(d.id)).toMatchObject({ status: 'ready', phase: null, baseBackup: BASE, replayLsn: null, lagBytes: null, streaming: true });
     // The row is left as a node keeps it.
     expect(await rowOf(d.id)).toMatchObject({ serverId: 3, containerName: null, volumeName: null, nodeVolumeName: DATA });
   });
@@ -322,6 +339,50 @@ describe('a standby of a database on a node', () => {
     expect(h.trace).toEqual([]);
     h.outdated = false;
     expect((await standbyStatus(db, d)).refusal).toBeNull();
+  });
+
+  it('a node whose agent can build a standby but is too old to stream one gets it on the archive alone; the page says why, and nothing is asked of the primary', async () => {
+    await db.update(servers).set({ agentVersion: '0.21.0' }).where(eq(servers.id, 3));
+    const { d, s } = await readyStandby();
+    expect(h.trace.some((line) => line.startsWith('rule ') || line.endsWith(' streaming'))).toBe(false);
+    expect(h.trace).toContain(`env ${STANDBY}: POSTGRES_DB,POSTGRES_PASSWORD,POSTGRES_USER`);
+    expect(await standbyRow(s.id)).toMatchObject({ status: 'ready', streaming: false });
+    const refusal = (await standbyStatus(db, d)).streamingRefusal!;
+    expect(refusal.code).toBe('standby_agent_streams');
+    expect(refusal.message).toContain('0.22.0 or newer');
+    expect(h.rule).toBe(false);
+  });
+
+  it('once that agent is updated, the standby is started again with streaming on the next pass, and streams', async () => {
+    await db.update(servers).set({ agentVersion: '0.21.0' }).where(eq(servers.id, 3));
+    const { d, s } = await readyStandby();
+    await db.update(servers).set({ agentVersion: '0.22.0' }).where(eq(servers.id, 3));
+    h.trace.length = 0;
+    await standbyTick(db, log);
+    expect(h.trace).toEqual([
+      // Measured as it is (it has replayed nothing yet, so the primary is not asked), then the primary is made to admit the connection and the standby is started again with it.
+      'facts standby', 'sql standby.replayState@standby',
+      `rule ${PRIMARY}`, `pull ${IMAGE}`, `env ${STANDBY}: PGPASSWORD,POSTGRES_DB,POSTGRES_PASSWORD,POSTGRES_USER`,
+      `run ${STANDBY} [${SB_VOLUME}>${DATA_MOUNT} ${ARCHIVE}>/nd-wal-archive] on nd-dbnet-orders streaming`, 'sql standby.ping@standby',
+    ]);
+    expect(await standbyRow(s.id)).toMatchObject({ status: 'ready', streaming: false });
+    expect(logs).toContain('Standby nd-db-orders-standby is started again, streaming from the primary.');
+    // The next pass finds it streaming; the rule is already in the primary's file.
+    h.trace.length = 0;
+    await standbyTick(db, log);
+    expect(h.trace).toEqual(['facts standby', 'sql standby.replayState@standby']);
+    expect(await standbyRow(s.id)).toMatchObject({ status: 'ready', streaming: true });
+    expect((await standbyStatus(db, await rowOf(d.id))).streamingRefusal).toBeNull();
+  });
+
+  it('a rule the agent cannot add fails the build, and the standby goes', async () => {
+    const d = await insertNodeDb();
+    h.ruleFails = true;
+    const created = await createStandby(db, d, 7, log);
+    await until(async () => expect((await standbyRow(created.id)).status).toBe('failed'));
+    expect((await standbyRow(created.id)).error).toContain('admits a replication connection');
+    expect(h.trace.some((line) => line.startsWith('run ') || line.startsWith('env '))).toBe(false);
+    expect(h.volumes.has(SB_VOLUME)).toBe(false);
   });
 
   it('says of a live standby on a node that cannot be reached that the node is unreachable, not that the primary is down', async () => {

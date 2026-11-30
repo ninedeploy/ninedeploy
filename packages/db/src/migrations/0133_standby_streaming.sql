@@ -1,0 +1,1 @@
+ALTER TABLE `database_standbys` ADD `streaming` integer DEFAULT false NOT NULL;

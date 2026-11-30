@@ -32,6 +32,7 @@ vi.mock('../../src/engine/postgresStandby.js', async () => {
     createStandbyVolume: record('createStandbyVolume'),
     prepareStandbyVolume: record('prepareStandbyVolume'),
     startStandby: record('startStandby'),
+    allowStandbyReplication: record('allowStandbyReplication', 'added'),
   };
 });
 vi.mock('../../src/engine/postgresPitr.js', async () => {
@@ -95,7 +96,12 @@ describe('standbyDeps', () => {
     expect(await standbyDeps.inventory(d, 'nd-db-main-standby')).toEqual({ segments: [{ ordinal: 4 }] });
     await standbyDeps.createVolume(d, 4, log);
     await standbyDeps.prepareVolume(d, 4, 'nd-x', log);
-    await standbyDeps.startStandby(d, 4, log);
+    await standbyDeps.startStandby(d, 4, log, true);
+    // The panel host always can stream: the primary's file is its own to change, and the journal is told whether the rule was new.
+    expect(await standbyDeps.canStream(d)).toBe(true);
+    const said: string[] = [];
+    expect(await standbyDeps.allowStreaming(d, (line) => said.push(line))).toBe(true);
+    expect(said).toEqual(['The primary now admits its standby’s replication connection.']);
     expect(await standbyDeps.volumeExists('v')).toBe(true);
     await standbyDeps.removeVolume('v', log);
     // PostgreSQL 18's cluster layout: the data directory and its mount inside the container.
@@ -108,8 +114,10 @@ describe('standbyDeps', () => {
       'containerRunning', 'containerFacts', 'switchWal', 'primaryLsn', 'standbyState', 'setPrimaryReadOnly', 'setPrimaryReadOnly', 'waitForPostgres', 'promoteStandby',
       'removePrimaryContainer', 'stopAndRemoveStandby', 'startDatabase', 'resetRestoreSetting', 'probeDatabaseCredentials', 'attachDatabaseToServiceBridges',
       'withDatabaseMaintenance', 'takePitrBaseBackupHeld', 'readPitrInventory', 'readPitrInventory', 'createStandbyVolume', 'prepareStandbyVolume', 'startStandby',
-      'volumeExists', 'removeVolume',
+      'allowStandbyReplication', 'volumeExists', 'removeVolume',
     ]);
+    // The standby is started with streaming when the journal says so, and without when it does not.
+    expect(engine.calls).toContain('startStandby(main,[object Object],4,true)');
     expect(engine.calls).toContain('standbyState(nd-db-main-standby,nine)');
     expect(engine.calls).toContain('containerFacts(nd-db-main)');
     expect(engine.calls).toContain('readPitrInventory(main,nd-db-main-standby)');

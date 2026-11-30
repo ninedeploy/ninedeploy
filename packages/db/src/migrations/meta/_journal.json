@@ -925,6 +925,13 @@
       "when": 1795902827112,
       "tag": "0132_standby_waits",
       "breakpoints": true
+    },
+    {
+      "idx": 133,
+      "version": "6",
+      "when": 1796029298713,
+      "tag": "0133_standby_streaming",
+      "breakpoints": true
     }
   ]
 }

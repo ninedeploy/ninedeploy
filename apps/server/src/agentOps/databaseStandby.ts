@@ -2,10 +2,10 @@ import type { z } from 'zod';
 import { HttpError } from '../lib/errors.js';
 import { withNodeDatabaseLifecycle } from '../lib/nodeDatabaseLifecycle.js';
 import { spawnValidated, spawnValidatedStream } from '../lib/spawnValidated.js';
-import { NODE_STANDBY_CAPABILITY, NODE_STANDBY_REPLY, nodeStandbyRequest, resolveStandbyStatement, standbyPsqlArgs, type NodeStandbyIdentity, type StandbyTarget } from '../lib/databaseStandbyNames.js';
+import { NODE_STANDBY_CAPABILITY, NODE_STANDBY_REPLY, nodeStandbyRequest, resolveStandbyStatement, standbyPsqlArgs, standbyReplicationArgs, type NodeStandbyIdentity, type StandbyTarget } from '../lib/databaseStandbyNames.js';
 import { ENGINES, resolveDataDir, resolveVolumePath } from '../engine/database.js';
 import { PITR_ARCHIVE_MOUNT, pitrServerArgs } from '../engine/pitrArchive.js';
-import { prepareStandbyVolume, standbyContainerName, standbyServerArgs, standbyVolumeName } from '../engine/standbySpec.js';
+import { cmdStreams, prepareStandbyVolume, standbyContainerName, standbyCmdAsExpected, standbyVolumeName } from '../engine/standbySpec.js';
 import type { AgentOpModule } from './index.js';
 import { switchedOff } from './operands.js';
 
@@ -27,19 +27,27 @@ import { switchedOff } from './operands.js';
  *              lives, read in the database's own container;
  *  - `prepare`: the standby's volume, filled from a base backup of the
  *              archive (engine/standbySpec.ts, the panel host's own helper);
+ *  - `replicationRule`: the line in the primary's `pg_hba.conf` that admits
+ *              its standby's replication connection (the catalogue's own
+ *              script: a request never carries a shell command either);
  *  - `stop`:   the database's container, or its standby's; the volumes stay.
  *
  * The rest of a standby's life goes through the ops a node database already
  * uses: `docker.volumeCreate` for its volume, `file.writeEnv` and
  * `docker.runSpec` for its container, `db.pitr` for base backups and the
- * archive's inventory, and the database's own start.
+ * archive's inventory, and the database's own start. A standby that streams
+ * from its primary is started with `primary_conninfo` in its command and
+ * `PGPASSWORD` in its env file; both come from the panel, as the database's
+ * own environment does.
  *
  * Sealed only, and bound to ONE database by its labels
  * (`ninedeploy.database.id` and `.slug`): the data volume, the archive, and
  * every container this op runs a statement in or stops is checked to be this
  * database's before anything runs. A standby's container is recognised by its
  * `ninedeploy.database.standby` label, and must run the way the product
- * starts it (its own volume, the archive, the standby's server flags).
+ * starts it (its own volume, the archive, the standby's server flags: on the
+ * archive alone, or streaming from the primary — both are accepted, so an
+ * agent updated under a running standby does not refuse it).
  */
 
 /** Most a statement's or a measure's answer may be: the op channel carries lines, a larger answer would be cut. */
@@ -206,7 +214,8 @@ async function standbyContainer(id: NodeStandbyIdentity, b: Bound): Promise<stri
   if (!c) throw missing(`The standby container of database #${id.databaseId} does not exist on this node`);
   const name = standbyContainerName(id.slug);
   if (c.image !== b.image || !mounts(c, standbyVolumeName(id.slug, Number(c.labels['ninedeploy.database.standby'])), b.mount)) throw refuse('The standby container identity, image or data mount changed');
-  if (!mounts(c, id.archive, PITR_ARCHIVE_MOUNT) || JSON.stringify(c.cmd) !== JSON.stringify(standbyServerArgs())) throw refuse('The standby container is not running with the expected configuration');
+  // The command the product starts a standby with: on the archive alone, or streaming from this database's container as its user.
+  if (!mounts(c, id.archive, PITR_ARCHIVE_MOUNT) || !standbyCmdAsExpected(c.cmd, id.container, id.username)) throw refuse('The standby container is not running with the expected configuration');
   return name;
 }
 
@@ -217,7 +226,7 @@ async function operation(req: z.infer<typeof nodeStandbyRequest>, onLine: (line:
     case 'facts': {
       // Only ownership is asked here: a watcher's look reads the state of a container that may be dying.
       const c = await containerOf(req.target, id);
-      return { facts: c ? { status: c.status, restartCount: c.restartCount, startedAt: c.startedAt } : null };
+      return { facts: c ? { status: c.status, restartCount: c.restartCount, startedAt: c.startedAt, streaming: cmdStreams(c.cmd) } : null };
     }
     case 'sql': {
       const statement = resolveStandbyStatement(req.statement, req.target);
@@ -238,6 +247,17 @@ async function operation(req: z.infer<typeof nodeStandbyRequest>, onLine: (line:
       const { code, out, stderr } = await collected(argv, { timeoutMs: SHORT_MS });
       if (code !== 0) throw failed(`Could not measure the data directory in ${id.container}: ${stderr.trim().slice(-300) || `exit ${code}`}`);
       return { lines: out.split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.trim() !== '') };
+    }
+    case 'replicationRule': {
+      // The user is the script's one argument: it is checked before anything of the database's is touched.
+      const argv = standbyReplicationArgs(id.container, id.username);
+      const b = await bound(id);
+      if (!b.container) throw missing(`Container ${id.container} does not exist on this node`);
+      // The catalogue's script, in the primary's container: the line is appended once, and the server reads the file again.
+      const { code, out, stderr } = await collected(argv, { timeoutMs: SHORT_MS });
+      const answer = out.trim();
+      if (code !== 0 || (answer !== 'added' && answer !== 'present')) throw failed(`The primary did not say whether it admits a replication connection: ${stderr.trim().slice(-300) || answer.slice(0, 120) || `exit ${code}`}`);
+      return { rule: answer };
     }
     case 'prepare': {
       const b = await bound(id);

@@ -8,9 +8,13 @@
  *
  * A standby is built from the database's WAL archive (point-in-time recovery
  * must be on): the newest base backup, extracted into a volume of its own,
- * replaying the archive from then on. Nothing is asked of the primary: no
- * streaming, no replication role. With `archive_timeout` 60 s a commit is on
- * the standby within about a minute, and a few seconds after a WAL switch.
+ * replaying the archive from then on — and streaming from the primary where
+ * its host can (engine/standbySpec.ts): the primary is made to admit the
+ * connection (one line in its `pg_hba.conf`), and the standby starts with
+ * `primary_conninfo`. A commit is on the standby within a few tenths of a
+ * second; where it has the archive alone (a node whose agent is too old to
+ * stream), within about a minute. A standby that is ready without streaming
+ * is started again with it once its host can.
  *
  * On a node the standby is built where its primary is: the archive is a
  * volume there, and the standby's volume starts under the primary's name on
@@ -32,10 +36,11 @@
  *     service keeps its hostname and password), and a base backup is taken on
  *     the new timeline, so recoveries after the fork start from it.
  * Without the handover (the primary does not answer): 3, 5 and 6, and what
- * the primary had not archived is missing. The previous volume is kept until
- * a finalize deletes it; it must never be started again as this database: it
- * comes up as a primary of the old timeline with the rows the standby never
- * saw.
+ * the primary had not passed on is missing — with streaming, the commits of
+ * its last moment; with the archive alone, up to a minute. The previous
+ * volume is kept until a finalize deletes it; it must never be started again
+ * as this database: it comes up as a primary of the old timeline with the
+ * rows the standby never saw.
  *
  * After a restart of the panel a promotion continues from where it was; a
  * standby that was being built is removed and marked failed. A planned
@@ -61,7 +66,7 @@
  * timeline, and armed, with the same waits. After three automatic failovers
  * of one database in twenty-four hours (as many as its row says) the new
  * standby is built and left unarmed: each failover costs what the primary
- * had not archived, and the third says that the cause is not going away by
+ * had not passed on, and the third says that the cause is not going away by
  * itself. The volume the database ran on before a promotion is kept until a
  * finalize, which takes the newest promotion whose volume is still kept,
  * whatever became of the standbys built since.
@@ -79,13 +84,14 @@ import { createLogger } from './log.js';
 import type { DatabaseStandbyInfo } from '@ninedeploy/schemas';
 import { assertNoRunningUpgrade } from './databaseUpgrade.js';
 import { hostView, volumeSet } from './databaseUpgradeNames.js';
+import { AGENT_STANDBY_STREAMING_VERSION } from './agentCapabilities.js';
 import { capture } from './exec.js';
 import { lsnBytes, PITR_SEGMENT_BYTES, type PitrInventory, readPitrInventory, takePitrBaseBackupHeld, waitForPostgres } from '../engine/postgresPitr.js';
 import { pitrArchiveOf } from '../engine/pitrArchive.js';
 import { attachDatabaseToServiceBridges, containerRunning, probeDatabaseCredentials, removeVolume, startDatabase, volumeExists, withDatabaseMaintenance } from '../engine/database.js';
 import {
-  containerFacts, createStandbyVolume, prepareStandbyVolume, primaryLsn, promoteStandby as promoteStandbyContainer, removePrimaryContainer, resetRestoreSetting,
-  setPrimaryReadOnly, standbyContainerName, standbySpec, standbyState, standbyVolumeName, startStandby, stopAndRemoveStandby, switchWal, type ContainerFacts, type StandbyState,
+  allowStandbyReplication, containerFacts, createStandbyVolume, prepareStandbyVolume, primaryLsn, promoteStandby as promoteStandbyContainer, removePrimaryContainer, resetRestoreSetting,
+  setPrimaryReadOnly, standbyContainerName, standbySpec, standbyState, standbyVolumeName, startStandby, stopAndRemoveStandby, switchWal, streamingNow, type ContainerFacts, type StandbyState,
 } from '../engine/postgresStandby.js';
 
 const logger = createLogger('database-standby');
@@ -99,6 +105,8 @@ const CATCHUP_TIMEOUT_MS = 10 * 60_000;
 const DRAIN_TIMEOUT_MS = 2 * 60_000;
 /** How long `pg_promote()` may take to end the recovery. */
 const PROMOTE_TIMEOUT_MS = 60_000;
+/** How long a standby built to stream is given to connect to its primary before it is called ready (it streams within a second or two; measured). */
+const STREAM_START_TIMEOUT_MS = 30_000;
 /** A standby still `building` whose row was not touched for this long belongs to a process that is gone. */
 const STALE_BUILD_MS = 30 * 60_000;
 /** How long a primary must be gone (its container not running, gone, or restarting again and again) before an armed standby takes over, until an admin sets another wait. */
@@ -167,7 +175,12 @@ const userOf = (d: Pick<Database, 'username'>): string => d.username ?? 'nine';
 
 export interface StandbyDeps {
   containerRunning(container: string): Promise<boolean>;
-  /** Docker's own account of a container (its state, how often the policy restarted it, when it last started); null when there is none. Throws when Docker itself does not answer. */
+  /**
+   * Docker's own account of a container (its state, how often the policy
+   * restarted it, when it last started, and whether its command streams from
+   * a primary); null when there is none. Throws when Docker itself does not
+   * answer.
+   */
   containerFacts(container: string): Promise<ContainerFacts | null>;
   /** `pg_switch_wal()` on the primary; answers the LSN it switched at. */
   switchWal(d: Database): Promise<string>;
@@ -193,7 +206,16 @@ export interface StandbyDeps {
   inventory(d: Database, from?: string): Promise<PitrInventory>;
   createVolume(d: Database, standbyId: number, log: (line: string) => void): Promise<void>;
   prepareVolume(d: Database, standbyId: number, label: string, log: (line: string) => void): Promise<void>;
-  startStandby(d: Database, standbyId: number, log: (line: string) => void): Promise<void>;
+  /** Start the standby's container; with `streaming`, so that it streams from the primary (engine/standbySpec.ts). */
+  startStandby(d: Database, standbyId: number, log: (line: string) => void, streaming: boolean): Promise<void>;
+  /** Whether this host can stream a standby from its primary (a node's agent may be too old). */
+  canStream(d: Database): Promise<boolean>;
+  /**
+   * Make the primary admit its standby's replication connection, and answer
+   * whether the standby is to be started with streaming: a host that cannot
+   * stream is not asked for anything, and answers false.
+   */
+  allowStreaming(d: Database, log: (line: string) => void): Promise<boolean>;
   volumeExists(name: string): Promise<boolean>;
   removeVolume(name: string, log: (line: string) => void): Promise<void>;
   /** Bytes the primary's data directory holds, and bytes free where Docker keeps volumes (both read inside the primary's container). */
@@ -231,7 +253,14 @@ export const standbyDeps: StandbyDeps = {
   inventory: (d, from) => readPitrInventory(d, from),
   createVolume: (d, standbyId, log) => createStandbyVolume(d, standbySpec(d, standbyId), standbyId, log),
   prepareVolume: (d, standbyId, label, log) => prepareStandbyVolume(standbySpec(d, standbyId), label, log),
-  startStandby: (d, standbyId, log) => startStandby(d, standbySpec(d, standbyId), standbyId, log),
+  startStandby: (d, standbyId, log, streaming) => startStandby(d, standbySpec(d, standbyId), standbyId, log, streaming),
+  // The panel host always can: the primary's file is this host's to change.
+  canStream: async () => true,
+  allowStreaming: async (d, log) => {
+    const rule = await allowStandbyReplication(d);
+    log(rule === 'added' ? 'The primary now admits its standby\u2019s replication connection.' : 'The primary already admits its standby\u2019s replication connection.');
+    return true;
+  },
   volumeExists: (name) => volumeExists(name),
   removeVolume: (name, log) => removeVolume(name, log),
   dataDirBytes: async (d) => {
@@ -291,7 +320,7 @@ const asRefusal = (e: HttpError): { code: string; message: string } => ({ code: 
 /** A failure as the page shows it: the server's own refusal, or a conflict that says what went wrong. */
 const refusalOf = (err: unknown): HttpError => (err instanceof HttpError ? err : conflict(message(err)));
 
-/** What the page shows: the newest standby, why none can be created, why one cannot be promoted with the handover, a failover in waiting, and the volume a promotion left. */
+/** What the page shows: the newest standby, why none can be created, why one cannot be promoted with the handover, a failover in waiting, the volume a promotion left, and why a standby does not stream when its host cannot. */
 export async function standbyStatus(db: DB, d: Database, deps?: StandbyDeps): Promise<{
   databaseId: number;
   standby: DatabaseStandbyInfo | null;
@@ -299,6 +328,7 @@ export async function standbyStatus(db: DB, d: Database, deps?: StandbyDeps): Pr
   promoteRefusal: { code: string; message: string } | null;
   failover: FailoverPlan | null;
   previous: KeptVolume | null;
+  streamingRefusal: { code: string; message: string } | null;
 }> {
   const row = hostView(d);
   const hands = deps ?? (await standbyDepsFor(db, row));
@@ -332,15 +362,26 @@ export async function standbyStatus(db: DB, d: Database, deps?: StandbyDeps): Pr
       promoteRefusal = refusalOf(err);
     }
   }
+  // A standby that does not stream because its node's agent is too old: the page says so, and that it streams by itself once the agent is updated.
+  let streamingRefusal: HttpError | null = null;
+  if (live?.status === 'ready' && !live.streaming) {
+    try {
+      if (!(await hands.canStream(row))) {
+        streamingRefusal = refuse(409, 'standby_agent_streams', `The node's agent is too old to stream a standby from its primary, so this one replays the archive, about a minute behind. Update it to ${AGENT_STANDBY_STREAMING_VERSION} or newer: the standby streams again by itself.`);
+      }
+    } catch (err) {
+      streamingRefusal = refusalOf(err);
+    }
+  }
   return {
     databaseId: d.id,
     standby: standby ? standbyInfo(standby) : null,
     refusal: refusal ? asRefusal(refusal) : null,
     promoteRefusal: promoteRefusal ? asRefusal(promoteRefusal) : null,
-    // An armed standby whose primary is gone: when the standby is promoted unless the primary comes back.
     failover: live?.status === 'ready' && live.autoFailover ? failoverPlan(live) : null,
     // The volume the database ran on before its newest promotion, while it is kept.
     previous: await keptVolume(db, row),
+    streamingRefusal: streamingRefusal ? asRefusal(streamingRefusal) : null,
   };
 }
 
@@ -501,12 +542,19 @@ export async function runStandbyBuild(db: DB, standbyId: number, log: (line: str
       volumeCreated = true;
       await hands.prepareVolume(d, standbyId, label, log);
       await set(db, standbyId, { phase: 'start' });
-      await hands.startStandby(d, standbyId, log);
+      // The primary admits its standby's connection where the host can stream; an agent too old for it is not asked.
+      const streaming = await hands.allowStreaming(d, log);
+      await hands.startStandby(d, standbyId, log, streaming);
       await hands.waitReady(s.containerName);
       const state = await hands.state(s.containerName, userOf(d));
       if (!state?.inRecovery) throw new Error('The standby did not start in recovery; see its log.');
-      await set(db, standbyId, { status: 'ready', phase: null, readyAt: new Date(), error: null, ...(await lagOf(d, s, hands)) });
-      log(`Standby ${s.containerName} is ready, built from base backup ${label}`);
+      if (streaming) {
+        // Not insisted on: a standby that does not connect is no worse off than one on the archive alone (it catches up from there), and the page says which it is.
+        await waitFor(hands, async () => streamingNow(await hands.state(s.containerName, userOf(d))), STREAM_START_TIMEOUT_MS, 'not connected').catch(() => log(`Standby ${s.containerName} has not connected to the primary yet; it replays the archive until it does.`));
+      }
+      const lag = await lagOf(d, s, hands);
+      await set(db, standbyId, { status: 'ready', phase: null, readyAt: new Date(), error: null, ...lag });
+      log(`Standby ${s.containerName} is ready, built from base backup ${label}${lag.streaming ? ', streaming from the primary' : ''}`);
     });
   } catch (err) {
     await removeBuilt(db, standbyId, log, deps, volumeCreated).catch((e: unknown) => warn(standbyId, 'could not remove a failed standby', e));
@@ -526,8 +574,8 @@ async function removeBuilt(db: DB, standbyId: number, log: (line: string) => voi
   if (volumeCreated && s.volumeName && (await hands.volumeExists(s.volumeName))) await hands.removeVolume(s.volumeName, log);
 }
 
-/** The lag of standby `s`: its replayed LSN and its distance to the primary's. An unreachable primary leaves the distance unknown, never zero. */
-async function lagOf(d: Database, s: Pick<DatabaseStandby, 'containerName'>, deps: StandbyDeps): Promise<{ replayLsn: string | null; lagBytes: number | null; measuredAt: Date }> {
+/** The lag of standby `s`: its replayed LSN, its distance to the primary's, and whether it streamed at this measure. An unreachable primary leaves the distance unknown, never zero. */
+async function lagOf(d: Database, s: Pick<DatabaseStandby, 'containerName'>, deps: StandbyDeps): Promise<{ replayLsn: string | null; lagBytes: number | null; measuredAt: Date; streaming: boolean }> {
   const state = await deps.state(s.containerName, userOf(d));
   let lagBytes: number | null = null;
   if (state?.replayLsn) {
@@ -535,20 +583,47 @@ async function lagOf(d: Database, s: Pick<DatabaseStandby, 'containerName'>, dep
     const primary = await deps.primaryLsn(d).then(lsnBytes, () => null);
     if (replayed !== null && primary !== null) lagBytes = Math.max(0, primary - replayed);
   }
-  return { replayLsn: state?.replayLsn ?? null, lagBytes, measuredAt: new Date() };
+  return { replayLsn: state?.replayLsn ?? null, lagBytes, measuredAt: new Date(), streaming: streamingNow(state) };
 }
 
 const STANDBY_DOWN = 'The standby\u2019s container is not running. Remove the standby and create it again.';
 
-/** The scheduler's pass over one ready standby: its lag, and whether it answers at all. */
-export async function measureStandby(db: DB, s: DatabaseStandby, deps?: StandbyDeps): Promise<void> {
+/** When a standby last had its try at streaming (in memory): a start that does not take is not repeated every pass. */
+const streamingTried = new Map<number, number>();
+const STREAMING_RETRY_MS = 10 * 60_000;
+
+/**
+ * A standby that is ready without streaming — built before a host could, or
+ * on a node whose agent was too old then — is started again with it once its
+ * host can: under the database's locks, a clean start of the same volume. At
+ * most every ten minutes for one standby, so a start that does not take is
+ * not repeated on every pass.
+ */
+async function startStreamingIfPossible(d: Database, s: DatabaseStandby, hands: StandbyDeps, log: (line: string) => void): Promise<void> {
+  const last = streamingTried.get(s.id);
+  const now = hands.now();
+  if (last !== undefined && now - last < STREAMING_RETRY_MS) return;
+  streamingTried.set(s.id, now);
+  if (!(await hands.allowStreaming(d, log))) return;
+  log(`Standby ${s.containerName} is started again, streaming from the primary.`);
+  await hands.maintenance(d, log, async () => {
+    await hands.startStandby(d, s.id, log, true);
+    await hands.waitReady(s.containerName);
+  });
+}
+
+/** The scheduler's pass over one ready standby: its lag (and whether it streams), a start with streaming if it lacks one and its host can, and whether it answers at all. */
+export async function measureStandby(db: DB, s: DatabaseStandby, deps?: StandbyDeps, log: (line: string) => void = () => undefined): Promise<void> {
   const d = await loadDatabase(db, s.databaseId);
   const hands = deps ?? (await standbyDepsFor(db, d));
-  if (!(await hands.containerRunning(s.containerName))) {
-    if (s.error !== STANDBY_DOWN) await set(db, s.id, { error: STANDBY_DOWN, lagBytes: null });
+  const facts = await hands.containerFacts(s.containerName);
+  if (!facts || facts.status !== 'running') {
+    if (s.error !== STANDBY_DOWN) await set(db, s.id, { error: STANDBY_DOWN, lagBytes: null, streaming: false });
     return;
   }
   await set(db, s.id, { ...(await lagOf(d, s, hands)), ...(s.error ? { error: null } : {}) });
+  // Only a command without `primary_conninfo` is looked at: a standby that streams and fell back to the archive catches up by itself (measured).
+  if (!facts.streaming) await startStreamingIfPossible(d, s, hands, log);
 }
 
 /** Remove a standby that is ready: its container and its volume. The archive's base backup stays. */
@@ -761,7 +836,7 @@ export async function finishPromotion(db: DB, standbyId: number, log: (line: str
     await hands.resetRestoreSetting(d);
     await hands.attachBridges(d, await attachedSlugs(db, d.id), log);
     await db.update(databases).set({ status: 'running' }).where(eq(databases.id, d.id));
-    await set(db, standbyId, { status: 'promoted', promotedAt: new Date(), phase: 'backup', lagBytes: null, replayLsn: null, error: null });
+    await set(db, standbyId, { status: 'promoted', promotedAt: new Date(), phase: 'backup', lagBytes: null, replayLsn: null, streaming: false, error: null });
     log('Taking a base backup on the new timeline …');
     const label = await hands.baseBackup(d, log);
     await db.update(databases).set({ pitrBaseBackupAt: new Date() }).where(eq(databases.id, d.id));
@@ -840,13 +915,13 @@ async function abandonPromotion(db: DB, standbyId: number, log: (line: string) =
   const state = await deps.state(s.containerName, userOf(d));
   const note = `${why} (the promotion was abandoned; the primary runs again)`;
   if (state?.inRecovery) {
-    await set(db, standbyId, { status: 'ready', phase: null, lagBytes: null, error: note });
+    await set(db, standbyId, { status: 'ready', phase: null, lagBytes: null, streaming: false, error: note });
     return;
   }
   // No standby to keep: what was built goes, so that nothing lingers beside the next one.
   await deps.stopStandby(s.containerName, log);
   if (await deps.volumeExists(s.volumeName)) await deps.removeVolume(s.volumeName, log);
-  await set(db, standbyId, { status: 'failed', phase: null, lagBytes: null, error: `${note}; the standby was removed` });
+  await set(db, standbyId, { status: 'failed', phase: null, lagBytes: null, streaming: false, error: `${note}; the standby was removed` });
 }
 
 /** The first LSN of WAL segment number `ordinal` (16 MiB segments, 256 to a log id). */
@@ -1019,8 +1094,9 @@ async function watchForFailover(db: DB, s: DatabaseStandby, log: (line: string) 
  * continued (not awaited: Docker may be slow to answer at boot).
  */
 export async function recoverInterruptedStandbys(db: DB, log: (line: string) => void, deps?: StandbyDeps): Promise<number> {
-  // Nothing of the previous process is trusted about a primary that does not answer: the automatic failover's two minutes start again.
+  // Nothing of the previous process is trusted about a primary that does not answer: the automatic failover's two minutes start again. Nor is a try at streaming remembered: this process may be the newer one.
   watches.clear();
+  streamingTried.clear();
   const rows = await db.select().from(databaseStandbys).where(inArray(databaseStandbys.status, [...LIVE_STATUSES]));
   let swept = 0;
   for (const s of rows) {
@@ -1037,8 +1113,9 @@ export async function recoverInterruptedStandbys(db: DB, log: (line: string) => 
 }
 
 /**
- * The scheduler's pass: the lag of every ready standby (and, for an armed
- * one, a look at its primary), a promotion left `promoting` by a failure (it
+ * The scheduler's pass: the lag of every ready standby (and whether it
+ * streams, with a start again for one that lacks it where its host can; and,
+ * for an armed one, a look at its primary), a promotion left `promoting` by a failure (it
  * continues), and a build that belongs to no process any more. Each standby
  * is cared for where it is: the hands are chosen for its database's host.
  *
@@ -1053,7 +1130,7 @@ export async function standbyTick(db: DB, log: (line: string) => void, deps?: St
     let chosen: StandbyDeps | undefined;
     const hands = async (): Promise<StandbyDeps> => (chosen ??= deps ?? (await standbyDepsFor(db, await loadDatabase(db, s.databaseId))));
     if (s.status === 'ready') {
-      await measureStandby(db, s, await hands()).catch((err: unknown) => warn(s.id, 'could not measure a standby', err));
+      await measureStandby(db, s, await hands(), log).catch((err: unknown) => warn(s.id, 'could not measure a standby', err));
       if (s.autoFailover) await watchForFailover(db, s, log, await hands()).catch((err: unknown) => warn(s.id, 'automatic failover: the look at the primary failed', err));
     } else if (s.status === 'promoting') {
       void resumePromotion(db, s.id, log, await hands());
@@ -1071,7 +1148,10 @@ export async function pruneFinishedStandbys(db: DB, maxAgeMs = 180 * 24 * 60 * 6
     .where(and(inArray(databaseStandbys.status, ['failed', 'finalized', 'removed']), lt(databaseStandbys.updatedAt, new Date(now - maxAgeMs))))
     .returning({ id: databaseStandbys.id });
   // An id can be used again once its row is gone: what was seen under it must not reach the next standby.
-  for (const g of gone) resetWatch(g.id);
+  for (const g of gone) {
+    resetWatch(g.id);
+    streamingTried.delete(g.id);
+  }
   return gone.length;
 }
 
