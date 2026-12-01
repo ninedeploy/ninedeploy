@@ -131,10 +131,86 @@ export function standbyReplicationArgs(container: string, user: string): string[
 export const nodeStandbyIdentity = z.object({ ...nodePitrIdentity.shape, archive: managedName }).strict();
 export type NodeStandbyIdentity = z.infer<typeof nodeStandbyIdentity>;
 
+/**
+ * The engines whose standby is a replica that receives the database's writes
+ * by itself (engine/redisStandby.ts): there is no archive to name.
+ */
+export const REPLICA_STANDBY_ENGINES = ['redis', 'valkey'] as const;
+
+/**
+ * Every command the upkeep of a replica runs, as the cli takes it after
+ * `redis-cli --no-raw` (engine/redisStandby.ts `ask`): built here from the
+ * catalogue on a node as on the panel host, so a request carries the name.
+ * `ms` is the one argument a command takes, a number of milliseconds in
+ * place of `{ms}`: the pause of a handover, which outlasts the stop.
+ */
+export interface StandbyCommand {
+  words: readonly string[];
+  timeoutMs: number;
+  target: StandbyTarget | 'either';
+  ms?: true;
+}
+
+export const STANDBY_COMMANDS = {
+  /** `INFO replication`: the role, the link, the offsets. */
+  'replica.state': { words: ['INFO', 'replication'], timeoutMs: 15_000, target: 'either' } as const satisfies StandbyCommand,
+  /** `CLIENT PAUSE <ms> WRITE`: the database's writes are held for the handover. */
+  'replica.hold': { words: ['CLIENT', 'PAUSE', '{ms}', 'WRITE'], timeoutMs: 15_000, target: 'database', ms: true } as const satisfies StandbyCommand,
+  /** `CLIENT UNPAUSE`: they go again. */
+  'replica.release': { words: ['CLIENT', 'UNPAUSE'], timeoutMs: 15_000, target: 'database' } as const satisfies StandbyCommand,
+  /** `REPLICAOF NO ONE`: the replica is the database from here. */
+  'replica.promote': { words: ['REPLICAOF', 'NO', 'ONE'], timeoutMs: 15_000, target: 'standby' } as const satisfies StandbyCommand,
+  /** `BGSAVE`: the dataset on the volume. */
+  'replica.save': { words: ['BGSAVE'], timeoutMs: 15_000, target: 'either' } as const satisfies StandbyCommand,
+  /** `INFO persistence`: whether the save ended well. */
+  'replica.persistence': { words: ['INFO', 'persistence'], timeoutMs: 15_000, target: 'either' } as const satisfies StandbyCommand,
+} as const satisfies Record<string, StandbyCommand>;
+
+export type StandbyCommandName = keyof typeof STANDBY_COMMANDS;
+
+/** The longest a handover may hold the writes: the pause the journal asks for (engine/redisStandby.ts `PAUSE_MS`) has room under it. */
+export const STANDBY_COMMAND_MAX_MS = 24 * 60 * 60_000;
+
+/** The command `name` as it runs on `target`, its words built; a name that is not in the catalogue, that does not run there, or whose argument is missing or not a number, is refused. */
+export function resolveStandbyCommand(name: string, target: StandbyTarget, ms?: number): StandbyCommand & { name: StandbyCommandName; words: string[] } {
+  const command = (STANDBY_COMMANDS as Record<string, StandbyCommand | undefined>)[name];
+  if (!command) throw new Error(`Unknown standby command: ${name.slice(0, 64)}`);
+  if (command.target !== 'either' && command.target !== target) throw new Error(`Standby command ${name} does not run on the ${target}`);
+  if (command.ms && (ms === undefined || !Number.isInteger(ms) || ms < 1 || ms > STANDBY_COMMAND_MAX_MS)) throw new Error(`Standby command ${name} takes a number of milliseconds from 1 to ${STANDBY_COMMAND_MAX_MS}`);
+  if (!command.ms && ms !== undefined) throw new Error(`Standby command ${name} takes no argument`);
+  return { name: name as StandbyCommandName, ...command, words: command.ms ? command.words.map((word) => (word === '{ms}' ? String(ms) : word)) : [...command.words] };
+}
+
+/**
+ * `docker exec … redis-cli --no-raw …` for `command` in `container`, the
+ * password in the environment of the docker client that runs it (`-e NAME`
+ * with no value: the client's own environment is copied into the exec), so
+ * that it is on no command line: neither the agent's nor the container's.
+ */
+export function standbyCliArgs(container: string, command: Pick<StandbyCommand & { words: string[] }, 'words'>): string[] {
+  return ['exec', '-e', 'REDISCLI_AUTH', container, 'redis-cli', '--no-raw', ...command.words];
+}
+
+/** A variable's value as a request may carry it: one line, bounded. */
+const envValue = z.string().max(1024).refine((value) => !/[\r\n\0]/.test(value), 'Expected a single-line value');
+
+/**
+ * A Redis or Valkey database a standby op is about. Its names are the row's
+ * on the node; `version` is the one the row names, absent when the row
+ * follows the engine's default. No archive: the standby is a replica.
+ */
+const { username: _postgresUser, dbName: _postgresDatabase, archive: _postgresArchive, ...replicaIdentityFields } = nodePitrIdentity.shape;
+export const nodeReplicaStandbyIdentity = z.object({ ...replicaIdentityFields, version: replicaIdentityFields.version.optional(), engine: z.enum(REPLICA_STANDBY_ENGINES) }).strict();
+export type NodeReplicaStandbyIdentity = z.infer<typeof nodeReplicaStandbyIdentity>;
+
+/** Whose database a standby op is about: a PostgreSQL one, with its archive, or a Redis or Valkey one. */
+export const standbyIdentity = z.union([nodeStandbyIdentity, nodeReplicaStandbyIdentity]);
+export type StandbyIdentity = z.infer<typeof standbyIdentity>;
+
 /** `db.standby`: every field of every action, and nothing else. */
 export const nodeStandbyRequest = z.discriminatedUnion('action', [
   /** What Docker says of the database's container, or of its standby's. */
-  z.object({ action: z.literal('facts'), database: nodeStandbyIdentity, target }).strict(),
+  z.object({ action: z.literal('facts'), database: standbyIdentity, target }).strict(),
   /** One statement of the catalogue. */
   z.object({ action: z.literal('sql'), database: nodeStandbyIdentity, target, statement: z.string().min(1).max(64) }).strict(),
   /** The line in the primary's `pg_hba.conf` that admits its standby's replication connection; added once, and the file is read again. */
@@ -144,7 +220,7 @@ export const nodeStandbyRequest = z.discriminatedUnion('action', [
   /** Fill standby `standbyId`'s volume from base backup `label`, and make it a standby. */
   z.object({ action: z.literal('prepare'), database: nodeStandbyIdentity, standbyId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), label: baseLabel }).strict(),
   /** Stop and remove the database's container, or its standby's; the volumes stay. */
-  z.object({ action: z.literal('stop'), database: nodeStandbyIdentity, target }).strict(),
+  z.object({ action: z.literal('stop'), database: standbyIdentity, target }).strict(),
   /**
    * Bring `volume`, the previous volume of this database, back as a standby's: the catalogue's rewind
    * (engine/standbySpec.ts `STANDBY_REWIND_SCRIPT`) against the database's own container. Sealed only,
@@ -155,6 +231,19 @@ export const nodeStandbyRequest = z.discriminatedUnion('action', [
     database: nodeStandbyIdentity,
     volume: managedName,
     env: z.record(z.string().regex(/^[A-Z][A-Z0-9_]*$/), z.string().max(1024).refine((value) => !/[\r\n\0]/.test(value), 'Expected a single-line value')),
+  }).strict(),
+  /**
+   * One command of the replica's catalogue (`STANDBY_COMMANDS`), built here from its name, in the database's own container or its standby's.
+   * Sealed only, as the whole op is: `env` is the cli's environment, and carries the database's password, which reaches the
+   * container through the docker client's own environment and is on no command line.
+   */
+  z.object({
+    action: z.literal('command'),
+    database: nodeReplicaStandbyIdentity,
+    target,
+    command: z.string().min(1).max(64),
+    ms: z.number().int().positive().max(STANDBY_COMMAND_MAX_MS).optional(),
+    env: z.object({ REDISCLI_AUTH: envValue }).strict(),
   }).strict(),
 ]);
 export type NodeStandbyRequest = z.infer<typeof nodeStandbyRequest>;

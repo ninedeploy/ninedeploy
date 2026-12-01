@@ -6473,7 +6473,7 @@ export const TR: Readonly<Record<string, string>> = {
   'Holding the primary’s writes': 'Birincilin yazmaları tutuluyor',
   'Saving the dataset on the standby’s volume': 'Veri kümesi yedek kopyanın hacmine kaydediliyor',
   'Starting the replica': 'Replika başlatılıyor',
-  'A replica of this database beside it, on the panel host: every write the database acknowledges is on it within a second. You promote it by hand, or arm it to take over when the database does not come back.': 'Bu veritabanının panel ana makinesinde bir replikası: veritabanının onayladığı her yazma bir saniye içinde üzerinde. Elle tanıtırsınız ya da geri gelmediğinde devralması için silahlandırırsınız.',
+  'A replica of this database beside it, where it runs: every write the database acknowledges is on it within a second. You promote it by hand, or arm it to take over when the database does not come back.': 'Bu veritabanının çalıştığı yerde, yanında bir replikası: veritabanının onayladığı her yazma bir saniye içinde üzerinde. Elle tanıtırsınız ya da geri gelmediğinde devralması için silahlandırırsınız.',
   'Receiving from the primary.': 'Birincilden alıyor.',
   'Its link to the primary is down; it connects again by itself.': 'Birincille bağlantısı koptu; kendi yeniden bağlanır.',
   'The volume the database ran on before its last promotion, {volume}, is kept until you delete it or bring it back as the standby. It must never be started again as this database: it holds the changes the standby had not received.': 'Önce çalıştığı hacim {volume}, siz silene ya da yedek kopya olarak geri getirene kadar tutulur. Bu veritabanı olarak bir daha asla başlatılmamalı: yedek kopyanın henüz almadığı yazmaları içerir.',

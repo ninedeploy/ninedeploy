@@ -185,11 +185,12 @@ export interface ValidatedStream {
 export function spawnValidatedStream(
   executable: AllowedExecutable,
   argv: string[],
-  opts: { timeoutMs: number; stdin?: 'pipe' | 'ignore'; cwd?: string },
+  opts: { timeoutMs: number; stdin?: 'pipe' | 'ignore'; cwd?: string; env?: Readonly<Record<string, string>> },
 ): ValidatedStream {
   const child: ChildProcess = spawn(BINARIES[executable], argv, {
     detached: process.platform !== 'win32',
-    env: scrubbedEnv(),
+    // Variables added on top of the scrubbed environment, as the line channel takes them: a secret that must reach a tool without ever being an argv element.
+    env: opts.env ? { ...scrubbedEnv(), ...opts.env } : scrubbedEnv(),
     stdio: [opts.stdin ?? 'ignore', 'pipe', 'pipe'],
     ...(opts.cwd ? { cwd: opts.cwd } : {}),
   });

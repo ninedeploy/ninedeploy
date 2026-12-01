@@ -398,7 +398,7 @@ describe('StandbyCard: a standby of a Redis or Valkey database', () => {
     standby.status.mockResolvedValue(of(null));
     standby.create.mockResolvedValue(replica({ status: 'building', phase: 'start' }));
     renderCard(cacheDb);
-    expect(await screen.findByText(/A replica of this database beside it, on the panel host/)).toBeTruthy();
+    expect(await screen.findByText(/A replica of this database beside it, where it runs/)).toBeTruthy();
     fireEvent.click(await screen.findByRole('button', { name: 'Create standby' }));
     expect(await screen.findByText('Create a standby?')).toBeTruthy();
     expect(screen.getByText('A second server is started as the database’s replica, on a volume of its own, and receives the data from the database as it is written. Nothing is copied from the volume.')).toBeTruthy();
@@ -486,10 +486,11 @@ describe('StandbyCard: a standby of a Redis or Valkey database', () => {
     await waitFor(() => expect(standby.rewind).toHaveBeenCalledWith(7));
   });
 
-  it('says why a Redis database on a node cannot have one', async () => {
-    standby.status.mockResolvedValue(of(null, { refusal: { code: 'standby_host', message: 'A standby of a Redis or Valkey database is built on the panel host for now.' } }));
+  it('asks a node for the status of its Redis database, and says why its agent cannot build one there', async () => {
+    standby.status.mockResolvedValue(of(null, { refusal: { code: 'standby_agent_replica', message: "The node's agent is too old to build a standby of a Redis or Valkey database; it needs 0.22.0 or newer." } }));
     renderCard({ ...cacheDb, serverId: 3 });
-    expect((await screen.findByTestId('standby-refusal')).textContent).toBe('A standby of a Redis or Valkey database is built on the panel host for now.');
+    expect(standby.status).toHaveBeenCalledWith(7);
+    expect((await screen.findByTestId('standby-refusal')).textContent).toBe("The node's agent is too old to build a standby of a Redis or Valkey database; it needs 0.22.0 or newer.");
     expect(screen.queryByRole('button', { name: 'Create standby' })).toBeNull();
   });
 });

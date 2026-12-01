@@ -215,11 +215,12 @@ export function standbyRewindArgs(dataDir: string, primaryContainer: string, use
  * a managed PostgreSQL volume of that database (the panel host's labels name
  * the slug, a node's the id too). A rewind is refused of any other volume.
  */
-export function previousVolumeOf(labels: Record<string, string> | null | undefined, d: Pick<Database, 'id' | 'slug'>): boolean {
+/** `engines`: the engines whose volume may be brought back as this database's standby; a PostgreSQL one by default, a replica's (`REPLICA_STANDBY_ENGINES`) where the standby is a replica. */
+export function previousVolumeOf(labels: Record<string, string> | null | undefined, d: Pick<Database, 'id' | 'slug'>, engines: readonly string[] = ['postgres']): boolean {
   if (!labels || labels['ninedeploy.managed'] !== 'database' || labels['ninedeploy.database.slug'] !== d.slug) return false;
   const id = labels['ninedeploy.database.id'];
   const engine = labels['ninedeploy.database.engine'];
-  return (id === undefined || id === String(d.id)) && (engine === undefined || engine === 'postgres');
+  return (id === undefined || id === String(d.id)) && (engine === undefined || engines.includes(engine));
 }
 
 /** The docker argv that extracts base backup `label` into the standby's volume and makes it a standby. */

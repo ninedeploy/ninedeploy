@@ -35,7 +35,7 @@ import { audit } from './audit.js';
 import { conflict, type HttpError } from './errors.js';
 import { createLogger } from './log.js';
 import { assertNoRunningUpgrade } from './databaseUpgrade.js';
-import { volumeSet } from './databaseUpgradeNames.js';
+import { hostView, volumeSet } from './databaseUpgradeNames.js';
 import { decrypt } from './crypto.js';
 import { attachDatabaseToServiceBridges, probeDatabaseCredentials, removeVolume, startDatabase, volumeExists, withDatabaseMaintenance } from '../engine/database.js';
 import {
@@ -90,6 +90,20 @@ export interface CacheStandbyDeps {
   removeVolume(name: string, log: (line: string) => void): Promise<void>;
   sleep(ms: number): Promise<void>;
   now(): number;
+  /** A node whose agent cannot build this standby says so (an agent too old, or one that cannot be reached): asked before a row is written, and for the page. */
+  assertHost?(d: Database): Promise<void>;
+}
+
+/**
+ * The journal's hands for `d`: the ones given, else the engine's own on the
+ * panel host, else the node's (lib/nodeCacheStandby.ts) for a database that
+ * lives on a node. Loaded as needed, as the PostgreSQL journal loads its own.
+ */
+export async function cacheHandsFor(db: DB, d: Pick<Database, 'serverId'>, deps?: CacheStandbyDeps): Promise<CacheStandbyDeps> {
+  if (deps) return deps;
+  if (d.serverId == null) return cacheStandbyDeps;
+  const { nodeCacheStandbyDeps } = await import('./nodeCacheStandby.js');
+  return nodeCacheStandbyDeps(db, d as Database);
 }
 
 const passwordOf = (d: Database): string => decrypt(d.passwordEncrypted);
@@ -155,7 +169,7 @@ const lagOf = (state: ReplicaState) => ({ replayLsn: String(state.replicaOffset)
 // ── the page ───────────────────────────────────────────────────────────────
 
 /** What the page shows of a Redis or Valkey database's standby: the newest row, why none can be created, why one cannot be promoted with the handover, the volume a promotion left, and why that volume cannot be brought back when it cannot. The shape is a PostgreSQL standby's: the two fields that are PostgreSQL's alone are null. */
-export async function cacheStandbyStatus(db: DB, d: Database, deps?: CacheStandbyDeps): Promise<{
+export async function cacheStandbyStatus(db: DB, given: Database, deps?: CacheStandbyDeps): Promise<{
   databaseId: number;
   engine: 'redis' | 'valkey';
   standby: DatabaseStandbyInfo | null;
@@ -166,10 +180,20 @@ export async function cacheStandbyStatus(db: DB, d: Database, deps?: CacheStandb
   streamingRefusal: null;
   rewindRefusal: { code: string; message: string } | null;
 }> {
-  const hands = deps ?? cacheStandbyDeps;
+  // A node's row keeps its names elsewhere: read in the shape the journal reads (the PostgreSQL journal does the same).
+  const d = hostView(given);
+  const hands = await cacheHandsFor(db, d, deps);
   const standby = await newestStandby(db, d.id);
   const live = standby && (LIVE_STATUSES as readonly string[]).includes(standby.status) ? standby : null;
   let refusal = standbyRefusal(d);
+  // A node's agent that cannot build this standby, or that cannot be reached, is a refusal too: said once for the page, as for a PostgreSQL standby.
+  if (!refusal) {
+    try {
+      await hands.assertHost?.(d);
+    } catch (err) {
+      refusal = refusalOf(err);
+    }
+  }
   if (!refusal && live) {
     refusal = live.status === 'building'
       ? refuse(409, 'standby_building', 'The standby is still being built.')
@@ -224,17 +248,28 @@ export async function cacheStandbyStatus(db: DB, d: Database, deps?: CacheStandb
  * With `rewind`, the standby is the previous volume of the database, the one
  * its newest promotion left and that is still kept — no other volume can be.
  */
-export async function createCacheStandby(db: DB, d: Database, actor: number | null, log: (line: string) => void, deps?: CacheStandbyDeps, opts: { rewind?: boolean; autoFailover?: boolean; settings?: Partial<FailoverSettings>; note?: string } = {}): Promise<DatabaseStandby> {
+export async function createCacheStandby(
+  db: DB,
+  given: Database,
+  actor: number | null,
+  log: (line: string) => void,
+  deps?: CacheStandbyDeps,
+  opts: { rewind?: boolean; autoFailover?: boolean; settings?: Partial<FailoverSettings>; note?: string } = {},
+): Promise<DatabaseStandby> {
+  const d = hostView(given);
   const why = standbyRefusal(d);
   if (why) throw why;
   if (d.status !== 'running') throw refuse(409, 'standby_not_running', 'The database must be running to build a standby.');
   await assertNoRunningUpgrade(db, d.id);
   const settings = failoverSettings(opts.settings);
+  const hands = await cacheHandsFor(db, d, deps);
+  // A node whose agent cannot build this standby says so here, before a row is written.
+  await hands.assertHost?.(d);
   let promotion: KeptVolume | null = null;
   if (opts.rewind) {
     promotion = await keptVolume(db, d);
     if (!promotion) throw refuse(409, 'standby_rewind_none', 'There is no previous volume to bring back: the database was not promoted, or that volume was deleted or brought back already.');
-    if (!(await (deps ?? cacheStandbyDeps).volumeExists(promotion.volumeName))) throw refuse(409, 'standby_rewind_volume', `The previous volume ${promotion.volumeName} is no longer on its host.`);
+    if (!(await hands.volumeExists(promotion.volumeName))) throw refuse(409, 'standby_rewind_volume', `The previous volume ${promotion.volumeName} is no longer on its host.`);
   }
   const [inserted] = await db
     .insert(databaseStandbys)
@@ -290,7 +325,7 @@ export async function runCacheBuild(db: DB, standbyId: number, log: (line: strin
   try {
     const s = await load(db, standbyId);
     const d = await loadDatabase(db, s.databaseId);
-    const hands = deps ?? cacheStandbyDeps;
+    const hands = await cacheHandsFor(db, d, deps);
     const rewinding = broughtBack(s);
     await hands.maintenance(d, log, async () => {
       if (!rewinding) {
@@ -333,7 +368,7 @@ export async function runCacheBuild(db: DB, standbyId: number, log: (line: strin
 async function failCacheBuild(db: DB, standbyId: number, log: (line: string) => void, deps: CacheStandbyDeps | undefined, removeOwnVolume: boolean, why: string): Promise<void> {
   const s = await load(db, standbyId).catch(() => null);
   if (s) {
-    const hands = deps ?? cacheStandbyDeps;
+    const hands = await cacheHandsFor(db, await loadDatabase(db, s.databaseId), deps);
     await hands.stopStandby(s.containerName, log).catch((err: unknown) => warn(standbyId, 'could not remove a failed standby', err));
     if (removeOwnVolume && !broughtBack(s) && s.volumeName && (await hands.volumeExists(s.volumeName))) await hands.removeVolume(s.volumeName, log);
     if (broughtBack(s)) await keepPreviousVolumeAgain(db, s).catch((err: unknown) => warn(standbyId, 'could not give the previous volume back to the promotion', err));
@@ -344,7 +379,7 @@ async function failCacheBuild(db: DB, standbyId: number, log: (line: string) => 
 /** The scheduler's look at a ready standby: its lag, and whether its link to the database is up. */
 export async function measureCacheStandby(db: DB, s: DatabaseStandby, deps?: CacheStandbyDeps): Promise<void> {
   const d = await loadDatabase(db, s.databaseId);
-  const hands = deps ?? cacheStandbyDeps;
+  const hands = await cacheHandsFor(db, d, deps);
   if (!(await hands.containerRunning(s.containerName))) {
     if (s.error !== STANDBY_DOWN) await set(db, s.id, { error: STANDBY_DOWN, lagBytes: null, streaming: false });
     return;
@@ -366,12 +401,13 @@ export async function measureCacheStandby(db: DB, s: DatabaseStandby, deps?: Cac
  */
 export async function promoteCacheStandby(
   db: DB,
-  d: Database,
+  given: Database,
   input: { handover: 'planned' | 'unplanned'; automatic?: string },
   actor: number | null,
   log: (line: string) => void,
   deps?: CacheStandbyDeps,
 ): Promise<DatabaseStandby> {
+  const d = hostView(given);
   const s = await liveStandby(db, d.id);
   if (!s || s.status !== 'ready') {
     if (s?.status === 'building') throw refuse(409, 'standby_building', 'The standby is still being built; wait until it is ready.');
@@ -379,7 +415,7 @@ export async function promoteCacheStandby(
     throw conflict('This database has no standby to promote.');
   }
   await assertNoRunningUpgrade(db, d.id);
-  const hands = deps ?? cacheStandbyDeps;
+  const hands = await cacheHandsFor(db, d, deps);
   const running = await hands.containerRunning(d.containerName!);
   if (input.handover === 'planned' && !running) {
     throw refuse(409, 'standby_primary_down', 'The primary does not answer. Promote without the handover to switch anyway; what the primary had not replicated will be missing, and its volume keeps it.');
@@ -427,11 +463,13 @@ export function resumeCachePromotion(db: DB, standbyId: number, log: (line: stri
  */
 export async function finishCachePromotion(db: DB, standbyId: number, log: (line: string) => void, deps?: CacheStandbyDeps): Promise<void> {
   const first = await loadDatabase(db, (await load(db, standbyId)).databaseId);
-  const hands = deps ?? cacheStandbyDeps;
+  const hands = await cacheHandsFor(db, first, deps);
   await hands.maintenance(first, log, async () => {
     const s = await load(db, standbyId);
     let d = await loadDatabase(db, s.databaseId);
     const step = (phase: CachePhase) => set(db, standbyId, { phase });
+    // The volume the database ran on before the switch, for the last line: read before the row moves.
+    let left: string | null = null;
     const planned = s.handover === 'planned';
     // A run cut after the primary's removal finds no primary to hold or to answer: the row's phase says the handover is over, and the switch goes on.
     const pastPrimary = PAST_PRIMARY.has(s.phase ?? '');
@@ -485,6 +523,8 @@ export async function finishCachePromotion(db: DB, standbyId: number, log: (line
       await step('persist');
       await hands.persist(d, s.containerName);
       await step('switch');
+      // The volume the database leaves, read before the row moves: the last line names it.
+      left = d.volumeName;
       // One transaction: the row's volume (in the column its host keeps), and which volume it left.
       await db.transaction(async (tx) => {
         await tx.update(databases).set(volumeSet(d, s.volumeName)).where(eq(databases.id, d.id));
@@ -501,7 +541,7 @@ export async function finishCachePromotion(db: DB, standbyId: number, log: (line
     await hands.attachBridges(d, await attachedSlugs(db, d.id), log);
     await db.update(databases).set({ status: 'running' }).where(eq(databases.id, d.id));
     await set(db, standbyId, { status: 'promoted', promotedAt: new Date(), phase: null, lagBytes: null, replayLsn: null, streaming: false, error: null });
-    log(`Promotion done: the database runs on ${s.volumeName}; the previous volume ${s.previousVolume ?? d.volumeName} is kept until finalized.`);
+    log(`Promotion done: the database runs on ${s.volumeName}; the previous volume ${left} is kept until finalized.`);
     void audit(db, null, 'database.standby_promoted', `${d.name}: now on ${s.volumeName}`, { databaseId: d.id, standbyId });
     // An armed standby means the database is to keep one: a new one is built, and armed. Its build queues on the lock this promotion holds, and starts once the promotion is done.
     if (s.autoFailover) await rebuildCacheAfterPromotion(db, await loadDatabase(db, d.id), s, log, hands);
@@ -533,14 +573,15 @@ async function abandonCachePromotion(db: DB, standbyId: number, held: boolean, l
 }
 
 /** Remove a standby that is ready: its container and its volume — the previous volume of a promotion, when the standby is that volume brought back. Nothing else is kept for these engines. */
-export async function removeCacheStandby(db: DB, d: Database, actor: number | null, log: (line: string) => void, deps?: CacheStandbyDeps): Promise<void> {
+export async function removeCacheStandby(db: DB, given: Database, actor: number | null, log: (line: string) => void, deps?: CacheStandbyDeps): Promise<void> {
+  const d = hostView(given);
   const s = await liveStandby(db, d.id);
   if (!s || s.status !== 'ready') {
     if (s?.status === 'building') throw refuse(409, 'standby_building', 'The standby is still being built; wait until it is ready.');
     if (s?.status === 'promoting') throw refuse(409, 'database_standby_promoting', 'A promotion of the standby is running; wait until it is done.');
     throw conflict('This database has no standby to remove.');
   }
-  const hands = deps ?? cacheStandbyDeps;
+  const hands = await cacheHandsFor(db, d, deps);
   await hands.stopStandby(s.containerName, log);
   if (await hands.volumeExists(s.volumeName)) await hands.removeVolume(s.volumeName, log);
   await set(db, s.id, { status: 'removed' });
@@ -549,11 +590,12 @@ export async function removeCacheStandby(db: DB, d: Database, actor: number | nu
 }
 
 /** Delete the volume the database ran on before its newest promotion (the old primary's, with its last RDB). Nothing leads back to it after this. */
-export async function finalizeCacheStandby(db: DB, d: Database, actor: number | null, log: (line: string) => void, deps?: CacheStandbyDeps): Promise<void> {
+export async function finalizeCacheStandby(db: DB, given: Database, actor: number | null, log: (line: string) => void, deps?: CacheStandbyDeps): Promise<void> {
+  const d = hostView(given);
   const s = await newestPromotion(db, d.id);
   if (!s) throw conflict('There is no promoted standby to finalize.');
   if (!s.previousVolume || d.volumeName === s.previousVolume) throw conflict('There is no previous volume to delete: it was deleted, or brought back as a standby.');
-  const hands = deps ?? cacheStandbyDeps;
+  const hands = await cacheHandsFor(db, d, deps);
   if (await hands.volumeExists(s.previousVolume)) await hands.removeVolume(s.previousVolume, log);
   await set(db, s.id, { status: 'finalized', finalizedAt: new Date() });
   void audit(db, actor, 'database.standby_finalize', `${d.name}: deleted ${s.previousVolume}`, { databaseId: d.id, standbyId: s.id });
@@ -636,7 +678,7 @@ async function rebuildCacheAfterPromotion(db: DB, d: Database, s: DatabaseStandb
 }
 
 export async function cacheStandbyTick(db: DB, s: DatabaseStandby, log: (line: string) => void, deps?: CacheStandbyDeps): Promise<void> {
-  const hands = deps ?? cacheStandbyDeps;
+  const hands = await cacheHandsFor(db, await loadDatabase(db, s.databaseId), deps);
   if (s.status === 'ready') {
     await measureCacheStandby(db, s, hands).catch((err: unknown) => warn(s.id, 'could not measure a standby', err));
     if (s.autoFailover) await watchCachePrimary(db, s, log, hands).catch((err: unknown) => warn(s.id, 'automatic failover: the look at the primary failed', err));

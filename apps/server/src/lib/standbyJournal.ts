@@ -74,7 +74,7 @@ export async function keptVolume(db: DB, d: Pick<Database, 'id' | 'slug' | 'volu
   return { standbyId: s.id, volumeName: s.previousVolume, promotedAt: s.promotedAt, automatic: !!s.failoverReason };
 }
 
-/** Why a standby cannot be created for `d`, as a refusal; null when it can. PostgreSQL needs point-in-time recovery; Redis and Valkey replicate by themselves, on the panel host. */
+/** Why a standby cannot be created for `d`, as a refusal; null when it can. PostgreSQL needs point-in-time recovery; Redis and Valkey replicate by themselves, on the panel host or on their node. (A node's agent is asked by the journal's hands, `assertHost`.) */
 export function standbyRefusal(d: Database): HttpError | null {
   const row = hostView(d);
   if (d.engine !== 'postgres' && !isReplicaEngine(d.engine)) return refuse(422, 'standby_engine', 'A standby is offered for PostgreSQL, Redis and Valkey databases.');
@@ -83,7 +83,7 @@ export function standbyRefusal(d: Database): HttpError | null {
   }
   if (d.engine === 'postgres') {
     if (!d.pitrEnabled) return refuse(409, 'standby_pitr', 'Turn on point-in-time recovery first: the standby replays the database\u2019s WAL archive.');
-  } else if (d.serverId != null) return refuse(409, 'standby_host', 'A standby of a Redis or Valkey database is built on the panel host for now.');
+  }
   if (!row.containerName || !row.volumeName) return refuse(409, 'standby_unmanaged', 'This database has no container or volume.');
   return null;
 }

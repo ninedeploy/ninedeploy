@@ -422,7 +422,7 @@ Requires agent 0.21.0 or newer (`db.upgrade`) and a sealed transport. The node o
 
 ## Standby replica of a node database
 
-A PostgreSQL database on a node with point-in-time recovery on can have a standby from the same card as one on the panel host: **Database → Backups → Standby replica**. The build, the handover, the promotion, the automatic failover and the standby built again are the same; [the database guide, section 13, "On a node"](DATABASES_BACKUPS.md) says what they do.
+A PostgreSQL database on a node with point-in-time recovery on can have a standby from the same card as one on the panel host: **Database → Backups → Standby replica**. So can a Redis or Valkey database on a node (a replica, built with nothing copied; the database guide's section 14): its journal is the replica's (`lib/cacheStandby.ts` over `lib/nodeCacheStandby.ts`), every step is the agent's, and the commands the two servers are asked (`INFO replication`, `CLIENT PAUSE … WRITE`, `REPLICAOF NO ONE`, `BGSAVE`) go by NAME from the catalogue (`STANDBY_COMMANDS`, the `db.standby` action `command`): a request carries no command. The database's password reaches the cli through the environment of the agent's own docker client (`-e REDISCLI_AUTH` with no value), so it is on no command line; in the replica's own command it is, twice, as the database's own command carries it. A node whose owner turned WAL archiving off (`NINEDEPLOY_AGENT_PITR=off`) can still build one. The build, the handover, the promotion, the automatic failover and the standby built again are the same; [the database guide, section 13, "On a node"](DATABASES_BACKUPS.md) says what they do.
 
 This is how it works on a node.
 - The panel keeps the record of the standby and asks the agent for each step (`db.standby`) on the node's own Docker: what Docker says of the database's container or of its standby's, one statement at a time, the line in the primary's `pg_hba.conf` that admits its standby's connection, the size of the data directory and the room free, the standby's volume filled from a base backup, the previous volume of the database brought back by a rewind, and a clean stop.
@@ -435,7 +435,7 @@ This is how it works on a node.
 
 Deleting the database is refused while the node cannot confirm the standby is gone (`502 node_standby_cleanup_unconfirmed`); `?force=true` names what was left.
 
-Requires agent 0.21.0 or newer (`db.standby`) and a sealed transport; 0.22.0 or newer for the standby to stream from the primary and to bring the previous volume back (an agent of 0.21.0 gets the standby on the archive alone, and the card says so). The node owner turns it off with `NINEDEPLOY_AGENT_DATABASES=off` or `NINEDEPLOY_AGENT_PITR=off`, like every other node database feature.
+Requires agent 0.21.0 or newer (`db.standby`) and a sealed transport; 0.22.0 or newer for the standby to stream from the primary, to bring the previous volume back, and for a standby of a Redis or Valkey database (an agent of 0.21.0 gets the standby on the archive alone, and the card says so). The node owner turns it off with `NINEDEPLOY_AGENT_DATABASES=off` or `NINEDEPLOY_AGENT_PITR=off`, like every other node database feature.
 
 A Redis or Valkey database on a node has no standby yet: its card and the CLI say that one is built on the panel host for now (`standby_host`), and nothing is built.
 

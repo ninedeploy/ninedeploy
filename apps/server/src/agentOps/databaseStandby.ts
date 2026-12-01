@@ -4,7 +4,10 @@ import path from 'node:path';
 import { HttpError } from '../lib/errors.js';
 import { withNodeDatabaseLifecycle } from '../lib/nodeDatabaseLifecycle.js';
 import { spawnValidated, spawnValidatedStream } from '../lib/spawnValidated.js';
-import { NODE_STANDBY_CAPABILITY, NODE_STANDBY_REPLY, nodeStandbyRequest, resolveStandbyStatement, standbyPsqlArgs, standbyReplicationArgs, type NodeStandbyIdentity, type StandbyTarget } from '../lib/databaseStandbyNames.js';
+import {
+  NODE_STANDBY_CAPABILITY, NODE_STANDBY_REPLY, REPLICA_STANDBY_ENGINES, nodeReplicaStandbyIdentity, nodeStandbyRequest, resolveStandbyCommand, resolveStandbyStatement, standbyCliArgs, standbyPsqlArgs,
+  standbyReplicationArgs, type NodeReplicaStandbyIdentity, type NodeStandbyIdentity, type StandbyIdentity, type StandbyTarget,
+} from '../lib/databaseStandbyNames.js';
 import { ENGINES, resolveDataDir, resolveVolumePath } from '../engine/database.js';
 import { PITR_ARCHIVE_MOUNT, pitrServerArgs } from '../engine/pitrArchive.js';
 import {
@@ -39,7 +42,15 @@ import { switchedOff } from './operands.js';
  *  - `replicationRule`: the line in the primary's `pg_hba.conf` that admits
  *              its standby's replication connection (the catalogue's own
  *              script: a request never carries a shell command either);
- *  - `stop`:   the database's container, or its standby's; the volumes stay.
+ *  - `stop`:   the database's container, or its standby's; the volumes stay;
+ *  - `command`: ONE command of the replica's catalogue
+ *              (`STANDBY_COMMANDS`), in a Redis or Valkey database's own
+ *              container or its standby's, built here from its name as the
+ *              statements are. The database's password comes in the sealed
+ *              request and reaches the cli through the docker client's own
+ *              environment (`-e REDISCLI_AUTH` with no value): it is on no
+ *              command line. A replica's standby has no archive: the request
+ *              names the database without one, and says its engine.
  *
  * The rest of a standby's life goes through the ops a node database already
  * uses: `docker.volumeCreate` for its volume, `file.writeEnv` and
@@ -74,9 +85,9 @@ const refuse = (message: string) => new HttpError(409, 'node_standby_identity', 
 const missing = (message: string) => new HttpError(409, 'node_standby_missing', message);
 const failed = (message: string) => new HttpError(502, 'node_standby_failed', message);
 
-/** A standby replays an archive and runs a database: the node owner's switches for both apply. */
-function enabled(): void {
-  if (switchedOff(process.env['NINEDEPLOY_AGENT_DATABASES']) || switchedOff(process.env['NINEDEPLOY_AGENT_PITR'])) {
+/** A standby runs a database, and a PostgreSQL one replays an archive: the node owner's switches apply, the archive's only where there is one. */
+function enabled(engine: string): void {
+  if (switchedOff(process.env['NINEDEPLOY_AGENT_DATABASES']) || (engine === 'postgres' && switchedOff(process.env['NINEDEPLOY_AGENT_PITR']))) {
     throw new HttpError(403, 'node_standby_disabled', 'Standby replicas of databases are disabled by the node owner');
   }
 }
@@ -100,8 +111,8 @@ async function mustDocker(argv: string[], what: string, timeoutMs = SHORT_MS): P
  * Run docker and collect its STDOUT alone, bounded: stderr stays apart, so a
  * warning never lands in an answer the panel parses.
  */
-async function collected(argv: string[], opts: { timeoutMs: number; stdin?: string }): Promise<{ code: number; out: string; stderr: string }> {
-  const child = spawnValidatedStream('docker', argv, { timeoutMs: opts.timeoutMs, stdin: opts.stdin === undefined ? 'ignore' : 'pipe' });
+async function collected(argv: string[], opts: { timeoutMs: number; stdin?: string; env?: Readonly<Record<string, string>> }): Promise<{ code: number; out: string; stderr: string }> {
+  const child = spawnValidatedStream('docker', argv, { timeoutMs: opts.timeoutMs, stdin: opts.stdin === undefined ? 'ignore' : 'pipe', ...(opts.env ? { env: opts.env } : {}) });
   if (opts.stdin !== undefined) child.stdin?.end(opts.stdin);
   const chunks: Buffer[] = [];
   let bytes = 0;
@@ -172,7 +183,7 @@ async function volumeLabels(name: string): Promise<Labels | null> {
 }
 
 /** Whether `labels` are the ones this database's `managed` things carry. */
-const owned = (labels: Labels | null | undefined, managed: string, id: NodeStandbyIdentity): labels is Labels =>
+const owned = (labels: Labels | null | undefined, managed: string, id: Pick<StandbyIdentity, 'databaseId' | 'slug'>): labels is Labels =>
   !!labels && labels['ninedeploy.managed'] === managed && labels['ninedeploy.database.id'] === String(id.databaseId) && labels['ninedeploy.database.slug'] === id.slug;
 
 /** Whether a container mounts `volume` at `destination`, read-write. */
@@ -213,8 +224,44 @@ async function bound(id: NodeStandbyIdentity): Promise<Bound> {
   return { image: cfg.image(id.version), mount, dataDir: resolveDataDir(cfg, id.version), container: c };
 }
 
+/**
+ * Bind the request to a Redis or Valkey database: its data volume is this
+ * database's own, of its engine, and its container — when there is one — is
+ * this database's, runs the image of its version and mounts the volume at the
+ * data path. There is no archive to bind.
+ */
+async function boundReplica(id: NodeReplicaStandbyIdentity): Promise<{ image: string; mount: string; container: Inspected | null }> {
+  const cfg = ENGINES[id.engine];
+  if (!cfg) throw refuse(`Unknown engine ${id.engine}`);
+  const image = cfg.image(id.version);
+  const mount = resolveVolumePath(cfg, id.version);
+  const data = await volumeLabels(id.volume);
+  if (!data || data['ninedeploy.managed'] !== 'database' || data['ninedeploy.database.id'] !== String(id.databaseId) || data['ninedeploy.database.slug'] !== id.slug || data['ninedeploy.database.engine'] !== id.engine) {
+    throw refuse(`The data volume is not this managed ${id.engine} database`);
+  }
+  const c = await inspected(id.container);
+  if (c) {
+    if (!owned(c.labels, 'database', id) || c.image !== image) throw refuse(`The ${id.engine} container identity or image changed`);
+    if (!mounts(c, id.volume, mount)) throw refuse(`The ${id.engine} data mount changed`);
+  }
+  return { image, mount, container: c };
+}
+
+/** The standby's container of a replica's database: this database's own standby by its labels, on the image, on its own volume or the one it brought back; there has to be one. */
+async function replicaContainer(id: NodeReplicaStandbyIdentity, b: { image: string; mount: string }): Promise<string> {
+  const c = await containerOf('standby', id);
+  if (!c) throw missing(`The standby container of database #${id.databaseId} does not exist on this node`);
+  const name = standbyContainerName(id.slug);
+  const number = Number(c.labels['ninedeploy.database.standby']);
+  // Its own volume at the data path; or the one its labels name, when the previous volume was brought back — then that volume's labels must say it is this database's.
+  const named = c.labels[STANDBY_VOLUME_LABEL];
+  const broughtBack = named !== undefined && named !== id.volume && mounts(c, named, b.mount) && previousVolumeOf(await volumeLabels(named), { id: id.databaseId, slug: id.slug }, REPLICA_STANDBY_ENGINES);
+  if (c.image !== b.image || !(mounts(c, standbyVolumeName(id.slug, number), b.mount) || broughtBack)) throw refuse('The standby container identity, image or data mount changed');
+  return name;
+}
+
 /** The container of `target`, when there is one: this database's own, or nothing is done to it. */
-async function containerOf(target: StandbyTarget, id: NodeStandbyIdentity): Promise<Inspected | null> {
+async function containerOf(target: StandbyTarget, id: StandbyIdentity): Promise<Inspected | null> {
   const name = target === 'database' ? id.container : standbyContainerName(id.slug);
   const c = await inspected(name);
   if (!c) return null;
@@ -247,7 +294,8 @@ const envRoot = (): string => {
 };
 
 async function operation(req: z.infer<typeof nodeStandbyRequest>, onLine: (line: string) => void): Promise<Record<string, unknown>> {
-  enabled();
+  // A PostgreSQL identity does not say its engine: it is PostgreSQL's.
+  enabled('engine' in req.database ? req.database.engine : 'postgres');
   const id = req.database;
   switch (req.action) {
     case 'facts': {
@@ -257,18 +305,18 @@ async function operation(req: z.infer<typeof nodeStandbyRequest>, onLine: (line:
     }
     case 'sql': {
       const statement = resolveStandbyStatement(req.statement, req.target);
-      const b = await bound(id);
+      const b = await bound(req.database);
       let name: string;
       if (req.target === 'database') {
         if (!b.container) throw missing(`Container ${id.container} does not exist on this node`);
         name = id.container;
-      } else name = await standbyContainer(id, b);
-      const { code, out, stderr } = await collected(standbyPsqlArgs(name, id.username, statement), { timeoutMs: statement.timeoutMs, ...(statement.script ? { stdin: statement.text } : {}) });
+      } else name = await standbyContainer(req.database, b);
+      const { code, out, stderr } = await collected(standbyPsqlArgs(name, req.database.username, statement), { timeoutMs: statement.timeoutMs, ...(statement.script ? { stdin: statement.text } : {}) });
       if (code !== 0) throw new HttpError(502, 'node_standby_statement_failed', `The statement ${statement.name} failed in ${name}: ${stderr.trim().slice(-300) || `exit ${code}`}`);
       return { out };
     }
     case 'measure': {
-      const b = await bound(id);
+      const b = await bound(req.database);
       if (!b.container) throw missing(`Container ${id.container} does not exist on this node`);
       const argv = req.what === 'size' ? ['exec', id.container, 'du', '-sb', b.dataDir] : ['exec', id.container, 'df', '-PB1', b.mount];
       const { code, out, stderr } = await collected(argv, { timeoutMs: SHORT_MS });
@@ -277,8 +325,8 @@ async function operation(req: z.infer<typeof nodeStandbyRequest>, onLine: (line:
     }
     case 'replicationRule': {
       // The user is the script's one argument: it is checked before anything of the database's is touched.
-      const argv = standbyReplicationArgs(id.container, id.username);
-      const b = await bound(id);
+      const argv = standbyReplicationArgs(req.database.container, req.database.username);
+      const b = await bound(req.database);
       if (!b.container) throw missing(`Container ${id.container} does not exist on this node`);
       // The catalogue's script, in the primary's container: the line is appended once, and the server reads the file again.
       const { code, out, stderr } = await collected(argv, { timeoutMs: SHORT_MS });
@@ -296,8 +344,8 @@ async function operation(req: z.infer<typeof nodeStandbyRequest>, onLine: (line:
       if (users.code !== 0) throw failed(`Could not say whether a container mounts ${req.volume}: ${users.lines.join(' ').slice(-300)}`);
       if (users.lines.some((l) => l.trim() !== '')) throw refuse(`A container still mounts ${req.volume}: it cannot be brought back while one does`);
       // The helper's words are fixed here, as the prepare's are: checked before anything of the database's is touched.
-      const rewindOf = (dataDir: string) => standbyRewindArgs(dataDir, id.container, id.username);
-      const b = await bound(id);
+      const rewindOf = (dataDir: string) => standbyRewindArgs(dataDir, req.database.container, req.database.username);
+      const b = await bound(req.database);
       if (!b.container) throw missing(`Container ${id.container} does not exist on this node`);
       const network = b.container.networks[0];
       if (!network) throw failed(`Container ${id.container} is on no network; the rewind could not reach it`);
@@ -308,7 +356,7 @@ async function operation(req: z.infer<typeof nodeStandbyRequest>, onLine: (line:
         writeFileSync(file, `${Object.entries(req.env).map(([k, v]) => `${k}=${v}`).join('\n')}\n`, { mode: 0o600 });
         const argv = [
           'run', '--rm', '-i', ...STANDBY_REWIND_FLAGS, '--label', REWIND_HELPER_ROLE, '--user', 'postgres', '--network', network, '--env-file', file,
-          '-v', `${req.volume}:${b.mount}`, '-v', `${id.archive}:${PITR_ARCHIVE_MOUNT}:ro`, '--entrypoint', 'sh', b.image, ...rewindOf(b.dataDir),
+          '-v', `${req.volume}:${b.mount}`, '-v', `${req.database.archive}:${PITR_ARCHIVE_MOUNT}:ro`, '--entrypoint', 'sh', b.image, ...rewindOf(b.dataDir),
         ];
         onLine(`Rewinding ${req.volume} to the database as it is now …`);
         const child = spawnValidatedStream('docker', argv, { timeoutMs: REWIND_TIMEOUT_MS, stdin: 'ignore' });
@@ -329,12 +377,27 @@ async function operation(req: z.infer<typeof nodeStandbyRequest>, onLine: (line:
       }
       return { rewound: true };
     }
+    case 'command': {
+      // Checked before anything of the database's is touched: the command is the catalogue's, for this target, with its argument.
+      const command = resolveStandbyCommand(req.command, req.target, req.ms);
+      const who = nodeReplicaStandbyIdentity.parse(req.database);
+      const b = await boundReplica(who);
+      let name: string;
+      if (req.target === 'database') {
+        if (!b.container) throw missing(`Container ${who.container} does not exist on this node`);
+        name = who.container;
+      } else name = await replicaContainer(who, b);
+      // The password is the docker client's to pass on: it reads REDISCLI_AUTH from its own environment, so the value is on no command line. Measured on redis:8.8 (December 1, 2026).
+      const { code, out, stderr } = await collected(standbyCliArgs(name, command), { timeoutMs: command.timeoutMs, env: req.env });
+      if (code !== 0) throw failed(`The command ${command.name} did not run in ${name} (exit ${code}): ${stderr.trim().slice(-300) || out.trim().slice(-300)}`);
+      return { out };
+    }
     case 'prepare': {
-      const b = await bound(id);
+      const b = await bound(req.database);
       const volume = standbyVolumeName(id.slug, req.standbyId);
       const labels = await volumeLabels(volume);
       if (!labels || !owned(labels, 'database', id) || labels['ninedeploy.database.standby'] !== String(req.standbyId)) throw refuse(`Volume ${volume} is not standby #${req.standbyId} of database #${id.databaseId}`);
-      await prepareStandbyVolume({ name: standbyContainerName(id.slug), image: b.image, volume, archive: id.archive, mount: b.mount, dataDir: b.dataDir }, req.label, onLine);
+      await prepareStandbyVolume({ name: standbyContainerName(id.slug), image: b.image, volume, archive: req.database.archive, mount: b.mount, dataDir: b.dataDir }, req.label, onLine);
       return { prepared: true };
     }
     case 'stop': {

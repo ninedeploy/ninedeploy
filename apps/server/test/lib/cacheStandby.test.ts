@@ -227,15 +227,15 @@ afterEach(() => {
 });
 
 describe('what can have a standby', () => {
-  it('a Redis or Valkey database on the panel host: nothing else is asked of it', async () => {
+  it('a Redis or Valkey database, on the panel host or on its node: nothing else is asked of it', async () => {
     expect(standbyRefusal(await insertDb())).toBeNull();
     expect(standbyRefusal(await insertDb('valkey'))).toBeNull();
     // KeyDB and Dragonfly are not offered; the message names what is.
     const keydb = standbyRefusal(await insertDb('redis', { engine: 'keydb' }));
     expect([keydb?.statusCode, keydb?.code, keydb?.message]).toEqual([422, 'standby_engine', 'A standby is offered for PostgreSQL, Redis and Valkey databases.']);
     expect(standbyRefusal(await insertDb('redis', { engine: 'mysql' }))?.code).toBe('standby_engine');
-    // A node's Redis or Valkey database: not yet.
-    expect(standbyRefusal(await insertDb('redis', { serverId: 3, containerName: null, volumeName: null, nodeContainerName: 'nd-db-x', nodeVolumeName: 'nd-db-x-data' }))).toMatchObject({ statusCode: 409, code: 'standby_host' });
+    // A node's Redis or Valkey database can have one too: whether its agent can build it, the journal's hands for that node say (lib/nodeCacheStandby.ts assertHost).
+    expect(standbyRefusal(await insertDb('redis', { serverId: 3, containerName: null, volumeName: null, nodeContainerName: 'nd-db-x', nodeVolumeName: 'nd-db-x-data' }))).toBeNull();
     // A preview's copy keeps none.
     const source = await insertDb();
     expect(standbyRefusal(await insertDb('redis', { previewCopyOf: source.id }))).toMatchObject({ statusCode: 409, code: 'standby_preview', message: "A preview's database copy keeps no standby." });

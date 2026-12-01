@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDb, databases, databaseStandbys, type DB, runMigrations, servers, users } from '@ninedeploy/db';
+import { createDb, databases, databaseStandbys, type DB, runMigrations, users } from '@ninedeploy/db';
 import { buildTestApp } from '../helpers.js';
 
 const audit = vi.hoisted(() => vi.fn(async () => undefined));
@@ -509,13 +509,5 @@ describe('the standby routes of a Redis database', () => {
     expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_auto_failover', 'cache: disarmed', { databaseId: 10, standbyId: 1, on: false });
   });
 
-  it('a Redis database on a node is told the standby is built on the panel host for now', async () => {
-    await asRedis();
-    await db.insert(servers).values({ id: 3, name: 'edge-1', host: '10.0.0.5', port: 4600, tokenEncrypted: 'x', status: 'online' } as never);
-    await db.update(databases).set({ serverId: 3, containerName: null, volumeName: null, nodeContainerName: 'nd-db-cache' }).where(eq(databases.id, 10));
-    const a = await app();
-    const said = { code: 'standby_host', message: 'A standby of a Redis or Valkey database is built on the panel host for now.' };
-    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toMatchObject({ engine: 'redis', refusal: said });
-    expect((await a.inject({ method: 'POST', url: standbyUrl, headers: as })).json().error).toMatchObject(said);
-  });
+// A Redis database on a node has its standby through the agent: test/lib/cacheStandbyNode.test.ts (the agent client is not mocked in this file).
 });

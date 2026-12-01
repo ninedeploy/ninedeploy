@@ -92,16 +92,22 @@ export async function startReplica(d: Database, standbyId: number, volume: strin
   await run('docker', runReplicaArgs(d, standbyId, volume, decrypt(d.passwordEncrypted)), {}, log);
 }
 
+/** One section of the server's `INFO` as a map, read the same way on the panel host and on a node; empty when nothing reads as a field. */
+export function infoOf(out: string): Record<string, string> {
+  const info: Record<string, string> = {};
+  for (const line of out.split('\n')) {
+    const m = /^([a-z_0-9]+):(.*)$/.exec(line.trim());
+    if (m) info[m[1]!] = m[2]!;
+  }
+  return info;
+}
+
 /** One section of the server's `INFO`, as a map; null while the server does not answer. */
 export async function serverInfo(engine: string, container: string, password: string, section: string): Promise<Record<string, string> | null> {
   const cmd = redisCliCommand(engine, container, password, 'INFO', section);
   try {
     const out = await capture('docker', cmd.argv, { ...dbCommandEnv(cmd), timeoutMs: COMMAND_TIMEOUT_MS });
-    const info: Record<string, string> = {};
-    for (const line of out.split('\n')) {
-      const m = /^([a-z_0-9]+):(.*)$/.exec(line.trim());
-      if (m) info[m[1]!] = m[2]!;
-    }
+    const info = infoOf(out);
     return Object.keys(info).length > 0 ? info : null;
   } catch {
     return null;
@@ -130,11 +136,21 @@ export async function ask(engine: string, container: string, password: string, .
   } catch {
     return null;
   }
+  return readReply(out, command.join(' '));
+}
+
+/**
+ * A server's answer, as the cli printed it, read once for both hosts: nothing
+ * said is no answer (null); an error reply is thrown with the server's words
+ * (`what` names the command); else the reply's value ({@link typedReply}).
+ */
+export function readReply(out: string, what: string): string | null {
+  const text = out.trim();
   // Nothing said is no answer.
-  if (out === '') return null;
-  const error = /^\(error\)\s*(.*)$/m.exec(out);
-  if (error) throw new Error(`${command.join(' ')} was refused: ${error[1]!.slice(0, 200)}`);
-  return typedReply(out);
+  if (text === '') return null;
+  const error = /^\(error\)\s*(.*)$/m.exec(text);
+  if (error) throw new Error(`${what} was refused: ${error[1]!.slice(0, 200)}`);
+  return typedReply(text);
 }
 
 /** What the cli prints for one reply in its typed form, as the reply's value (null for a nil). */
@@ -189,7 +205,11 @@ export interface ReplicaState {
 
 /** What the standby's server says of its replication, or null while it does not answer (or is neither a master nor a replica). */
 export async function replicaState(engine: string, container: string, password: string): Promise<ReplicaState | null> {
-  const info = await serverInfo(engine, container, password, 'replication');
+  return replicaStateOf(await serverInfo(engine, container, password, 'replication'));
+}
+
+/** The replication section as the replica's state; null when there is none, or it is neither a master nor a replica. */
+export function replicaStateOf(info: Record<string, string> | null): ReplicaState | null {
   if (!info) return null;
   const role = info['role'];
   if (role !== 'master' && role !== 'slave') return null;
@@ -208,8 +228,11 @@ export async function replicaState(engine: string, container: string, password: 
 export async function primaryOffset(engine: string, container: string, password: string): Promise<number> {
   const info = await serverInfo(engine, container, password, 'replication');
   if (!info) throw new Error('The primary does not answer.');
-  return Number(info['master_repl_offset']) || 0;
+  return offsetOf(info);
 }
+
+/** The replication offset an `INFO replication` names. */
+export const offsetOf = (info: Record<string, string>): number => Number(info['master_repl_offset']) || 0;
 
 /** Hold every write on the primary for `ms`: a held write is never executed, and the clients wait. The pause lives in the primary's memory: its restart ends it. */
 export async function pauseWrites(engine: string, container: string, password: string, ms = PAUSE_MS): Promise<void> {
@@ -237,13 +260,33 @@ export async function promoteReplica(engine: string, container: string, password
  * standby between its promotion and this, so the save is the whole dataset.
  */
 export async function persistDataset(engine: string, container: string, password: string, wait: (ms: number) => Promise<void> = (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)), timeoutMs = PERSIST_TIMEOUT_MS): Promise<void> {
+  return persistWith(
+    {
+      persistence: () => serverInfo(engine, container, password, 'persistence'),
+      save: () => ask(engine, container, password, 'BGSAVE'),
+    },
+    wait,
+    timeoutMs,
+  );
+}
+
+/** What the save is asked through: the engine's own functions on the panel host, the node's hands on a node. */
+export interface PersistenceAsks {
+  /** `INFO persistence`; null while the server does not answer. */
+  persistence(): Promise<Record<string, string> | null>;
+  /** `BGSAVE`; null while the server does not answer. */
+  save(): Promise<string | null>;
+}
+
+/** {@link persistDataset}'s work, for either host's asks: `BGSAVE`, then the wait for the save to end well and nothing to have changed since. */
+export async function persistWith(asks: PersistenceAsks, wait: (ms: number) => Promise<void> = (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)), timeoutMs = PERSIST_TIMEOUT_MS): Promise<void> {
   const persistence = async () => {
-    const info = await serverInfo(engine, container, password, 'persistence');
+    const info = await asks.persistence();
     if (!info) throw new Error('The server does not answer; its dataset cannot be saved.');
     return info;
   };
   const before = await persistence();
-  const started = await ask(engine, container, password, 'BGSAVE');
+  const started = await asks.save();
   // A save already running is the same work: it is waited for.
   if (started === null) throw new Error('The server does not answer; its dataset cannot be saved.');
   for (let poll = 0; poll * PERSIST_POLL_MS <= timeoutMs; poll++) {

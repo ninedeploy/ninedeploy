@@ -192,8 +192,8 @@ export const AGENT_KILL_SWITCHES: Readonly<Partial<Record<MultiNodeCapability, r
   'db.dump.extra': ['NINEDEPLOY_AGENT_DATABASES'],
   // N12: a major upgrade of a node database is a database operation like the rest.
   'db.upgrade': ['NINEDEPLOY_AGENT_DATABASES'],
-  // N12: a standby replays the archive and runs a database: both of the node owner's switches apply.
-  'db.standby': ['NINEDEPLOY_AGENT_DATABASES', 'NINEDEPLOY_AGENT_PITR'],
+  // N12: a standby runs a database. A PostgreSQL one replays the archive too: the op reads the archive's switch for such a request itself, and the panel asks for `db.pitr` beside this capability (a standby of a Redis or Valkey database needs no archive).
+  'db.standby': ['NINEDEPLOY_AGENT_DATABASES'],
   // G5.1: Trivy on the node is the node owner's call.
   'image.scan': ['NINEDEPLOY_AGENT_IMAGE_SCAN'],
   // G3.1: compose volume transfers are the node owner's call.

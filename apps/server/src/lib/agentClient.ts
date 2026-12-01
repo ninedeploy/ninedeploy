@@ -4,7 +4,7 @@ import { request as httpRequest } from 'node:http';
 import { isIPv6 } from 'node:net';
 import { servers, type DB } from '@ninedeploy/db';
 import { type UpgradeStatementName, UPGRADE_STATEMENTS } from './databaseUpgradeSql.js';
-import { STANDBY_STATEMENTS } from './databaseStandbyNames.js';
+import { STANDBY_COMMANDS, STANDBY_STATEMENTS } from './databaseStandbyNames.js';
 import { decrypt, randomToken } from './crypto.js';
 import { open as openSealed, seal } from './agentSeal.js';
 import { sha256 } from './crypto.js';
@@ -94,6 +94,11 @@ function standbyRequestTimeoutMs(params: Record<string, unknown>): number | unde
   if (params['action'] === 'sql') {
     const name = params['statement'];
     if (typeof name === 'string' && Object.hasOwn(STANDBY_STATEMENTS, name)) return STANDBY_STATEMENTS[name as keyof typeof STANDBY_STATEMENTS].timeoutMs + 120_000;
+  }
+  // A command of a replica's catalogue is bounded the same way, by its own bound.
+  if (params['action'] === 'command') {
+    const name = params['command'];
+    if (typeof name === 'string' && Object.hasOwn(STANDBY_COMMANDS, name)) return STANDBY_COMMANDS[name as keyof typeof STANDBY_COMMANDS].timeoutMs + 120_000;
   }
   return undefined;
 }

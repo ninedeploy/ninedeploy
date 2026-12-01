@@ -378,11 +378,11 @@ describe('the standby journal’s hands for a node', () => {
     expect(await code(deps.inventory(promoted))).toEqual([409, 'node_database_busy']);
   });
 
-  it('the node’s agent is asked whether it can build a standby at all (db.standby) unless the caller brings its own check', async () => {
+  it('the node’s agent is asked whether it can build a standby at all (db.standby, and the archive’s db.pitr) unless the caller brings its own check', async () => {
     const defaults = nodeDatabaseStandbyDeps(db, row, { agent, assertCapable: async () => undefined });
     await defaults.assertHost?.(row);
     expect(h.hostChecks).toBe(1);
-    expect(h.capable.at(-1)).toEqual(['db.standby']);
+    expect(h.capable.at(-1)).toEqual(['db.standby', 'db.pitr.archive']);
     const own = nodeDatabaseStandbyDeps(db, row, { agent, assertCapable: async () => undefined, assertHost: async () => undefined });
     await own.assertHost?.(row);
     expect(h.hostChecks).toBe(1);

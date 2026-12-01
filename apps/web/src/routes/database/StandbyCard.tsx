@@ -145,7 +145,7 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
       <CardBody className="space-y-4">
         <p className="text-xs text-slate-400">
           {cache
-            ? t('A replica of this database beside it, on the panel host: every write the database acknowledges is on it within a second. You promote it by hand, or arm it to take over when the database does not come back.')
+            ? t('A replica of this database beside it, where it runs: every write the database acknowledges is on it within a second. You promote it by hand, or arm it to take over when the database does not come back.')
             : t('A second copy of this database beside it, on the host it runs on, replaying its WAL archive and streaming from the primary where the host can: a committed change is on it within a second. You promote it by hand, or arm it to take over when the primary does not come back.')}
         </p>
 

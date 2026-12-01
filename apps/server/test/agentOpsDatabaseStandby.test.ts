@@ -27,6 +27,8 @@ const h = vi.hoisted(() => ({
   envFiles: [] as Array<{ path: string; content: string; mode: number }>,
   /** A container mounts the volume a rewind is asked for. */
   volumeUsers: false,
+  /** The environment each streamed docker child was given (none: the scrubbed one). */
+  streamEnv: [] as Array<Record<string, string> | undefined>,
 }));
 
 vi.mock('../src/lib/spawnValidated.js', async (importOriginal) => ({
@@ -64,8 +66,9 @@ vi.mock('../src/lib/spawnValidated.js', async (importOriginal) => ({
     }
     throw new Error(`unexpected docker argv: ${argv.join(' ')}`);
   },
-  spawnValidatedStream: (_exe: string, argv: string[], opts: { stdin?: string }) => {
+  spawnValidatedStream: (_exe: string, argv: string[], opts: { stdin?: string; env?: Record<string, string> }) => {
     h.streamArgv.push(argv);
+    h.streamEnv.push(opts.env);
     const stdout = new PassThrough();
     const stdin = new Writable({
       write(chunk: Buffer, _encoding, callback) {
@@ -152,6 +155,7 @@ beforeEach(() => {
   h.argv.length = 0;
   h.streamArgv.length = 0;
   h.streamStdin.length = 0;
+  h.streamEnv.length = 0;
   h.runArgv.length = 0;
   h.runStdin.length = 0;
   h.envFiles.length = 0;
@@ -181,9 +185,10 @@ const query = (container: string, sql: string): string[] => ['exec', '-u', 'post
 describe('db.standby: what the node is asked and what it answers', () => {
   it('is advertised with db.standby, sealed only, with a budget for each of its steps', () => {
     expect(advertisedCapabilities({})).toContain('db.standby');
-    // The node owner's switches: a standby replays an archive and runs a database.
+    // The node owner's switches: the capability is a database's, and stays advertised when only the archive is switched off (a standby of a Redis or Valkey database needs no archive); a PostgreSQL request reads the archive's switch itself (below).
     expect(advertisedCapabilities({ NINEDEPLOY_AGENT_DATABASES: 'off' })).not.toContain('db.standby');
-    expect(advertisedCapabilities({ NINEDEPLOY_AGENT_PITR: 'off' })).not.toContain('db.standby');
+    expect(advertisedCapabilities({ NINEDEPLOY_AGENT_PITR: 'off' })).toContain('db.standby');
+    expect(advertisedCapabilities({ NINEDEPLOY_AGENT_PITR: 'off' })).not.toContain('db.pitr');
     expect(isSealedOnlyAgentOp('db.standby')).toBe(true);
     expect(agentRequestTimeoutMs('db.standby', { action: 'prepare' })).toBe(6 * 60 * 60_000 + 240_000);
     // The rewind reads the whole previous volume: the extraction's bound.
@@ -572,5 +577,122 @@ describe('db.standby: what the node is asked and what it answers', () => {
     expect(nodeStandbyRequest.safeParse({ ...facts, database: { ...id, archive: '/var/lib/postgresql' } }).success).toBe(false);
     // A bad request throws before anything is asked of Docker.
     expect(h.streamArgv).toEqual([]);
+  });
+});
+
+describe('db.standby: a replica\u2019s standby (a Redis or Valkey database)', () => {
+  const replicaId = { databaseId: 42, slug: 'main', container: 'nd-db-main', volume: 'nd-db-main-data', version: '8.8', engine: 'redis' };
+  const ownRedis = (): Record<string, string> => ({ 'ninedeploy.managed': 'database', 'ninedeploy.database.id': '42', 'ninedeploy.database.slug': 'main', 'ninedeploy.database.engine': 'redis' });
+  const redisDatabase = (): Inspected => ({ labels: containerLabels(), status: 'running', restartCount: 0, startedAt: '2026-12-01T10:00:00.000000000Z', image: 'redis:8.8', cmd: ['--requirepass', 'a-password'], mounts: [{ Name: id.volume, Destination: '/data', RW: true }], networks: [NETWORK] });
+  const redisStandby = (volume = SB_VOLUME): Inspected => ({
+    labels: { ...containerLabels(), 'ninedeploy.database.standby': '7', [STANDBY_VOLUME_LABEL]: volume }, status: 'running', restartCount: 0, startedAt: '2026-12-01T11:00:00.000000000Z', image: 'redis:8.8',
+    cmd: ['--requirepass', 'a-password', '--replicaof', 'nd-db-main', '6379', '--masterauth', 'a-password'], mounts: [{ Name: volume, Destination: '/data', RW: true }], networks: [NETWORK],
+  });
+  const CLI = ['exec', '-e', 'REDISCLI_AUTH'];
+  const env = { REDISCLI_AUTH: 'the-password' };
+  beforeEach(() => {
+    h.volumes.clear();
+    h.volumes.set(id.volume, ownRedis());
+    h.containers.set(id.container, redisDatabase());
+    h.containers.set(STANDBY, redisStandby());
+    h.answer = { out: '# Replication\r\nrole:master\r\nmaster_repl_offset:5\r\n', stderr: '', code: 0 };
+  });
+
+  it('runs one command of the catalogue by name, in the database\u2019s own container or its standby\u2019s, with the password in the docker client\u2019s environment and on no command line', async () => {
+    const state = await op({ database: replicaId, action: 'command', target: 'database', command: 'replica.state', env });
+    expect(state.code).toBe(0);
+    expect(state.reply).toEqual({ out: '# Replication\r\nrole:master\r\nmaster_repl_offset:5\r\n' });
+    expect(execs()).toEqual([['exec', '-e', 'REDISCLI_AUTH', 'nd-db-main', 'redis-cli', '--no-raw', 'INFO', 'replication']]);
+    // The docker client reads the variable from its own environment and copies it into the exec: the value is nowhere on a command line. (The first streamed child is the container's inspect, given no variable.)
+    expect(h.streamEnv.at(-1)).toEqual(env);
+    expect(h.streamEnv.filter(Boolean)).toEqual([env]);
+    expect(JSON.stringify(execs())).not.toContain('the-password');
+
+    h.streamArgv.length = 0;
+    h.streamEnv.length = 0;
+    h.answer = { out: 'OK', stderr: '', code: 0 };
+    expect((await op({ database: replicaId, action: 'command', target: 'database', command: 'replica.hold', ms: 600_000, env })).reply).toEqual({ out: 'OK' });
+    expect(execs().at(-1)).toEqual([...CLI, 'nd-db-main', 'redis-cli', '--no-raw', 'CLIENT', 'PAUSE', '600000', 'WRITE']);
+    expect((await op({ database: replicaId, action: 'command', target: 'standby', command: 'replica.promote', env })).reply).toEqual({ out: 'OK' });
+    expect(execs().at(-1)).toEqual([...CLI, STANDBY, 'redis-cli', '--no-raw', 'REPLICAOF', 'NO', 'ONE']);
+    expect((await op({ database: replicaId, action: 'command', target: 'standby', command: 'replica.save', env })).reply).toEqual({ out: 'OK' });
+    expect(execs().at(-1)?.slice(-1)).toEqual(['BGSAVE']);
+    // The line channel was asked for the data volume's labels only (the binding); the streamed one for the container's inspect and the commands.
+    expect(h.argv.every((argv) => argv.slice(0, 2).join(' ') === 'volume inspect')).toBe(true);
+  });
+
+  it('refuses a command that is not the catalogue\u2019s, or does not run on that target, or whose argument is missing or not a number; nothing is run then', async () => {
+    const refused = async (params: Record<string, unknown>, words: string) => {
+      const run = await op({ database: replicaId, action: 'command', target: 'database', env, ...params });
+      expect(failure(run.reply)).toMatchObject({ status: 502, code: 'node_standby_failed' });
+      expect(failure(run.reply)?.message).toContain(words);
+    };
+    await refused({ command: 'FLUSHALL' }, 'Unknown standby command: FLUSHALL');
+    await refused({ command: 'replica.promote' }, 'does not run on the database');
+    await refused({ command: 'replica.hold' }, 'takes a number of milliseconds from 1 to 86400000');
+    await refused({ command: 'replica.state', ms: 5 }, 'takes no argument');
+    // A request carries the name and its argument, nothing of a command: the schema is strict.
+    for (const params of [
+      { command: 'replica.state', words: ['CONFIG', 'SET', 'dir', '/'] },
+      { command: 'replica.state', env: { ...env, OTHER: 'x' } },
+      { command: 'replica.state', env: { REDISCLI_AUTH: 'two\nlines' } },
+      { command: 'replica.hold', ms: 5, extra: 1 },
+      { command: 'replica.hold', ms: 0 },
+      { command: 'replica.hold', ms: 1.5 },
+    ]) {
+      await expect(op({ database: replicaId, action: 'command', target: 'database', env, ...params })).rejects.toThrow();
+    }
+    expect(execs()).toEqual([]);
+  });
+
+  it('binds to the database: its volume this database\u2019s and of its engine, its container this database\u2019s on the image with the volume mounted; the standby on its own volume, or the one it brought back', async () => {
+    h.volumes.set(id.volume, { ...ownRedis(), 'ninedeploy.database.engine': 'postgres' });
+    expect(failure((await op({ database: replicaId, action: 'command', target: 'database', command: 'replica.state', env })).reply)).toMatchObject({ status: 409, code: 'node_standby_identity', message: 'The data volume is not this managed redis database' });
+    h.volumes.set(id.volume, ownRedis());
+    h.containers.set(id.container, { ...redisDatabase(), image: 'redis:9' });
+    expect(failure((await op({ database: replicaId, action: 'command', target: 'database', command: 'replica.state', env })).reply)?.message).toBe('The redis container identity or image changed');
+    h.containers.set(id.container, { ...redisDatabase(), mounts: [{ Name: 'nd-db-other-data', Destination: '/data', RW: true }] });
+    expect(failure((await op({ database: replicaId, action: 'command', target: 'database', command: 'replica.state', env })).reply)?.message).toBe('The redis data mount changed');
+    h.containers.set(id.container, redisDatabase());
+
+    // The standby: on another volume, or not this database's.
+    h.containers.set(STANDBY, redisStandby('nd-db-other-data-sb7'));
+    expect(failure((await op({ database: replicaId, action: 'command', target: 'standby', command: 'replica.state', env })).reply)?.message).toBe('The standby container identity, image or data mount changed');
+    h.containers.set(STANDBY, { ...redisStandby(), labels: { 'ninedeploy.managed': 'database', 'ninedeploy.database.id': '43', 'ninedeploy.database.slug': 'main', 'ninedeploy.database.standby': '7' } });
+    expect(failure((await op({ database: replicaId, action: 'command', target: 'standby', command: 'replica.state', env })).reply)?.code).toBe('node_standby_identity');
+    // The previous volume brought back: its labels say it is this database's, of its engine.
+    h.volumes.set(KEPT, ownRedis());
+    h.containers.set(STANDBY, redisStandby(KEPT));
+    expect((await op({ database: replicaId, action: 'command', target: 'standby', command: 'replica.state', env })).code).toBe(0);
+    // A container that is not there.
+    h.containers.delete(STANDBY);
+    expect(failure((await op({ database: replicaId, action: 'command', target: 'standby', command: 'replica.state', env })).reply)).toMatchObject({ status: 409, code: 'node_standby_missing' });
+    expect(execs()).toHaveLength(1);
+  });
+
+  it('reads the node owner\u2019s switches as the request needs them: the database\u2019s always, the archive\u2019s for a PostgreSQL standby only', async () => {
+    const previous = process.env['NINEDEPLOY_AGENT_PITR'];
+    process.env['NINEDEPLOY_AGENT_PITR'] = 'off';
+    try {
+      expect((await op({ database: replicaId, action: 'command', target: 'database', command: 'replica.state', env })).code).toBe(0);
+      expect(failure((await op({ database: id, action: 'facts', target: 'database' })).reply)).toMatchObject({ status: 403, code: 'node_standby_disabled' });
+      // The database's switch is the registry's: the op is not even run.
+      process.env['NINEDEPLOY_AGENT_DATABASES'] = 'off';
+      await expect(op({ database: replicaId, action: 'facts', target: 'database' })).rejects.toThrow('NINEDEPLOY_AGENT_DATABASES=off');
+    } finally {
+      if (previous === undefined) delete process.env['NINEDEPLOY_AGENT_PITR'];
+      else process.env['NINEDEPLOY_AGENT_PITR'] = previous;
+      delete process.env['NINEDEPLOY_AGENT_DATABASES'];
+    }
+  });
+
+  it('says what Docker does of the database\u2019s container and of its standby\u2019s by the replica\u2019s identity, and stops either', async () => {
+    expect((await op({ database: replicaId, action: 'facts', target: 'standby' })).reply).toMatchObject({ facts: { status: 'running', restartCount: 0, startedAt: '2026-12-01T11:00:00.000000000Z' } });
+    expect((await op({ database: replicaId, action: 'stop', target: 'standby' })).reply).toEqual({ stopped: true });
+    expect(h.argv.filter((argv) => argv[0] === 'rm')).toEqual([['rm', '-f', '-v', STANDBY]]);
+    // The identity is the replica's: no archive, an engine of its own; a PostgreSQL identity is not accepted for it.
+    await expect(op({ database: { ...id, engine: 'redis' }, action: 'facts', target: 'database' })).rejects.toThrow();
+    await expect(op({ database: { ...replicaId, engine: 'mongodb' }, action: 'facts', target: 'database' })).rejects.toThrow();
+    await expect(op({ database: { ...replicaId, archive: 'nd-db-main-data-wal' }, action: 'facts', target: 'database' })).rejects.toThrow();
   });
 });

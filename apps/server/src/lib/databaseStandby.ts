@@ -87,7 +87,7 @@ import { asRefusal, attachedSlugs, DAY_MS, type FailoverPatch, type FailoverPlan
 import { assertNoRunningUpgrade } from './databaseUpgrade.js';
 import { isReplicaEngine } from '../engine/redisStandby.js';
 import {
-  cacheStandbyDeps, cacheStandbyStatus, cacheStandbyTick, createCacheStandby, finalizeCacheStandby, promoteCacheStandby, recoverCacheStandby, removeCacheStandby, type CacheStandbyDeps,
+  cacheHandsFor, cacheStandbyStatus, cacheStandbyTick, createCacheStandby, finalizeCacheStandby, promoteCacheStandby, recoverCacheStandby, removeCacheStandby, type CacheStandbyDeps,
 } from './cacheStandby.js';
 import { hostView, volumeSet } from './databaseUpgradeNames.js';
 import { AGENT_STANDBY_STREAMING_VERSION } from './agentCapabilities.js';
@@ -371,8 +371,8 @@ export async function pinnedBaseBackups(db: DB, databaseId: number): Promise<str
 
 /** A database is being deleted: its standby is a copy, not a backup. The container and the volume go, where the standby is. */
 export async function discardStandby(db: DB, d: Database, s: Pick<DatabaseStandby, 'containerName' | 'volumeName'>, log: (line: string) => void, deps?: StandbyDeps): Promise<void> {
-  // A standby of a Redis or Valkey database goes by its own journal's hands: chosen by the engine, not because the calls coincide.
-  const hands = isReplicaEngine(d.engine) ? ((deps as unknown as CacheStandbyDeps | undefined) ?? cacheStandbyDeps) : (deps ?? (await standbyDepsFor(db, d)));
+  // A standby of a Redis or Valkey database goes by its own journal's hands: chosen by the engine and by the database's host (cacheHandsFor), not because the calls coincide.
+  const hands = isReplicaEngine(d.engine) ? await cacheHandsFor(db, d, deps as unknown as CacheStandbyDeps | undefined) : (deps ?? (await standbyDepsFor(db, d)));
   await hands.stopStandby(s.containerName, log);
   if (await hands.volumeExists(s.volumeName)) await hands.removeVolume(s.volumeName, log);
 }

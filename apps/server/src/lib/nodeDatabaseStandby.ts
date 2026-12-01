@@ -97,7 +97,7 @@ const defaultAssert: NonNullable<NodeDatabaseDeps['assertCapable']> = (db, serve
 const nodeRow = (x: Database): Database => ({ ...x, containerName: null, volumeName: null, nodeContainerName: x.containerName || x.nodeContainerName, nodeVolumeName: x.volumeName || x.nodeVolumeName });
 
 /** The version of node `serverId`'s agent as the panel last heard it: the cached answer of its last sealed ping when there is one, else the server row. */
-async function heardAgentVersion(db: DB, serverId: number): Promise<string | null> {
+export async function heardAgentVersion(db: DB, serverId: number): Promise<string | null> {
   const row = await db.query.servers.findFirst({ where: eq(servers.id, serverId), columns: { agentVersion: true, agentCaps: true, agentCheckedAt: true } });
   return row ? (nodeAgentInfo({ id: serverId, ...row })?.version ?? null) : null;
 }
@@ -287,7 +287,8 @@ export function nodeDatabaseStandbyDeps(db: DB, row: Database, opts: NodeDatabas
     },
     sleep: (ms) => wait(ms),
     now: opts.now ?? (() => Date.now()),
-    assertHost: opts.assertHost ?? ((x) => assertNodeCapability(db, x.serverId!, { cap: [NODE_STANDBY_CAPABILITY], feature: NODE_STANDBY_FEATURE, sealedRequired: true })),
+    // The archive's capability is asked for here too: a standby replays one, and a node whose owner turned archiving off says so before a row is written.
+    assertHost: opts.assertHost ?? ((x) => assertNodeCapability(db, x.serverId!, { cap: [NODE_STANDBY_CAPABILITY, NODE_PITR_CAPABILITY], feature: NODE_STANDBY_FEATURE, sealedRequired: true })),
     canStream: async (x) => {
       primaryOf(x);
       return canStream();

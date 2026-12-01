@@ -1,6 +1,7 @@
 /**
  * `ninedeploy databases standby …` — N12: a standby replica of a database on
- * the panel host, its manual promotion and its automatic failover. A
+ * the panel host or on its node, its manual promotion and its automatic
+ * failover. A
  * PostgreSQL standby is built from the database's WAL archive (point-in-time
  * recovery must be on) and replays it; an operator promotes it by hand, or
  * arms it to take over by itself when the primary does not come back. A
