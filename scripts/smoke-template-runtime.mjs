@@ -28,8 +28,12 @@ if (!all && requested.length === 0) {
   process.exit(2);
 }
 
-const byId = new Map(registry.templates.map((template) => [template.id, template]));
-const ids = all ? registry.templates.map((template) => template.id) : requested;
+// An id a template was renamed from (A8: the ids that named the catalog they came from) names the same template: an older bundle, an older results file or an older env entry is read under today's ids (apps/server/src/templates/renames.json).
+const RENAMES = JSON.parse(await readFile(new URL('../apps/server/src/templates/renames.json', import.meta.url), 'utf8'));
+const canonical = (id) => RENAMES[id] ?? id;
+// An older bundle (one built before the ids were renamed) is read under today's ids.
+const byId = new Map(registry.templates.map((template) => [canonical(template.id), template]));
+const ids = all ? registry.templates.map((template) => canonical(template.id)) : requested.map(canonical);
 const unknown = ids.filter((id) => !byId.has(id));
 if (unknown.length > 0) throw new Error(`Unknown template IDs: ${unknown.join(', ')}`);
 
@@ -215,7 +219,7 @@ async function runDbTemplate(template, container) {
 /** Same interpolation semantics as engine/magicVars.ts: SERVICE_* tokens get
  *  generated values, everything else is left to compose (defaults apply). */
 async function runComposeTemplate(template, project, workDir) {
-  const overrides = smokeEnv[template.id] ?? {};
+  const overrides = smokeEnv[canonical(template.id)] ?? {};
   const composeFile = join(workDir, 'docker-compose.yml');
   await writeFile(composeFile, template.composeContent, { mode: 0o600 });
   // The deploy-time resolver itself (built from engine/magicVars.ts), so a

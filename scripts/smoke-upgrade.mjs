@@ -1208,6 +1208,8 @@ async function catalogChecks(token) {
   if (list.status !== 200 || !Array.isArray(list.json) || list.json.length < 300) {
     fail(`${TO}: the template catalog has ${Array.isArray(list.json) ? list.json.length : list.status} entries (wanted 300 or more)`);
   }
+  // The id this stack had when it was named for the catalog it came from: every release has it (the rename of 2026-12-02 kept the old ids as aliases),
+  // so one question proves that each version along the way still answers a bookmark made before the rename.
   const detail = await api('/v1/templates/coolify-miniflux', { token });
   if (detail.status !== 200 || detail.json?.runtimeVerified !== true || !/^volumes:/m.test(detail.json?.composeContent ?? '')) {
     fail(`${TO}: coolify-miniflux detail: ${detail.status} ${detail.text.slice(0, 200)}`);

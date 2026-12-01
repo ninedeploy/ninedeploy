@@ -169,7 +169,7 @@ describe('Dokploy mirror — metadata fallbacks', () => {
       compose: 'services:\n  web:\n    command: ["serve"]\n',
     }));
     expect(t).toMatchObject({
-      id: 'dokploy-my-app-v2',
+      id: 'my-app-v2',
       name: 'My App V2',
       description: 'My App V2 compose stack',
       tagline: 'My App V2 compose stack',

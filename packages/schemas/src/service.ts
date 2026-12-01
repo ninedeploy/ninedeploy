@@ -1179,6 +1179,8 @@ export const templateSummary = z.object({
   runtimeVerified: z.boolean().optional(),
   verifiedAt: z.iso.date().optional(),
   openFirstRun: templateOpenFirstRun.optional(),
+  /** A compose stack (`composeContent`) rather than one container. Said since template ids stopped naming the catalog a converted entry came from. */
+  stack: z.boolean().optional(),
 });
 export type TemplateSummary = z.infer<typeof templateSummary>;
 

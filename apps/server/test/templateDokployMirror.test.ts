@@ -65,7 +65,7 @@ describe('Dokploy mirror (G4.7)', () => {
   it('folds the .env into the compose file and routes the domain service', () => {
     const t = converted(bp());
     expect(t).toMatchObject({
-      id: 'dokploy-n8n',
+      id: 'n8n',
       name: 'n8n',
       tagline: 'n8n is an open-source, low-code platform for automating workflows.',
       category: 'Automation',

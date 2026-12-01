@@ -117,6 +117,12 @@ describe('loadTemplateEntry', () => {
     const entry = await loadTemplateEntry('does-not-exist', async () => registry);
     expect(entry).toBeNull();
   });
+
+  it('finds a template by the id it was renamed from (A8: an id that used to name the catalog the template came from)', async () => {
+    const renamed = { templates: [{ id: 'apprise-api', name: 'Apprise Api', image: 'linuxserver/apprise-api:latest', port: 8000 }] };
+    expect(await loadTemplateEntry('coolify-apprise-api', async () => renamed)).toMatchObject({ id: 'apprise-api' });
+    expect(await loadTemplateEntry('apprise-api', async () => renamed)).toMatchObject({ id: 'apprise-api' });
+  });
 });
 
 describe('ManifestGeneratorPlugin', () => {

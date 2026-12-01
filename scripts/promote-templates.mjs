@@ -37,13 +37,18 @@ const mirror = JSON.parse(await readFile(mirrorFile, 'utf8'));
 const results = JSON.parse(await readFile(resultsFile, 'utf8'));
 
 const smokeEnv = JSON.parse(await readFile(new URL('./template-smoke-env.json', import.meta.url), 'utf8'));
-const mirrorById = new Map(mirror.templates.map((t) => [t.id, t]));
+// An id a template was renamed from (A8: the ids that named the catalog they came from) names the same template: an older bundle, an older results file or an older env entry is read under today's ids (apps/server/src/templates/renames.json).
+const RENAMES = JSON.parse(await readFile(new URL('../apps/server/src/templates/renames.json', import.meta.url), 'utf8'));
+const canonical = (id) => RENAMES[id] ?? id;
+const mirrorById = new Map(mirror.templates.map((t) => [canonical(t.id), t]));
 const known = new Set(registry.templates.map((t) => t.id));
 const added = [];
 const skipped = [];
 for (const result of results.results) {
   if (!result.ok) continue;
-  const template = mirrorById.get(result.id);
+  const id = canonical(result.id);
+  const found = mirrorById.get(id);
+  const template = found ? { ...found, id } : undefined;
   if (!template) {
     skipped.push(`${result.id} (not in the mirror bundle)`);
     continue;
@@ -54,7 +59,7 @@ for (const result of results.results) {
   }
   const { requires, ...rest } = template;
   // Values the smoke had to pin ship as the template's env defaults.
-  const pinned = Object.entries(smokeEnv[template.id] ?? {}).filter(([key]) => !(rest.env ?? []).some((e) => e.key === key));
+  const pinned = Object.entries(smokeEnv[canonical(template.id)] ?? {}).filter(([key]) => !(rest.env ?? []).some((e) => e.key === key));
   if (pinned.length > 0) rest.env = [...(rest.env ?? []), ...pinned.map(([key, value]) => ({ key, value, secret: false }))];
   // Compose stacks are operator-only already; the Hub says what reaches the host.
   const content = template.composeContent ?? '';

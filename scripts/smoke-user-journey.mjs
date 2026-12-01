@@ -1472,21 +1472,27 @@ async function catalogChecks(token) {
   const list = await api('/v1/templates', { token });
   if (list.status !== 200 || !Array.isArray(list.json)) fail(`template list failed: ${list.status} ${list.text.slice(0, 200)}`);
   if (list.json.length < 300) fail(`the template catalog has ${list.json.length} entries (wanted 300 or more)`);
-  const converted = list.json.filter((t) => t.id.startsWith('coolify-') && t.runtimeVerified === true);
-  if (converted.length < 150) fail(`only ${converted.length} verified Coolify-converted templates are listed (wanted 150 or more)`);
+  // A converted stack is told by `stack`: its id no longer names the catalog it came from.
+  const converted = list.json.filter((t) => t.stack === true && t.runtimeVerified === true);
+  if (converted.length < 150) fail(`only ${converted.length} verified converted stacks are listed (wanted 150 or more)`);
   const categories = new Set(list.json.map((t) => t.category));
   for (const spelling of ['Ai', 'Cms', 'Devtools', 'Databases']) {
     if (categories.has(spelling)) fail(`the catalog lists the category "${spelling}", which should have been mapped to an existing one`);
   }
-  step(`catalog lists ${list.json.length} templates (${converted.length} verified stacks from the Coolify catalog)`);
+  step(`catalog lists ${list.json.length} templates (${converted.length} verified stacks converted from the community catalogs)`);
 
-  // A converted stack, through the panel's compose pipeline rather than a bare `docker compose up`.
-  const detail = await api('/v1/templates/coolify-apprise-api', { token });
-  if (detail.status !== 200 || !detail.json?.composeContent || detail.json.runtimeVerified !== true) {
-    fail(`coolify-apprise-api detail: ${detail.status} ${detail.text.slice(0, 200)}`);
+  // A converted stack, through the panel's compose pipeline rather than a bare `docker compose up`. Its id names the app; the id it had when it was named
+  // for the catalog it came from (`coolify-apprise-api`) is kept as an alias, and answers with the template's id of today.
+  const old = await api('/v1/templates/coolify-apprise-api', { token });
+  if (old.status !== 200 || old.json?.id !== 'apprise-api') {
+    fail(`the id before the rename did not answer with the template's id of today: ${old.status} ${old.json?.id ?? old.text.slice(0, 200)}`);
   }
-  const deploy = await api('/v1/templates/coolify-apprise-api/deploy', { method: 'POST', token, body: {} });
-  if (deploy.status !== 200 && deploy.status !== 201) fail(`coolify-apprise-api deploy was refused: ${deploy.status} ${deploy.text.slice(0, 300)}`);
+  const detail = await api('/v1/templates/apprise-api', { token });
+  if (detail.status !== 200 || !detail.json?.composeContent || detail.json.runtimeVerified !== true) {
+    fail(`apprise-api detail: ${detail.status} ${detail.text.slice(0, 200)}`);
+  }
+  const deploy = await api('/v1/templates/apprise-api/deploy', { method: 'POST', token, body: {} });
+  if (deploy.status !== 200 && deploy.status !== 201) fail(`apprise-api deploy was refused: ${deploy.status} ${deploy.text.slice(0, 300)}`);
   const serviceId = deploy.json?.serviceId;
   let status = null;
   for (let i = 0; i < 150; i++) {
@@ -1496,8 +1502,8 @@ async function catalogChecks(token) {
     if (['running', 'failed', 'cancelled', 'superseded'].includes(status)) break;
     await sleep(2000);
   }
-  if (status !== 'running') fail(`the converted stack coolify-apprise-api deployed as '${status}'`);
-  step('a stack converted from the Coolify catalog deployed through the panel');
+  if (status !== 'running') fail(`the converted stack apprise-api deployed as '${status}'`);
+  step('a stack converted from a community catalog deployed through the panel; its id before the rename still names it');
   const del = await api(`/v1/services/${serviceId}`, { method: 'DELETE', token });
   if (del.status !== 200 && del.status !== 204) fail(`deleting the converted stack failed: ${del.status} ${del.text.slice(0, 200)}`);
 }

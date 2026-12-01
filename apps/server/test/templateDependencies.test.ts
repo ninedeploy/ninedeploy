@@ -86,7 +86,7 @@ describe('vanished template resilience', () => {
 
   it('redeploys compose stacks (no databaseEnv) even when the template left the registry', async () => {
     await expect(
-      reconcileTemplateDependencies(createFakeDb(), service({ templateId: 'coolify-gone', templateDatabaseEnv: null }), vi.fn()),
+      reconcileTemplateDependencies(createFakeDb(), service({ templateId: 'gone-stack', templateDatabaseEnv: null }), vi.fn()),
     ).resolves.toBeNull();
   });
 

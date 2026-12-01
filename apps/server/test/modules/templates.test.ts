@@ -205,6 +205,89 @@ describe('template routes', () => {
     }
   });
 
+  // A8: the templates converted from the two community catalogs are no longer named after them. An id that was shipped still finds its
+  // template, and answers with the template's id of today.
+  it('A8: GET /:id resolves the id a template was renamed from, and answers with its id of today', async () => {
+    const stack = {
+      id: 'apprise-api', name: 'Apprise Api', tagline: 'Push Notifications API', description: 'Push Notifications API', category: 'Automation', emoji: '🤖',
+      image: 'linuxserver/apprise-api:latest', port: 8000, env: [], composeContent: 'services:\n  apprise-api:\n    image: linuxserver/apprise-api:latest\n',
+    };
+    registryMock.getTemplates.mockResolvedValue([stack]);
+    const app = await buildTestApp({ db: createFakeDb() });
+    await app.register(templateRoutes);
+    const old = await app.inject({ method: 'GET', url: '/coolify-apprise-api', headers: asUser() });
+    expect(old.statusCode, old.body).toBe(200);
+    expect(old.json()).toMatchObject({ id: 'apprise-api', runtimeVerified: false });
+    const now = await app.inject({ method: 'GET', url: '/apprise-api', headers: asUser() });
+    expect(now.json()).toEqual(old.json());
+    // An id that never existed is still not found.
+    expect((await app.inject({ method: 'GET', url: '/coolify-portainer', headers: asUser() })).statusCode).toBe(404);
+  });
+
+  it('A8: a source that still lists a template under its old id (a remote bundle built before the rename) is asked as it is listed', async () => {
+    registryMock.getTemplates.mockResolvedValue([{
+      id: 'coolify-apprise-api', name: 'Apprise Api', tagline: 'Push Notifications API', description: 'Push Notifications API', category: 'Automation', emoji: '🤖',
+      image: 'linuxserver/apprise-api:latest', port: 8000, env: [], composeContent: 'services:\n  apprise-api:\n    image: linuxserver/apprise-api:latest\n',
+    }]);
+    const app = await buildTestApp({ db: createFakeDb() });
+    await app.register(templateRoutes);
+    // The old id finds it there, where the new one is not listed.
+    expect((await app.inject({ method: 'GET', url: '/coolify-apprise-api', headers: asUser() })).json().id).toBe('coolify-apprise-api');
+    expect((await app.inject({ method: 'GET', url: '/apprise-api', headers: asUser() })).statusCode).toBe(404);
+  });
+
+  it('A8: a community file that still carries the old id of a shipped template does not list it a second time', async () => {
+    registryMock.getTemplates.mockResolvedValue([{
+      id: 'apprise-api', name: 'Apprise Api', tagline: 'Push Notifications API', description: 'Push Notifications API', category: 'Automation', emoji: '🤖',
+      image: 'linuxserver/apprise-api:latest', port: 8000, env: [], composeContent: 'services:\n  apprise-api:\n    image: linuxserver/apprise-api:latest\n',
+    }]);
+    communityMock.listCommunityTemplates.mockResolvedValue({
+      entries: [{ id: 'coolify-apprise-api', template: { id: 'coolify-apprise-api', name: 'Apprise Api (old id)', tagline: 'community', category: 'misc', emoji: '✨', image: 'linuxserver/apprise-api:latest', port: 8000, env: [] } }],
+    });
+    const app = await buildTestApp({ db: createFakeDb() });
+    await app.register(templateRoutes);
+    const list = await app.inject({ method: 'GET', url: '/', headers: asUser() });
+    expect(list.json().map((t: { id: string }) => t.id)).toEqual(['apprise-api']);
+    // And the shipped template answers under either id.
+    expect((await app.inject({ method: 'GET', url: '/coolify-apprise-api', headers: asUser() })).json().id).toBe('apprise-api');
+  });
+
+  it('A8: the list says which entries are stacks, since no id tells a converted one any more', async () => {
+    registryMock.getTemplates.mockResolvedValue([
+      {
+        id: 'n8n', name: 'n8n', tagline: 'Workflow automation', category: 'automation', emoji: '⚙️', featured: true,
+        runtimeVerified: true, verifiedAt: '2026-01-01', image: 'n8nio/n8n:latest', port: 5678, env: [],
+      },
+      {
+        id: 'meilisearch-stack', name: 'Meilisearch', tagline: 'Search', category: 'Databases', emoji: '🔍', featured: false,
+        image: 'getmeili/meilisearch:v1.35.1', port: 7700, env: [], composeContent: 'services:\n  meilisearch:\n    image: getmeili/meilisearch:v1.35.1\n',
+      },
+    ]);
+    const app = await buildTestApp({ db: createFakeDb() });
+    await app.register(templateRoutes);
+    const list = await app.inject({ method: 'GET', url: '/', headers: asUser() });
+    expect(list.json().map((t: { id: string; stack: boolean }) => [t.id, t.stack])).toEqual([
+      ['n8n', false],
+      ['meilisearch-stack', true],
+      ['custom-1', false],
+    ]);
+  });
+
+  it('A8: deploying under the old id reaches the template, not a 404', async () => {
+    registryMock.getTemplates.mockResolvedValue([{
+      id: 'meilisearch-stack', name: 'Meilisearch', tagline: 'Search', category: 'Databases', emoji: '🔍', featured: false, runtimeVerified: false,
+      image: 'custom/sock:latest', port: 9000, env: [], dockerSocket: true, composeContent: 'services:\n  sock:\n    image: custom/sock:latest\n',
+    }]);
+    const app = await buildTestApp({ db: createFakeDb() });
+    await app.register(templateRoutes);
+    for (const url of ['/dokploy-meilisearch/deploy', '/dokploy-meilisearch/prepare']) {
+      const res = await app.inject({ method: 'POST', url, headers: asUser({ id: 2, role: 'member', isOperator: false }), payload: {} });
+      // The lookup succeeded: the request got as far as the docker-socket host-privilege check, which refuses a non-operator.
+      expect(res.statusCode, res.body).toBe(403);
+      expect(res.body).toMatch(/Docker socket/);
+    }
+  });
+
   it('GET /community surfaces the on-disk community-template list', async () => {
     const app = await buildTestApp({ db: createFakeDb() });
     await app.register(templateRoutes);

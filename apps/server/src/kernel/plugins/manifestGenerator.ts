@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { ninedeployManifest } from '@ninedeploy/schemas';
 import { buildManifestFromTemplate, type TemplateRegistryEntry } from '@ninedeploy/sdk';
 import type { KernelContext, KernelPlugin } from '../types.js';
+import { canonicalTemplateId } from '../../templates/ids.js';
 
 // Re-export so existing server-side callers (and the unit test) can keep
 // importing `buildManifestFromTemplate` from the plugin module. The SDK is
@@ -42,7 +43,8 @@ export async function loadTemplateEntry(
   readRegistry: () => Promise<{ templates: TemplateRegistryEntry[] }>,
 ): Promise<TemplateRegistryEntry | null> {
   const registry = await readRegistry();
-  return registry.templates.find((t) => t.id === templateId) ?? null;
+  // An id a template was renamed from (templates/ids.ts) names the same template: a manifest is written for a deploy that may have happened before the rename.
+  return registry.templates.find((t) => t.id === canonicalTemplateId(templateId)) ?? null;
 }
 
 /**

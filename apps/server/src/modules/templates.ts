@@ -39,6 +39,8 @@ const summary = (t: Template) => ({
   runtimeVerified: t.runtimeVerified === true,
   verifiedAt: t.verifiedAt,
   openFirstRun: t.openFirstRun,
+  // A compose stack rather than one container: what a client needs to know to tell a converted entry, now that no id says which catalog it came from.
+  stack: t.composeContent !== undefined,
 });
 
 type ProvisionStage = {

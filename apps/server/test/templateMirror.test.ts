@@ -79,7 +79,8 @@ describe('upstream file conversion', () => {
     if (result.skip) return;
     expect(result.mainServiceVia).toBe('url-token');
     const t = result.template;
-    expect(t.id).toBe('coolify-umami');
+    // Named for the app, not for the catalog it came from (A8).
+    expect(t.id).toBe('umami');
     expect(t.composeService).toBe('umami');
     expect(t.port).toBe(3000);
     expect(t.category).toBe('Analytics');

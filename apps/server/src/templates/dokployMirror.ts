@@ -14,6 +14,7 @@ import {
 } from './mirror.js';
 import { composeServiceKey } from '../engine/magicVars.js';
 import type { Template } from './registry.js';
+import { mirrorTemplateId } from './ids.js';
 
 /**
  * G4.7: converter for Dokploy blueprints (`Dokploy/templates`,
@@ -425,7 +426,8 @@ function convert(bp: DokployBlueprint): Template {
   const mainImage = services[mainService]?.image;
 
   const template: Template = {
-    id: `dokploy-${bp.id.toLowerCase().replace(/[^a-z0-9-]/g, '-')}`,
+    // Named for the app, not for the catalog it came from (templates/ids.ts).
+    id: mirrorTemplateId('dokploy', bp.id.toLowerCase().replace(/[^a-z0-9-]/g, '-')),
     name,
     tagline: firstSentence,
     description,

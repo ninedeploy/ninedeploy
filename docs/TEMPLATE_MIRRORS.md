@@ -78,7 +78,7 @@ On the catalog of 2026-10-27, **383 of 586 blueprints converted**. With the host
 A converted entry only reaches the bundled registry after it has started in an isolated smoke run:
 
 ```bash
-node scripts/smoke-template-runtime.mjs --registry=./templates-dokploy.json --ids=dokploy-n8n,dokploy-umami
+node scripts/smoke-template-runtime.mjs --registry=./templates-dokploy.json --ids=n8n-with-postgres,meilisearch-stack
 ```
 
 The script runs `compose up` with generated `SERVICE_*` values, probes the routed port and then runs `compose down -v`. `scripts/promote-templates.mjs` then moves the passing entries in.
@@ -117,3 +117,32 @@ Three Coolify entries were withdrawn, because they combine host Docker access wi
 The marks come from reading each app's documented first-run behaviour, not from running all of them. An unmarked template is not a promise that it is closed.
 
 **The bar for promotion:** the stack starts in the smoke run, every image is pinned to a version (no `latest`, no `pull_policy: always`), and nothing is open by default. That rules out a known default login, open registration, auth switched off, a first visitor becoming admin, and a form that reaches arbitrary hosts. A blueprint that needs a manual first step to be safe stays in the remote bundle (Settings → `templates_source`), not the bundled Hub.
+
+---
+
+## 5. Template ids
+
+A converted entry is named for its app, not for the catalog it came from: `apprise-api`, not `coolify-apprise-api`. Until December 2, 2026 the ids carried the catalog's name (`coolify-*` for the compose templates, `dokploy-*` for the blueprints), and an id is public: the Hub's routes, the CLI, a service's row and the evidence of a smoke run all name templates by it.
+
+Both converters name an entry by the catalog's own name for the app. A name that another template already has keeps the one chosen for it when the ids were renamed (`apps/server/src/templates/renames.json`, through `templates/ids.ts`), so a bundle built again from the same catalog carries the ids the registry has:
+
+| Before | Now | What sets it apart |
+| :--- | :--- | :--- |
+| `dokploy-meilisearch` | `meilisearch-stack` | The compose stack beside the one-container `meilisearch`. |
+| `dokploy-typesense` | `typesense-stack` | The compose stack beside the one-container `typesense`. |
+| `coolify-kimai` | `kimai-with-mysql` | MySQL 8. |
+| `dokploy-kimai` | `kimai-with-mariadb` | MariaDB 10.11. |
+| `coolify-9router` | `9router` | 9router alone. |
+| `dokploy-9router` | `9router-with-headroom` | With the Headroom service. |
+| `coolify-miniflux` | `miniflux` | Both catalogs carry this stack: the fuller definition has the plain name. |
+| `dokploy-miniflux` | `miniflux-alt` | |
+| `coolify-dolibarr` | `dolibarr` | |
+| `dokploy-dolibarr` | `dolibarr-alt` | |
+| `coolify-openobserve` | `openobserve` | |
+| `dokploy-openobserve` | `openobserve-alt` | |
+
+Every old id still finds its template. The mapping file names the id of today for each, and every lookup by an id reads it first: the Hub's detail, prepare and deploy routes, `POST /v1/services`, the worker's dependency reconcile, the plugin manifests, and `scripts/promote-templates.mjs` and `scripts/smoke-template-runtime.mjs` when they read an older bundle, results file or `template-smoke-env.json`. Asked for an old id, the API answers the template with its `id` of today. The runtime-verification evidence keeps the ids of its day; the contract reads it under today's.
+
+`GET /v1/templates` says `stack: true` for a compose stack. That is how a client tells a converted entry, now that no id says which catalog it came from.
+
+**Credit.** The converted entries come from [Coolify's compose templates](https://github.com/coollabsio/coolify/tree/main/templates/compose) and the [Dokploy blueprints](https://github.com/Dokploy/templates/tree/main/blueprints). Their maintainers wrote and ran these stacks; the converters and the smoke runs translate and check them.

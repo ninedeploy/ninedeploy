@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { VERSION } from '../src/version.js';
+import { canonicalTemplateId } from '../src/templates/ids.js';
 
 /**
  * Registry drift guard — the activepieces incident: a registry rewrite
@@ -13,6 +14,10 @@ import { VERSION } from '../src/version.js';
  * The baseline is the previous semver tag. A field may disappear only when
  * the removal is listed in the allowlists below — each entry needs a
  * comment naming the deliberate change, so silent drift stays impossible.
+ *
+ * A template is followed across a rename of its id (templates/ids.ts): the
+ * definitions released under `coolify-*` and `dokploy-*` are compared with
+ * the entries they are today, not skipped as removals.
  */
 
 interface TemplateDef {
@@ -80,7 +85,7 @@ describe('registry drift guard', () => {
   it.skipIf(baseline === null)('keeps released template definitions from silently losing fields', () => {
     let shared = 0;
     for (const [id, oldDef] of baseline!) {
-      const newDef = currentById.get(id);
+      const newDef = currentById.get(canonicalTemplateId(id));
       if (!newDef) continue; // removals of whole templates are a product decision
       shared++;
 
@@ -122,6 +127,6 @@ describe('registry drift guard', () => {
     }
     // The guard must actually compare something — a broken baseline lookup
     // would silently make this test vacuous.
-    expect(shared).toBeGreaterThan(80);
+    expect(shared).toBeGreaterThan(300);
   });
 });

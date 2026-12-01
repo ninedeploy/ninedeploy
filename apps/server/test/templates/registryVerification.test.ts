@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { template as templateSchema } from '@ninedeploy/schemas';
 import bundledRegistry from '../../src/templates/registry.json' with { type: 'json' };
 import { parseBundle } from '../../src/templates/registry.js';
+import { canonicalTemplateId, formerTemplateId } from '../../src/templates/ids.js';
 import { scanRequiredPlaceholders } from '../../src/engine/magicVars.js';
 import yaml from 'js-yaml';
 import { hostBindRefusal } from '../../src/templates/dokployMirror.js';
@@ -63,7 +64,8 @@ describe('bundled Hub template contract', () => {
   });
 
   it('does not advertise known multi-container components as one-click services', () => {
-    const ids = new Set(templates.map((template) => template.id));
+    // One container each: a compose stack of the same app, converted from a community catalog, is another template (and `affine` is one now that no id names its catalog).
+    const ids = new Set(templates.filter((template) => !template.composeContent).map((template) => template.id));
     for (const unsupported of [
       'affine', 'appwrite', 'authentik', 'dify', 'discourse', 'immich',
       'langfuse', 'mastodon', 'plane', 'posthog', 'signoz', 'strapi', 'taiga', 'zulip',
@@ -99,7 +101,10 @@ describe('bundled Hub template contract', () => {
   });
 
   it('no Dokploy entry mounts a host path or a path outside its stack (security review)', () => {
-    for (const t of templates.filter((x) => x.id.startsWith('dokploy-') && x.composeContent)) {
+    // The Dokploy entries are told by the id each had before the rename (templates/ids.ts): no id names its catalog any more.
+    const converted = templates.filter((x) => formerTemplateId(x.id)?.startsWith('dokploy-') && x.composeContent);
+    expect(converted.length).toBeGreaterThanOrEqual(15);
+    for (const t of converted) {
       expect(hostBindRefusal(yaml.load(t.composeContent!) as Parameters<typeof hostBindRefusal>[0]), t.id).toBeNull();
     }
   });
@@ -110,7 +115,7 @@ describe('bundled Hub template contract', () => {
     // comes from a generated value may stay unmarked, and it is named here.
     const closed = new Map([
       ['wud', 'WUD_AUTH_ADMIN_USER/PASSWORD set the only login'],
-      ['coolify-autobase', 'its console and API need PG_CONSOLE_AUTHORIZATION_TOKEN, a generated value'],
+      ['autobase', 'its console and API need PG_CONSOLE_AUTHORIZATION_TOKEN, a generated value'],
     ]);
     const hostDocker = templates.filter((t) => t.dockerSocket || /docker\.sock|privileged:\s*true|pid:\s*["']?host/.test(t.composeContent ?? ''));
     expect(hostDocker.length).toBeGreaterThan(4);
@@ -119,9 +124,9 @@ describe('bundled Hub template contract', () => {
       else if (t.dockerSocket || /docker\.sock/.test(t.composeContent ?? '')) expect(t.openFirstRun, t.id).toBeDefined();
     }
     // Withdrawn 2026-11-01: host Docker and open to their first visitor
-    // (runtime-verify-2026-10-10.json records why).
+    // (runtime-verify-2026-10-10.json records why). Under either name: they were gone before the ids were renamed, so they never got a new one.
     const ids = new Set(templates.map((t) => t.id));
-    for (const id of ['coolify-portainer', 'coolify-authentik', 'coolify-glances']) expect(ids.has(id), id).toBe(false);
+    for (const id of ['coolify-portainer', 'portainer', 'coolify-authentik', 'authentik', 'coolify-glances', 'glances']) expect(ids.has(id), id).toBe(false);
     expect(templates.find((t) => t.id === 'portainer-ce')?.openFirstRun).toBe('first-visitor-admin');
     expect(templates.find((t) => t.id === 'dozzle')?.openFirstRun).toBe('no-auth');
   });
@@ -132,12 +137,13 @@ describe('bundled Hub template contract', () => {
     // and this contract follows it automatically. The evidence lives with the
     // test fixtures (74d6eab removed it from the repo root, which left this
     // contract reading a file that no longer existed).
-    // One file per smoke campaign; the verified set is their union.
+    // One file per smoke campaign; the verified set is their union. The evidence is as written on its day: an id a template
+    // was renamed from (A8) is read under the template's id of today.
     const fixtures = new URL('../fixtures/', import.meta.url);
     const okIds = new Set<string>();
     for (const file of readdirSync(fixtures).filter((name) => /^runtime-verify-.*\.json$/.test(name))) {
       const run = JSON.parse(readFileSync(new URL(file, fixtures), 'utf8')) as { results: Array<{ id: string; ok: boolean }> };
-      for (const r of run.results) if (r.ok) okIds.add(r.id);
+      for (const r of run.results) if (r.ok) okIds.add(canonicalTemplateId(r.id));
     }
     const verifiedIds = new Set(templates.filter((t) => t.runtimeVerified).map((t) => t.id));
     // Every smoke-verified template is advertised…

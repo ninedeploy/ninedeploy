@@ -1,6 +1,7 @@
 import yaml from 'js-yaml';
 import { preflightCompose, scanMagicTokens, parseMagicToken, composeServiceKey } from '../engine/magicVars.js';
 import type { Template } from './registry.js';
+import { mirrorTemplateId } from './ids.js';
 
 /**
  * Converter for the upstream community compose-template catalog
@@ -328,7 +329,8 @@ export function convertCoolifyComposeFile(fileName: string, raw: string): Mirror
   const main = pickMainService(services, raw, port)!;
 
   const template: Template = {
-    id: `coolify-${base.toLowerCase()}`,
+    // Named for the app, not for the catalog it came from (templates/ids.ts).
+    id: mirrorTemplateId('coolify', base.toLowerCase()),
     name: titleFromSlug(base),
     tagline: header.slogan || `${titleFromSlug(base)} compose stack`,
     description: header.slogan || titleFromSlug(base),
