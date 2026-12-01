@@ -38,7 +38,7 @@ export const databaseStandby = z.object({
   streaming: z.boolean(),
   /** How the primary was left at the promotion. */
   handover: z.enum(['planned', 'unplanned']).nullable(),
-  /** The panel promotes the standby by itself when the primary does not come back; off until an admin arms it. Always false for a standby of a Redis or Valkey database: it is promoted by hand. */
+  /** The panel promotes the standby by itself when the primary does not come back; off until an admin arms it. */
   autoFailover: z.boolean(),
   /** The automatic failover's waits: a primary gone this long hands the database to the standby, and one whose container only does not answer this long. */
   goneAfterSeconds: z.number().int(),
@@ -79,7 +79,8 @@ export const standbyStatus = z.object({
   /**
    * The engine of the database the standby is a replica of. The rest reads by
    * it: PostgreSQL's replays a WAL archive and streams; Redis and Valkey
-   * replicate by themselves, and their standby is promoted by hand only.
+   * replicate by themselves, and their standby is promoted by hand or takes over by the
+   * automatic failover, the replica promoted where it stands.
    */
   engine: z.enum(['postgres', 'redis', 'valkey']),
   /** The newest standby, whatever became of it; null when there was none. */
@@ -88,7 +89,7 @@ export const standbyStatus = z.object({
   refusal: refusal.nullable(),
   /** Why the standby cannot be promoted with the handover now (null: it can). */
   promoteRefusal: refusal.nullable(),
-  /** Of an armed standby whose primary does not answer: the failover in waiting. Null while the primary answers, until the first look after a restart of the panel, and always for a standby of a Redis or Valkey database. */
+  /** Of an armed standby whose primary does not answer: the failover in waiting. Null while the primary answers, until the first look after a restart of the panel. */
   failover: standbyFailoverPlan.nullable(),
   /** The volume the database ran on before its newest promotion, while it is kept: whatever became of the standbys built since. Null when nothing is kept. */
   previous: standbyKeptVolume.nullable(),

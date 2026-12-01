@@ -260,6 +260,13 @@ describe('doctor scan', () => {
     expect(paused[0]).toMatchObject({ id: 'standby_failover:3', kind: 'standby_failover_paused', severity: 'warn', action: null });
     expect(paused[0]?.title).toBe('Database "DB" failed over to its standby on its own 3 times in 24 hours: the automatic failover is paused');
     expect(paused[0]?.detail).toBe('A standby is ready, and not armed: each failover costs what the primary had not archived, and the panel stopped arming standbys after 3. Find the cause, then arm the standby again.');
+    // A standby of a Redis or Valkey database: what the database had not passed on.
+    for (const engine of ['redis', 'valkey']) {
+      const replica = await scanDoctor(createFakeDb({ select: { databases: [dbRow({ engine })], databaseStandbys: [recent(1), recent(2), { ...recent(3), pauseAfter: 2 }, standby({ id: 5, status: 'ready', autoFailover: false, promotedAt: null, failoverReason: null })] } }));
+      expect(replica.findings.find((x) => x.kind === 'standby_failover_paused')?.detail, engine).toBe(
+        'A standby is ready, and not armed: each failover costs what the database had not passed on, and the panel stopped arming standbys after 3. Find the cause, then arm the standby again.',
+      );
+    }
     // An armed standby built since: protected again, whatever went before.
     expect(await scan([recent(1), recent(2), recent(3), standby({ id: 4, status: 'ready', autoFailover: true, promotedAt: null, failoverReason: null })])).toEqual([]);
     // The number is the standby's: one told to pause after two is paused at two, and one told after five is not paused at three.

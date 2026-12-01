@@ -420,23 +420,29 @@ describe('StandbyCard: a standby of a Redis or Valkey database', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Create standby' })).toBeTruthy());
   });
 
-  it('a ready one receives from the primary, is promoted by hand, and offers neither the automatic failover nor its waits', async () => {
+  it('a ready one receives from the primary, is promoted by hand, and is armed as a PostgreSQL standby is: the question says what it costs a replica', async () => {
     standby.status.mockResolvedValue(of({}));
     standby.promote.mockResolvedValue(replica({ status: 'promoting', phase: 'pause', handover: 'planned' }));
     const view = renderCard(cacheDb);
     await screen.findByTestId('standby-ready');
     expect(screen.getByTestId('standby-receiving').textContent).toBe('Receiving from the primary.');
-    expect(screen.getByTestId('standby-manual').textContent).toBe('Promoted by hand: the automatic failover is offered for PostgreSQL databases only.');
-    expect(screen.queryByRole('button', { name: 'Arm automatic failover' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Change the waits' })).toBeNull();
-    expect(screen.queryByTestId('standby-waits')).toBeNull();
+    expect(screen.getByTestId('standby-waits').textContent).toBe('Waits: a primary gone for 2 min, or silent for 10 min; paused after 3 automatic failovers a day.');
+    expect(screen.getByRole('button', { name: 'Change the waits' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Promote the standby' }));
     expect(await screen.findByText('Promote the standby?')).toBeTruthy();
     expect(screen.getByText(/The database’s writes are held until the standby has the last of them, and the standby becomes the database\. Nothing the database acknowledged is lost\. The database stops/)).toBeTruthy();
     fireEvent.change(screen.getByPlaceholderText('cache'), { target: { value: 'cache' } });
     fireEvent.click(screen.getAllByRole('button', { name: 'Promote the standby' }).at(-1)!);
     await waitFor(() => expect(standby.promote).toHaveBeenCalledWith(7, {}));
-    expect(standby.setAutoFailover).not.toHaveBeenCalled();
+    // Arming asks for the database's name, and says first what it costs when the standby is a replica: no archive, the link instead.
+    standby.setAutoFailover.mockResolvedValue(replica({ autoFailover: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Arm automatic failover' }));
+    expect(await screen.findByText('Arm the automatic failover?')).toBeTruthy();
+    expect(screen.getByText(/hands the database to the replica, where it stands\. What the database had not passed on is then missing \(its last moment with the link up/)).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText('cache'), { target: { value: 'cache' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Arm automatic failover' }).at(-1)!);
+    await waitFor(() => expect(standby.setAutoFailover).toHaveBeenCalledWith(7, true));
+    expect(await screen.findByText('Automatic failover armed.')).toBeTruthy();
     // Its link down: said, and no archive behind it.
     view.unmount();
     standby.status.mockResolvedValue(of({ streaming: false }));

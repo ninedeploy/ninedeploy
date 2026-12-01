@@ -396,18 +396,18 @@ versionCmd.command('set <dbId> <release>').description('Name the release the dat
 // ── A standby replica of a database (N12) ──────────────────────────────────
 const standbyCmd = databases
   .command('standby')
-  .description('A standby replica of a database on the panel host: a PostgreSQL one replays its WAL archive and may take over by itself when the primary does not come back; one of a Redis or Valkey database receives every write and is promoted by hand');
+  .description('A standby replica of a database on the panel host, promoted by hand or taking over by itself when the primary does not come back: a PostgreSQL one replays its WAL archive; one of a Redis or Valkey database is a replica that receives every write');
 standbyCmd.command('status <dbId>').description('The standby, how far behind the primary it is, and what can be done with it')
   .action((dbId: string) => standbyStatusCmd(getClient(), dbId));
-standbyCmd.command('create <dbId>').description('Build a standby: from the newest base backup for PostgreSQL, as a replica of the primary for Redis and Valkey; the build runs in the background (database admin). The options are the automatic failover\u2019s, for PostgreSQL')
+standbyCmd.command('create <dbId>').description('Build a standby: from the newest base backup for PostgreSQL, as a replica of the primary for Redis and Valkey; the build runs in the background (database admin)')
   .option('--auto-failover', 'Arm it: it takes over when the primary does not come back')
   .option('--gone-after <minutes>', 'How long the primary must be gone before the armed standby takes over (2 by default)')
   .option('--silent-after <minutes>', 'How long a primary that only does not answer is given (10 by default; never less than --gone-after)')
   .option('--pause-after <count>', 'After this many automatic failovers of the database in 24 hours the standby built again is left unarmed (3 by default)')
   .action((dbId: string, o: { autoFailover?: boolean; goneAfter?: string; silentAfter?: string; pauseAfter?: string }) => standbyCreate(getClient(), dbId, o));
-standbyCmd.command('auto-failover <dbId> <on|off>').description('(PostgreSQL) Arm or disarm the automatic failover: armed, the panel starts the primary again when it was stopped or removed, and promotes the standby if it does not come back (database admin)')
+standbyCmd.command('auto-failover <dbId> <on|off>').description('Arm or disarm the automatic failover: armed, the panel starts the primary again when it was stopped or removed, and promotes the standby if it does not come back (database admin)')
   .action((dbId: string, onOff: string) => standbyAutoFailover(getClient(), dbId, onOff));
-standbyCmd.command('waits <dbId>').description('(PostgreSQL) The automatic failover\u2019s waits: shown, or set with the options (database admin)')
+standbyCmd.command('waits <dbId>').description('The automatic failover\u2019s waits: shown, or set with the options (database admin)')
   .option('--gone-after <minutes>', 'How long the primary must be gone before the armed standby takes over')
   .option('--silent-after <minutes>', 'How long a primary that only does not answer is given (never less than --gone-after)')
   .option('--pause-after <count>', 'After this many automatic failovers of the database in 24 hours the standby built again is left unarmed')

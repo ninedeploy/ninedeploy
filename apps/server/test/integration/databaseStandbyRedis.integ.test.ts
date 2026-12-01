@@ -18,9 +18,15 @@
  * previous volume comes back as the replica; and removing the standby removes
  * its volume.
  *
+ * The automatic failover (the thirteenth slice): a database stopped by hand
+ * is started again by the panel once; one that cannot start again (a dataset
+ * it refuses to load) hands the database to the replica by itself after its
+ * wait, and a new standby is built and armed; a server that runs and answers
+ * nobody (CLIENT PAUSE ... ALL) does the same after its silent wait.
+ *
  * Like the other files here: excluded from the default run, gated on
  * RUN_INTEGRATION=1 + Docker. The files run one at a time on CI, so this one
- * is kept short: three scenarios, each proving one thing.
+ * is kept short: five scenarios, each proving one thing.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
@@ -33,7 +39,7 @@ import { createDb, type Database, databases, databaseStandbys, type DB, runMigra
 const ENABLED = process.env.RUN_INTEGRATION === '1';
 // Generated per run (test-only, never reused) so no credential is hardcoded.
 const PASSWORD = `integ-${process.pid}-${Math.random().toString(36).slice(2)}`;
-const SLUGS = { planned: 'it-rc-planned', unplanned: 'it-rc-unplanned', rewound: 'it-rc-valkey-rewound' } as const;
+const SLUGS = { planned: 'it-rc-planned', unplanned: 'it-rc-unplanned', rewound: 'it-rc-valkey-rewound', automatic: 'it-rc-auto', silent: 'it-rc-silent' } as const;
 /** The server answers within it; the replica links within it after its start. */
 const MINUTE = 60_000;
 /** How many keys `k:<i>` a server holds (1 to `n`), and what their sum is: the data, in two numbers. */
@@ -52,7 +58,9 @@ const { probeDatabaseCredentials, startDatabase, volumeExists, volumeLabels } = 
 const { ask, replicaState } = await import('../../src/engine/redisStandby.js');
 const { standbyContainerName, standbyVolumeName } = await import('../../src/engine/standbySpec.js');
 const { cacheStandbyStatus } = await import('../../src/lib/cacheStandby.js');
-const { createStandby, finalizeStandby, promoteStandby, removeStandby, rewindStandby, standbyTick } = await import('../../src/lib/databaseStandby.js');
+const { configureFailover, createStandby, finalizeStandby, liveStandby, promoteStandby, removeStandby, rewindStandby, standbyTick } = await import('../../src/lib/databaseStandby.js');
+// Mocked above: what the panel did by itself is read from its calls.
+const { audit } = await import('../../src/lib/audit.js');
 
 let db: DB;
 const log = () => undefined;
@@ -326,4 +334,98 @@ describe.skipIf(!ENABLED)('a standby of a Redis or Valkey database (real Docker)
     },
     300_000,
   );
+
+  it(
+    'the automatic failover: a database stopped by hand is started again by the panel and nothing is lost; one that cannot start any more hands the database to the replica by itself, and a new standby is built and armed',
+    async () => {
+      const slug = SLUGS.automatic;
+      const d = await seed('redis', slug, 900);
+      const sb = standbyContainerName(slug);
+      const ready = await build(d);
+      const armed = await configureFailover(db, await database(d.id), null, { autoFailover: true, goneAfterMs: 30_000, silentAfterMs: 30_000 });
+      expect(armed).toMatchObject({ status: 'ready', autoFailover: true });
+      expect((await cacheStandbyStatus(db, await database(d.id))).failover).toBeNull();
+
+      // Stopped by hand: Docker leaves it so. The panel starts it again at its next look, once, and nothing is lost.
+      await capture('docker', ['stop', d.containerName!]);
+      await standbyTick(db, log);
+      expect(vi.mocked(audit).mock.calls.filter((c) => c[2] === 'database.standby_primary_restart')).toHaveLength(1);
+      await until('the database answers again', async () => (await replicaState('redis', sb, PASSWORD))?.linked === true, 30_000);
+      expect(await probeDatabaseCredentials(await database(d.id), 10, 1_000)).toBe(true);
+      await standbyTick(db, log);
+      expect((await cacheStandbyStatus(db, await database(d.id))).failover).toBeNull();
+      expect(await standby(ready.id)).toMatchObject({ status: 'ready', autoFailover: true });
+
+      // A server that cannot start again: a dataset it refuses to load. The policy starts it again and again.
+      await ask('redis', d.containerName!, PASSWORD, 'SAVE');
+      await capture('docker', ['stop', d.containerName!]);
+      await capture('docker', ['run', '--rm', '-v', `${d.volumeName}:/data`, 'redis:8.8', 'sh', '-c', 'head -c 400000 /dev/urandom > /data/dump.rdb']);
+      await capture('docker', ['start', d.containerName!]);
+      const count = async () => Number((await capture('docker', ['inspect', d.containerName!, '--format', '{{.RestartCount}}'])).trim());
+      await until('the server has failed to start again and again', async () => (await count()) >= 3, 30_000);
+      // The first look: gone (restarting, or restarted again and again), and the wait begins; the policy's restarts are not the panel's.
+      await standbyTick(db, log);
+      const waiting = (await cacheStandbyStatus(db, await database(d.id))).failover;
+      expect(waiting?.reason).toMatch(/its container (is restarting|restarted \d+ times since it last answered)/);
+      expect(waiting?.at.getTime() - waiting.since.getTime()).toBe(30_000);
+      expect(vi.mocked(audit).mock.calls.filter((c) => c[2] === 'database.standby_primary_restart')).toHaveLength(1);
+      expect(await standby(ready.id)).toMatchObject({ status: 'ready' });
+
+      // Its wait over, and it still does not answer: the replica is promoted where it stands, by the panel.
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, waiting!.at.getTime() - Date.now()) + 1_000));
+      await standbyTick(db, log);
+      await until('the panel failed the database over', async () => (await standby(ready.id))?.status === 'promoted' && (await standby(ready.id))?.phase === null, 2 * MINUTE);
+      // The reason is the one of the look that promoted: what Docker read between the looks may have changed it (restarting, or restarted N times).
+      const said = (await standby(ready.id))!.failoverReason!;
+      expect(said).toMatch(/^The primary did not answer: its container (is \w+|restarted \d+ times since it last answered)\.$/);
+      expect(await standby(ready.id)).toMatchObject({ handover: 'unplanned', failoverReason: said, previousVolume: `nd-db-${slug}-data` });
+      expect(vi.mocked(audit).mock.calls.map((c) => [c[2], c[3]])).toContainEqual(['database.standby_failover', `${slug}: automatic failover: ${said}`]);
+      const after = await database(d.id);
+      expect(after).toMatchObject({ volumeName: standbyVolumeName(slug, ready.id), status: 'running' });
+      expect(await digest('redis', after.containerName!)).toBe(data(900));
+      expect(await write('redis', after.containerName!, 'after:write')).toBe('OK');
+      // The server that could not start is gone for good: the container under the database's name now mounts the volume that was the standby's, and nothing mounts the old one.
+      const mounts = (await capture('docker', ['inspect', after.containerName!, '--format', '{{range .Mounts}}{{.Name}} {{end}}'])).trim().split(/\s+/);
+      expect(mounts).toEqual([standbyVolumeName(slug, ready.id)]);
+
+      // An armed standby means the database is to keep one: a replica of the database as it is now, armed, with the same waits.
+      const rebuilt = await liveStandby(db, d.id);
+      expect(rebuilt).toBeTruthy();
+      await waitStatus(rebuilt!.id, 'ready');
+      expect(await standby(rebuilt!.id)).toMatchObject({ status: 'ready', autoFailover: true, goneAfterMs: 30_000, silentAfterMs: 30_000, pauseAfter: 3 });
+      await expectReplica('redis', after, sb, data(900));
+      expect((await cacheStandbyStatus(db, after)).failover).toBeNull();
+    },
+    300_000,
+  );
+
+  it('the automatic failover: a database whose server runs and answers nothing for its silent wait hands the database to the replica', async () => {
+    const slug = SLUGS.silent;
+    const d = await seed('redis', slug, 700);
+    const sb = standbyContainerName(slug);
+    const ready = await build(d);
+    await configureFailover(db, await database(d.id), null, { autoFailover: true, goneAfterMs: 30_000, silentAfterMs: 30_000 });
+    // Its container runs; its server answers nobody for a minute and a half.
+    await ask('redis', d.containerName!, PASSWORD, 'CLIENT', 'PAUSE', '90000', 'ALL');
+    const at = Date.now();
+    await standbyTick(db, log);
+    const waiting = (await cacheStandbyStatus(db, await database(d.id))).failover;
+    // The look waits out the command's time before it calls the server silent.
+    expect(Date.now() - at).toBeGreaterThanOrEqual(14_000);
+    expect(waiting).toMatchObject({ reason: 'it does not answer' });
+    expect(waiting!.at.getTime() - waiting!.since.getTime()).toBe(30_000);
+    expect(await standby(ready.id)).toMatchObject({ status: 'ready' });
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, waiting!.at.getTime() - Date.now()) + 1_000));
+    await standbyTick(db, log);
+    await until('the panel failed the database over', async () => (await standby(ready.id))?.status === 'promoted' && (await standby(ready.id))?.phase === null, 2 * MINUTE);
+    expect(await standby(ready.id)).toMatchObject({ handover: 'unplanned', failoverReason: 'The primary did not answer: it does not answer.' });
+    const after = await database(d.id);
+    expect(await digest('redis', after.containerName!)).toBe(data(700));
+    expect(await probeDatabaseCredentials(after, 10, 1_000)).toBe(true);
+    const rebuilt = await liveStandby(db, d.id);
+    await waitStatus(rebuilt!.id, 'ready');
+    expect(await standby(rebuilt!.id)).toMatchObject({ status: 'ready', autoFailover: true });
+    // The standby built again is a replica of the database as it is now.
+    await expectReplica('redis', after, sb, data(700));
+  }, 300_000);
 });

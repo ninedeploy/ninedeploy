@@ -40,6 +40,10 @@ vi.mock('../../src/engine/redisStandby.js', async () => {
     removePrimaryContainer: record('removePrimaryContainer'),
   };
 });
+vi.mock('../../src/engine/postgresStandby.js', async () => {
+  const actual = await vi.importActual<typeof import('../../src/engine/postgresStandby.js')>('../../src/engine/postgresStandby.js');
+  return { ...actual, containerFacts: record('containerFacts', { status: 'running', restartCount: 0, startedAt: 's0' }) };
+});
 vi.mock('../../src/engine/database.js', async () => {
   const actual = await vi.importActual<typeof import('../../src/engine/database.js')>('../../src/engine/database.js');
   return {
@@ -57,6 +61,7 @@ vi.mock('../../src/engine/database.js', async () => {
 });
 
 const { cacheStandbyDeps } = await import('../../src/lib/cacheStandby.js');
+const { primaryOffset } = await import('../../src/engine/redisStandby.js');
 
 const row = (over: Partial<Database> = {}): Database => ({
   id: 7, name: 'cache', slug: 'cache', engine: 'redis', version: '8.8', status: 'running', containerName: 'nd-db-cache', volumeName: 'nd-db-cache-data', username: null, passwordEncrypted: 'enc:secret',
@@ -110,6 +115,17 @@ describe('the hands of a standby of a Redis or Valkey database', () => {
     calls.length = 0;
     await cacheStandbyDeps.pauseWrites(row({ engine: 'valkey', containerName: 'nd-db-kv' }));
     expect(calls).toEqual(['pauseWrites(valkey,nd-db-kv,secret)']);
+  });
+
+  it('the watch of an armed standby asks whether the database answers, and what Docker says of its container', async () => {
+    calls.length = 0;
+    expect(await cacheStandbyDeps.primaryAnswers(row())).toBe(true);
+    expect(calls).toEqual(['primaryOffset(redis,nd-db-cache,secret)']);
+    // A database that does not answer (its INFO does not come, or it refuses) is one that does not answer: never a throw.
+    vi.mocked(primaryOffset).mockRejectedValueOnce(new Error('The primary does not answer.'));
+    expect(await cacheStandbyDeps.primaryAnswers(row({ engine: 'valkey', containerName: 'nd-db-kv' }))).toBe(false);
+    expect(await cacheStandbyDeps.containerFacts('nd-db-cache')).toMatchObject({ status: 'running', restartCount: 0, startedAt: 's0' });
+    expect(calls.at(-1)).toBe('containerFacts(nd-db-cache)');
   });
 
   it('the clock hands are the real ones', async () => {

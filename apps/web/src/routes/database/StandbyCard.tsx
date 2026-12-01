@@ -34,8 +34,8 @@ type Confirm = null | 'create' | 'remove' | 'finalize' | 'rewind' | 'planned' | 
  * built where the database runs (on the panel host, or on its node when the
  * node's agent is new enough: the status says so when it is not), from its WAL
  * archive, and may be armed for the automatic failover. A standby of a Redis
- * or Valkey database is a replica on the panel host, promoted by hand; the
- * words of the phases, of the confirmations and of the volume a promotion
+ * or Valkey database is a replica on the panel host; the words of the
+ * phases, of the confirmations, of arming and of the volume a promotion
  * keeps are its own. A promotion with
  * the handover loses nothing committed; without it the primary does not
  * answer, and what it had not archived is missing. Armed, the panel promotes
@@ -120,12 +120,15 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
   if (!enabled) return null;
   const data = status.data;
   const s = data?.standby ?? null;
-  // A standby of a Redis or Valkey database: a replica, promoted by hand. (A panel that does not say the engine has a PostgreSQL one.)
+  // A standby of a Redis or Valkey database: a replica, promoted by hand or by the automatic failover. (A panel that does not say the engine has a PostgreSQL one.)
   const cache = data?.engine === 'redis' || data?.engine === 'valkey';
   const phase = (key: string | null) => phaseLabel(t, key, cache);
   const canCreate = !!data && !data.refusal;
   const downtime = t('The database stops for a few seconds; its hostname and password do not change.');
-  const arming = t('The panel asks the primary every thirty seconds. One that does not answer and whose container was stopped or removed is started again; one that is still gone two minutes later (ten when its container keeps running without answering) hands the database to the standby. What the primary had not passed on is then missing (its last moment with streaming; up to a minute with the archive alone), and its volume keeps it. Nothing asks you first.');
+  // What arming means, in the engine's words: a standby replays an archive, or it is a replica that is promoted where it stands.
+  const arming = cache
+    ? t('The panel asks the database every thirty seconds. One that does not answer and whose container was stopped or removed is started again; one that is still gone two minutes later (ten when its container keeps running without answering) hands the database to the replica, where it stands. What the database had not passed on is then missing (its last moment with the link up; everything since the link went down when it was down), and its volume keeps it. Nothing asks you first.')
+    : t('The panel asks the primary every thirty seconds. One that does not answer and whose container was stopped or removed is started again; one that is still gone two minutes later (ten when its container keeps running without answering) hands the database to the standby. What the primary had not passed on is then missing (its last moment with streaming; up to a minute with the archive alone), and its volume keeps it. Nothing asks you first.');
 
   return (
     <Card className="overflow-hidden">
@@ -142,7 +145,7 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
       <CardBody className="space-y-4">
         <p className="text-xs text-slate-400">
           {cache
-            ? t('A replica of this database beside it, on the panel host: every write the database acknowledges is on it within a second. You promote it by hand; there is no automatic failover for this engine.')
+            ? t('A replica of this database beside it, on the panel host: every write the database acknowledges is on it within a second. You promote it by hand, or arm it to take over when the database does not come back.')
             : t('A second copy of this database beside it, on the host it runs on, replaying its WAL archive and streaming from the primary where the host can: a committed change is on it within a second. You promote it by hand, or arm it to take over when the primary does not come back.')}
         </p>
 
@@ -195,14 +198,10 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
                 })}
               </p>
             )}
-            {/* A replica is promoted by hand: neither the automatic failover nor its waits are offered. */}
-            {cache && (
-              <p className="text-xs text-slate-400" data-testid="standby-manual">{t('Promoted by hand: the automatic failover is offered for PostgreSQL databases only.')}</p>
-            )}
-            {!cache && s.autoFailover && !data.failover && (
+            {s.autoFailover && !data.failover && (
               <p className="text-xs text-slate-400" data-testid="standby-armed">{t('Automatic failover is armed.')}</p>
             )}
-            {!cache && !waitsOpen && (
+            {!waitsOpen && (
               <p className="text-xs text-slate-400" data-testid="standby-waits">
                 {t('Waits: a primary gone for {gone}, or silent for {silent}; paused after {pause} automatic failovers a day.', {
                   gone: formatWait(s.goneAfterSeconds),
@@ -211,7 +210,7 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
                 })}
               </p>
             )}
-            {!cache && waitsOpen && (
+            {waitsOpen && (
               <div className="space-y-2 rounded-lg bg-white/[0.03] p-3 text-xs text-slate-300" data-testid="standby-waits-form">
                 <label className="block">
                   <span className="text-slate-400">{t('A primary that is gone, after (minutes)')}</span>
@@ -250,8 +249,6 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
                   {t('Promote without the handover')}
                 </Button>
               )}
-              {!cache && (
-                <>
               <Button
                 size="sm"
                 variant="secondary"
@@ -268,8 +265,6 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
               <Button size="sm" variant="secondary" onClick={() => (s.autoFailover ? arm.mutate(false) : setConfirm('arm'))} disabled={busy}>
                 {s.autoFailover ? t('Disarm automatic failover') : t('Arm automatic failover')}
               </Button>
-                </>
-              )}
               <Button size="sm" variant="secondary" onClick={() => setConfirm('remove')} disabled={busy}>
                 {t('Remove standby')}
               </Button>

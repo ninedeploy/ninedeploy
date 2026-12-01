@@ -1,7 +1,8 @@
 /**
  * N12: the part of a standby's journal that is the same for every engine —
- * its row, its statuses, what the page shows of a row, and why none can be
- * created. A leaf: the journals (lib/databaseStandby.ts for PostgreSQL,
+ * its row, its statuses, what the page shows of a row, why none can be
+ * created, and the watch of an armed standby's primary (the automatic
+ * failover), which is the same for every engine. A leaf: the journals (lib/databaseStandby.ts for PostgreSQL,
  * lib/cacheStandby.ts for Redis and Valkey) and what they hand out to the
  * rest of the server import it, and it imports neither.
  */
@@ -9,6 +10,7 @@ import { and, desc, eq, inArray } from 'drizzle-orm';
 import { databaseAttachments, databases, databaseStandbys, services, type Database, type DatabaseStandby, type DB } from '@ninedeploy/db';
 import type { DatabaseStandbyInfo } from '@ninedeploy/schemas';
 import { conflict, HttpError } from './errors.js';
+import { audit } from './audit.js';
 import { hostView } from './databaseUpgradeNames.js';
 import { isReplicaEngine } from '../engine/redisStandby.js';
 
@@ -102,3 +104,202 @@ export const attachedSlugs = async (db: DB, databaseId: number): Promise<string[
     .where(eq(databaseAttachments.databaseId, databaseId));
   return rows.map((r) => r.slug);
 };
+
+// ── the automatic failover: the waits, and the watch of a primary ──────────
+
+/** How long a primary must be gone (its container not running, gone, or restarting again and again) before an armed standby takes over, until an admin sets another wait. */
+export const FAILOVER_GRACE_MS = 2 * 60_000;
+/** As long for a primary whose container runs and does not answer, until an admin sets another wait: it may still be recovering after a crash, or hung. */
+export const SILENT_GRACE_MS = 10 * 60_000;
+/** A container the restart policy started again this many times since its server last answered is not coming back by itself. */
+const RESTARTS_OF_A_CRASH_LOOP = 2;
+/** What Docker calls a container that does not run its process. `paused` is not among them: a paused primary is alive, only silent. */
+const NOT_RUNNING = new Set(['created', 'restarting', 'removing', 'exited', 'dead']);
+/** What Docker calls a container that was stopped and stays so: the panel starts it again itself (the restart policy does not after a stop by hand). */
+const STOPPED = new Set(['created', 'exited', 'dead']);
+/** After this many automatic failovers of one database in a day the standby built again is left unarmed, until an admin sets another number. */
+export const FAILOVERS_A_DAY = 3;
+export const DAY_MS = 24 * 60 * 60_000;
+const MIN_WAIT_MS = 30_000;
+const MAX_WAIT_MS = 24 * 60 * 60_000;
+const MIN_PAUSE_AFTER = 1;
+const MAX_PAUSE_AFTER = 100;
+
+/** The automatic failover's waits, as a standby row keeps them. */
+export interface FailoverSettings {
+  goneAfterMs: number;
+  silentAfterMs: number;
+  pauseAfter: number;
+}
+
+/** What an admin may set: the waits, and whether the standby is armed. */
+export type FailoverPatch = Partial<FailoverSettings> & { autoFailover?: boolean };
+
+/**
+ * The waits to write for a standby: the ones given, the row's ones for the
+ * rest, and the defaults for a new row. A primary that only does not answer
+ * is never given less time than a gone one: it may still be recovering.
+ */
+export function failoverSettings(given: Partial<FailoverSettings> = {}, current: Partial<FailoverSettings> = {}): FailoverSettings {
+  const wait = (name: 'goneAfterMs' | 'silentAfterMs', label: string, fallback: number): number => {
+    const ms = given[name] ?? current[name] ?? fallback;
+    if (!Number.isInteger(ms) || ms < MIN_WAIT_MS || ms > MAX_WAIT_MS) {
+      throw refuse(422, 'standby_wait', `The wait for a primary that is ${label} must be from 30 seconds to 24 hours.`);
+    }
+    return ms;
+  };
+  const pauseAfter = given.pauseAfter ?? current.pauseAfter ?? FAILOVERS_A_DAY;
+  if (!Number.isInteger(pauseAfter) || pauseAfter < MIN_PAUSE_AFTER || pauseAfter > MAX_PAUSE_AFTER) {
+    throw refuse(422, 'standby_pause_after', `The number of automatic failovers a day after which the standby built again is left unarmed must be from ${MIN_PAUSE_AFTER} to ${MAX_PAUSE_AFTER}.`);
+  }
+  const settings: FailoverSettings = { goneAfterMs: wait('goneAfterMs', 'gone', FAILOVER_GRACE_MS), silentAfterMs: wait('silentAfterMs', 'only silent', SILENT_GRACE_MS), pauseAfter };
+  if (settings.silentAfterMs < settings.goneAfterMs) {
+    throw refuse(422, 'standby_wait', 'The wait for a primary that only does not answer must not be shorter than the wait for a gone one.');
+  }
+  return settings;
+}
+
+/** What one look made of the primary of an armed standby. */
+export type PrimarySeen = 'up' | 'unjudged' | 'gone' | 'silent';
+
+/** An armed standby whose primary is gone or silent: since when, and when the standby is promoted unless the primary comes back. */
+export interface FailoverPlan {
+  since: Date;
+  at: Date;
+  /** What Docker said of the primary's container (a fixed message). */
+  reason: string;
+}
+
+/** What the watch asks Docker of a container. */
+export interface WatchedContainer {
+  status: string;
+  restartCount: number;
+  startedAt: string;
+}
+
+/**
+ * What the watch of an armed standby's primary needs done. Each journal
+ * brings its own: how a primary of its engine is asked, and the database's
+ * locks and start.
+ */
+export interface WatchHands {
+  /** Whether the primary answers now; false when it does not, whatever the reason. */
+  primaryAnswers(d: Database): Promise<boolean>;
+  /** What Docker says of a container; null when it is gone. It throws when Docker itself does not answer. */
+  containerFacts(container: string): Promise<WatchedContainer | null>;
+  /** The database's operation locks, held while it is started again. */
+  maintenance<T>(d: Database, log: (line: string) => void, op: () => Promise<T>): Promise<T>;
+  start(d: Database, log: (line: string) => void): Promise<void>;
+  now(): number;
+}
+
+/**
+ * What has been seen of the primary of each armed standby. In memory on
+ * purpose (docs/RESTART_STATE.md): a restart of the panel starts the
+ * observation again, so a primary that is only recovering after the host came
+ * back is never failed over from on what was seen before.
+ */
+interface Watch {
+  /** When this run of looks began that found the primary gone or silent; null while it answers. */
+  since: number | null;
+  /** Its container at the previous look: another start time means a start since then. */
+  last: WatchedContainer | null;
+  /** Starts since the primary last answered (the policy's; a start by hand counts once). */
+  restarts: number;
+  /** The panel started the primary again in this run: once is enough. */
+  restarted: boolean;
+  seen: 'gone' | 'silent' | null;
+  reason: string;
+}
+
+const watches = new Map<number, Watch>();
+
+/** Forget what was seen of a standby's primary: it was disarmed, removed or promoted, or a wait no longer counts. */
+export const resetWatch = (standbyId: number): void => {
+  watches.delete(standbyId);
+};
+
+/** Nothing is trusted from a previous process: at boot. */
+export const resetWatches = (): void => {
+  watches.clear();
+};
+
+/** What the page shows of a failover in waiting: null while the primary answers, and until the first look after a restart. */
+export function failoverPlan(s: Pick<DatabaseStandby, 'id' | 'goneAfterMs' | 'silentAfterMs'>): FailoverPlan | null {
+  const w = watches.get(s.id);
+  if (!w?.since || !w.seen) return null;
+  // The row's waits as they are now: one shortened while a failover is waiting brings it forward.
+  return { since: new Date(w.since), at: new Date(w.since + (w.seen === 'gone' ? s.goneAfterMs : s.silentAfterMs)), reason: w.reason };
+}
+
+/**
+ * One look at the primary of an armed standby, the same for every engine. It
+ * answers: the watch starts again. It does not: what Docker says of its
+ * container decides whether it is gone or only silent, and since when. A
+ * container that was stopped is started again, once in a run: the restart
+ * policy does not after a stop by hand (`docker kill`, `docker stop`), and a
+ * primary that comes back loses nothing. Docker itself not answering ends the
+ * watch: nothing is known.
+ *
+ * Measured on the images (PostgreSQL 18 on November 28, Redis 8.8 on December
+ * 1, 2026): a server that cannot start again reads `running` now and then
+ * between its restarts, so its status alone cannot tell a crash loop; the
+ * restart count reaches two within half a second.
+ */
+export async function lookAtPrimary(
+  db: DB,
+  d: Database,
+  s: Pick<DatabaseStandby, 'id'>,
+  log: (line: string) => void,
+  hands: WatchHands,
+): Promise<{ seen: PrimarySeen; since: number | null }> {
+  const w: Watch = watches.get(s.id) ?? { since: null, last: null, restarts: 0, restarted: false, seen: null, reason: '' };
+  watches.set(s.id, w);
+  let answered = false;
+  try {
+    answered = await hands.primaryAnswers(d);
+  } catch {
+    /* it does not answer */
+  }
+  let facts: WatchedContainer | null;
+  try {
+    facts = await hands.containerFacts(d.containerName!);
+  } catch {
+    resetWatch(s.id);
+    return { seen: 'unjudged', since: null };
+  }
+  if (answered) {
+    watches.set(s.id, { since: null, last: facts, restarts: 0, restarted: false, seen: null, reason: '' });
+    return { seen: 'up', since: null };
+  }
+  if (w.last && facts && facts.startedAt !== w.last.startedAt) {
+    // Started again since the last look. A count that went down is a start by hand: the count is reset then.
+    w.restarts += facts.restartCount >= w.last.restartCount ? facts.restartCount - w.last.restartCount : 1;
+  }
+  w.last = facts;
+  w.since ??= hands.now();
+  // Stopped or gone (removed by hand, or with a daemon that lost it): the row says the database runs, and its volume is there.
+  if ((!facts || STOPPED.has(facts.status)) && !w.restarted) {
+    w.restarted = true;
+    log(`The primary ${d.containerName} of "${d.name}" does not answer and its container is ${facts ? facts.status : 'gone'}: it is started again, its standby being armed.`);
+    try {
+      // Under the database's locks: a backup, a restore or a change of point-in-time recovery that is busy with it is not raced.
+      await hands.maintenance(d, log, async () => hands.start(d, log));
+      void audit(db, null, 'database.standby_primary_restart', d.name, { databaseId: d.id, standbyId: s.id, state: facts ? facts.status : 'gone' });
+    } catch (err) {
+      log(`The primary was not started again: ${message(err)}.`);
+    }
+  }
+  const gone = !facts || NOT_RUNNING.has(facts.status) || w.restarts >= RESTARTS_OF_A_CRASH_LOOP;
+  w.seen = gone ? 'gone' : 'silent';
+  w.reason = !facts
+    ? 'its container is gone'
+    : NOT_RUNNING.has(facts.status)
+      ? `its container is ${facts.status}`
+      : gone
+        ? `its container restarted ${w.restarts} times since it last answered`
+        : w.restarts
+          ? 'it was started again and does not answer'
+          : 'it does not answer';
+  return { seen: w.seen, since: w.since };
+}

@@ -83,11 +83,11 @@ import { conflict, type HttpError } from './errors.js';
 import { createLogger } from './log.js';
 import type { DatabaseStandbyInfo } from '@ninedeploy/schemas';
 // The engine-neutral part of a standby's journal (a leaf: this journal and the one of a Redis or Valkey standby share it without loading each other).
-import { asRefusal, attachedSlugs, type KeptVolume, keptVolume, LIVE_STATUSES, liveStandby, load, loadDatabase, message, newestPromotion, newestStandby, refuse, refusalOf, set, standbyInfo, standbyRefusal } from './standbyJournal.js';
+import { asRefusal, attachedSlugs, DAY_MS, type FailoverPatch, type FailoverPlan, type FailoverSettings, failoverPlan, failoverSettings, lookAtPrimary, resetWatch, resetWatches, type KeptVolume, keptVolume, LIVE_STATUSES, liveStandby, load, loadDatabase, message, newestPromotion, newestStandby, refuse, refusalOf, set, standbyInfo, standbyRefusal } from './standbyJournal.js';
 import { assertNoRunningUpgrade } from './databaseUpgrade.js';
 import { isReplicaEngine } from '../engine/redisStandby.js';
 import {
-  CACHE_NO_FAILOVER, cacheStandbyDeps, cacheStandbyStatus, cacheStandbyTick, createCacheStandby, finalizeCacheStandby, promoteCacheStandby, recoverCacheStandby, removeCacheStandby, type CacheStandbyDeps,
+  cacheStandbyDeps, cacheStandbyStatus, cacheStandbyTick, createCacheStandby, finalizeCacheStandby, promoteCacheStandby, recoverCacheStandby, removeCacheStandby, type CacheStandbyDeps,
 } from './cacheStandby.js';
 import { hostView, volumeSet } from './databaseUpgradeNames.js';
 import { AGENT_STANDBY_STREAMING_VERSION } from './agentCapabilities.js';
@@ -115,61 +115,14 @@ const PROMOTE_TIMEOUT_MS = 60_000;
 const STREAM_START_TIMEOUT_MS = 30_000;
 /** A standby still `building` whose row was not touched for this long belongs to a process that is gone. */
 const STALE_BUILD_MS = 30 * 60_000;
-/** How long a primary must be gone (its container not running, gone, or restarting again and again) before an armed standby takes over, until an admin sets another wait. */
-export const FAILOVER_GRACE_MS = 2 * 60_000;
-/** As long for a primary whose container runs and does not answer, until an admin sets another wait: it may still be recovering after a crash, or hung. */
-export const SILENT_GRACE_MS = 10 * 60_000;
-/** A container the restart policy started again this many times since its server last answered is not coming back by itself. */
-const RESTARTS_OF_A_CRASH_LOOP = 2;
-/** What Docker calls a container that does not run its process. `paused` is not among them: a paused primary is alive, only silent. */
-const NOT_RUNNING = new Set(['created', 'restarting', 'removing', 'exited', 'dead']);
-/** What Docker calls a container that was stopped and stays so: the panel starts it again itself (the restart policy does not after a stop by hand). */
-const STOPPED = new Set(['created', 'exited', 'dead']);
-/** After this many automatic failovers of one database in a day the standby built again is left unarmed, until an admin sets another number. */
-export const FAILOVERS_A_DAY = 3;
-const DAY_MS = 24 * 60 * 60_000;
+/** How often the PostgreSQL journal polls while it waits (the standby after its start, the archive after a switch). */
 const POLL_MS = 2_000;
 
-/** The shortest wait an admin can set: one look. */
-const MIN_WAIT_MS = 30_000;
-const MAX_WAIT_MS = 24 * 60 * 60_000;
-const MIN_PAUSE_AFTER = 1;
-const MAX_PAUSE_AFTER = 100;
-
-/** The automatic failover's waits, as a standby row keeps them. */
-export interface FailoverSettings {
-  goneAfterMs: number;
-  silentAfterMs: number;
-  pauseAfter: number;
-}
-
-/** What an admin may set: the waits, and whether the standby is armed. */
-export type FailoverPatch = Partial<FailoverSettings> & { autoFailover?: boolean };
-
-/**
- * The waits to write for a standby: the ones given, the row's ones for the
- * rest, and the defaults for a new row. A primary that only does not answer
- * is never given less time than a gone one: it may still be recovering.
- */
-export function failoverSettings(given: Partial<FailoverSettings> = {}, current: Partial<FailoverSettings> = {}): FailoverSettings {
-  const wait = (name: 'goneAfterMs' | 'silentAfterMs', label: string, fallback: number): number => {
-    const ms = given[name] ?? current[name] ?? fallback;
-    if (!Number.isInteger(ms) || ms < MIN_WAIT_MS || ms > MAX_WAIT_MS) {
-      throw refuse(422, 'standby_wait', `The wait for a primary that is ${label} must be from 30 seconds to 24 hours.`);
-    }
-    return ms;
-  };
-  const pauseAfter = given.pauseAfter ?? current.pauseAfter ?? FAILOVERS_A_DAY;
-  if (!Number.isInteger(pauseAfter) || pauseAfter < MIN_PAUSE_AFTER || pauseAfter > MAX_PAUSE_AFTER) {
-    throw refuse(422, 'standby_pause_after', `The number of automatic failovers a day after which the standby built again is left unarmed must be from ${MIN_PAUSE_AFTER} to ${MAX_PAUSE_AFTER}.`);
-  }
-  const settings: FailoverSettings = { goneAfterMs: wait('goneAfterMs', 'gone', FAILOVER_GRACE_MS), silentAfterMs: wait('silentAfterMs', 'only silent', SILENT_GRACE_MS), pauseAfter };
-  if (settings.silentAfterMs < settings.goneAfterMs) {
-    throw refuse(422, 'standby_wait', 'The wait for a primary that only does not answer must not be shorter than the wait for a gone one.');
-  }
-  return settings;
-}
-
+// The automatic failover's waits, its defaults and its bounds are the leaf's (lib/standbyJournal.ts), with the watch of an armed standby's primary: a standby of a Redis or Valkey database is watched and armed the same way.
+export { FAILOVER_GRACE_MS, FAILOVERS_A_DAY, SILENT_GRACE_MS } from './standbyJournal.js';
+export type { PrimarySeen } from './standbyJournal.js';
+export { failoverPlan, failoverSettings };
+export type { FailoverPatch, FailoverPlan, FailoverSettings };
 /** Where a building or a promoting standby is. `rewind`: the previous volume is being brought back as this standby. */
 export type StandbyPhase = 'rewind' | 'backup' | 'prepare' | 'start' | 'catchup' | 'drain' | 'stop-primary' | 'promote' | 'switch' | 'backup';
 
@@ -446,7 +399,7 @@ export async function createStandby(
   opts: { autoFailover?: boolean; fromBaseBackup?: string; note?: string; settings?: Partial<FailoverSettings>; rewind?: boolean } = {},
 ): Promise<DatabaseStandby> {
   // A standby of a Redis or Valkey database has its own journal: nothing is copied for it, and its previous volume comes back as any volume would.
-  if (isReplicaEngine(d.engine)) return createCacheStandby(db, d, actor, log, deps as unknown as CacheStandbyDeps | undefined, { rewind: opts.rewind, autoFailover: opts.autoFailover, settings: opts.settings });
+  if (isReplicaEngine(d.engine)) return createCacheStandby(db, d, actor, log, deps as unknown as CacheStandbyDeps | undefined, { rewind: opts.rewind, autoFailover: opts.autoFailover, settings: opts.settings, note: opts.note });
   const row = hostView(d);
   const why = standbyRefusal(row);
   if (why) throw why;
@@ -708,13 +661,12 @@ export async function removeStandby(db: DB, d: Database, actor: number | null, l
 
 /**
  * Set the automatic failover of the database's standby: whether it is armed,
- * and its waits (lib/databaseStandby.ts, "automatic failover"). A standby
+ * and its waits (lib/standbyJournal.ts, the automatic failover; the same for a standby of every engine). A standby
  * being built can be armed, so that it is watched from the moment it is
  * ready. A wait that is shortened while a failover is waiting brings it
  * forward to the next look; one that is lengthened pushes it back.
  */
 export async function configureFailover(db: DB, d: Database, actor: number | null, patch: FailoverPatch): Promise<DatabaseStandby> {
-  if (isReplicaEngine(d.engine)) throw refuse(409, 'standby_engine', CACHE_NO_FAILOVER);
   const s = await liveStandby(db, d.id);
   if (!s) throw conflict('This database has no standby.');
   if (s.status === 'promoting') throw refuse(409, 'database_standby_promoting', 'A promotion of the standby is running; wait until it is done.');
@@ -779,7 +731,7 @@ export async function promoteStandby(
   deps?: StandbyDeps,
 ): Promise<DatabaseStandby> {
   // A standby of a Redis or Valkey database has its own journal.
-  if (isReplicaEngine(d.engine)) return promoteCacheStandby(db, d, { handover: input.handover }, actor, log, deps as unknown as CacheStandbyDeps | undefined);
+  if (isReplicaEngine(d.engine)) return promoteCacheStandby(db, d, { handover: input.handover, automatic: input.automatic }, actor, log, deps as unknown as CacheStandbyDeps | undefined);
   const row = hostView(d);
   const s = await liveStandby(db, d.id);
   if (!s || s.status !== 'ready') {
@@ -1025,108 +977,6 @@ async function waitReplay(deps: StandbyDeps, container: string, user: string, ls
 
 // ── automatic failover ─────────────────────────────────────────────────────
 
-/** What one look made of the primary of an armed standby. */
-export type PrimarySeen = 'up' | 'unjudged' | 'gone' | 'silent';
-
-/** An armed standby whose primary is gone or silent: since when, and when the standby is promoted unless the primary comes back. */
-export interface FailoverPlan {
-  since: Date;
-  at: Date;
-  /** What Docker said of the primary's container (a fixed message). */
-  reason: string;
-}
-
-/**
- * What has been seen of the primary of each armed standby. In memory on
- * purpose (docs/RESTART_STATE.md): a restart of the panel starts the
- * observation again, so a primary that is only recovering after the host came
- * back is never failed over from on what was seen before.
- */
-interface Watch {
-  /** When this run of looks began that found the primary gone or silent; null while it answers. */
-  since: number | null;
-  /** Its container at the previous look: another start time means a start since then. */
-  last: ContainerFacts | null;
-  /** Starts since the primary last answered (the policy's; a start by hand counts once). */
-  restarts: number;
-  /** The panel started the primary again in this run: once is enough. */
-  restarted: boolean;
-  seen: 'gone' | 'silent' | null;
-  reason: string;
-}
-
-const watches = new Map<number, Watch>();
-const resetWatch = (standbyId: number): void => {
-  watches.delete(standbyId);
-};
-
-/** What the page shows of a failover in waiting: null while the primary answers, and until the first look after a restart. */
-export function failoverPlan(s: Pick<DatabaseStandby, 'id' | 'goneAfterMs' | 'silentAfterMs'>): FailoverPlan | null {
-  const w = watches.get(s.id);
-  if (!w?.since || !w.seen) return null;
-  // The row's waits as they are now: one shortened while a failover is waiting brings it forward.
-  return { since: new Date(w.since), at: new Date(w.since + (w.seen === 'gone' ? s.goneAfterMs : s.silentAfterMs)), reason: w.reason };
-}
-
-/**
- * One look at the primary of an armed standby. It answers: the watch starts
- * again. It does not: what Docker says of its container decides whether it is
- * gone or only silent, and since when. A container that was stopped is
- * started again, once in a run: the restart policy does not after a stop by
- * hand (`docker kill`, `docker stop`), and a primary that comes back loses
- * nothing. Docker itself not answering ends the watch: nothing is known.
- */
-async function lookAtPrimary(db: DB, d: Database, s: DatabaseStandby, log: (line: string) => void, deps: StandbyDeps): Promise<{ seen: PrimarySeen; since: number | null }> {
-  const w: Watch = watches.get(s.id) ?? { since: null, last: null, restarts: 0, restarted: false, seen: null, reason: '' };
-  watches.set(s.id, w);
-  let answered = false;
-  try {
-    answered = (await deps.primaryLsn(d)).trim() !== '';
-  } catch {
-    /* it does not answer */
-  }
-  let facts: ContainerFacts | null;
-  try {
-    facts = await deps.containerFacts(d.containerName!);
-  } catch {
-    resetWatch(s.id);
-    return { seen: 'unjudged', since: null };
-  }
-  if (answered) {
-    watches.set(s.id, { since: null, last: facts, restarts: 0, restarted: false, seen: null, reason: '' });
-    return { seen: 'up', since: null };
-  }
-  if (w.last && facts && facts.startedAt !== w.last.startedAt) {
-    // Started again since the last look. A count that went down is a start by hand: the count is reset then.
-    w.restarts += facts.restartCount >= w.last.restartCount ? facts.restartCount - w.last.restartCount : 1;
-  }
-  w.last = facts;
-  w.since ??= deps.now();
-  // Stopped or gone (removed by hand, or with a daemon that lost it): the row says the database runs, and its volume is there.
-  if ((!facts || STOPPED.has(facts.status)) && !w.restarted) {
-    w.restarted = true;
-    log(`The primary ${d.containerName} of "${d.name}" does not answer and its container is ${facts ? facts.status : 'gone'}: it is started again, its standby being armed.`);
-    try {
-      // Under the database's locks: a backup, a restore or a change of point-in-time recovery that is busy with it is not raced.
-      await deps.maintenance(d, log, async () => deps.start(d, log));
-      void audit(db, null, 'database.standby_primary_restart', d.name, { databaseId: d.id, standbyId: s.id, state: facts ? facts.status : 'gone' });
-    } catch (err) {
-      log(`The primary was not started again: ${message(err)}.`);
-    }
-  }
-  const gone = !facts || NOT_RUNNING.has(facts.status) || w.restarts >= RESTARTS_OF_A_CRASH_LOOP;
-  w.seen = gone ? 'gone' : 'silent';
-  w.reason = !facts
-    ? 'its container is gone'
-    : NOT_RUNNING.has(facts.status)
-      ? `its container is ${facts.status}`
-      : gone
-        ? `its container restarted ${w.restarts} times since it last answered`
-        : w.restarts
-          ? 'it was started again and does not answer'
-          : 'it does not answer';
-  return { seen: w.seen, since: w.since };
-}
 
 /**
  * The scheduler's pass over an armed standby: one look at its primary, and a
@@ -1149,7 +999,7 @@ async function watchForFailover(db: DB, s: DatabaseStandby, log: (line: string) 
     resetWatch(s.id);
     return;
   }
-  if ((await lookAtPrimary(db, d, s, log, hands)).since === null) return;
+  if ((await lookAtPrimary(db, d, s, log, { ...hands, primaryAnswers: async (row) => (await hands.primaryLsn(row)).trim() !== '' })).since === null) return;
   const plan = failoverPlan(s);
   if (!plan || hands.now() < plan.at.getTime()) return;
   // The standby has to be able to take over; one that is down is the Doctor's to say (standby_down).
@@ -1167,7 +1017,7 @@ async function watchForFailover(db: DB, s: DatabaseStandby, log: (line: string) 
  */
 export async function recoverInterruptedStandbys(db: DB, log: (line: string) => void, deps?: StandbyDeps): Promise<number> {
   // Nothing of the previous process is trusted about a primary that does not answer: the automatic failover's two minutes start again. Nor is a try at streaming remembered: this process may be the newer one.
-  watches.clear();
+  resetWatches();
   streamingTried.clear();
   const rows = await db.select().from(databaseStandbys).where(inArray(databaseStandbys.status, [...LIVE_STATUSES]));
   let swept = 0;

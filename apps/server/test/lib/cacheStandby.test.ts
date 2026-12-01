@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/libsql/migrator';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDb, databases, databaseStandbys, servers, users, type Database, type DB } from '@ninedeploy/db';
+import { createDb, databases, databaseStandbys, databaseUpgrades, servers, users, type Database, type DB } from '@ninedeploy/db';
 
 const audits = vi.hoisted(() => [] as Array<{ action: string; detail: string; meta: Record<string, unknown> }>);
 vi.mock('../../src/lib/audit.js', () => ({
@@ -22,9 +22,12 @@ vi.mock('../../src/lib/audit.js', () => ({
 
 import type { HttpError } from '../../src/lib/errors.js';
 import {
-  cacheStandbyDeps, cacheStandbyStatus, CACHE_NO_FAILOVER, createCacheStandby, finalizeCacheStandby, measureCacheStandby, promoteCacheStandby, removeCacheStandby, type CacheStandbyDeps,
+  cacheStandbyDeps, cacheStandbyStatus, createCacheStandby, finalizeCacheStandby, measureCacheStandby, promoteCacheStandby, removeCacheStandby, type CacheStandbyDeps,
 } from '../../src/lib/cacheStandby.js';
-import { configureFailover, discardStandby, finalizeStandby, liveStandby, recoverInterruptedStandbys, removeStandby, rewindStandby, standbyRefusal, standbyStatus, standbyTick } from '../../src/lib/databaseStandby.js';
+import {
+  configureFailover, discardStandby, FAILOVER_GRACE_MS, finalizeStandby, liveStandby, recoverInterruptedStandbys, removeStandby, rewindStandby, standbyRefusal, standbyStatus, standbyTick,
+} from '../../src/lib/databaseStandby.js';
+import type { WatchedContainer } from '../../src/lib/standbyJournal.js';
 import { admitUpgrade } from '../../src/lib/databaseUpgrade.js';
 import { CATCHUP_TIMEOUT_MS, LINK_TIMEOUT_MS } from '../../src/engine/redisStandby.js';
 
@@ -69,6 +72,10 @@ function world(slug: string, over: Partial<CacheStandbyDeps> = {}) {
     volumes: new Set<string>([data]),
     /** The volumes the database was started on, in order. */
     starts: [] as string[],
+    /** Whether the database's server answers the watch of an armed standby, and what Docker says of its container (null: gone); whether Docker answers at all. */
+    answers: true,
+    facts: { status: 'running', restartCount: 0, startedAt: 's0' } as WatchedContainer | null,
+    dockerAnswers: true,
   };
   const deps: CacheStandbyDeps = {
     containerRunning: async (container) => (container === primary ? w.primaryRunning : container === standby && w.replica.running),
@@ -85,6 +92,11 @@ function world(slug: string, over: Partial<CacheStandbyDeps> = {}) {
       calls.push('primary-offset');
       if (!w.primaryRunning) throw new Error('The primary does not answer.');
       return w.offset;
+    },
+    primaryAnswers: async () => w.answers,
+    containerFacts: async () => {
+      if (!w.dockerAnswers) throw new Error('Cannot connect to the Docker daemon');
+      return w.facts;
     },
     pauseWrites: async () => {
       calls.push('pause');
@@ -239,18 +251,9 @@ describe('what can have a standby', () => {
     expect(await standbyStatus(db, s.d, s.deps as never)).toMatchObject({ engine: 'redis', standby: null });
     const valkey = await setup('valkey');
     expect(await standbyStatus(db, valkey.d, valkey.deps as never)).toMatchObject({ engine: 'valkey', standby: null });
-    // Arming is not offered: a standby of these engines is promoted by hand.
-    expect(await refused(configureFailover(db, s.d, 7, { autoFailover: true }))).toEqual([
-      409,
-      'standby_engine',
-      'The automatic failover and its waits are offered for PostgreSQL databases; a standby of a Redis or Valkey database is promoted by hand.',
-    ]);
+    // Armed only once there is a standby to arm (the automatic failover itself: below).
+    expect(await refused(configureFailover(db, s.d, 7, { autoFailover: true }))).toEqual([409, 'conflict', 'This database has no standby.']);
     expect(await liveStandby(db, s.d.id)).toBeNull();
-    // Said at the creation as well: asked for, the automatic failover is refused, and nothing is written.
-    expect(await refused(createCacheStandby(db, s.d, 7, log, s.deps, { autoFailover: true }))).toEqual([409, 'standby_engine', CACHE_NO_FAILOVER]);
-    // The waits are the failover's: asked for, refused the same way.
-    expect(await refused(createCacheStandby(db, s.d, 7, log, s.deps, { settings: { goneAfterMs: 10_000 } }))).toEqual([409, 'standby_engine', CACHE_NO_FAILOVER]);
-    expect((await db.query.databaseStandbys.findMany()).length).toBe(0);
     // With a standby: the primary does not answer, so the handover is refused, and the way without it is said.
     const ready = await readyStandby(s);
     expect(await cacheStandbyStatus(db, ready.d, ready.deps)).toMatchObject({ promoteRefusal: null, standby: { id: ready.standbyId, status: 'ready' }, refusal: { code: 'standby_exists' } });
@@ -733,5 +736,265 @@ describe('what the journal waits for', () => {
   it('is bounded: the link two minutes, the catch-up for the handover two minutes', () => {
     expect(LINK_TIMEOUT_MS).toBe(2 * 60_000);
     expect(CATCHUP_TIMEOUT_MS).toBe(2 * 60_000);
+  });
+});
+
+describe('the automatic failover of a standby of a Redis or Valkey database', () => {
+  /** What Docker says of a container a hand stopped (`docker kill`, `docker stop`): the policy leaves it so. */
+  const EXITED: WatchedContainer = { status: 'exited', restartCount: 0, startedAt: 's0' };
+  const RUNNING: WatchedContainer = { status: 'running', restartCount: 0, startedAt: 's0' };
+  /** One pass of the scheduler, thirty seconds after the one before. */
+  const pass = async (s: Setup) => {
+    s.w.clock += 30_000;
+    await standbyTick(db, log, s.deps as never);
+  };
+  /** A ready standby, armed, with the waits given (a silent wait not given is the gone one's). */
+  const armedWith = async (waits: { goneAfterMs: number; silentAfterMs?: number; pauseAfter?: number }) => {
+    const ready = await readyStandby(await setup());
+    await configureFailover(db, ready.d, 7, { autoFailover: true, ...waits, ...(waits.silentAfterMs === undefined ? { silentAfterMs: waits.goneAfterMs } : {}) });
+    return ready;
+  };
+  const plan = (s: Setup) => cacheStandbyStatus(db, s.d, s.deps).then((status) => status.failover);
+  const actions = () => audits.map((a) => a.action);
+  /** The database does not answer, and its container is as Docker says. */
+  const gone = (s: Setup, facts: WatchedContainer | null) => {
+    s.w.answers = false;
+    s.w.facts = facts;
+  };
+  /** The database answers again, its container running: after a failover the new database does. */
+  const back = (s: Setup) => {
+    s.w.answers = true;
+    s.w.facts = RUNNING;
+    s.w.primaryRunning = true;
+  };
+  /** Waits until the standby is promoted, and the standby built again is ready. */
+  const failed = async (s: Setup & { standbyId: number }) => {
+    await until(async () => expect((await rowOf(s.standbyId)).status).toBe('promoted'));
+    await until(async () => expect((await liveStandby(db, s.d.id))?.status).toBe('ready'));
+    return (await liveStandby(db, s.d.id))!;
+  };
+
+  it('is off until it is armed, and an armed standby whose database answers is left alone', async () => {
+    const s = await readyStandby(await setup());
+    gone(s, EXITED);
+    s.w.primaryRunning = false;
+    for (let i = 0; i < 6; i++) await pass(s);
+    expect(s.calls).not.toContain(`start ${s.data}`);
+    expect(await plan(s)).toBeNull();
+    expect((await rowOf(s.standbyId)).status).toBe('ready');
+    await configureFailover(db, s.d, 7, { autoFailover: true });
+    back(s);
+    for (let i = 0; i < 6; i++) await pass(s);
+    expect(await plan(s)).toBeNull();
+    expect(await rowOf(s.standbyId)).toMatchObject({ status: 'ready', autoFailover: true });
+    expect(actions().slice(-1)).toEqual(['database.standby_auto_failover']);
+  });
+
+  it('a database whose container was stopped is started again by the panel; still gone two minutes after, the standby takes over by itself, and a new standby is built and armed', async () => {
+    const s = await armedWith({ goneAfterMs: 120_000 });
+    const first = s.w.clock + 30_000;
+    gone(s, EXITED);
+    s.w.primaryRunning = false;
+    await pass(s);
+    // Started again at once: a database that comes back loses nothing.
+    expect(s.calls.filter((c) => c === `start ${s.data}`)).toHaveLength(1);
+    expect(actions().slice(-2)).toEqual(['database.standby_auto_failover', 'database.standby_primary_restart']);
+    expect(await plan(s)).toMatchObject({ since: new Date(first), at: new Date(first + FAILOVER_GRACE_MS), reason: 'its container is exited' });
+    expect(audits.at(-1)).toMatchObject({ action: 'database.standby_primary_restart', detail: s.d.name, meta: { databaseId: s.d.id, standbyId: s.standbyId, state: 'exited' } });
+    // It does not come back: the policy restarts it, and it dies again every time.
+    gone(s, { status: 'restarting', restartCount: 9, startedAt: 's9' });
+    for (let i = 0; i < 2; i++) await pass(s);
+    expect(await plan(s)).toMatchObject({ since: new Date(first), at: new Date(first + FAILOVER_GRACE_MS), reason: 'its container is restarting' });
+    // Not started again a second time in this run.
+    expect(s.calls.filter((c) => c === `start ${s.data}`)).toHaveLength(1);
+    // A minute and a half after the first look: not yet.
+    await pass(s);
+    expect((await rowOf(s.standbyId)).status).toBe('ready');
+    // Two minutes after it: the standby is promoted without the handover, where it stands.
+    await pass(s);
+    const rebuilt = await failed(s);
+    expect(await rowOf(s.standbyId)).toMatchObject({
+      status: 'promoted', handover: 'unplanned', failoverReason: 'The primary did not answer: its container is restarting.', previousVolume: s.data, phase: null,
+    });
+    expect(await database(s.d.id)).toMatchObject({ volumeName: s.sb, status: 'running' });
+    expect(audits.map((a) => [a.action, a.detail])).toEqual(expect.arrayContaining([
+      ['database.standby_failover', `${s.d.name}: automatic failover: The primary did not answer: its container is restarting.`],
+      ['database.standby_promoted', `${s.d.name}: now on ${s.sb}`],
+    ]));
+    // No handover was tried on the dead primary: no hold, no catch-up.
+    expect(s.calls).not.toContain('pause');
+    // The standby built again: a replica of the database as it is now, armed, with the same waits; its watch is its own.
+    expect(rebuilt).toMatchObject({ status: 'ready', autoFailover: true, goneAfterMs: 120_000, silentAfterMs: 120_000, pauseAfter: 3, volumeName: `nd-db-${s.slug}-data-sb${rebuilt.id}` });
+    expect(rebuilt.id).toBeGreaterThan(s.standbyId);
+    expect(s.calls).toContain(`start-replica nd-db-${s.slug}-data-sb${rebuilt.id}`);
+    expect(await plan(s)).toBeNull();
+  });
+
+  it('a database that comes back after it was started again loses nothing: the watch starts again', async () => {
+    const s = await armedWith({ goneAfterMs: 60_000 });
+    gone(s, EXITED);
+    s.w.primaryRunning = false;
+    await pass(s);
+    expect(await plan(s)).toMatchObject({ reason: 'its container is exited' });
+    back(s);
+    await pass(s);
+    expect(await plan(s)).toBeNull();
+    for (let i = 0; i < 6; i++) await pass(s);
+    expect(await rowOf(s.standbyId)).toMatchObject({ status: 'ready', autoFailover: true });
+  });
+
+  it('a database whose container runs and does not answer is given its silent wait, here five minutes: it may be recovering, or hung', async () => {
+    const s = await armedWith({ goneAfterMs: 60_000, silentAfterMs: 300_000 });
+    const first = s.w.clock + 30_000;
+    gone(s, RUNNING);
+    await pass(s);
+    // Nothing is started: its container runs.
+    expect(s.calls).not.toContain(`start ${s.data}`);
+    expect(await plan(s)).toMatchObject({ since: new Date(first), at: new Date(first + 300_000), reason: 'it does not answer' });
+    for (let i = 0; i < 8; i++) await pass(s);
+    expect((await rowOf(s.standbyId)).status).toBe('ready');
+    // Gone long ago (two minutes of running without an answer), but silent is given five.
+    await pass(s);
+    expect((await rowOf(s.standbyId)).status).toBe('ready');
+    await pass(s);
+    await failed(s);
+    expect(await rowOf(s.standbyId)).toMatchObject({ handover: 'unplanned', failoverReason: 'The primary did not answer: it does not answer.' });
+  });
+
+  it('a container that keeps restarting reads running now and then: the count of its restarts says it is gone', async () => {
+    const s = await armedWith({ goneAfterMs: 120_000 });
+    gone(s, { status: 'restarting', restartCount: 0, startedAt: 's0' });
+    await pass(s);
+    expect(await plan(s)).toMatchObject({ reason: 'its container is restarting' });
+    // Started again by the policy: running now, once.
+    gone(s, { status: 'running', restartCount: 1, startedAt: 's1' });
+    await pass(s);
+    expect(await plan(s)).toMatchObject({ reason: 'it was started again and does not answer' });
+    // Twice: not coming back by itself, whatever its status reads.
+    gone(s, { status: 'running', restartCount: 2, startedAt: 's2' });
+    await pass(s);
+    expect(await plan(s)).toMatchObject({ reason: 'its container restarted 2 times since it last answered' });
+    // The panel did not start it: the policy did.
+    expect(s.calls).not.toContain(`start ${s.data}`);
+  });
+
+  it('is not judged where the row does not say running, while an upgrade runs, while Docker does not answer, or by a standby that cannot take over', async () => {
+    const stopped = await armedWith({ goneAfterMs: 30_000 });
+    gone(stopped, EXITED);
+    stopped.w.primaryRunning = false;
+    await db.update(databases).set({ status: 'stopped' }).where(eq(databases.id, stopped.d.id));
+    for (let i = 0; i < 6; i++) await pass(stopped);
+    expect(await plan(stopped)).toBeNull();
+    expect(stopped.calls).not.toContain(`start ${stopped.data}`);
+    expect((await rowOf(stopped.standbyId)).status).toBe('ready');
+
+    const upgrading = await armedWith({ goneAfterMs: 30_000 });
+    gone(upgrading, EXITED);
+    upgrading.w.primaryRunning = false;
+    await db.insert(databaseUpgrades).values({
+      databaseId: upgrading.d.id, engine: 'redis', fromMajor: 8, toMajor: 9, targetVersion: '9', fromImage: 'redis:8.8', toImage: 'redis:9',
+      previousVolume: upgrading.data, targetVolume: `${upgrading.data}-new`, status: 'running',
+    });
+    for (let i = 0; i < 6; i++) await pass(upgrading);
+    expect(await plan(upgrading)).toBeNull();
+    expect((await rowOf(upgrading.standbyId)).status).toBe('ready');
+
+    const silent = await armedWith({ goneAfterMs: 30_000 });
+    gone(silent, EXITED);
+    silent.w.primaryRunning = false;
+    silent.w.dockerAnswers = false;
+    await pass(silent);
+    expect(await plan(silent)).toBeNull();
+    // Docker answers again: the watch begins with this look.
+    silent.w.dockerAnswers = true;
+    await pass(silent);
+    expect(await plan(silent)).toMatchObject({ reason: 'its container is exited' });
+
+    // The time comes, and the standby's own server does not answer: it is not promoted (the Doctor says it is down).
+    const dumb = await armedWith({ goneAfterMs: 30_000 });
+    gone(dumb, EXITED);
+    dumb.w.primaryRunning = false;
+    await pass(dumb);
+    dumb.w.replica.running = false;
+    await pass(dumb);
+    expect((await rowOf(dumb.standbyId)).status).toBe('ready');
+    expect(actions()).not.toContain('database.standby_failover');
+  });
+
+  it('the waits can be changed while a failover is waiting: one shortened brings it forward, and disarming ends the watch', async () => {
+    const s = await armedWith({ goneAfterMs: 120_000 });
+    const first = s.w.clock + 30_000;
+    gone(s, EXITED);
+    s.w.primaryRunning = false;
+    await pass(s);
+    await configureFailover(db, s.d, 7, { goneAfterMs: 30_000 });
+    expect(await plan(s)).toMatchObject({ since: new Date(first), at: new Date(first + 30_000) });
+    await pass(s);
+    await failed(s);
+    expect((await rowOf(s.standbyId)).failoverReason).toBe('The primary did not answer: its container is exited.');
+    const disarmed = await armedWith({ goneAfterMs: 30_000 });
+    gone(disarmed, EXITED);
+    disarmed.w.primaryRunning = false;
+    await pass(disarmed);
+    expect(await plan(disarmed)).toMatchObject({ reason: 'its container is exited' });
+    await configureFailover(db, disarmed.d, 7, { autoFailover: false });
+    expect(await plan(disarmed)).toBeNull();
+    for (let i = 0; i < 6; i++) await pass(disarmed);
+    expect(await rowOf(disarmed.standbyId)).toMatchObject({ status: 'ready', autoFailover: false });
+  });
+
+  it('after as many automatic failovers of the database in a day as its row says, the standby built again is left unarmed, with the reason on its row', async () => {
+    const s = await armedWith({ goneAfterMs: 30_000, pauseAfter: 2 });
+    // One automatic failover already today.
+    await db.insert(databaseStandbys).values({
+      databaseId: s.d.id, containerName: `nd-db-${s.slug}-standby-old`, volumeName: `${s.data}-old`, status: 'promoted', handover: 'unplanned', promotedAt: new Date(s.w.clock - 60_000),
+      baseBackup: '', failoverReason: 'The primary did not answer: its container is gone.', previousVolume: `${s.data}-older`,
+    });
+    gone(s, EXITED);
+    s.w.primaryRunning = false;
+    await pass(s);
+    await pass(s);
+    const rebuilt = await failed(s);
+    // Two in 24 hours: as many as the row says.
+    expect(rebuilt).toMatchObject({ status: 'ready', autoFailover: false, goneAfterMs: 30_000, silentAfterMs: 30_000, pauseAfter: 2 });
+    expect(rebuilt.error).toBe('The automatic failover is paused: this database failed over by itself 2 times in 24 hours. Arm the standby again by hand once the cause is found.');
+    // One before, and not paused: armed again.
+    const once = await armedWith({ goneAfterMs: 30_000, pauseAfter: 2 });
+    gone(once, EXITED);
+    once.w.primaryRunning = false;
+    await pass(once);
+    await pass(once);
+    expect(await failed(once)).toMatchObject({ status: 'ready', autoFailover: true, error: null });
+  });
+
+  it('a creation may arm the standby and give its waits; the waits are checked before a row is written', async () => {
+    const s = await setup();
+    expect(await refused(createCacheStandby(db, s.d, 7, log, s.deps, { autoFailover: true, settings: { goneAfterMs: 10_000 } }))).toEqual([422, 'standby_wait', 'The wait for a primary that is gone must be from 30 seconds to 24 hours.']);
+    expect(await refused(createCacheStandby(db, s.d, 7, log, s.deps, { settings: { silentAfterMs: 30_000, pauseAfter: 0 } }))).toEqual([
+      422,
+      'standby_pause_after',
+      'The number of automatic failovers a day after which the standby built again is left unarmed must be from 1 to 100.',
+    ]);
+    expect((await db.query.databaseStandbys.findMany()).length).toBe(0);
+    const row = await createCacheStandby(db, s.d, 7, log, s.deps, { autoFailover: true, settings: { goneAfterMs: 90_000 } });
+    expect(row).toMatchObject({ status: 'building', autoFailover: true, goneAfterMs: 90_000, silentAfterMs: 600_000, pauseAfter: 3 });
+    await until(async () => expect((await liveStandby(db, s.d.id))?.status).toBe('ready'));
+    expect(audits.at(-1)).toMatchObject({ action: 'database.standby_create', meta: { databaseId: s.d.id, standbyId: row.id, autoFailover: true } });
+    // The waits, changed: an audit of their own; a wait too short, or a silent one shorter than the gone one, is refused.
+    expect(await refused(configureFailover(db, s.d, 7, { goneAfterMs: 120_000, silentAfterMs: 60_000 }))).toEqual([422, 'standby_wait', 'The wait for a primary that only does not answer must not be shorter than the wait for a gone one.']);
+    expect(await configureFailover(db, s.d, 7, { goneAfterMs: 60_000, silentAfterMs: 120_000, pauseAfter: 5 })).toMatchObject({ autoFailover: true, goneAfterMs: 60_000, silentAfterMs: 120_000, pauseAfter: 5 });
+    expect(audits.at(-1)).toMatchObject({
+      action: 'database.standby_failover_settings', detail: `${s.d.name}: gone 60 s, silent 120 s, paused after 5`, meta: { databaseId: s.d.id, standbyId: row.id, goneAfterMs: 60_000, silentAfterMs: 120_000, pauseAfter: 5 },
+    });
+  });
+
+  it('a restart of the panel starts the watch again: nothing seen before is trusted', async () => {
+    const s = await armedWith({ goneAfterMs: 30_000 });
+    gone(s, EXITED);
+    s.w.primaryRunning = false;
+    await pass(s);
+    expect(await plan(s)).toMatchObject({ reason: 'its container is exited' });
+    await recoverInterruptedStandbys(db, log);
+    expect(await plan(s)).toBeNull();
   });
 });

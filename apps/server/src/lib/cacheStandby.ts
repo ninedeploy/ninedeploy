@@ -28,7 +28,7 @@
  * with the replication arguments, the server resyncs it by itself (what it
  * alone had is lost, as after a rewind).
  */
-import { and, eq } from 'drizzle-orm';
+import { and, eq, gt, isNotNull } from 'drizzle-orm';
 import { databases, databaseStandbys, type Database, type DatabaseStandby, type DB } from '@ninedeploy/db';
 import type { DatabaseStandbyInfo } from '@ninedeploy/schemas';
 import { audit } from './audit.js';
@@ -44,14 +44,14 @@ import {
 } from '../engine/redisStandby.js';
 import { standbyContainerName, standbyVolumeName } from '../engine/standbySpec.js';
 import {
-  asRefusal, attachedSlugs, type KeptVolume, keptVolume, LIVE_STATUSES, liveStandby, load, loadDatabase, message, newestPromotion, newestStandby, refuse, refusalOf, set, standbyInfo, standbyRefusal,
+  asRefusal, attachedSlugs, DAY_MS, type FailoverPlan, type FailoverSettings, failoverPlan, failoverSettings, type KeptVolume, keptVolume, LIVE_STATUSES, liveStandby, load, loadDatabase, lookAtPrimary, message,
+  newestPromotion, newestStandby, refuse, refusalOf, resetWatch, set, standbyInfo, standbyRefusal, type WatchedContainer,
 } from './standbyJournal.js';
+// Docker's facts of a container (status, restart count, start time): the reader the PostgreSQL journal's watch uses.
+import { containerFacts } from '../engine/postgresStandby.js';
 
 /** The phases of a promotion from the primary's removal on: nothing is asked of the primary any more, and there is no way back but forward. */
 const PAST_PRIMARY: ReadonlySet<string> = new Set(['stop-primary', 'promote', 'persist', 'switch']);
-
-/** Said when the automatic failover is asked for: these standbys are promoted by hand. */
-export const CACHE_NO_FAILOVER = 'The automatic failover and its waits are offered for PostgreSQL databases; a standby of a Redis or Valkey database is promoted by hand.';
 
 /** Where a building or a promoting standby of a Redis or Valkey database is: `rewind` while the previous volume is being brought back. */
 export type CachePhase = 'start' | 'rewind' | 'pause' | 'catchup' | 'stop-primary' | 'promote' | 'persist' | 'switch';
@@ -66,6 +66,10 @@ export interface CacheStandbyDeps {
   replicaState(d: Database, container: string): Promise<ReplicaState | null>;
   /** The primary's replication offset; it throws while the primary does not answer. */
   primaryOffset(d: Database): Promise<number>;
+  /** Whether the primary of an armed standby answers now: the automatic failover's look. */
+  primaryAnswers(d: Database): Promise<boolean>;
+  /** What Docker says of a container, for the watch of an armed standby's primary: null when it is gone, a throw when Docker does not answer. */
+  containerFacts(container: string): Promise<WatchedContainer | null>;
   /** Hold the primary's writes for the handover, and let them go again. */
   pauseWrites(d: Database): Promise<void>;
   resumeWrites(d: Database): Promise<void>;
@@ -95,6 +99,16 @@ export const cacheStandbyDeps: CacheStandbyDeps = {
   containerRunning: (container) => containerRunning(container),
   replicaState: (d, container) => replicaState(d.engine, container, passwordOf(d)),
   primaryOffset: (d) => primaryOffset(d.engine, d.containerName!, passwordOf(d)),
+  // The automatic failover's look: a primary whose INFO does not come within the command's time is one that does not answer.
+  primaryAnswers: async (d) => {
+    try {
+      await primaryOffset(d.engine, d.containerName!, passwordOf(d));
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  containerFacts: (container) => containerFacts(container),
   pauseWrites: (d) => pauseWrites(d.engine, d.containerName!, passwordOf(d)),
   resumeWrites: (d) => resumeWrites(d.engine, d.containerName!, passwordOf(d)),
   promote: (d, container) => promoteReplica(d.engine, container, passwordOf(d)),
@@ -147,7 +161,7 @@ export async function cacheStandbyStatus(db: DB, d: Database, deps?: CacheStandb
   standby: DatabaseStandbyInfo | null;
   refusal: { code: string; message: string } | null;
   promoteRefusal: { code: string; message: string } | null;
-  failover: null;
+  failover: FailoverPlan | null;
   previous: KeptVolume | null;
   streamingRefusal: null;
   rewindRefusal: { code: string; message: string } | null;
@@ -194,7 +208,8 @@ export async function cacheStandbyStatus(db: DB, d: Database, deps?: CacheStandb
     standby: standby ? standbyInfo(standby) : null,
     refusal: refusal ? asRefusal(refusal) : null,
     promoteRefusal: promoteRefusal ? asRefusal(promoteRefusal) : null,
-    failover: null,
+    // A failover in waiting: while an armed standby's primary does not answer, and until the first look after a restart.
+    failover: standby?.status === 'ready' && standby.autoFailover ? failoverPlan(standby) : null,
     previous,
     streamingRefusal: null,
     rewindRefusal: rewindRefusal ? asRefusal(rewindRefusal) : null,
@@ -209,13 +224,12 @@ export async function cacheStandbyStatus(db: DB, d: Database, deps?: CacheStandb
  * With `rewind`, the standby is the previous volume of the database, the one
  * its newest promotion left and that is still kept — no other volume can be.
  */
-export async function createCacheStandby(db: DB, d: Database, actor: number | null, log: (line: string) => void, deps?: CacheStandbyDeps, opts: { rewind?: boolean; autoFailover?: boolean; settings?: Record<string, unknown> } = {}): Promise<DatabaseStandby> {
+export async function createCacheStandby(db: DB, d: Database, actor: number | null, log: (line: string) => void, deps?: CacheStandbyDeps, opts: { rewind?: boolean; autoFailover?: boolean; settings?: Partial<FailoverSettings>; note?: string } = {}): Promise<DatabaseStandby> {
   const why = standbyRefusal(d);
   if (why) throw why;
   if (d.status !== 'running') throw refuse(409, 'standby_not_running', 'The database must be running to build a standby.');
   await assertNoRunningUpgrade(db, d.id);
-  // Asked for the automatic failover or its waits, which these standbys do not have: said here, before a row is written, not passed over in silence.
-  if (opts.autoFailover || Object.keys(opts.settings ?? {}).length > 0) throw refuse(409, 'standby_engine', CACHE_NO_FAILOVER);
+  const settings = failoverSettings(opts.settings);
   let promotion: KeptVolume | null = null;
   if (opts.rewind) {
     promotion = await keptVolume(db, d);
@@ -226,7 +240,7 @@ export async function createCacheStandby(db: DB, d: Database, actor: number | nu
     .insert(databaseStandbys)
     .values({
       databaseId: d.id, containerName: standbyContainerName(d.slug), volumeName: promotion?.volumeName ?? '', baseBackup: '', status: 'building',
-      phase: promotion ? 'rewind' : 'start', autoFailover: false, createdByUserId: actor,
+      phase: promotion ? 'rewind' : 'start', autoFailover: opts.autoFailover === true, ...settings, createdByUserId: actor,
     })
     .returning()
     .catch((err: unknown) => {
@@ -242,9 +256,9 @@ export async function createCacheStandby(db: DB, d: Database, actor: number | nu
   } else {
     // The volume is named once the id is known: unique per standby, so a retry never meets a leftover.
     await set(db, standbyId, { volumeName: standbyVolumeName(d.slug, standbyId) });
-    void audit(db, actor, 'database.standby_create', d.name, { databaseId: d.id, standbyId, autoFailover: false });
+    void audit(db, actor, 'database.standby_create', d.name, { databaseId: d.id, standbyId, autoFailover: opts.autoFailover === true });
   }
-  void runCacheBuild(db, standbyId, log, deps).catch((err: unknown) => warn(standbyId, 'standby build could not run', err));
+  void runCacheBuild(db, standbyId, log, deps, opts.note).catch((err: unknown) => warn(standbyId, 'standby build could not run', err));
   return load(db, standbyId);
 }
 
@@ -269,7 +283,7 @@ async function keepPreviousVolumeAgain(db: DB, s: Pick<DatabaseStandby, 'databas
  * A failure removes the container and a volume the build made, and keeps a
  * volume that is the previous one, giving it back to the promotion.
  */
-export async function runCacheBuild(db: DB, standbyId: number, log: (line: string) => void, deps?: CacheStandbyDeps): Promise<void> {
+export async function runCacheBuild(db: DB, standbyId: number, log: (line: string) => void, deps?: CacheStandbyDeps, note?: string): Promise<void> {
   if (buildsRunning.has(standbyId)) return;
   buildsRunning.add(standbyId);
   let volumeCreated = false;
@@ -298,7 +312,8 @@ export async function runCacheBuild(db: DB, standbyId: number, log: (line: strin
         LINK_TIMEOUT_MS,
         'the standby did not link to the database',
       );
-      await set(db, standbyId, { status: 'ready', phase: null, readyAt: new Date(), error: null, ...lagOf(state!) });
+      // `note` is what the journal has to say of a standby built again (the pause of the automatic failover).
+      await set(db, standbyId, { status: 'ready', phase: null, readyAt: new Date(), error: note ?? null, ...lagOf(state!) });
       log(`Standby ${s.containerName} is ready, a replica of the database${rewinding ? ` on its previous volume ${s.volumeName}` : ''}.`);
     });
   } catch (err) {
@@ -349,7 +364,14 @@ export async function measureCacheStandby(db: DB, s: DatabaseStandby, deps?: Cac
  * nothing it acknowledged. `unplanned`: the primary must not answer, and what
  * it had not replicated is missing. The rest runs in the background.
  */
-export async function promoteCacheStandby(db: DB, d: Database, input: { handover: 'planned' | 'unplanned' }, actor: number | null, log: (line: string) => void, deps?: CacheStandbyDeps): Promise<DatabaseStandby> {
+export async function promoteCacheStandby(
+  db: DB,
+  d: Database,
+  input: { handover: 'planned' | 'unplanned'; automatic?: string },
+  actor: number | null,
+  log: (line: string) => void,
+  deps?: CacheStandbyDeps,
+): Promise<DatabaseStandby> {
   const s = await liveStandby(db, d.id);
   if (!s || s.status !== 'ready') {
     if (s?.status === 'building') throw refuse(409, 'standby_building', 'The standby is still being built; wait until it is ready.');
@@ -362,17 +384,22 @@ export async function promoteCacheStandby(db: DB, d: Database, input: { handover
   if (input.handover === 'planned' && !running) {
     throw refuse(409, 'standby_primary_down', 'The primary does not answer. Promote without the handover to switch anyway; what the primary had not replicated will be missing, and its volume keeps it.');
   }
-  if (input.handover === 'unplanned' && running) {
+  // The automatic failover does not ask what the container reads at this moment: one that keeps restarting reads `running` now and then.
+  if (input.handover === 'unplanned' && !input.automatic && running) {
     throw refuse(409, 'standby_primary_running', 'The primary still answers. A promotion without the handover would lose what it has not replicated: stop the database first, or promote with the handover.');
   }
   if (!(await hands.containerRunning(s.containerName))) throw refuse(409, 'standby_down', 'The standby\u2019s container is not running; it cannot be promoted. Start the standby again first.');
   const admitted = await db
     .update(databaseStandbys)
-    .set({ status: 'promoting', phase: input.handover === 'planned' ? 'pause' : 'promote', handover: input.handover, error: null })
+    .set({ status: 'promoting', phase: input.handover === 'planned' ? 'pause' : 'promote', handover: input.handover, ...(input.automatic ? { failoverReason: input.automatic } : {}), error: null })
     .where(and(eq(databaseStandbys.id, s.id), eq(databaseStandbys.status, 'ready')))
     .returning({ id: databaseStandbys.id });
   if (!admitted.length) throw conflict('The standby is not ready.');
-  void audit(db, actor, 'database.standby_promote', `${d.name}: ${input.handover} handover`, { databaseId: d.id, standbyId: s.id });
+  resetWatch(s.id);
+  void audit(db, actor, input.automatic ? 'database.standby_failover' : 'database.standby_promote', `${d.name}: ${input.automatic ? `automatic failover: ${input.automatic}` : `${input.handover} handover`}`, {
+    databaseId: d.id,
+    standbyId: s.id,
+  });
   void resumeCachePromotion(db, s.id, log, hands);
   return load(db, s.id);
 }
@@ -476,6 +503,8 @@ export async function finishCachePromotion(db: DB, standbyId: number, log: (line
     await set(db, standbyId, { status: 'promoted', promotedAt: new Date(), phase: null, lagBytes: null, replayLsn: null, streaming: false, error: null });
     log(`Promotion done: the database runs on ${s.volumeName}; the previous volume ${s.previousVolume ?? d.volumeName} is kept until finalized.`);
     void audit(db, null, 'database.standby_promoted', `${d.name}: now on ${s.volumeName}`, { databaseId: d.id, standbyId });
+    // An armed standby means the database is to keep one: a new one is built, and armed. Its build queues on the lock this promotion holds, and starts once the promotion is done.
+    if (s.autoFailover) await rebuildCacheAfterPromotion(db, await loadDatabase(db, d.id), s, log, hands);
   });
 }
 
@@ -515,6 +544,7 @@ export async function removeCacheStandby(db: DB, d: Database, actor: number | nu
   await hands.stopStandby(s.containerName, log);
   if (await hands.volumeExists(s.volumeName)) await hands.removeVolume(s.volumeName, log);
   await set(db, s.id, { status: 'removed' });
+  resetWatch(s.id);
   void audit(db, actor, 'database.standby_remove', d.name, { databaseId: d.id, standbyId: s.id });
 }
 
@@ -547,10 +577,70 @@ export async function recoverCacheStandby(db: DB, s: DatabaseStandby, log: (line
 }
 
 /** The scheduler's pass over one row of a Redis or Valkey database's standby: a ready one is measured, a promotion left `promoting` by a failure continues, and a build that belongs to no process any more is given up. */
+/**
+ * The scheduler's pass over an armed standby: one look at the database (the
+ * leaf's watch, as for a PostgreSQL standby), and a promotion without the
+ * handover once it has been gone for two minutes or silent for ten, until an
+ * admin sets other waits. The replica is promoted where it stands: there is
+ * nothing for it to receive any more. What the panel cannot judge, or must
+ * not touch, is left alone and the watch starts again.
+ */
+async function watchCachePrimary(db: DB, s: DatabaseStandby, log: (line: string) => void, hands: CacheStandbyDeps): Promise<void> {
+  const d = await loadDatabase(db, s.databaseId);
+  // Only a database the row says runs is kept up: one stopped or failed by hand is left as it is.
+  if (d.status !== 'running') {
+    resetWatch(s.id);
+    return;
+  }
+  try {
+    await assertNoRunningUpgrade(db, d.id);
+  } catch {
+    // An upgrade stops and starts the database on purpose.
+    resetWatch(s.id);
+    return;
+  }
+  if ((await lookAtPrimary(db, d, s, log, hands)).since === null) return;
+  const plan = failoverPlan(s);
+  if (!plan || hands.now() < plan.at.getTime()) return;
+  // The standby has to be able to take over; one whose server does not answer is the Doctor's to say (standby_down).
+  if (!(await hands.replicaState(d, s.containerName))) return;
+  log(`Automatic failover of "${d.name}": ${plan.reason}; the standby is promoted without the handover.`);
+  await promoteCacheStandby(db, d, { handover: 'unplanned', automatic: `The primary did not answer: ${plan.reason}.` }, null, log, hands);
+}
+
+/**
+ * After the promotion of an armed standby: a new standby, a replica of the
+ * database as it is now, armed. After three automatic failovers of the
+ * database in twenty-four hours (as many as its row says) it is built and
+ * left unarmed, with the reason on its row. A refusal is logged and audited;
+ * the Doctor says that the database has no standby.
+ */
+async function rebuildCacheAfterPromotion(db: DB, d: Database, s: DatabaseStandby, log: (line: string) => void, deps: CacheStandbyDeps): Promise<void> {
+  const automatic = await db
+    .select({ id: databaseStandbys.id })
+    .from(databaseStandbys)
+    .where(and(eq(databaseStandbys.databaseId, d.id), isNotNull(databaseStandbys.failoverReason), gt(databaseStandbys.promotedAt, new Date(deps.now() - DAY_MS))));
+  // The waits are the promoted standby's: they were set for the database, not for one standby.
+  const paused = automatic.length >= s.pauseAfter;
+  log(paused ? `The database failed over by itself ${automatic.length} times in 24 hours: a standby is built again and left unarmed.` : 'The standby was armed: one is built again, and armed.');
+  try {
+    await createCacheStandby(db, d, null, log, deps, {
+      autoFailover: !paused,
+      settings: { goneAfterMs: s.goneAfterMs, silentAfterMs: s.silentAfterMs, pauseAfter: s.pauseAfter },
+      ...(paused ? { note: `The automatic failover is paused: this database failed over by itself ${automatic.length} times in 24 hours. Arm the standby again by hand once the cause is found.` } : {}),
+    });
+  } catch (err) {
+    log(`No standby could be built again: ${message(err)}`);
+    void audit(db, null, 'database.standby_rebuild_refused', `${d.name}: ${message(err)}`, { databaseId: d.id });
+  }
+}
+
 export async function cacheStandbyTick(db: DB, s: DatabaseStandby, log: (line: string) => void, deps?: CacheStandbyDeps): Promise<void> {
   const hands = deps ?? cacheStandbyDeps;
-  if (s.status === 'ready') await measureCacheStandby(db, s, hands).catch((err: unknown) => warn(s.id, 'could not measure a standby', err));
-  else if (s.status === 'promoting') void resumeCachePromotion(db, s.id, log, hands);
+  if (s.status === 'ready') {
+    await measureCacheStandby(db, s, hands).catch((err: unknown) => warn(s.id, 'could not measure a standby', err));
+    if (s.autoFailover) await watchCachePrimary(db, s, log, hands).catch((err: unknown) => warn(s.id, 'automatic failover: the look at the primary failed', err));
+  } else if (s.status === 'promoting') void resumeCachePromotion(db, s.id, log, hands);
   else if (s.status === 'building' && !buildsRunning.has(s.id) && hands.now() - s.updatedAt.getTime() > STALE_BUILD_MS) {
     await failCacheBuild(db, s.id, log, hands, true, broughtBack(s) ? 'The build stopped; the previous volume is kept: bring it back again, or delete it (finalize).' : 'The build stopped; create the standby again.').catch((err: unknown) => log(`Could not remove a stale standby build: ${message(err)}`));
   }

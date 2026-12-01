@@ -529,8 +529,9 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
         : unarmed
           ? `Database "${d.name}" failed over to its standby on its own (${at} UTC): its standby is not armed`
           : `Database "${d.name}" failed over to its standby on its own (${at} UTC): nothing takes over if it fails again`,
+      // What a failover costs, in the engine's words: a PostgreSQL standby's archive, or what a Redis or Valkey database had not passed on.
       detail: paused
-        ? `A standby is ready, and not armed: each failover costs what the primary had not archived, and the panel stopped arming standbys after ${since.length}. Find the cause, then arm the standby again.`
+        ? `A standby is ready, and not armed: each failover costs what the ${d.engine === 'postgres' ? 'primary had not archived' : 'database had not passed on'}, and the panel stopped arming standbys after ${since.length}. Find the cause, then arm the standby again.`
         : unarmed
           ? 'A standby is ready, and not armed: nothing takes over by itself. Arm it to be protected.'
           : `What the panel saw of the primary: ${s.failoverReason} The database runs on the standby's volume, ${d.volumeName}` +

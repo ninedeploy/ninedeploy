@@ -381,7 +381,11 @@ function cacheWorld() {
   const calls: string[] = [];
   const data = 'nd-db-cache-data';
   const standby = 'nd-db-cache-standby';
-  const w = { primaryRunning: true, replicaRunning: false, role: 'slave' as 'slave' | 'master', offset: 5000, held: false, volumes: new Set([data]) };
+  const w = {
+    primaryRunning: true, replicaRunning: false, role: 'slave' as 'slave' | 'master', offset: 5000, held: false, volumes: new Set([data]),
+    // The watch of an armed standby: whether the database answers, and what Docker says of its container.
+    answers: true, facts: { status: 'running', restartCount: 0, startedAt: 's0' } as { status: string; restartCount: number; startedAt: string } | null,
+  };
   Object.assign(cacheStandbyDeps, {
     containerRunning: async (container: string) => (container === 'nd-db-cache' ? w.primaryRunning : container === standby && w.replicaRunning),
     // Linked at once; it has everything the primary acknowledges once its writes are held for the handover.
@@ -393,6 +397,8 @@ function cacheWorld() {
       if (!w.primaryRunning) throw new Error('The primary does not answer.');
       return w.offset;
     },
+    primaryAnswers: async () => w.answers,
+    containerFacts: async () => w.facts,
     pauseWrites: async () => { calls.push('pause'); w.held = true; },
     resumeWrites: async () => { calls.push('resume'); w.held = false; },
     promote: async (_d: unknown, container: string) => { calls.push(`promote ${container}`); w.role = 'master'; },
@@ -425,11 +431,9 @@ describe('the standby routes of a Redis database', () => {
       databaseId: 10, engine: 'redis', standby: null, refusal: null, promoteRefusal: { code: 'conflict', message: 'This database has no standby to promote.' },
       failover: null, previous: null, streamingRefusal: null, rewindRefusal: null,
     });
-    // The automatic failover and its waits are not offered: said at the creation, with nothing written.
-    const armed = await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: { autoFailover: true } });
-    expect(armed.statusCode).toBe(409);
-    expect(armed.json().error.code).toBe('standby_engine');
-    expect((await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: { goneAfterSeconds: 30 } })).json().error.code).toBe('standby_engine');
+    // Armed only once there is a standby to arm (the next test), and nothing written before.
+    const none = await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { autoFailover: true } });
+    expect(none.statusCode).toBe(409);
     expect((await db.query.databaseStandbys.findMany()).length).toBe(0);
 
     const created = await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: {} });
@@ -438,7 +442,10 @@ describe('the standby routes of a Redis database', () => {
     await settledReady();
     const status = (await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json();
     expect(status).toMatchObject({ engine: 'redis', standby: { status: 'ready', replayLsn: '3000', lagBytes: 2000, streaming: true, autoFailover: false, baseBackup: '' }, refusal: { code: 'standby_exists' }, promoteRefusal: null, failover: null });
-    expect((await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { autoFailover: true } })).json().error.code).toBe('standby_engine');
+    // Its waits can be set without arming it.
+    const waits = await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { goneAfterSeconds: 45 } });
+    expect(waits.statusCode).toBe(200);
+    expect(waits.json().standby).toMatchObject({ autoFailover: false, goneAfterSeconds: 45, silentAfterSeconds: 600 });
 
     // The handover needs the primary; without it the switch is refused while the primary runs.
     expect((await a.inject({ method: 'POST', url: `${standbyUrl}/promote`, headers: as, payload: { handover: 'unplanned' } })).json().error.code).toBe('standby_primary_running');
@@ -470,6 +477,36 @@ describe('the standby routes of a Redis database', () => {
     expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_create', 'cache', { databaseId: 10, standbyId: 1, autoFailover: false });
     expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_promote', 'cache: planned handover', { databaseId: 10, standbyId: 1 });
     expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_rewind', `cache: bringing back ${data} as the standby`, { databaseId: 10, standbyId: 2, volume: data });
+  });
+
+  it('PUT arms a Redis standby, and the page shows a failover in waiting once the database does not answer; disarming ends it', async () => {
+    await asRedis();
+    const { calls, w, data } = cacheWorld();
+    const a = await app();
+    // A wait shorter than a look is refused before a row is written.
+    expect((await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: { autoFailover: true, goneAfterSeconds: 20 } })).statusCode).toBe(422);
+    const created = await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: { autoFailover: true, goneAfterSeconds: 30 } });
+    expect(created.statusCode).toBe(202);
+    expect(created.json().standby).toMatchObject({ status: 'building', autoFailover: true, goneAfterSeconds: 30, silentAfterSeconds: 600 });
+    await settledReady();
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_create', 'cache', { databaseId: 10, standbyId: 1, autoFailover: true });
+    // The database answers: no failover in waiting.
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toMatchObject({ failover: null, standby: { status: 'ready', autoFailover: true } });
+    // The database does not answer, and its container was stopped: the panel starts it again at once, and the wait is on the page.
+    w.answers = false;
+    w.primaryRunning = false;
+    w.facts = { status: 'exited', restartCount: 0, startedAt: 's0' };
+    await standbyTick(db, () => undefined, cacheStandbyDeps as never);
+    expect(calls).toContain(`start ${data}`);
+    const waiting = (await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json();
+    expect(waiting.failover).toMatchObject({ reason: 'its container is exited', since: expect.any(String), at: expect.any(String) });
+    expect(Date.parse(waiting.failover.at) - Date.parse(waiting.failover.since)).toBe(30_000);
+    expect(audit).toHaveBeenCalledWith(db, null, 'database.standby_primary_restart', 'cache', { databaseId: 10, standbyId: 1, state: 'exited' });
+    // Disarmed: the wait is over, and the database is not watched any more.
+    const disarmed = await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { autoFailover: false } });
+    expect(disarmed.statusCode).toBe(200);
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toMatchObject({ failover: null, standby: { autoFailover: false, goneAfterSeconds: 30 } });
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_auto_failover', 'cache: disarmed', { databaseId: 10, standbyId: 1, on: false });
   });
 
   it('a Redis database on a node is told the standby is built on the panel host for now', async () => {

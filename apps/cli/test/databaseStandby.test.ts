@@ -281,7 +281,7 @@ describe('databases standby', () => {
     expect(process.exitCode).toBe(1);
   });
 
-  it('a standby of a Redis database: received from the primary, built with nothing copied, promoted by hand, and not armed', async () => {
+  it('a standby of a Redis database: received from the primary, built with nothing copied, promoted by hand, and armed as a PostgreSQL one', async () => {
     const replica = (over: Record<string, unknown> = {}) => info({ containerName: 'nd-db-cache-standby', volumeName: 'nd-db-cache-data-sb4', baseBackup: '', replayLsn: '3000', ...over });
     const of = (over: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({ databaseId: 9, engine: 'redis', standby: replica(over), refusal: null, promoteRefusal: null, failover: null, previous: null, streamingRefusal: null, rewindRefusal: null, ...rest });
     const { client: c, standby } = client({ status: vi.fn(async () => of()), create: vi.fn(async () => replica({ status: 'building', phase: 'start' })) });
@@ -289,13 +289,15 @@ describe('databases standby', () => {
     expect(text()).toContain('from the primary (a write is on it within a second of being acknowledged)');
     expect(text()).toContain('Built from');
     expect(text()).toContain('nothing copied: a replica of the primary, which received its data from it');
-    expect(text()).toContain('Automatic failover');
-    expect(text()).toContain('not for this engine: promoted by hand');
+    // Armed and its waits, as for a PostgreSQL standby; no archive behind it.
+    expect(text()).toMatch(/Automatic failover[^\n]*off/);
+    expect(text()).toContain('A primary that is gone');
+    expect(text()).toContain('after 2 min');
+    expect(text()).toContain('after 10 min');
     expect(text()).toContain('ninedeploy databases standby promote 9');
-    expect(text()).not.toContain('ninedeploy databases standby auto-failover');
-    expect(text()).not.toContain('ninedeploy databases standby waits');
+    expect(text()).toContain('ninedeploy databases standby auto-failover 9 on');
+    expect(text()).toContain('Its waits: ninedeploy databases standby waits 9');
     expect(text()).not.toContain('WAL');
-    expect(text()).not.toContain('A primary that is gone');
     // Its link down: how it receives is said, and still no archive.
     const linkDown = client({ status: vi.fn(async () => of({ streaming: false })) });
     await standbyStatusCmd(linkDown.client, '9');
@@ -304,19 +306,28 @@ describe('databases standby', () => {
     // Valkey is the same standby; a panel that does not say the engine is read as PostgreSQL (every other test here).
     const valkey = client({ status: vi.fn(async () => of({}, { engine: 'valkey', standby: null })) });
     await standbyStatusCmd(valkey.client, '9');
-    expect(text()).toContain('It is promoted by hand: the automatic failover is offered for PostgreSQL databases only.');
+    expect(text()).toContain('You promote it by hand, or arm it to take over when the database does not come back.');
     // Created: the engine is read first, and nothing is said of a base backup or of a copy.
     const from_ = out.length;
     await standbyCreate(c, '9');
     expect(standby.status).toHaveBeenCalled();
     expect(out.slice(from_).join('\n')).toContain('a replica of the primary is started on a new volume and receives its data from it. Nothing is copied.');
     expect(out.slice(from_).join('\n')).not.toContain('base backup');
-    // The waits are not this engine's: said before anything is asked of the panel.
+    // Its waits are set as a PostgreSQL standby's, and arming asks first: the question says what it costs for a replica.
     await standbyWaits(c, '9', { goneAfter: '1' });
-    expect(standby.setAutoFailover).not.toHaveBeenCalled();
-    expect(text()).toContain('A standby of a Redis or Valkey database is promoted by hand: the automatic failover and its waits are offered for PostgreSQL databases only.');
-    expect(process.exitCode).toBe(1);
-    process.exitCode = 0;
+    expect(standby.setAutoFailover).toHaveBeenLastCalledWith(9, { goneAfterSeconds: 60 });
+    const asked = standby.setAutoFailover.mock.calls.length;
+    prompts.answer = 'no';
+    await standbyAutoFailover(c, '9', 'on');
+    expect(standby.setAutoFailover.mock.calls.length).toBe(asked);
+    expect(text()).toContain('Aborted');
+    prompts.answer = 'arm';
+    await standbyAutoFailover(c, '9', 'on');
+    expect(standby.setAutoFailover).toHaveBeenLastCalledWith(9, true);
+    const arming = String(vi.mocked(prompt).mock.calls.at(-1)?.[0]);
+    expect(arming).toContain('hands the database to the replica, where it stands');
+    expect(arming).toContain('What the database had not passed on is then missing (with the link up, its last moment; everything since the link went down when it was down)');
+    expect(arming).not.toContain('archive');
     // The cost of a promotion in this engine's words, with the handover and without it.
     prompts.answer = 'promote';
     await standbyPromote(c, '9');
