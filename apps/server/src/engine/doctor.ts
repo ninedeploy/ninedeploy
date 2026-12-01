@@ -484,6 +484,8 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
   // is no longer measured.
   for (const s of readyStandbys) {
     const owner = dbs.find((d) => d.id === s.databaseId);
+    // A standby that lives on a node is on the node's Docker, which this scan does not see (a node's database is skipped the same way): its server is asked when a promotion needs it.
+    if (owner?.serverId != null) continue;
     const name = owner?.name ?? `#${s.databaseId}`;
     const c = containerByName.get(s.containerName);
     if (c ? c.state === 'running' || c.state === 'restarting' : await containerRunning(s.containerName)) continue;

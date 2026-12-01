@@ -220,6 +220,16 @@ describe('doctor scan', () => {
       expect(replica.findings.find((x) => x.kind === 'standby_down')?.detail, engine).toBe('It stopped receiving the database\u2019s writes, so a promotion now would miss everything since. Remove the standby and create it again.');
     }
   });
+  it('says nothing of a standby that lives on a node: its container is on the node\u2019s Docker, not on the panel host\u2019s (a node\u2019s database is skipped the same way)', async () => {
+    host.containers = [];
+    const standby = () => ({ id: 1, databaseId: 1, status: 'ready', containerName: 'nd-db-web-db-standby', volumeName: 'nd-db-web-db-data-sb1', baseBackup: '', phase: null });
+    const onNode = dbRow({ containerName: null, volumeName: null, nodeContainerName: 'nd-db-web-db', nodeVolumeName: 'nd-db-web-db-data', serverId: 3 });
+    const scan = await scanDoctor(createFakeDb({ select: { databases: [onNode], databaseStandbys: [standby()] } }));
+    expect(scan.findings.filter((x) => x.kind === 'standby_down' || x.kind === 'database_down')).toEqual([]);
+    // The same standby on the panel host is named.
+    expect((await scanDoctor(createFakeDb({ select: { databases: [dbRow()], databaseStandbys: [standby()] } }))).findings.map((x) => x.kind)).toContain('standby_down');
+  });
+
   it('names a database that failed over by itself and has no standby, and says of an armed one that the panel acts (N12)', async () => {
     const standby = (over: Record<string, unknown> = {}) => ({
       id: 1, databaseId: 1, status: 'promoted', containerName: 'nd-db-web-db-standby', volumeName: 'nd-db-web-db-data-sb1', baseBackup: 'nd-20261128T110000000Z', phase: null,
