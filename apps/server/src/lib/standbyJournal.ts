@@ -105,6 +105,44 @@ export const attachedSlugs = async (db: DB, databaseId: number): Promise<string[
   return rows.map((r) => r.slug);
 };
 
+// ── synchronous replication ─────────────────────────────────────────────────
+
+/**
+ * Synchronous replication (N12, opt-in per standby): with `synchronous` on
+ * its row, the database's writes wait for the standby while the standby
+ * streams. A PostgreSQL commit returns once the standby flushed it (about
+ * three milliseconds more; measured on postgres:18.7); a Redis or Valkey
+ * database refuses a write while its replica is away or more than ten seconds
+ * behind (measured on redis 8.8.4 and valkey 9.1.4). A standby that does not
+ * stream is not waited for: the measure of the pass tells the database so
+ * within one pass, and tells it again when the standby streams. Measured too:
+ * a PostgreSQL commit waits for ever while no standby is connected, and
+ * `statement_timeout` does not cut the wait; the setting survives a restart
+ * of the primary, where the one of Redis and Valkey is forgotten by one.
+ */
+export interface SyncHands {
+  /** Whether the database's writes wait for a standby now; null while it does not answer. */
+  syncState(d: Database): Promise<boolean | null>;
+  /** Make the database's writes wait for a standby, or for none; a database that does not answer throws. */
+  setSynchronous(d: Database, on: boolean): Promise<void>;
+  /** Whether standby `container` streams from the database now (its link is up). */
+  standbyStreams(d: Database, container: string): Promise<boolean>;
+}
+
+/**
+ * Make the database agree with `want`: asked what it holds, and told when it
+ * differs. Answers whether it agrees; false when it does not answer — nothing
+ * is told then, and the next measure asks again.
+ */
+export async function keepSynchronous(hands: SyncHands, d: Database, want: boolean, log: (line: string) => void): Promise<boolean> {
+  const holds = await hands.syncState(d).catch(() => null);
+  if (holds === null) return false;
+  if (holds === want) return true;
+  await hands.setSynchronous(d, want);
+  log(want ? `The writes of "${d.name}" wait for its standby from now on (synchronous replication).` : `The writes of "${d.name}" no longer wait for its standby.`);
+  return true;
+}
+
 // ── the automatic failover: the waits, and the watch of a primary ──────────
 
 /** How long a primary must be gone (its container not running, gone, or restarting again and again) before an armed standby takes over, until an admin sets another wait. */
@@ -132,8 +170,8 @@ export interface FailoverSettings {
   pauseAfter: number;
 }
 
-/** What an admin may set: the waits, and whether the standby is armed. */
-export type FailoverPatch = Partial<FailoverSettings> & { autoFailover?: boolean };
+/** What an admin may set: the waits, whether the standby is armed, and whether the database's writes wait for it (synchronous replication). */
+export type FailoverPatch = Partial<FailoverSettings> & { autoFailover?: boolean; synchronous?: boolean };
 
 /**
  * The waits to write for a standby: the ones given, the row's ones for the

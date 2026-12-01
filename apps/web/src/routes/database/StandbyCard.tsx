@@ -87,6 +87,12 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
     onSuccess: (_row, on) => settled(on ? t('Automatic failover armed.') : t('Automatic failover disarmed. The standby is promoted by hand only.')),
     onError: (err) => failed(err, t('Could not change the automatic failover')),
   });
+  // Synchronous replication: the database's writes wait for the standby while it streams.
+  const sync = useMutation({
+    mutationFn: (on: boolean) => api.databases.standby.setAutoFailover(db.id, { synchronous: on }),
+    onSuccess: (_row, on) => settled(on ? t('Synchronous replication is on.') : t('Synchronous replication is off.')),
+    onError: (err) => failed(err, t('Could not change synchronous replication')),
+  });
   const promote = useMutation({
     mutationFn: (handover: 'planned' | 'unplanned') => api.databases.standby.promote(db.id, handover === 'unplanned' ? { handover: 'unplanned' } : {}),
     onSuccess: () => settled(t('Promotion started.')),
@@ -115,7 +121,7 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
     },
     onError: (err) => failed(err, t('Could not save the waits')),
   });
-  const busy = create.isPending || promote.isPending || remove.isPending || finalize.isPending || rewind.isPending || arm.isPending || saveWaits.isPending;
+  const busy = create.isPending || promote.isPending || remove.isPending || finalize.isPending || rewind.isPending || arm.isPending || saveWaits.isPending || sync.isPending;
 
   if (!enabled) return null;
   const data = status.data;
@@ -201,6 +207,11 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
             {s.autoFailover && !data.failover && (
               <p className="text-xs text-slate-400" data-testid="standby-armed">{t('Automatic failover is armed.')}</p>
             )}
+            {s.synchronous && (
+              <p className="text-xs text-slate-400" data-testid="standby-synchronous">
+                {s.streaming ? t('Synchronous replication: the database’s writes wait for the standby.') : t('Synchronous replication is on, and the standby does not stream: the database writes alone until it does.')}
+              </p>
+            )}
             {!waitsOpen && (
               <p className="text-xs text-slate-400" data-testid="standby-waits">
                 {t('Waits: a primary gone for {gone}, or silent for {silent}; paused after {pause} automatic failovers a day.', {
@@ -264,6 +275,9 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
               </Button>
               <Button size="sm" variant="secondary" onClick={() => (s.autoFailover ? arm.mutate(false) : setConfirm('arm'))} disabled={busy}>
                 {s.autoFailover ? t('Disarm automatic failover') : t('Arm automatic failover')}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => sync.mutate(!s.synchronous)} disabled={busy}>
+                {s.synchronous ? t('Turn synchronous replication off') : t('Turn synchronous replication on')}
               </Button>
               <Button size="sm" variant="secondary" onClick={() => setConfirm('remove')} disabled={busy}>
                 {t('Remove standby')}

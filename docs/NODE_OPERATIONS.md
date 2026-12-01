@@ -435,9 +435,9 @@ This is how it works on a node.
 
 Deleting the database is refused while the node cannot confirm the standby is gone (`502 node_standby_cleanup_unconfirmed`); `?force=true` names what was left.
 
-Requires agent 0.21.0 or newer (`db.standby`) and a sealed transport; 0.22.0 or newer for the standby to stream from the primary, to bring the previous volume back, and for a standby of a Redis or Valkey database (an agent of 0.21.0 gets the standby on the archive alone, and the card says so). The node owner turns it off with `NINEDEPLOY_AGENT_DATABASES=off` or `NINEDEPLOY_AGENT_PITR=off`, like every other node database feature.
+Requires agent 0.21.0 or newer (`db.standby`) and a sealed transport; 0.22.0 or newer for the standby to stream from the primary, to bring the previous volume back, for a standby of a Redis or Valkey database, and for synchronous replication (an agent of 0.21.0 gets the standby on the archive alone, and the card says so). The node owner turns it off with `NINEDEPLOY_AGENT_DATABASES=off` or `NINEDEPLOY_AGENT_PITR=off`, like every other node database feature.
 
-A Redis or Valkey database on a node has no standby yet: its card and the CLI say that one is built on the panel host for now (`standby_host`), and nothing is built.
+Synchronous replication (the database guide's sections 13 and 14) goes through the agent too, agent 0.22.0 or newer: the database is asked what it holds and told, by the names of the statements and of the commands (`standby.syncState`, `standby.syncOn`, `standby.syncOff`; `replica.syncState`, `replica.syncOn`, `replica.syncOff`), as everything here. With an older agent the creation and the settings are refused (`standby_agent_sync`) and nothing is written.
 
 ## OS security updates (G4.2)
 

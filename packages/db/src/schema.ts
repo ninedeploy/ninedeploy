@@ -2312,6 +2312,8 @@ export const databaseStandbys = sqliteTable(
     handover: text('handover'),
     /** The panel promotes the standby by itself when the primary does not come back (lib/databaseStandby.ts). Off until an admin arms it. */
     autoFailover: integer('auto_failover', { mode: 'boolean' }).notNull().default(false),
+    /** The database's writes wait for this standby (synchronous replication): a commit, for PostgreSQL; a refusal while the standby is away, for a Redis or Valkey database. Off until an admin turns it on. */
+    synchronous: integer('synchronous', { mode: 'boolean' }).notNull().default(false),
     /** The automatic failover's waits, as an admin set them: how long a primary must be gone, how long one that only does not answer must be silent, and after how many automatic failovers of the database in a day the standby built again is left unarmed. */
     goneAfterMs: integer('gone_after_ms').notNull().default(120_000),
     silentAfterMs: integer('silent_after_ms').notNull().default(600_000),

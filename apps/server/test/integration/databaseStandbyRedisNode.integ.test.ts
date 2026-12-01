@@ -60,7 +60,7 @@ const { capture } = await import('../../src/lib/exec.js');
 const { encrypt: encryptSecret } = await import('../../src/lib/crypto.js');
 const { replicaState } = await import('../../src/engine/redisStandby.js');
 const { standbyVolumeName } = await import('../../src/engine/standbySpec.js');
-const { createStandby, finalizeStandby, promoteStandby, standbyStatus } = await import('../../src/lib/databaseStandby.js');
+const { configureFailover, createStandby, finalizeStandby, promoteStandby, standbyStatus, standbyTick } = await import('../../src/lib/databaseStandby.js');
 const { nodeDatabaseRuntime } = await import('../../src/lib/nodeDatabase.js');
 
 let db: DB;
@@ -172,6 +172,28 @@ describe.skipIf(!ENABLED)('a standby of a node’s Redis database (real Docker, 
       await cli(PRIMARY, 'SET', 'last:write', '1');
       await until('the write is on the replica', async () => (await cli(STANDBY, 'GET', 'last:write')).trim() === '"1"', 15_000);
 
+      // Synchronous replication, through the agent: the catalogue's commands by name. On, the database refuses a write with the replica away (measured on the image: at once);
+      // the pass finds the standby not linked and lifts it; linked again, the pass sets it again.
+      const setting = async () => (await cli(PRIMARY, 'CONFIG', 'GET', 'min-replicas-to-write')).trim();
+      await configureFailover(db, d, 1, { synchronous: true }, log);
+      expect(await setting()).toBe('1) "min-replicas-to-write"\n2) "1"');
+      expect((await cli(PRIMARY, 'SET', 'sync:write', '1')).trim()).toBe('OK');
+      await capture('docker', ['stop', STANDBY]);
+      expect((await cli(PRIMARY, 'SET', 'refused', '1')).trim()).toMatch(/^\(error\) NOREPLICAS Not enough good replicas to write\.$/);
+      await standbyTick(db, log);
+      expect(await setting()).toBe('1) "min-replicas-to-write"\n2) "0"');
+      expect((await cli(PRIMARY, 'SET', 'refused', '1')).trim()).toBe('OK');
+      await capture('docker', ['start', STANDBY]);
+      await until(
+        'the database refuses writes without its replica again',
+        async () => {
+          await standbyTick(db, log);
+          return (await setting()) === '1) "min-replicas-to-write"\n2) "1"';
+        },
+        MINUTE,
+      );
+      expect((await cli(STANDBY, 'GET', 'refused')).trim()).toBe('"1"');
+
       // A promotion with the handover: the writes held, the replica caught up, the database's container removed, the replica promoted and saved, the row switched, the volume started under the database's name.
       await promoteStandby(db, d, { handover: 'planned' }, 1, log);
       await until(`standby #${s.id} is promoted`, async () => {
@@ -192,6 +214,8 @@ describe.skipIf(!ENABLED)('a standby of a node’s Redis database (real Docker, 
       expect(await digest(PRIMARY)).toBe(data(800));
       expect((await cli(PRIMARY, 'GET', 'last:write')).trim()).toBe('"1"');
       expect((await cli(PRIMARY, 'SET', 'after:write', '1')).trim()).toBe('OK');
+      // The new container has no setting of synchronous replication: it lived in the old one's memory.
+      expect(await setting()).toBe('1) "min-replicas-to-write"\n2) "0"');
       await expect(capture('docker', ['inspect', STANDBY])).rejects.toThrow(/No such object/i);
       expect(await runtime(after).probeCredentials(10, 1_000)).toBe(true);
 

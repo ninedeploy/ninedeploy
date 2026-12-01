@@ -114,6 +114,7 @@ function describe(s: DatabaseStandbyInfo, cache = false): void {
     else kv('Behind the primary', c.dim('unknown'));
   }
   if (s.status === 'ready' || s.status === 'building') kv('Automatic failover', s.autoFailover ? (s.status === 'building' ? 'armed (watched once it is ready)' : 'armed') : 'off');
+  if (s.status === 'ready' || s.status === 'building') kv('Synchronous replication', s.synchronous ? (s.status === 'building' ? 'on (the writes of the database wait for it once it streams)' : s.streaming ? 'on: the writes of the database wait for the standby' : 'on, and the standby does not stream: the database writes alone until it does') : 'off');
   if (s.status === 'ready') describeWaits(s);
   kv('Built from', builtFrom(s, cache));
   kv('Container', `${s.containerName} (volume ${s.volumeName})`);
@@ -147,6 +148,7 @@ export async function standbyStatusCmd(client: NineDeployClient, dbIdStr: string
     if (s.streamingRefusal) info(s.streamingRefusal.message);
     info(`Automatic failover: ninedeploy databases standby auto-failover ${id} ${s.standby.autoFailover ? 'off' : 'on'}`);
     info(`Its waits: ninedeploy databases standby waits ${id}`);
+    info(`Synchronous replication: ninedeploy databases standby sync ${id} ${s.standby.synchronous ? 'off' : 'on'}`);
   }
   // The volume kept from before the newest promotion, whatever became of the standbys built since (one is built again
   // after an armed standby took over, so that the promotion is not the newest row any more): deleted, or brought back as the standby.
@@ -165,9 +167,9 @@ export async function standbyStatusCmd(client: NineDeployClient, dbIdStr: string
 export async function standbyCreate(
   client: NineDeployClient,
   dbIdStr: string,
-  opts: { autoFailover?: boolean; goneAfter?: string; silentAfter?: string; pauseAfter?: string } = {},
+  opts: { autoFailover?: boolean; synchronous?: boolean; goneAfter?: string; silentAfter?: string; pauseAfter?: string } = {},
 ): Promise<void> {
-  const usage = 'Usage: ninedeploy databases standby create <dbId> [--auto-failover] [--gone-after <minutes>] [--silent-after <minutes>] [--pause-after <count>]';
+  const usage = 'Usage: ninedeploy databases standby create <dbId> [--auto-failover] [--synchronous] [--gone-after <minutes>] [--silent-after <minutes>] [--pause-after <count>]';
   const id = num(dbIdStr, usage);
   if (id === null) return;
   const waits = waitsOf(opts);
@@ -181,10 +183,11 @@ export async function standbyCreate(
   try { before = await spinner('Reading the standby', () => client.databases.standby.status(id)); } catch (err) { fail(err); return; }
   const cache = isCache(before);
   let s: DatabaseStandbyInfo;
-  try { s = await spinner('Building the standby', () => client.databases.standby.create(id, { autoFailover: opts.autoFailover === true, ...waits })); } catch (err) { fail(err); return; }
+  try { s = await spinner('Building the standby', () => client.databases.standby.create(id, { autoFailover: opts.autoFailover === true, synchronous: opts.synchronous === true, ...waits })); } catch (err) { fail(err); return; }
   if (cache) success(`Standby #${s.id} is being built: a replica of the primary is started on a new volume and receives its data from it. Nothing is copied.`);
   else success(`Standby #${s.id} is being built from base backup ${s.baseBackup || 'the newest one'}: its volume is a copy of the data directory.`);
   if (opts.autoFailover) info('It is armed for the automatic failover, and watched from the moment it is ready.');
+  if (opts.synchronous) info('Synchronous replication: the writes of the database wait for the standby from the moment it streams.');
   if (Object.keys(waits).length) info(`Its waits: a primary gone for ${waitLabel(s.goneAfterSeconds)}, or silent for ${waitLabel(s.silentAfterSeconds)}; paused after ${s.pauseAfter} automatic failovers a day.`);
   info(`Follow it with: ninedeploy databases standby status ${id}`);
 }
@@ -249,6 +252,26 @@ export async function standbyAutoFailover(client: NineDeployClient, dbIdStr: str
   let s: DatabaseStandbyInfo;
   try { s = await spinner(onOff === 'on' ? 'Arming the automatic failover' : 'Disarming the automatic failover', () => client.databases.standby.setAutoFailover(id, onOff === 'on')); } catch (err) { fail(err); return; }
   success(onOff === 'on' ? `Standby #${s.id} is armed: it takes over when the primary does not come back.` : `Standby #${s.id} is disarmed: it is promoted by hand only.`);
+}
+
+/** `sync <dbId> <on|off>`: with synchronous replication the writes of the database wait for the standby while it streams, so that a failure of the database loses nothing it acknowledged. A standby that does not stream is not waited for (the panel lifts it within thirty seconds, and sets it again when it streams). */
+export async function standbySync(client: NineDeployClient, dbIdStr: string, onOff: string): Promise<void> {
+  const usage = 'Usage: ninedeploy databases standby sync <dbId> <on|off>';
+  const id = num(dbIdStr, usage);
+  if (id === null) return;
+  if (onOff !== 'on' && onOff !== 'off') {
+    error(usage);
+    process.exitCode = 1;
+    return;
+  }
+  let s: DatabaseStandbyInfo;
+  try { s = await spinner(onOff === 'on' ? 'Turning synchronous replication on' : 'Turning synchronous replication off', () => client.databases.standby.setAutoFailover(id, { synchronous: onOff === 'on' })); } catch (err) { fail(err); return; }
+  if (onOff === 'on') {
+    success(`Standby #${s.id}: the writes of the database wait for it while it streams.`);
+    if (s.status === 'building') info('It is built first: the database is told once the standby is ready and streams.');
+    else if (!s.streaming) info('The standby does not stream now: the database is told once it does.');
+    info('A standby that stops streaming is not waited for from thirty seconds on, and is again once it streams: until then the database writes alone.');
+  } else success(`Standby #${s.id}: the writes of the database no longer wait for it.`);
 }
 
 export async function standbyRemove(client: NineDeployClient, dbIdStr: string, opts: { yes?: boolean } = {}): Promise<void> {

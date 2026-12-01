@@ -53,7 +53,7 @@ import { nodeStudioState, clearNodeStudioForMutation, startNodeStudioForDatabase
 import { attachmentHostMismatch, fanoutDatabaseHostRefusal } from '../lib/remoteDatabaseRefusal.js';
 import { assertNoRunningUpgrade } from '../lib/databaseUpgrade.js';
 import { settleNamedVersion } from '../lib/databaseVersion.js';
-import { assertNoStandbyPromotion, discardStandby, liveStandby } from '../lib/databaseStandby.js';
+import { assertNoStandbyPromotion, discardStandby, liveStandby, releaseSynchronousStandby } from '../lib/databaseStandby.js';
 // ── end 0.16 T6 ──
 
 /** Docker volume names only: prevents `existingVolume` from becoming a bind
@@ -638,6 +638,9 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
         // N12: a standby is a copy, not a backup. On a node too its container and its volume go with the database, before anything else is removed there.
         const nodeStandby = await liveStandby(app.db, d.id);
         if (nodeStandby) {
+          // N12: synchronous replication is lifted while the database still answers there: its volume keeps the setting, and a volume started again must not wait for a standby that is gone with the database. With force, what could not be lifted is left as it is.
+          if (force) await releaseSynchronousStandby(app.db, d, dbLog).catch(() => undefined);
+          else await releaseSynchronousStandby(app.db, d, dbLog);
           try { await discardStandby(app.db, d, nodeStandby, dbLog); }
           catch {
             if (!force) throw new HttpError(502, 'node_standby_cleanup_unconfirmed', 'The node could not confirm removing the standby; the database record and data were retained. Retry when the node is back, or pass ?force=true to delete the record and leave the standby on the node.');
@@ -658,6 +661,8 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
           orphanedOnNode = (orphanedOnNode ? orphanedOnNode + ' ' : '') + `${runtime.container} (volume ${runtime.volume}, network ${runtime.network}) may still run on node #${d.serverId}: remove it there with docker rm -f ${runtime.container}.`;
         }
       } else {
+        // N12: synchronous replication is lifted while the database still answers: its volume keeps the setting, and a retained volume started again must not wait for a standby that is gone with the database.
+        await releaseSynchronousStandby(app.db, d, dbLog);
         await stopDatabase(d, dbLog);
         // N12: a standby is a copy, not a backup: its container and its volume
         // go with the database. The volume a promoted standby brought is the

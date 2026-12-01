@@ -199,6 +199,35 @@ describe('doctor scan', () => {
       expect(await scan([row]), JSON.stringify(row)).toEqual([]);
     }
   });
+  it('names a standby the database is set to wait for that does not stream, in the engine’s words, and one on a node too; nothing while it streams, is not waited for, or is down (N12)', async () => {
+    const standby = (over: Record<string, unknown> = {}) => ({ id: 1, databaseId: 1, status: 'ready', containerName: 'nd-db-web-db-standby', volumeName: 'nd-db-web-db-data-sb1', baseBackup: '', phase: null, ...over });
+    const scan = async (rows: ReturnType<typeof standby>[], engine = 'postgres', database: Record<string, unknown> = {}) =>
+      (await scanDoctor(createFakeDb({ select: { databases: [dbRow({ engine, ...database })], databaseStandbys: rows } }))).findings.filter((x) => x.kind === 'standby_sync_waiting');
+    // The standby runs (so it is not the one that is down), and does not stream.
+    host.containers = [{ Names: 'nd-db-web-db-standby', State: 'running', Image: 'postgres:18' }];
+    expect(await scan([standby({ synchronous: true, streaming: true })])).toEqual([]);
+    expect(await scan([standby({ synchronous: false, streaming: false })])).toEqual([]);
+    expect(await scan([standby({ streaming: false })])).toEqual([]);
+    const waiting = await scan([standby({ synchronous: true, streaming: false })]);
+    expect(waiting.map((x) => x.id)).toEqual(['standby_sync_waiting:1']);
+    expect(waiting[0]).toMatchObject({ severity: 'warn', action: null, target: { type: 'database', name: 'DB', id: 1 } });
+    expect(waiting[0]?.title).toBe('The standby of "DB" does not stream, and the database is set to wait for it (synchronous replication)');
+    expect(waiting[0]?.detail).toBe(
+      'A commit on the database waits for the standby while it is connected, and the panel lifts that within one pass (thirty seconds). Until the standby streams again the database writes alone, and what it committed since is lost if the primary fails. Bring the standby back, or turn synchronous replication off.',
+    );
+    for (const engine of ['redis', 'valkey']) {
+      expect((await scan([standby({ synchronous: true, streaming: false })], engine))[0]?.detail, engine).toBe(
+        'The database refuses a write while the standby is away, and the panel lifts that within one pass (thirty seconds). Until the standby is linked again the database writes alone, and what it wrote since is missing if the database fails. Bring the standby back, or turn synchronous replication off.',
+      );
+    }
+    // Down: that is the finding, and this one keeps out of its way.
+    host.containers = [];
+    const all = (await scanDoctor(createFakeDb({ select: { databases: [dbRow()], databaseStandbys: [standby({ synchronous: true, streaming: false })] } }))).findings.filter((x) => x.kind.startsWith('standby'));
+    expect(all.map((x) => x.kind)).toEqual(['standby_down']);
+    // On a node too: its row says whether it streams (its container is on the node's Docker).
+    const onNode = dbRow({ containerName: null, volumeName: null, nodeContainerName: 'nd-db-web-db', nodeVolumeName: 'nd-db-web-db-data', serverId: 3 });
+    expect((await scan([standby({ synchronous: true, streaming: false })], 'postgres', onNode)).map((x) => x.id)).toEqual(['standby_sync_waiting:1']);
+  });
   it('names a standby of a database that is not running, and nothing while it replays or is not ready yet (N12)', async () => {
     const standby = (over: Record<string, unknown> = {}) => ({ id: 1, databaseId: 1, status: 'ready', containerName: 'nd-db-web-db-standby', volumeName: 'nd-db-web-db-data-sb1', baseBackup: 'nd-20261128T110000000Z', phase: null, ...over });
     const scan = async (rows: ReturnType<typeof standby>[]) => (await scanDoctor(createFakeDb({ select: { databases: [dbRow()], databaseStandbys: rows } }))).findings.filter((x) => x.kind === 'standby_down');

@@ -246,6 +246,32 @@ export async function resumeWrites(engine: string, container: string, password: 
   if (answer !== 'OK') throw new Error(`The primary did not let its writes go: ${answer ?? 'it does not answer'}`);
 }
 
+/**
+ * Synchronous replication, the Redis way: `min-replicas-to-write`. With
+ * 1, the database refuses a write while no replica is linked, or one more
+ * than ten seconds behind (`min-replicas-max-lag`, the default; measured on
+ * redis 8.8.4 and valkey 9.1.4: refused at once with the replica stopped,
+ * after about eleven seconds with it paused). In the server's memory alone,
+ * as the server runs without a config file: a restart of the database forgets
+ * it, and lib/cacheStandby.ts sets it again.
+ */
+export async function replicaWrites(engine: string, container: string, password: string, on: boolean): Promise<void> {
+  const answer = await ask(engine, container, password, 'CONFIG', 'SET', 'min-replicas-to-write', on ? '1' : '0');
+  if (answer !== 'OK') throw new Error(`The database was not told to ${on ? 'refuse writes without its standby' : 'write without its standby'}: ${answer ?? 'it does not answer'}`);
+}
+
+/** Whether the database's writes wait for a replica now (`min-replicas-to-write`); null while the server does not answer. */
+export async function replicaWritesNow(engine: string, container: string, password: string): Promise<boolean | null> {
+  const reply = await ask(engine, container, password, 'CONFIG', 'GET', 'min-replicas-to-write');
+  return reply === null ? null : minReplicasOf(reply) > 0;
+}
+
+/** What a `CONFIG GET min-replicas-to-write` reply names, as the cli prints a list (`1) "min-replicas-to-write"`, `2) "1"`; measured on redis:8.8): 0 when nothing reads as a number. */
+export function minReplicasOf(reply: string): number {
+  const value = /^2\) "?(\d+)"?$/m.exec(reply);
+  return value ? Number(value[1]) : 0;
+}
+
 /** The standby ends its replication and becomes the primary: from here it takes writes. */
 export async function promoteReplica(engine: string, container: string, password: string): Promise<void> {
   const answer = await ask(engine, container, password, 'REPLICAOF', 'NO', 'ONE');

@@ -71,6 +71,23 @@
  * finalize, which takes the newest promotion whose volume is still kept,
  * whatever became of the standbys built since.
  *
+ * Synchronous replication (opt-in per standby: `synchronous` on its row).
+ * While the standby streams, the primary's commits wait for it
+ * (`synchronous_standby_names = 'FIRST 1 (walreceiver)'`, by `ALTER SYSTEM`:
+ * it survives a restart of the primary); a commit returns once the standby
+ * flushed it, so the crash of the primary loses nothing it acknowledged. The
+ * measure of the pass makes the primary agree with the row, asking what it
+ * holds and telling it only when it differs: a standby that does not stream is
+ * not waited for (told so within one pass; measured: a commit waits for ever
+ * while no standby is connected, and no statement timeout cuts that wait),
+ * and it is again once it streams. It is lifted before a standby is removed,
+ * before the handover's WAL switch, and after every promotion (a base backup
+ * copies the file the primary kept it in); a volume brought back by a rewind
+ * has it dropped by the rewind's script; a database that is deleted is told
+ * while its primary still answers, and one that cannot be asked refuses the
+ * removal and the deletion. The standby built again after a promotion keeps
+ * it. A session that must not wait sets `synchronous_commit = local`.
+ *
  * The waits are the standby row's (`gone_after_ms`, `silent_after_ms`,
  * `pause_after`), two, ten minutes and three until an admin sets them: a
  * large database may take longer than ten minutes to recover, and is given
@@ -83,7 +100,7 @@ import { conflict, type HttpError } from './errors.js';
 import { createLogger } from './log.js';
 import type { DatabaseStandbyInfo } from '@ninedeploy/schemas';
 // The engine-neutral part of a standby's journal (a leaf: this journal and the one of a Redis or Valkey standby share it without loading each other).
-import { asRefusal, attachedSlugs, DAY_MS, type FailoverPatch, type FailoverPlan, type FailoverSettings, failoverPlan, failoverSettings, lookAtPrimary, resetWatch, resetWatches, type KeptVolume, keptVolume, LIVE_STATUSES, liveStandby, load, loadDatabase, message, newestPromotion, newestStandby, refuse, refusalOf, set, standbyInfo, standbyRefusal } from './standbyJournal.js';
+import { asRefusal, attachedSlugs, DAY_MS, type FailoverPatch, type FailoverPlan, type FailoverSettings, failoverPlan, failoverSettings, lookAtPrimary, resetWatch, resetWatches, type KeptVolume, keptVolume, keepSynchronous, LIVE_STATUSES, liveStandby, load, loadDatabase, message, newestPromotion, newestStandby, refuse, refusalOf, set, standbyInfo, standbyRefusal, type SyncHands } from './standbyJournal.js';
 import { assertNoRunningUpgrade } from './databaseUpgrade.js';
 import { isReplicaEngine } from '../engine/redisStandby.js';
 import {
@@ -96,7 +113,7 @@ import { lsnBytes, PITR_SEGMENT_BYTES, type PitrInventory, readPitrInventory, ta
 import { pitrArchiveOf } from '../engine/pitrArchive.js';
 import { attachDatabaseToServiceBridges, containerRunning, probeDatabaseCredentials, removeVolume, startDatabase, volumeExists, withDatabaseMaintenance } from '../engine/database.js';
 import {
-  allowStandbyReplication, containerFacts, createStandbyVolume, prepareStandbyVolume, primaryLsn, promoteStandby as promoteStandbyContainer, removePrimaryContainer, resetRestoreSetting,
+  allowStandbyReplication, containerFacts, createStandbyVolume, prepareStandbyVolume, primaryLsn, promoteStandby as promoteStandbyContainer, removePrimaryContainer, resetRestoreSetting, setSynchronous, synchronousNow,
   rewindPreviousVolume, setPrimaryReadOnly, standbyContainerName, standbySpec, standbyState, standbyVolumeName, startStandby, stopAndRemoveStandby, switchWal, streamingNow, type ContainerFacts, type StandbyState,
 } from '../engine/postgresStandby.js';
 
@@ -156,6 +173,12 @@ export interface StandbyDeps {
   stopStandby(container: string, log: (line: string) => void): Promise<void>;
   start(d: Database, log: (line: string) => void): Promise<void>;
   resetRestoreSetting(d: Database): Promise<void>;
+  /** Whether the primary's commits wait for a standby now (`synchronous_standby_names`); null while it does not answer. */
+  syncState(d: Database): Promise<boolean | null>;
+  /** Make the primary's commits wait for a standby (`FIRST 1 (walreceiver)`), or for none. */
+  setSynchronous(d: Database, on: boolean): Promise<void>;
+  /** Whether standby `container` streams from the primary now (its WAL receiver is connected). */
+  standbyStreams(d: Database, container: string): Promise<boolean>;
   probe(d: Database): Promise<boolean>;
   /** Put the database's container on the bridges of the services attached to it. */
   attachBridges(d: Database, serviceSlugs: string[], log: (line: string) => void): Promise<void>;
@@ -217,6 +240,15 @@ export const standbyDeps: StandbyDeps = {
   stopStandby: (container, log) => stopAndRemoveStandby(container, log),
   start: (d, log) => startDatabase(d, log),
   resetRestoreSetting: (d) => resetRestoreSetting(d),
+  syncState: async (d) => {
+    try {
+      return await synchronousNow(d);
+    } catch {
+      return null; // it does not answer
+    }
+  },
+  setSynchronous: (d, on) => setSynchronous(d, on),
+  standbyStreams: async (d, container) => streamingNow(await standbyState(container, userOf(d))),
   probe: (d) => probeDatabaseCredentials(d, 45, 2_000),
   attachBridges: (d, slugs, log) => attachDatabaseToServiceBridges(d, slugs, log),
   maintenance: (d, log, op) => withDatabaseMaintenance(d, log, op),
@@ -377,6 +409,27 @@ export async function discardStandby(db: DB, d: Database, s: Pick<DatabaseStandb
   if (await hands.volumeExists(s.volumeName)) await hands.removeVolume(s.volumeName, log);
 }
 
+/**
+ * A database is about to be deleted: its commits must not wait for its
+ * standby once the standby is gone with it. Told while the primary still
+ * answers — on the panel host before the database is stopped, on a node
+ * before anything is removed there. A primary that does not answer while the
+ * row says it waits refuses: its volume keeps the setting (it survives a
+ * restart), and a retained volume started again under a new database must not
+ * wait for a standby that is no more. A Redis or Valkey database forgets its
+ * setting when it stops: there is nothing to tell.
+ */
+export async function releaseSynchronousStandby(db: DB, d: Database, log: (line: string) => void, deps?: StandbyDeps): Promise<void> {
+  const s = await liveStandby(db, d.id);
+  if (!s?.synchronous || isReplicaEngine(d.engine)) return;
+  const row = hostView(d);
+  const hands = deps ?? (await standbyDepsFor(db, row));
+  if ((await hands.syncState(row).catch(() => null)) === null) {
+    throw refuse(409, 'standby_sync_primary', 'The database does not answer, and its commits wait for its standby (synchronous replication). Start the database first: the standby is let go before the database is deleted.');
+  }
+  await keepSynchronous(hands, row, false, log);
+}
+
 // ── build ──────────────────────────────────────────────────────────────────
 
 const buildsRunning = new Set<number>();
@@ -396,10 +449,10 @@ export async function createStandby(
   actor: number | null,
   log: (line: string) => void,
   deps?: StandbyDeps,
-  opts: { autoFailover?: boolean; fromBaseBackup?: string; note?: string; settings?: Partial<FailoverSettings>; rewind?: boolean } = {},
+  opts: { autoFailover?: boolean; synchronous?: boolean; fromBaseBackup?: string; note?: string; settings?: Partial<FailoverSettings>; rewind?: boolean } = {},
 ): Promise<DatabaseStandby> {
   // A standby of a Redis or Valkey database has its own journal: nothing is copied for it, and its previous volume comes back as any volume would.
-  if (isReplicaEngine(d.engine)) return createCacheStandby(db, d, actor, log, deps as unknown as CacheStandbyDeps | undefined, { rewind: opts.rewind, autoFailover: opts.autoFailover, settings: opts.settings, note: opts.note });
+  if (isReplicaEngine(d.engine)) return createCacheStandby(db, d, actor, log, deps as unknown as CacheStandbyDeps | undefined, { rewind: opts.rewind, autoFailover: opts.autoFailover, synchronous: opts.synchronous, settings: opts.settings, note: opts.note });
   const row = hostView(d);
   const why = standbyRefusal(row);
   if (why) throw why;
@@ -408,6 +461,8 @@ export async function createStandby(
   const hands = deps ?? (await standbyDepsFor(db, row));
   // A node whose agent cannot build a standby says so before a row is written.
   await hands.assertHost?.(row);
+  // Synchronous replication needs the statements of the streaming release: a node's agent too old to stream is too old for it. Said before a row is written.
+  if (opts.synchronous && !(await hands.canStream(row))) throw refuse(409, 'standby_agent_sync', `The node's agent is too old for synchronous replication; it needs ${AGENT_STANDBY_STREAMING_VERSION} or newer.`);
   // The previous volume brought back: the one the newest promotion left and that is still kept — no other can.
   let promotion: KeptVolume | null = null;
   if (opts.rewind) {
@@ -420,7 +475,7 @@ export async function createStandby(
     .insert(databaseStandbys)
     .values({
       databaseId: d.id, containerName: standbyContainerName(d.slug), volumeName: promotion?.volumeName ?? '', baseBackup: promotion ? '' : (opts.fromBaseBackup ?? ''), status: 'building',
-      phase: promotion ? 'rewind' : opts.fromBaseBackup ? 'prepare' : 'backup', autoFailover: opts.autoFailover === true, ...failoverSettings(opts.settings), createdByUserId: actor,
+      phase: promotion ? 'rewind' : opts.fromBaseBackup ? 'prepare' : 'backup', autoFailover: opts.autoFailover === true, synchronous: opts.synchronous === true, ...failoverSettings(opts.settings), createdByUserId: actor,
     })
     .returning()
     .catch((err: unknown) => {
@@ -438,7 +493,7 @@ export async function createStandby(
   } else {
     // The volume is named once the id is known: unique per standby, so a retry never meets a leftover.
     await set(db, standbyId, { volumeName: standbyVolumeName(d.slug, standbyId) });
-    void audit(db, actor, 'database.standby_create', d.name, { databaseId: d.id, standbyId, autoFailover: opts.autoFailover === true });
+    void audit(db, actor, 'database.standby_create', d.name, { databaseId: d.id, standbyId, autoFailover: opts.autoFailover === true, synchronous: opts.synchronous === true });
   }
   void runStandbyBuild(db, standbyId, log, hands)
     .then(async () => {
@@ -627,18 +682,23 @@ async function startStreamingIfPossible(d: Database, s: DatabaseStandby, hands: 
   });
 }
 
-/** The scheduler's pass over one ready standby: its lag (and whether it streams), a start with streaming if it lacks one and its host can, and whether it answers at all. */
+/** The scheduler's pass over one ready standby: its lag (and whether it streams), a start with streaming if it lacks one and its host can, whether it answers at all, and — for one whose row says the database's writes wait for it — the database told so while it streams, and told not to while it does not. */
 export async function measureStandby(db: DB, s: DatabaseStandby, deps?: StandbyDeps, log: (line: string) => void = () => undefined): Promise<void> {
   const d = await loadDatabase(db, s.databaseId);
   const hands = deps ?? (await standbyDepsFor(db, d));
   const facts = await hands.containerFacts(s.containerName);
   if (!facts || facts.status !== 'running') {
     if (s.error !== STANDBY_DOWN) await set(db, s.id, { error: STANDBY_DOWN, lagBytes: null, streaming: false });
+    // A standby that is down streams nothing: the primary's commits must not wait for it (synchronous replication).
+    if (s.synchronous) await keepSynchronous(hands, d, false, log);
     return;
   }
-  await set(db, s.id, { ...(await lagOf(d, s, hands)), ...(s.error ? { error: null } : {}) });
-  // Only a command without `primary_conninfo` is looked at: a standby that streams and fell back to the archive catches up by itself (measured).
+  const lag = await lagOf(d, s, hands);
+  await set(db, s.id, { ...lag, ...(s.error ? { error: null } : {}) });
+  // Only a command without `primary_conninfo` is looked at because a standby that streams and fell back to the archive catches up by itself (measured).
   if (!facts.streaming) await startStreamingIfPossible(d, s, hands, log);
+  // Synchronous replication: the primary's commits wait for this standby while it streams, and for none while it does not (asked what it holds, and told only when it differs).
+  if (s.synchronous) await keepSynchronous(hands, d, lag.streaming, log);
 }
 
 /** Remove a standby that is ready: its container and its volume. The archive's base backup stays. */
@@ -652,6 +712,12 @@ export async function removeStandby(db: DB, d: Database, actor: number | null, l
   // A standby of a Redis or Valkey database has its own journal.
   if (isReplicaEngine(d.engine)) return removeCacheStandby(db, d, actor, log, deps as unknown as CacheStandbyDeps | undefined);
   const hands = deps ?? (await standbyDepsFor(db, hostView(d)));
+  // Synchronous replication: the primary must not wait for a standby that goes. Asked what it holds, whatever the row says (a setting left behind goes too). A primary
+  // that does not answer while the row says it waits refuses the removal: its volume keeps the setting, and a volume started again must not wait for a standby that is no more.
+  if (s.synchronous && (await hands.syncState(hostView(d)).catch(() => null)) === null) {
+    throw refuse(409, 'standby_sync_primary', 'The database does not answer, and its commits wait for the standby (synchronous replication). Start the database first: the standby is let go before it is removed.');
+  }
+  await keepSynchronous(hands, hostView(d), false, log);
   await hands.stopStandby(s.containerName, log);
   if (await hands.volumeExists(s.volumeName)) await hands.removeVolume(s.volumeName, log);
   await set(db, s.id, { status: 'removed' });
@@ -665,22 +731,51 @@ export async function removeStandby(db: DB, d: Database, actor: number | null, l
  * being built can be armed, so that it is watched from the moment it is
  * ready. A wait that is shortened while a failover is waiting brings it
  * forward to the next look; one that is lengthened pushes it back.
+ *
+ * `synchronous` (synchronous replication, the same for every engine): a
+ * standby that is ready has its database answer for the change before the row
+ * has it, and is told at once; the measure of the pass tells the database
+ * again whenever it differs from the row. A standby being built is told when
+ * it is ready and streams. A change of it needs the hands of the standby's
+ * engine and host (`deps`, else the database's own), and `log` says what the
+ * database was told.
  */
-export async function configureFailover(db: DB, d: Database, actor: number | null, patch: FailoverPatch): Promise<DatabaseStandby> {
+export async function configureFailover(db: DB, d: Database, actor: number | null, patch: FailoverPatch, log?: (line: string) => void, deps?: StandbyDeps): Promise<DatabaseStandby> {
   const s = await liveStandby(db, d.id);
   if (!s) throw conflict('This database has no standby.');
   if (s.status === 'promoting') throw refuse(409, 'database_standby_promoting', 'A promotion of the standby is running; wait until it is done.');
   const settings = failoverSettings(patch, s);
   const waitsGiven = patch.goneAfterMs !== undefined || patch.silentAfterMs !== undefined || patch.pauseAfter !== undefined;
-  await set(db, s.id, { ...settings, ...(patch.autoFailover === undefined ? {} : { autoFailover: patch.autoFailover }) });
+  // The database answers for synchronous replication before the row changes (lib/standbyJournal.ts `SyncHands`): the hands of this standby's engine and host.
+  let sync: SyncHands | null = null;
+  if (patch.synchronous !== undefined && s.status === 'ready') {
+    const row = hostView(d);
+    if (isReplicaEngine(d.engine)) sync = await cacheHandsFor(db, row, deps as unknown as CacheStandbyDeps | undefined);
+    else {
+      const hands = deps ?? (await standbyDepsFor(db, row));
+      // The statements are the streaming release's: a node's agent too old to stream is too old for it.
+      if (patch.synchronous && !(await hands.canStream(row))) throw refuse(409, 'standby_agent_sync', `The node's agent is too old for synchronous replication; it needs ${AGENT_STANDBY_STREAMING_VERSION} or newer.`);
+      sync = hands;
+    }
+    if ((await sync.syncState(row).catch(() => null)) === null) {
+      throw refuse(409, 'standby_sync_primary', `The database does not answer, so its writes cannot be made to ${patch.synchronous ? 'wait for' : 'stop waiting for'} the standby now. Start it first.`);
+    }
+  }
+  await set(db, s.id, { ...settings, ...(patch.autoFailover === undefined ? {} : { autoFailover: patch.autoFailover }), ...(patch.synchronous === undefined ? {} : { synchronous: patch.synchronous }) });
   if (patch.autoFailover === false) resetWatch(s.id);
   const waits = { databaseId: d.id, standbyId: s.id, ...settings };
+  if (patch.synchronous !== undefined) {
+    const on = patch.synchronous;
+    void audit(db, actor, 'database.standby_sync', `${d.name}: synchronous replication ${on ? 'on' : 'off'}`, { databaseId: d.id, standbyId: s.id, on });
+  }
   if (patch.autoFailover !== undefined) {
     const on = patch.autoFailover;
     void audit(db, actor, 'database.standby_auto_failover', `${d.name}: ${on ? 'armed' : 'disarmed'}`, { databaseId: d.id, standbyId: s.id, on, ...(waitsGiven ? waits : {}) });
   } else if (waitsGiven) {
     void audit(db, actor, 'database.standby_failover_settings', `${d.name}: gone ${settings.goneAfterMs / 1000} s, silent ${settings.silentAfterMs / 1000} s, paused after ${settings.pauseAfter}`, waits);
   }
+  // Told at once, while the standby streams (one that does not is not waited for; the measure of the pass sets it again when it does).
+  if (sync && patch.synchronous !== undefined) await keepSynchronous(sync, hostView(d), patch.synchronous && (await sync.standbyStreams(hostView(d), s.containerName)), log ?? (() => undefined));
   return load(db, s.id);
 }
 
@@ -802,6 +897,8 @@ export async function finishPromotion(db: DB, standbyId: number, log: (line: str
           if (!(await hands.containerRunning(d.containerName!))) throw new Error('The primary does not answer.');
           await step('catchup');
           await hands.setReadOnly(d, true);
+          // Synchronous replication: nothing is waited for from here — the switch's own commit would be, and the standby is about to be the primary.
+          if (s.synchronous) await hands.setSynchronous(d, false);
           const switchAt = await hands.switchWal(d);
           await step('drain');
           await waitReplay(hands, s.containerName, user, switchAt, CATCHUP_TIMEOUT_MS, 'the standby did not replay up to the WAL switch');
@@ -858,6 +955,9 @@ export async function finishPromotion(db: DB, standbyId: number, log: (line: str
     await hands.waitReady(d.containerName!);
     if (!(await hands.probe(d))) throw new Error('The promoted database did not accept the stored credentials.');
     await hands.resetRestoreSetting(d);
+    // Nor does the new primary keep `synchronous_standby_names`: a base backup copies the data directory with the file the primary kept it in, and a primary waits for no standby until a standby of its own streams (the measure of the pass sets it).
+    // A host that cannot stream has no statement for it, and never had a standby that was waited for.
+    if (await hands.canStream(d)) await hands.setSynchronous(d, false);
     await hands.attachBridges(d, await attachedSlugs(db, d.id), log);
     await db.update(databases).set({ status: 'running' }).where(eq(databases.id, d.id));
     await set(db, standbyId, { status: 'promoted', promotedAt: new Date(), phase: 'backup', lagBytes: null, replayLsn: null, streaming: false, error: null });
@@ -891,6 +991,7 @@ async function rebuildAfterPromotion(db: DB, d: Database, s: DatabaseStandby, la
   try {
     await createStandby(db, d, null, log, deps, {
       autoFailover: !paused,
+      synchronous: s.synchronous === true,
       fromBaseBackup: label,
       settings: { goneAfterMs: s.goneAfterMs, silentAfterMs: s.silentAfterMs, pauseAfter: s.pauseAfter },
       ...(paused ? { note: `The automatic failover is paused: this database failed over by itself ${automatic.length} times in 24 hours. Arm the standby again by hand once the cause is found.` } : {}),

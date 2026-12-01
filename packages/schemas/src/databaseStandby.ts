@@ -40,6 +40,8 @@ export const databaseStandby = z.object({
   handover: z.enum(['planned', 'unplanned']).nullable(),
   /** The panel promotes the standby by itself when the primary does not come back; off until an admin arms it. */
   autoFailover: z.boolean(),
+  /** Synchronous replication: the database's writes wait for this standby. For PostgreSQL a commit returns once the standby flushed it; for Redis and Valkey the database refuses writes while the standby is away. */
+  synchronous: z.boolean(),
   /** The automatic failover's waits: a primary gone this long hands the database to the standby, and one whose container only does not answer this long. */
   goneAfterSeconds: z.number().int(),
   silentAfterSeconds: z.number().int(),
@@ -116,8 +118,8 @@ export const standbyWaits = z.object({
 });
 export type StandbyWaits = z.infer<typeof standbyWaits>;
 
-/** POST /v1/databases/:id/standby. `autoFailover` arms the standby for the automatic failover; it is watched from the moment it is ready. The waits are the standby's from then on. */
-export const databaseStandbyCreate = standbyWaits.extend({ autoFailover: z.boolean().default(false) }).strict();
+/** POST /v1/databases/:id/standby. `autoFailover` arms the standby for the automatic failover; it is watched from the moment it is ready. `synchronous` makes the database's writes wait for the standby once it streams. The waits are the standby's from then on. */
+export const databaseStandbyCreate = standbyWaits.extend({ autoFailover: z.boolean().default(false), synchronous: z.boolean().default(false) }).strict();
 export type DatabaseStandbyCreate = z.infer<typeof databaseStandbyCreate>;
 
 /**
@@ -125,9 +127,9 @@ export type DatabaseStandbyCreate = z.infer<typeof databaseStandbyCreate>;
  * A wait that is not given stays as it is. The standby built again after a failover is given the same waits.
  */
 export const databaseStandbyAutoFailover = standbyWaits
-  .extend({ autoFailover: z.boolean().optional() })
+  .extend({ autoFailover: z.boolean().optional(), synchronous: z.boolean().optional() })
   .strict()
-  .refine((o) => Object.values(o).some((v) => v !== undefined), 'Give at least one of autoFailover, goneAfterSeconds, silentAfterSeconds and pauseAfter.')
+  .refine((o) => Object.values(o).some((v) => v !== undefined), 'Give at least one of autoFailover, synchronous, goneAfterSeconds, silentAfterSeconds and pauseAfter.')
   .refine(
     (o) => o.goneAfterSeconds === undefined || o.silentAfterSeconds === undefined || o.silentAfterSeconds >= o.goneAfterSeconds,
     'The wait for a primary that only does not answer must not be shorter than the wait for a gone one.',

@@ -9,7 +9,7 @@ import { nodeContainerOf, nodeDatabaseNetwork, nodeDatabaseRuntime, nodeDatabase
 import { heardAgentVersion } from './nodeDatabaseStandby.js';
 import { agentReplyOf } from './nodeAgentReply.js';
 import { ENGINES, resolveVolumePath, withDatabaseOperationLock } from '../engine/database.js';
-import { PAUSE_MS, infoOf, offsetOf, readReply, replicaArgs, replicaStateOf, persistWith, type ReplicaState } from '../engine/redisStandby.js';
+import { PAUSE_MS, infoOf, minReplicasOf, offsetOf, readReply, replicaArgs, replicaStateOf, persistWith, type ReplicaState } from '../engine/redisStandby.js';
 import { standbyContainerName, standbyLabels, standbyVolumeName } from '../engine/standbySpec.js';
 import type { WatchedContainer } from './standbyJournal.js';
 import type { CacheStandbyDeps } from './cacheStandby.js';
@@ -168,6 +168,23 @@ export function nodeCacheStandbyDeps(db: DB, row: Database, opts: NodeCacheStand
     },
     pauseWrites: async (x) => held(x, 'replica.hold', PAUSE_MS),
     resumeWrites: async (x) => held(x, 'replica.release'),
+    // Synchronous replication: the catalogue's commands by name, read as on the panel host (engine/redisStandby.ts).
+    syncState: async (x) => {
+      primaryOf(x);
+      try {
+        const reply = readReply(await command(nodeContainerOf(latest), 'replica.syncState'), 'CONFIG GET min-replicas-to-write');
+        if (reply === null) return null;
+        return minReplicasOf(reply) > 0;
+      } catch {
+        return null; // it does not answer
+      }
+    },
+    setSynchronous: async (x, on) => {
+      primaryOf(x);
+      const answer = readReply(await command(nodeContainerOf(latest), on ? 'replica.syncOn' : 'replica.syncOff'), `CONFIG SET min-replicas-to-write ${on ? 1 : 0}`);
+      if (answer !== 'OK') throw new Error(`The database was not told to ${on ? 'refuse writes without its standby' : 'write without its standby'}: ${answer ?? 'it does not answer'}`);
+    },
+    standbyStreams: async (_x, container) => (await state(container))?.linked === true,
     promote: async (x, container) => {
       primaryOf(x);
       const answer = readReply(await command(container, 'replica.promote'), 'REPLICAOF NO ONE');

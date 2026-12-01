@@ -27,6 +27,15 @@
  * A previous volume comes back as the standby as any volume would: started
  * with the replication arguments, the server resyncs it by itself (what it
  * alone had is lost, as after a rewind).
+ *
+ * Synchronous replication (opt-in per standby: `synchronous` on its row).
+ * While the standby is linked, the database refuses a write (`min-replicas-to-write
+ * 1`: refused while no replica is linked, or one more than ten seconds
+ * behind). The measure of the pass asks what the database holds and tells it
+ * only when it differs from the row and the link: a standby that is not
+ * linked is not waited for, and a database that restarted — which forgets the
+ * setting, as it lives in its memory alone — is told again within one pass.
+ * A promotion needs nothing: the promoted volume starts under a new container.
  */
 import { and, eq, gt, isNotNull } from 'drizzle-orm';
 import { databases, databaseStandbys, type Database, type DatabaseStandby, type DB } from '@ninedeploy/db';
@@ -39,12 +48,12 @@ import { hostView, volumeSet } from './databaseUpgradeNames.js';
 import { decrypt } from './crypto.js';
 import { attachDatabaseToServiceBridges, probeDatabaseCredentials, removeVolume, startDatabase, volumeExists, withDatabaseMaintenance } from '../engine/database.js';
 import {
-  CATCHUP_TIMEOUT_MS, containerRunning, createReplicaVolume, LINK_TIMEOUT_MS, promoteReplica, primaryOffset, pauseWrites, persistDataset, removePrimaryContainer, replicaState, resumeWrites,
+  CATCHUP_TIMEOUT_MS, containerRunning, createReplicaVolume, LINK_TIMEOUT_MS, promoteReplica, primaryOffset, pauseWrites, persistDataset, removePrimaryContainer, replicaState, resumeWrites, replicaWrites, replicaWritesNow,
   startReplica, stopAndRemoveStandby, type ReplicaState,
 } from '../engine/redisStandby.js';
 import { standbyContainerName, standbyVolumeName } from '../engine/standbySpec.js';
 import {
-  asRefusal, attachedSlugs, DAY_MS, type FailoverPlan, type FailoverSettings, failoverPlan, failoverSettings, type KeptVolume, keptVolume, LIVE_STATUSES, liveStandby, load, loadDatabase, lookAtPrimary, message,
+  asRefusal, attachedSlugs, DAY_MS, type FailoverPlan, type FailoverSettings, failoverPlan, failoverSettings, type KeptVolume, keptVolume, keepSynchronous, LIVE_STATUSES, liveStandby, load, loadDatabase, lookAtPrimary, message,
   newestPromotion, newestStandby, refuse, refusalOf, resetWatch, set, standbyInfo, standbyRefusal, type WatchedContainer,
 } from './standbyJournal.js';
 // Docker's facts of a container (status, restart count, start time): the reader the PostgreSQL journal's watch uses.
@@ -66,6 +75,12 @@ export interface CacheStandbyDeps {
   replicaState(d: Database, container: string): Promise<ReplicaState | null>;
   /** The primary's replication offset; it throws while the primary does not answer. */
   primaryOffset(d: Database): Promise<number>;
+  /** Whether the database's writes wait for a replica now (`min-replicas-to-write`); null while it does not answer. */
+  syncState(d: Database): Promise<boolean | null>;
+  /** Make the database's writes wait for a replica (`min-replicas-to-write 1`), or for none. */
+  setSynchronous(d: Database, on: boolean): Promise<void>;
+  /** Whether standby `container` is linked to the database now. */
+  standbyStreams(d: Database, container: string): Promise<boolean>;
   /** Whether the primary of an armed standby answers now: the automatic failover's look. */
   primaryAnswers(d: Database): Promise<boolean>;
   /** What Docker says of a container, for the watch of an armed standby's primary: null when it is gone, a throw when Docker does not answer. */
@@ -113,6 +128,9 @@ export const cacheStandbyDeps: CacheStandbyDeps = {
   containerRunning: (container) => containerRunning(container),
   replicaState: (d, container) => replicaState(d.engine, container, passwordOf(d)),
   primaryOffset: (d) => primaryOffset(d.engine, d.containerName!, passwordOf(d)),
+  syncState: (d) => replicaWritesNow(d.engine, d.containerName!, passwordOf(d)),
+  setSynchronous: (d, on) => replicaWrites(d.engine, d.containerName!, passwordOf(d), on),
+  standbyStreams: async (d, container) => (await replicaState(d.engine, container, passwordOf(d)))?.linked === true,
   // The automatic failover's look: a primary whose INFO does not come within the command's time is one that does not answer.
   primaryAnswers: async (d) => {
     try {
@@ -254,7 +272,7 @@ export async function createCacheStandby(
   actor: number | null,
   log: (line: string) => void,
   deps?: CacheStandbyDeps,
-  opts: { rewind?: boolean; autoFailover?: boolean; settings?: Partial<FailoverSettings>; note?: string } = {},
+  opts: { rewind?: boolean; autoFailover?: boolean; synchronous?: boolean; settings?: Partial<FailoverSettings>; note?: string } = {},
 ): Promise<DatabaseStandby> {
   const d = hostView(given);
   const why = standbyRefusal(d);
@@ -275,7 +293,7 @@ export async function createCacheStandby(
     .insert(databaseStandbys)
     .values({
       databaseId: d.id, containerName: standbyContainerName(d.slug), volumeName: promotion?.volumeName ?? '', baseBackup: '', status: 'building',
-      phase: promotion ? 'rewind' : 'start', autoFailover: opts.autoFailover === true, ...settings, createdByUserId: actor,
+      phase: promotion ? 'rewind' : 'start', autoFailover: opts.autoFailover === true, synchronous: opts.synchronous === true, ...settings, createdByUserId: actor,
     })
     .returning()
     .catch((err: unknown) => {
@@ -291,7 +309,7 @@ export async function createCacheStandby(
   } else {
     // The volume is named once the id is known: unique per standby, so a retry never meets a leftover.
     await set(db, standbyId, { volumeName: standbyVolumeName(d.slug, standbyId) });
-    void audit(db, actor, 'database.standby_create', d.name, { databaseId: d.id, standbyId, autoFailover: opts.autoFailover === true });
+    void audit(db, actor, 'database.standby_create', d.name, { databaseId: d.id, standbyId, autoFailover: opts.autoFailover === true, synchronous: opts.synchronous === true });
   }
   void runCacheBuild(db, standbyId, log, deps, opts.note).catch((err: unknown) => warn(standbyId, 'standby build could not run', err));
   return load(db, standbyId);
@@ -376,20 +394,25 @@ async function failCacheBuild(db: DB, standbyId: number, log: (line: string) => 
   await set(db, standbyId, { status: 'failed', error: why }).catch(() => undefined);
 }
 
-/** The scheduler's look at a ready standby: its lag, and whether its link to the database is up. */
-export async function measureCacheStandby(db: DB, s: DatabaseStandby, deps?: CacheStandbyDeps): Promise<void> {
+/** The scheduler's look at a ready standby: its lag, and whether its link to the database is up — and, for one whose row says the database's writes wait for it, the database told so while the link is up (and told again after a restart, which forgets it), and told not to while the link is down. */
+export async function measureCacheStandby(db: DB, s: DatabaseStandby, deps?: CacheStandbyDeps, log: (line: string) => void = () => undefined): Promise<void> {
   const d = await loadDatabase(db, s.databaseId);
   const hands = await cacheHandsFor(db, d, deps);
   if (!(await hands.containerRunning(s.containerName))) {
     if (s.error !== STANDBY_DOWN) await set(db, s.id, { error: STANDBY_DOWN, lagBytes: null, streaming: false });
+    // A standby that is down is linked to nothing: the database must not refuse writes for it (synchronous replication).
+    if (s.synchronous) await keepSynchronous(hands, d, false, log);
     return;
   }
   const state = await hands.replicaState(d, s.containerName);
   if (!state || state.role !== 'slave') {
     if (s.error !== NOT_A_REPLICA) await set(db, s.id, { error: NOT_A_REPLICA, lagBytes: null, streaming: false });
+    if (s.synchronous) await keepSynchronous(hands, d, false, log);
     return;
   }
   await set(db, s.id, { ...lagOf(state), ...(s.error ? { error: null } : {}) });
+  // Synchronous replication: asked what the database holds, and told only when it differs — so a database that restarted (and forgot the setting) is told again within one pass.
+  if (s.synchronous) await keepSynchronous(hands, d, state.linked, log);
 }
 
 // ── promote ────────────────────────────────────────────────────────────────
@@ -582,6 +605,8 @@ export async function removeCacheStandby(db: DB, given: Database, actor: number 
     throw conflict('This database has no standby to remove.');
   }
   const hands = await cacheHandsFor(db, d, deps);
+  // Synchronous replication: the database must not refuse writes for a standby that goes. Asked what it holds, whatever the row says (a setting left behind goes too); one that does not answer forgets it when it stops.
+  await keepSynchronous(hands, d, false, log);
   await hands.stopStandby(s.containerName, log);
   if (await hands.volumeExists(s.volumeName)) await hands.removeVolume(s.volumeName, log);
   await set(db, s.id, { status: 'removed' });
@@ -668,6 +693,7 @@ async function rebuildCacheAfterPromotion(db: DB, d: Database, s: DatabaseStandb
   try {
     await createCacheStandby(db, d, null, log, deps, {
       autoFailover: !paused,
+      synchronous: s.synchronous === true,
       settings: { goneAfterMs: s.goneAfterMs, silentAfterMs: s.silentAfterMs, pauseAfter: s.pauseAfter },
       ...(paused ? { note: `The automatic failover is paused: this database failed over by itself ${automatic.length} times in 24 hours. Arm the standby again by hand once the cause is found.` } : {}),
     });
@@ -680,7 +706,7 @@ async function rebuildCacheAfterPromotion(db: DB, d: Database, s: DatabaseStandb
 export async function cacheStandbyTick(db: DB, s: DatabaseStandby, log: (line: string) => void, deps?: CacheStandbyDeps): Promise<void> {
   const hands = await cacheHandsFor(db, await loadDatabase(db, s.databaseId), deps);
   if (s.status === 'ready') {
-    await measureCacheStandby(db, s, hands).catch((err: unknown) => warn(s.id, 'could not measure a standby', err));
+    await measureCacheStandby(db, s, hands, log).catch((err: unknown) => warn(s.id, 'could not measure a standby', err));
     if (s.autoFailover) await watchCachePrimary(db, s, log, hands).catch((err: unknown) => warn(s.id, 'automatic failover: the look at the primary failed', err));
   } else if (s.status === 'promoting') void resumeCachePromotion(db, s.id, log, hands);
   else if (s.status === 'building' && !buildsRunning.has(s.id) && hands.now() - s.updatedAt.getTime() > STALE_BUILD_MS) {

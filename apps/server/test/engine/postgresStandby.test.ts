@@ -38,8 +38,8 @@ vi.mock('../../src/lib/exec.js', async () => {
 
 import {
   allowStandbyReplication, containerExists, containerFacts, createStandbyVolume, prepareStandbyArgs, prepareStandbyVolume, primaryLsn, promoteStandby, removePrimaryContainer, resetRestoreSetting,
-  rewindArgs, rewindPreviousVolume, runStandbyArgs, setPrimaryReadOnly, standbyContainerName, standbyLabels, standbyServerArgs, standbySettings, standbySpec, standbyState, standbyVolumeName, startStandby,
-  stopAndRemoveStandby, streamingNow, switchWal,
+  rewindArgs, rewindPreviousVolume, runStandbyArgs, setPrimaryReadOnly, setSynchronous, standbyContainerName, standbyLabels, standbyServerArgs, standbySettings, standbySpec, standbyState, standbyVolumeName, startStandby,
+  stopAndRemoveStandby, streamingNow, switchWal, synchronousNow,
 } from '../../src/engine/postgresStandby.js';
 import { PITR_ARCHIVE_COMMAND, PITR_RESTORE_COMMAND } from '../../src/engine/pitrArchive.js';
 import { STANDBY_REWIND_FLAGS, STANDBY_REWIND_SCRIPT, cmdStreams, previousVolumeOf, standbyCmdAsExpected, standbyConninfo, standbyRewindArgs } from '../../src/engine/standbySpec.js';
@@ -348,5 +348,36 @@ describe('what is asked of the servers', () => {
     delete h.answers[key];
     await expect(containerFacts('nd-db-main')).rejects.toThrow('said nothing useful');
     expect(h.calls.at(-1)!.args).toEqual(['inspect', 'nd-db-main', '--format', '{{.State.Status}}|{{.RestartCount}}|{{.State.StartedAt}}|{{json .Config.Cmd}}']);
+  });
+});
+
+describe('synchronous replication', () => {
+  const pg = () => h.calls.at(-1)!;
+
+  it('the primary is made to wait for its standby, or for none, by ALTER SYSTEM and a reload; what it holds is read back, and a primary that does not answer is an error', async () => {
+    await setSynchronous(row(), true);
+    expect(pg().input).toBe("ALTER SYSTEM SET synchronous_standby_names = 'FIRST 1 (walreceiver)';\nSELECT pg_reload_conf();\n");
+    expect(pg().args).toEqual(expect.arrayContaining(['exec', '-i', '-u', 'postgres', 'nd-db-main', '-q', '-f', '-']));
+    await setSynchronous(row(), false);
+    expect(pg().input).toBe('ALTER SYSTEM RESET synchronous_standby_names;\nSELECT pg_reload_conf();\n');
+    h.answers['SHOW synchronous_standby_names'] = 'FIRST 1 (walreceiver)\n';
+    expect(await synchronousNow(row())).toBe(true);
+    expect(pg().args).toEqual(expect.arrayContaining(['-c', 'SHOW synchronous_standby_names']));
+    // Empty: the primary's commits wait for no standby.
+    h.answers['SHOW synchronous_standby_names'] = '\n';
+    expect(await synchronousNow(row())).toBe(false);
+    h.answers['SHOW synchronous_standby_names'] = '!exited 1';
+    await expect(synchronousNow(row())).rejects.toThrow('exited 1');
+    await expect(synchronousNow(row({ containerName: null }))).rejects.toThrow('no container name');
+  });
+
+  it('a volume brought back by a rewind loses the setting with the read-only switch, before and after pg_rewind', () => {
+    const settings = STANDBY_REWIND_SCRIPT.match(/sed -i[^\n]+/g) ?? [];
+    expect(settings).toHaveLength(2);
+    for (const sed of settings) {
+      expect(sed).toContain("-e '/^synchronous_standby_names[[:space:]]*=/d'");
+      expect(sed).toContain("-e '/^default_transaction_read_only[[:space:]]*=/d'");
+      expect(sed).toContain("-e '/^restore_command[[:space:]]*=/d'");
+    }
   });
 });

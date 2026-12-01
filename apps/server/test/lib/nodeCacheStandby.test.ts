@@ -155,6 +155,34 @@ describe('the replica journal’s hands for a node', () => {
     expect(await error(deps.promote(row, 'nd-db-orders-standby'))).toMatch(/does not exist on this node/);
   });
 
+  it('ask the database whether its writes wait for a replica, and make them wait, or not: the catalogue’s commands by name, the answer read as on the panel host', async () => {
+    const asked = (): Array<Record<string, unknown>> => h.asked.filter((a) => a.op === 'db.standby').map((a) => a.params);
+    const env = { REDISCLI_AUTH: 'the-password' };
+    h.answers['db.standby'] = async (params) => standby({ out: params['command'] === 'replica.syncState' ? '1) "min-replicas-to-write"\r\n2) "1"\r\n' : params['command'] === 'replica.state' ? REPLICA : 'OK' });
+    const deps = hands();
+    expect(await deps.syncState(row)).toBe(true);
+    expect(await deps.standbyStreams(row, 'nd-db-orders-standby')).toBe(true);
+    await deps.setSynchronous(row, false);
+    await deps.setSynchronous(row, true);
+    expect(asked()).toEqual([
+      { database: identity, action: 'command', target: 'database', command: 'replica.syncState', env },
+      { database: identity, action: 'command', target: 'standby', command: 'replica.state', env },
+      { database: identity, action: 'command', target: 'database', command: 'replica.syncOff', env },
+      { database: identity, action: 'command', target: 'database', command: 'replica.syncOn', env },
+    ]);
+    // Nothing read back: the database does not answer.
+    h.answers['db.standby'] = async () => standby({ out: '' });
+    expect(await deps.syncState(row)).toBeNull();
+    h.answers['db.standby'] = async () => standby({ out: '1) "min-replicas-to-write"\r\n2) "0"\r\n' });
+    expect(await deps.syncState(row)).toBe(false);
+    // The server's refusal comes with its words; a node's refusal is kept.
+    h.answers['db.standby'] = async () => standby({ out: '(error) ERR unknown command' });
+    expect(await error(deps.setSynchronous(row, true))).toBe('CONFIG SET min-replicas-to-write 1 was refused: ERR unknown command');
+    h.answers['db.standby'] = async () => refuse(409, 'node_standby_missing', 'Container nd-db-orders does not exist on this node');
+    expect(await deps.syncState(row)).toBeNull();
+    expect(await code(deps.setSynchronous(row, true))).toEqual([409, 'node_standby_missing']);
+  });
+
   it('save the dataset on the standby’s volume: BGSAVE, then a wait for the save to end well and nothing to have changed since', async () => {
     const persistence = (lines: Record<string, string>) => `# Persistence\r\n${Object.entries(lines).map(([k, v]) => `${k}:${v}`).join('\r\n')}\r\n`;
     const BEFORE = persistence({ rdb_bgsave_in_progress: '0', rdb_changes_since_last_save: '7', rdb_last_save_time: '100', rdb_last_bgsave_status: 'ok' });

@@ -28,6 +28,8 @@ function world() {
   const calls: string[] = [];
   const w = {
     primaryRunning: true, answers: true, standbyRunning: false, inRecovery: true, replay: null as string | null, clock: Date.UTC(2026, 10, 28, 11, 0),
+    /** What the database holds for `synchronous_standby_names` (synchronous replication): whether its commits wait for the standby. */
+    sync: false,
     facts: { status: 'running', restartCount: 0, startedAt: '2026-11-28T10:00:00Z', streaming: false } as { status: string; restartCount: number; startedAt: string; streaming: boolean } | null,
     volumes: new Set(['nd-db-orders-data']),
   };
@@ -50,6 +52,13 @@ function world() {
     stopStandby: async () => { calls.push('stop-standby'); w.standbyRunning = false; },
     start: async () => { calls.push('start'); w.primaryRunning = true; },
     resetRestoreSetting: async () => undefined,
+    // Synchronous replication: what the database holds (nothing, unless a test says otherwise), and what it was told.
+    syncState: async () => {
+      if (!w.answers) throw new Error('`docker exec` exited 1: connection refused');
+      return w.sync;
+    },
+    setSynchronous: async (_d: unknown, on: boolean) => { calls.push(on ? 'sync on' : 'sync off'); w.sync = on; },
+    standbyStreams: async () => true,
     probe: async () => true,
     attachBridges: async () => undefined,
     maintenance: (_d: unknown, _log: unknown, op: () => Promise<unknown>) => op(),
@@ -143,7 +152,7 @@ describe('standby routes', () => {
     expect(finalized.statusCode).toBe(200);
     expect(calls.at(-1)).toBe('remove-volume nd-db-orders-data');
     expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toMatchObject({ standby: { status: 'finalized' }, previous: null });
-    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_create', 'orders', { databaseId: 10, standbyId: 1, autoFailover: false });
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_create', 'orders', { databaseId: 10, standbyId: 1, autoFailover: false, synchronous: false });
     expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_promote', 'orders: planned handover', { databaseId: 10, standbyId: 1 });
   });
 
@@ -261,6 +270,43 @@ describe('standby routes', () => {
     expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_auto_failover', 'orders: disarmed', { databaseId: 10, standbyId: 1, on: false, goneAfterMs: 30_000, silentAfterMs: 240_000, pauseAfter: 2 });
   });
 
+  it('PUT makes the database’s writes wait for the standby, or not: the database answers first, and one that does not refuses', async () => {
+    const { calls, w } = world();
+    const a = await app();
+    const created = await a.inject({ method: 'POST', url: standbyUrl, headers: as, payload: { synchronous: true } });
+    expect(created.statusCode).toBe(202);
+    expect(created.json().standby).toMatchObject({ synchronous: true, autoFailover: false });
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_create', 'orders', { databaseId: 10, standbyId: 1, autoFailover: false, synchronous: true });
+    await settledReady();
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json().standby).toMatchObject({ status: 'ready', synchronous: true });
+    // While it is built nothing was asked of the database; the first measure makes it wait.
+    expect(calls).not.toContain('sync on');
+    // Off, on and off again, each told at once and audited. (The database was never told while the standby was built: the first change has nothing to lift.)
+    const off = await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { synchronous: false } });
+    expect(off.statusCode).toBe(200);
+    expect(off.json().standby).toMatchObject({ synchronous: false, autoFailover: false });
+    expect(calls).not.toContain('sync off');
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_sync', 'orders: synchronous replication off', { databaseId: 10, standbyId: 1, on: false });
+    const on = await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { synchronous: true, autoFailover: true } });
+    expect(on.statusCode).toBe(200);
+    expect(on.json().standby).toMatchObject({ synchronous: true, autoFailover: true });
+    expect(calls.at(-1)).toBe('sync on');
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_sync', 'orders: synchronous replication on', { databaseId: 10, standbyId: 1, on: true });
+    const again = await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { synchronous: false } });
+    expect(again.statusCode).toBe(200);
+    expect(calls.at(-1)).toBe('sync off');
+    // Nothing that reads as the setting is refused before anything is asked.
+    for (const payload of [{ synchronous: 'yes' }, { sync: true }, {}]) {
+      expect((await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload })).statusCode).toBe(422);
+    }
+    // The database does not answer: 409, and the row keeps its word.
+    w.answers = false;
+    const refused = await a.inject({ method: 'PUT', url: standbyUrl, headers: as, payload: { synchronous: true } });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error.code).toBe('standby_sync_primary');
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json().standby).toMatchObject({ synchronous: false });
+  });
+
   it('DELETE removes a standby that is ready, and is refused when there is none', async () => {
     const { calls } = world();
     const a = await app();
@@ -282,7 +328,7 @@ describe('standby routes', () => {
     expect(created.statusCode).toBe(202);
     expect(created.json().standby).toMatchObject({ status: 'building', autoFailover: true, failoverReason: null });
     await settledReady();
-    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_create', 'orders', { databaseId: 10, standbyId: 1, autoFailover: true });
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_create', 'orders', { databaseId: 10, standbyId: 1, autoFailover: true, synchronous: false });
 
     // A caller without a user, and a body that is not the one thing PUT takes.
     expect((await a.inject({ method: 'PUT', url: standbyUrl, payload: { autoFailover: false } })).statusCode).toBe(401);
@@ -398,6 +444,9 @@ function cacheWorld() {
       return w.offset;
     },
     primaryAnswers: async () => w.answers,
+    syncState: async () => false,
+    setSynchronous: async () => undefined,
+    standbyStreams: async () => true,
     containerFacts: async () => w.facts,
     pauseWrites: async () => { calls.push('pause'); w.held = true; },
     resumeWrites: async () => { calls.push('resume'); w.held = false; },
@@ -474,7 +523,7 @@ describe('the standby routes of a Redis database', () => {
     expect(calls.slice(-2)).toEqual([`stop ${standby}`, `remove-volume ${data}`]);
     expect(w.volumes.has(`${data}-sb1`)).toBe(true);
     expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toMatchObject({ standby: { id: 2, status: 'removed' }, previous: null });
-    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_create', 'cache', { databaseId: 10, standbyId: 1, autoFailover: false });
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_create', 'cache', { databaseId: 10, standbyId: 1, autoFailover: false, synchronous: false });
     expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_promote', 'cache: planned handover', { databaseId: 10, standbyId: 1 });
     expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_rewind', `cache: bringing back ${data} as the standby`, { databaseId: 10, standbyId: 2, volume: data });
   });
@@ -489,7 +538,7 @@ describe('the standby routes of a Redis database', () => {
     expect(created.statusCode).toBe(202);
     expect(created.json().standby).toMatchObject({ status: 'building', autoFailover: true, goneAfterSeconds: 30, silentAfterSeconds: 600 });
     await settledReady();
-    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_create', 'cache', { databaseId: 10, standbyId: 1, autoFailover: true });
+    expect(audit).toHaveBeenCalledWith(db, 1, 'database.standby_create', 'cache', { databaseId: 10, standbyId: 1, autoFailover: true, synchronous: false });
     // The database answers: no failover in waiting.
     expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toMatchObject({ failover: null, standby: { status: 'ready', autoFailover: true } });
     // The database does not answer, and its container was stopped: the panel starts it again at once, and the wait is on the page.

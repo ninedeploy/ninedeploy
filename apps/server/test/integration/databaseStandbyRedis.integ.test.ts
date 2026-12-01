@@ -39,7 +39,7 @@ import { createDb, type Database, databases, databaseStandbys, type DB, runMigra
 const ENABLED = process.env.RUN_INTEGRATION === '1';
 // Generated per run (test-only, never reused) so no credential is hardcoded.
 const PASSWORD = `integ-${process.pid}-${Math.random().toString(36).slice(2)}`;
-const SLUGS = { planned: 'it-rc-planned', unplanned: 'it-rc-unplanned', rewound: 'it-rc-valkey-rewound', automatic: 'it-rc-auto', silent: 'it-rc-silent' } as const;
+const SLUGS = { planned: 'it-rc-planned', unplanned: 'it-rc-unplanned', rewound: 'it-rc-valkey-rewound', automatic: 'it-rc-auto', silent: 'it-rc-silent', sync: 'it-rc-sync' } as const;
 /** The server answers within it; the replica links within it after its start. */
 const MINUTE = 60_000;
 /** How many keys `k:<i>` a server holds (1 to `n`), and what their sum is: the data, in two numbers. */
@@ -428,4 +428,39 @@ describe.skipIf(!ENABLED)('a standby of a Redis or Valkey database (real Docker)
     // The standby built again is a replica of the database as it is now.
     await expectReplica('redis', after, sb, data(700));
   }, 300_000);
+  it('synchronous replication: on, the database refuses a write while the replica is away, a pass lifts that, the replica linked again sets it, a restart of the database forgets it and a pass sets it again, and the removal lifts it', async () => {
+    const d = await seed('redis', SLUGS.sync, 100);
+    const built = await build(d);
+    const current = () => database(d.id);
+    const setting = async () => (await ask('redis', d.containerName!, PASSWORD, 'CONFIG', 'GET', 'min-replicas-to-write'))!.trim();
+    const held = async () => {
+      await standbyTick(db, log);
+      return (await setting()).endsWith('"1"');
+    };
+    // Off until an admin turns it on; on, the database says so at once.
+    expect(await setting()).toBe('1) "min-replicas-to-write"\n2) "0"');
+    await configureFailover(db, await current(), 1, { synchronous: true }, log);
+    expect(await setting()).toBe('1) "min-replicas-to-write"\n2) "1"');
+    expect(await write('redis', d.containerName!, 'sync:write')).toBe('OK');
+    // The replica away: refused at once (measured on the image). The pass finds the standby not linked and lifts it: the write goes.
+    await capture('docker', ['stop', built.containerName]);
+    await expect(write('redis', d.containerName!, 'refused')).rejects.toThrow('NOREPLICAS');
+    await standbyTick(db, log);
+    expect(await setting()).toBe('1) "min-replicas-to-write"\n2) "0"');
+    expect(await write('redis', d.containerName!, 'refused')).toBe('OK');
+    // The replica back and linked: set again within a pass.
+    await capture('docker', ['start', built.containerName]);
+    await until('the database refuses writes without its replica again', held, MINUTE);
+    expect(await has('redis', built.containerName, 'refused')).toBe(true);
+    // A restart of the database forgets the setting, which lives in its memory alone: the next pass sets it again.
+    await capture('docker', ['restart', d.containerName]);
+    await until('the database answers again', () => probeDatabaseCredentials(d, 10, 1_000), MINUTE);
+    expect(await setting()).toBe('1) "min-replicas-to-write"\n2) "0"');
+    await until('set again after the restart', held, MINUTE);
+    // Removed: lifted first, and the row is gone.
+    await removeStandby(db, await current(), 1, log);
+    expect(await setting()).toBe('1) "min-replicas-to-write"\n2) "0"');
+    expect((await standby(built.id))?.status).toBe('removed');
+  }, 5 * MINUTE);
+
 });

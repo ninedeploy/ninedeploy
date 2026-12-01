@@ -29,6 +29,8 @@ vi.mock('../../src/engine/postgresStandby.js', async () => {
     removePrimaryContainer: record('removePrimaryContainer'),
     stopAndRemoveStandby: record('stopAndRemoveStandby'),
     resetRestoreSetting: record('resetRestoreSetting'),
+    synchronousNow: record('synchronousNow', true),
+    setSynchronous: record('setSynchronous'),
     createStandbyVolume: record('createStandbyVolume'),
     prepareStandbyVolume: record('prepareStandbyVolume'),
     startStandby: record('startStandby'),
@@ -89,6 +91,10 @@ describe('standbyDeps', () => {
     await standbyDeps.stopStandby('nd-db-main-standby', log);
     await standbyDeps.start(d, log);
     await standbyDeps.resetRestoreSetting(d);
+    // Synchronous replication: what the primary holds, what it is told, and whether the standby streams (read from its state).
+    expect(await standbyDeps.syncState(d)).toBe(true);
+    await standbyDeps.setSynchronous(d, true);
+    expect(await standbyDeps.standbyStreams(d, 'nd-db-main-standby')).toBe(false);
     expect(await standbyDeps.probe(d)).toBe(true);
     await standbyDeps.attachBridges(d, ['web'], log);
     expect(await standbyDeps.maintenance(d, log, async () => 'kept')).toBe('kept');
@@ -117,7 +123,7 @@ describe('standbyDeps', () => {
     // The functions the log filters out are not part of the record.
     expect(engine.calls.map((call) => call.split('(')[0])).toEqual([
       'containerRunning', 'containerFacts', 'switchWal', 'primaryLsn', 'standbyState', 'setPrimaryReadOnly', 'setPrimaryReadOnly', 'waitForPostgres', 'promoteStandby',
-      'removePrimaryContainer', 'stopAndRemoveStandby', 'startDatabase', 'resetRestoreSetting', 'probeDatabaseCredentials', 'attachDatabaseToServiceBridges',
+      'removePrimaryContainer', 'stopAndRemoveStandby', 'startDatabase', 'resetRestoreSetting', 'synchronousNow', 'setSynchronous', 'standbyState', 'probeDatabaseCredentials', 'attachDatabaseToServiceBridges',
       'withDatabaseMaintenance', 'takePitrBaseBackupHeld', 'readPitrInventory', 'readPitrInventory', 'createStandbyVolume', 'prepareStandbyVolume', 'startStandby',
       'rewindPreviousVolume', 'allowStandbyReplication', 'volumeExists', 'removeVolume',
     ]);
@@ -130,6 +136,12 @@ describe('standbyDeps', () => {
     expect(engine.calls).toContain('readPitrInventory(main,nd-db-main-standby)');
     expect(engine.calls).toContain('attachDatabaseToServiceBridges(main,web)');
     expect(engine.calls).toContain('prepareStandbyVolume([object Object],nd-x)');
+  });
+
+  it('what the primary holds for synchronous replication is null while it does not answer, and never a throw', async () => {
+    engine.calls = [];
+    vi.mocked(engineModule.synchronousNow).mockRejectedValueOnce(new Error('`docker exec` exited 1: connection refused'));
+    expect(await standbyDeps.syncState({ slug: 'main', containerName: 'nd-db-main' } as Database)).toBe(null);
   });
 
   it('a discarded standby loses its container and, when it has one, its volume', async () => {

@@ -61,13 +61,13 @@ vi.mock('../../src/lib/exec.js', async (importOriginal) => ({
 import { HttpError } from '../../src/lib/errors.js';
 import { encrypt } from '../../src/lib/crypto.js';
 import { ENGINES } from '../../src/engine/database.js';
-import { createStandby, discardStandby, finalizeStandby, liveStandby, promoteStandby, recoverInterruptedStandbys, removeStandby, rewindStandby, standbyDepsFor, standbyStatus, standbyTick } from '../../src/lib/databaseStandby.js';
+import { configureFailover, createStandby, discardStandby, finalizeStandby, liveStandby, promoteStandby, recoverInterruptedStandbys, removeStandby, rewindStandby, standbyDepsFor, standbyStatus, standbyTick } from '../../src/lib/databaseStandby.js';
 import { nodeDatabaseStandbyDeps } from '../../src/lib/nodeDatabaseStandby.js';
 import { nodeArchiveOf, nodePitrTarget } from '../../src/lib/nodePitrContract.js';
 
-type Container = { status: string; restartCount: number; startedAt: string; answers: boolean; inRecovery: boolean; replay: string | null; streams: boolean };
-const primary = (): Container => ({ status: 'running', restartCount: 0, startedAt: '2026-11-28T10:00:00Z', answers: true, inRecovery: false, replay: null, streams: false });
-const standbyContainer = (streams: boolean): Container => ({ status: 'running', restartCount: 0, startedAt: '2026-11-28T11:00:00Z', answers: true, inRecovery: true, replay: null, streams });
+type Container = { status: string; restartCount: number; startedAt: string; answers: boolean; inRecovery: boolean; replay: string | null; streams: boolean; /** What the server holds for `synchronous_standby_names`. */ sync: boolean };
+const primary = (): Container => ({ status: 'running', restartCount: 0, startedAt: '2026-11-28T10:00:00Z', answers: true, inRecovery: false, replay: null, streams: false, sync: false });
+const standbyContainer = (streams: boolean): Container => ({ status: 'running', restartCount: 0, startedAt: '2026-11-28T11:00:00Z', answers: true, inRecovery: true, replay: null, streams, sync: false });
 
 type Opts = { tolerateExit?: boolean };
 type Reply = { exitCode: number; lines: string[] };
@@ -200,6 +200,12 @@ async function standbyOp(params: Record<string, unknown>, answer: Answer) {
           return answer(0, reply({ out: 't\n' }));
         case 'standby.ping':
           return answer(0, reply({ out: '1\n' }));
+        case 'standby.syncState':
+          return answer(0, reply({ out: `${c.sync ? 'FIRST 1 (walreceiver)' : ''}\n` }));
+        case 'standby.syncOn':
+        case 'standby.syncOff':
+          c.sync = statement === 'standby.syncOn';
+          return answer(0, reply({ out: '' }));
         default:
           return answer(0, reply({ out: '' }));
       }
@@ -417,7 +423,7 @@ describe('a standby of a database on a node', () => {
       // The promoted volume starts the way the node starts the database, and the archive is the row's.
       `pull ${IMAGE}`, `pitr prepare of ${SB_VOLUME} archive=${ARCHIVE}`, `env ${PRIMARY}: POSTGRES_DB,POSTGRES_PASSWORD,POSTGRES_USER`,
       `run ${PRIMARY} [${SB_VOLUME}>${DATA_MOUNT} ${ARCHIVE}>/nd-wal-archive] on nd-dbnet-orders`,
-      'sql standby.ping@database', `probe ${PRIMARY}`, 'sql standby.resetRestoreSetting@database',
+      'sql standby.ping@database', `probe ${PRIMARY}`, 'sql standby.resetRestoreSetting@database', 'sql standby.syncOff@database',
       `base-backup of ${SB_VOLUME} archive=${ARCHIVE}`,
     ]);
     expect(await rowOf(d.id)).toMatchObject({ status: 'running', serverId: 3, containerName: null, volumeName: null, nodeVolumeName: SB_VOLUME, pitrArchiveVolume: ARCHIVE });
@@ -464,7 +470,8 @@ describe('a standby of a database on a node', () => {
     // The volume is the standby's now: removing the standby removes it on the node.
     h.trace.length = 0;
     await removeStandby(db, await rowOf(d.id), 7, log);
-    expect(h.trace).toEqual([`stop ${STANDBY}`, `volume- ${DATA}`]);
+    // Asked first what the database holds for synchronous replication: nothing here, so nothing is told.
+    expect(h.trace).toEqual(['sql standby.syncState@database', `stop ${STANDBY}`, `volume- ${DATA}`]);
     expect(h.volumes.has(DATA)).toBe(false);
   });
 
@@ -576,11 +583,36 @@ describe('a standby of a database on a node', () => {
     expect((await standbyRow(s.id)).status).toBe('ready');
   });
 
+  it('is waited for by its database through the agent: the statements by name, asked what the database holds before each change and on every measure', async () => {
+    const { d, s } = await readyStandby();
+    const deps = await standbyDepsFor(db, await rowOf(d.id));
+    h.trace.length = 0;
+    await configureFailover(db, d, 7, { synchronous: true }, log, deps);
+    expect(h.trace.filter((line) => line.includes('sync') || line.includes('replayState'))).toEqual(['sql standby.syncState@database', 'sql standby.replayState@standby', 'sql standby.syncState@database', 'sql standby.syncOn@database']);
+    expect(h.containers.get(PRIMARY)?.sync).toBe(true);
+    expect((await standbyRow(s.id)).synchronous).toBe(true);
+    // The measure asks what the database holds, and tells it nothing while it agrees.
+    h.trace.length = 0;
+    await standbyTick(db, log, deps);
+    expect(h.trace.filter((line) => line.includes('sync'))).toEqual(['sql standby.syncState@database']);
+    // Off: by name too.
+    await configureFailover(db, await rowOf(d.id), 7, { synchronous: false }, log, deps);
+    expect(h.containers.get(PRIMARY)?.sync).toBe(false);
+    expect(h.trace.filter((line) => line.includes('sync')).slice(-3)).toEqual(['sql standby.syncState@database', 'sql standby.syncState@database', 'sql standby.syncOff@database']);
+    // A database that does not answer refuses the change, and nothing is written.
+    const before = h.trace.length;
+    h.containers.get(PRIMARY)!.answers = false;
+    expect(await settled(configureFailover(db, await rowOf(d.id), 7, { synchronous: true }, log, deps))).toEqual([409, 'standby_sync_primary']);
+    expect(h.trace.slice(before)).toEqual(['sql standby.syncState@database']);
+    expect((await standbyRow(s.id)).synchronous).toBe(false);
+    h.containers.get(PRIMARY)!.answers = true;
+  });
+
   it('is removed with its container and its volume, there', async () => {
     const { d, s } = await readyStandby();
     h.trace.length = 0;
     await removeStandby(db, d, 7, log);
-    expect(h.trace).toEqual([`stop ${STANDBY}`, `volume- ${SB_VOLUME}`]);
+    expect(h.trace).toEqual(['sql standby.syncState@database', `stop ${STANDBY}`, `volume- ${SB_VOLUME}`]);
     expect((await standbyRow(s.id)).status).toBe('removed');
   });
 

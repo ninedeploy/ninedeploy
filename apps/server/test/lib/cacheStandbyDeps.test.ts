@@ -30,6 +30,8 @@ vi.mock('../../src/engine/redisStandby.js', async () => {
     containerRunning: record('containerRunning', true),
     replicaState: record('replicaState', { role: 'slave', linked: true, syncing: false, masterOffset: 1, replicaOffset: 1, lastIoSecondsAgo: 0 }),
     primaryOffset: record('primaryOffset', 1),
+    replicaWritesNow: record('replicaWritesNow', true),
+    replicaWrites: record('replicaWrites'),
     pauseWrites: record('pauseWrites'),
     resumeWrites: record('resumeWrites'),
     promoteReplica: record('promoteReplica'),
@@ -75,6 +77,10 @@ describe('the hands of a standby of a Redis or Valkey database', () => {
     expect(await cacheStandbyDeps.containerRunning('nd-db-cache')).toBe(true);
     expect(await cacheStandbyDeps.replicaState(d, 'nd-db-cache-standby')).toMatchObject({ role: 'slave' });
     expect(await cacheStandbyDeps.primaryOffset(d)).toBe(1);
+    // Synchronous replication: what the database holds, what it is told, and whether the standby is linked (read from its state).
+    expect(await cacheStandbyDeps.syncState(d)).toBe(true);
+    await cacheStandbyDeps.setSynchronous(d, false);
+    expect(await cacheStandbyDeps.standbyStreams(d, 'nd-db-cache-standby')).toBe(true);
     await cacheStandbyDeps.pauseWrites(d);
     await cacheStandbyDeps.resumeWrites(d);
     await cacheStandbyDeps.promote(d, 'nd-db-cache-standby');
@@ -93,6 +99,9 @@ describe('the hands of a standby of a Redis or Valkey database', () => {
       'containerRunning(nd-db-cache)',
       'replicaState(redis,nd-db-cache-standby,secret)',
       'primaryOffset(redis,nd-db-cache,secret)',
+      'replicaWritesNow(redis,nd-db-cache,secret)',
+      'replicaWrites(redis,nd-db-cache,secret,false)',
+      'replicaState(redis,nd-db-cache-standby,secret)',
       'pauseWrites(redis,nd-db-cache,secret)',
       'resumeWrites(redis,nd-db-cache,secret)',
       'promoteReplica(redis,nd-db-cache-standby,secret)',

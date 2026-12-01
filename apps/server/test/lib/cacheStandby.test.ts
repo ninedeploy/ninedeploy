@@ -25,7 +25,7 @@ import {
   cacheStandbyDeps, cacheStandbyStatus, createCacheStandby, finalizeCacheStandby, measureCacheStandby, promoteCacheStandby, removeCacheStandby, type CacheStandbyDeps,
 } from '../../src/lib/cacheStandby.js';
 import {
-  configureFailover, discardStandby, FAILOVER_GRACE_MS, finalizeStandby, liveStandby, recoverInterruptedStandbys, removeStandby, rewindStandby, standbyRefusal, standbyStatus, standbyTick,
+  configureFailover, discardStandby, FAILOVER_GRACE_MS, finalizeStandby, liveStandby, newestStandby, recoverInterruptedStandbys, removeStandby, rewindStandby, standbyRefusal, standbyStatus, standbyTick,
 } from '../../src/lib/databaseStandby.js';
 import type { WatchedContainer } from '../../src/lib/standbyJournal.js';
 import { admitUpgrade } from '../../src/lib/databaseUpgrade.js';
@@ -62,6 +62,8 @@ function world(slug: string, over: Partial<CacheStandbyDeps> = {}) {
     /** How far the primary's writes go, and whether they are held for a handover. */
     offset: 120,
     held: false,
+    /** What the database holds for `min-replicas-to-write` (synchronous replication): 0 when its writes wait for no replica. */
+    sync: 0 as number,
     /** The standby's server: running, its role, and how far it applied as a master. */
     replica: { running: false, role: 'slave' as 'slave' | 'master', offset: 0 },
     /** What goes wrong, when a test says so. */
@@ -94,6 +96,15 @@ function world(slug: string, over: Partial<CacheStandbyDeps> = {}) {
       return w.offset;
     },
     primaryAnswers: async () => w.answers,
+    syncState: async () => {
+      if (!w.primaryRunning) return null;
+      return w.sync > 0;
+    },
+    setSynchronous: async (_d, on) => {
+      calls.push(on ? 'sync on' : 'sync off');
+      w.sync = on ? 1 : 0;
+    },
+    standbyStreams: async (_d, container) => container === standby && w.replica.running && w.replica.role === 'slave' && w.fault !== 'link',
     containerFacts: async () => {
       if (!w.dockerAnswers) throw new Error('Cannot connect to the Docker daemon');
       return w.facts;
@@ -146,6 +157,8 @@ function world(slug: string, over: Partial<CacheStandbyDeps> = {}) {
       w.starts.push(d.volumeName!);
       w.primaryRunning = true;
       w.held = false;
+      // A new container: the setting of synchronous replication lived in the old one's memory.
+      w.sync = 0;
     },
     probe: async () => true,
     attachBridges: async (_d, slugs) => {
@@ -276,7 +289,7 @@ describe('building a standby', () => {
     expect(await liveStandby(db, s.d.id)).toMatchObject({ status: 'ready', phase: null, volumeName: 'nd-db-cache-data-sb1', baseBackup: '', replayLsn: '0', lagBytes: 120, streaming: true, error: null });
     expect(s.w.volumes.has('nd-db-cache-data-sb1')).toBe(true);
     expect(s.w.clock - T0).toBe(500);
-    expect(audits).toEqual([{ action: 'database.standby_create', detail: 'cache', meta: { databaseId: s.d.id, standbyId: row.id, autoFailover: false } }]);
+    expect(audits).toEqual([{ action: 'database.standby_create', detail: 'cache', meta: { databaseId: s.d.id, standbyId: row.id, autoFailover: false, synchronous: false } }]);
     // One live standby per database.
     expect(await refused(createCacheStandby(db, s.d, 7, log, s.deps))).toEqual([409, 'standby_exists', 'This database already has a standby: remove it first, or promote it.']);
     expect((await cacheStandbyStatus(db, s.d, s.deps)).refusal).toEqual({ code: 'standby_exists', message: 'This database already has a standby.' });
@@ -996,5 +1009,108 @@ describe('the automatic failover of a standby of a Redis or Valkey database', ()
     expect(await plan(s)).toMatchObject({ reason: 'its container is exited' });
     await recoverInterruptedStandbys(db, log);
     expect(await plan(s)).toBeNull();
+  });
+});
+
+// ── synchronous replication ─────────────────────────────────────────────────
+
+describe('synchronous replication', () => {
+  const syncCalls = (calls: string[]) => calls.filter((c) => c.startsWith('sync'));
+
+  it('is off until an admin turns it on: the creation and the settings take it', async () => {
+    const s = await setup();
+    const row = await createCacheStandby(db, s.d, 7, log, s.deps, { synchronous: true });
+    expect(row).toMatchObject({ status: 'building', synchronous: true, autoFailover: false });
+    expect(audits[0]).toMatchObject({ action: 'database.standby_create', meta: { autoFailover: false, synchronous: true } });
+    await until(async () => expect((await liveStandby(db, s.d.id))?.status).toBe('ready'));
+    // The build tells the database nothing: the measure does, once the replica is linked.
+    expect(s.calls).not.toContain('sync on');
+    const plain = await readyStandby(await setup());
+    expect(await configureFailover(db, plain.d, 7, { synchronous: true }, log, plain.deps as never)).toMatchObject({ synchronous: true });
+    expect(audits.at(-1)).toMatchObject({ action: 'database.standby_sync', detail: 'cache: synchronous replication on', meta: { databaseId: plain.d.id, standbyId: plain.standbyId, on: true } });
+    expect(await configureFailover(db, plain.d, 7, { synchronous: false }, log, plain.deps as never)).toMatchObject({ synchronous: false });
+    expect(audits.at(-1)).toMatchObject({ action: 'database.standby_sync', meta: { on: false } });
+    // By default.
+    expect((await createCacheStandby(db, (await setup()).d, 7, log, world('cache3').deps)).synchronous).toBe(false);
+  });
+
+  it('a measure makes the database agree with the row and the link: told once while the replica is linked, and again after a restart that forgot it', async () => {
+    const s = await readyStandby(await setup());
+    // Off: not asked.
+    await measureCacheStandby(db, (await liveStandby(db, s.d.id))!, s.deps, log);
+    expect(s.calls).not.toContain('sync on');
+    await configureFailover(db, s.d, 7, { synchronous: true }, log, s.deps as never);
+    // Told at once, since the replica is linked.
+    expect(s.calls).toContain('sync on');
+    expect(s.w.sync).toBe(1);
+    s.calls.length = 0;
+    await measureCacheStandby(db, (await liveStandby(db, s.d.id))!, s.deps, log);
+    expect(syncCalls(s.calls)).toEqual([]);
+    // The database restarted and forgot its setting: told again within a pass.
+    s.w.sync = 0;
+    await measureCacheStandby(db, (await liveStandby(db, s.d.id))!, s.deps, log);
+    expect(syncCalls(s.calls)).toEqual(['sync on']);
+    // The link is down: told not to refuse writes, and again once it is up.
+    s.calls.length = 0;
+    s.w.fault = 'link';
+    await measureCacheStandby(db, (await liveStandby(db, s.d.id))!, s.deps, log);
+    expect(syncCalls(s.calls)).toEqual(['sync off']);
+    expect(await liveStandby(db, s.d.id)).toMatchObject({ streaming: false });
+    s.w.fault = null;
+    await measureCacheStandby(db, (await liveStandby(db, s.d.id))!, s.deps, log);
+    expect(syncCalls(s.calls)).toEqual(['sync off', 'sync on']);
+    // The standby's container is gone: told not to.
+    s.calls.length = 0;
+    s.w.replica.running = false;
+    await measureCacheStandby(db, (await liveStandby(db, s.d.id))!, s.deps, log);
+    expect(syncCalls(s.calls)).toEqual(['sync off']);
+  });
+
+  it('the settings need the database to answer; a replica that is not linked now is waited for once it is', async () => {
+    const s = await readyStandby(await setup());
+    s.w.primaryRunning = false;
+    expect(await settled(configureFailover(db, s.d, 7, { synchronous: true }, log, s.deps as never))).toEqual([409, 'standby_sync_primary']);
+    expect((await rowOf(s.standbyId)).synchronous).toBe(false);
+    expect(audits.filter((a) => a.action === 'database.standby_sync')).toEqual([]);
+    s.w.primaryRunning = true;
+    s.w.fault = 'link';
+    await configureFailover(db, s.d, 7, { synchronous: true }, log, s.deps as never);
+    expect((await rowOf(s.standbyId)).synchronous).toBe(true);
+    expect(s.calls).not.toContain('sync on');
+    s.w.fault = null;
+    await measureCacheStandby(db, (await liveStandby(db, s.d.id))!, s.deps, log);
+    expect(s.calls).toContain('sync on');
+  });
+
+  it('a removal lets the database refuse writes for no standby, whatever the row says; a promotion needs nothing told', async () => {
+    const s = await readyStandby(await setup());
+    // Left behind by hand: lifted here too.
+    s.w.sync = 1;
+    s.calls.length = 0;
+    await removeCacheStandby(db, s.d, 7, log, s.deps);
+    expect(s.calls.filter((c) => c.startsWith('sync') || c.startsWith('stop'))).toEqual(['sync off', `stop ${s.standby}`]);
+    expect(s.w.sync).toBe(0);
+    const held = await readyStandby(await setup());
+    await configureFailover(db, held.d, 7, { synchronous: true }, log, held.deps as never);
+    const before = held.calls.length;
+    await promoteCacheStandby(db, held.d, { handover: 'planned' }, 7, log, held.deps);
+    await until(async () => expect((await rowOf(held.standbyId)).status).toBe('promoted'));
+    await until(async () => expect((await rowOf(held.standbyId)).phase).toBeNull());
+    // The promoted volume starts under a new container, which has no setting: nothing is told.
+    expect(syncCalls(held.calls.slice(before))).toEqual([]);
+  });
+
+  it('the standby built again after a promotion of an armed standby is waited for too', async () => {
+    const s = await readyStandby(await setup());
+    await configureFailover(db, s.d, 7, { autoFailover: true, synchronous: true }, log, s.deps as never);
+    await promoteCacheStandby(db, s.d, { handover: 'planned' }, 7, log, s.deps);
+    await until(async () => expect((await newestStandby(db, s.d.id))?.status).toBe('ready'));
+    const next = (await newestStandby(db, s.d.id))!;
+    expect(next).toMatchObject({ status: 'ready', autoFailover: true, synchronous: true });
+    expect(next.id).not.toBe(s.standbyId);
+    expect(audits.filter((a) => a.action === 'database.standby_create').at(-1)).toMatchObject({ meta: { standbyId: next.id, autoFailover: true, synchronous: true } });
+    s.calls.length = 0;
+    await standbyTick(db, log, s.deps as never);
+    expect(syncCalls(s.calls)).toEqual(['sync on']);
   });
 });

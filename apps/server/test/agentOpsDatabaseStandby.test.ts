@@ -621,6 +621,20 @@ describe('db.standby: a replica\u2019s standby (a Redis or Valkey database)', ()
     expect(h.argv.every((argv) => argv.slice(0, 2).join(' ') === 'volume inspect')).toBe(true);
   });
 
+  it('runs the commands of synchronous replication by name, on the database alone: the setting, and what the server holds', async () => {
+    h.answer = { out: 'OK', stderr: '', code: 0 };
+    expect((await op({ database: replicaId, action: 'command', target: 'database', command: 'replica.syncOn', env })).reply).toEqual({ out: 'OK' });
+    expect(execs().at(-1)).toEqual([...CLI, 'nd-db-main', 'redis-cli', '--no-raw', 'CONFIG', 'SET', 'min-replicas-to-write', '1']);
+    expect((await op({ database: replicaId, action: 'command', target: 'database', command: 'replica.syncOff', env })).reply).toEqual({ out: 'OK' });
+    expect(execs().at(-1)).toEqual([...CLI, 'nd-db-main', 'redis-cli', '--no-raw', 'CONFIG', 'SET', 'min-replicas-to-write', '0']);
+    h.answer = { out: '1) "min-replicas-to-write"\r\n2) "0"\r\n', stderr: '', code: 0 };
+    expect((await op({ database: replicaId, action: 'command', target: 'database', command: 'replica.syncState', env })).reply).toEqual({ out: '1) "min-replicas-to-write"\r\n2) "0"\r\n' });
+    expect(execs().at(-1)).toEqual([...CLI, 'nd-db-main', 'redis-cli', '--no-raw', 'CONFIG', 'GET', 'min-replicas-to-write']);
+    // A standby is not where a database is told: refused, nothing run.
+    expect(failure((await op({ database: replicaId, action: 'command', target: 'standby', command: 'replica.syncOn', env })).reply)?.message).toContain('does not run on the standby');
+    expect(execs()).toHaveLength(3);
+  });
+
   it('refuses a command that is not the catalogue\u2019s, or does not run on that target, or whose argument is missing or not a number; nothing is run then', async () => {
     const refused = async (params: Record<string, unknown>, words: string) => {
       const run = await op({ database: replicaId, action: 'command', target: 'database', env, ...params });

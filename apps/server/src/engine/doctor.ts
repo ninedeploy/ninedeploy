@@ -482,6 +482,7 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
   // N12: a standby of a database that does not run. It is the database's
   // second copy: one that is down protects nothing, and the lag on its row
   // is no longer measured.
+  const downStandbys = new Set<number>();
   for (const s of readyStandbys) {
     const owner = dbs.find((d) => d.id === s.databaseId);
     // A standby that lives on a node is on the node's Docker, which this scan does not see (a node's database is skipped the same way): its server is asked when a promotion needs it.
@@ -491,6 +492,7 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
     if (c ? c.state === 'running' || c.state === 'restarting' : await containerRunning(s.containerName)) continue;
     // What it stopped doing: a standby of a Redis or Valkey database receives the database's writes; a PostgreSQL one replays its WAL archive.
     const stopped = owner && isReplicaEngine(owner.engine) ? 'It stopped receiving the database\u2019s writes' : 'It stopped replaying the WAL archive';
+    downStandbys.add(s.id);
     finding({
       id: `standby_down:${s.id}`,
       kind: 'standby_down',
@@ -499,6 +501,30 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
       detail: s.autoFailover
         ? `${stopped}, so a promotion now would miss everything since, and the automatic failover cannot happen while it is down. Remove the standby and create it again.`
         : `${stopped}, so a promotion now would miss everything since. Remove the standby and create it again.`,
+      target: { type: 'database', name, id: s.databaseId },
+      action: null,
+    });
+  }
+  // N12: a standby the database is set to wait for (synchronous replication)
+  // that does not stream. The panel lifts the waiting within one pass
+  // (lib/databaseStandby.ts, lib/cacheStandby.ts), and until the standby
+  // streams again the database writes alone: what it writes since is missing
+  // if the database fails. A standby that is down is said above; this is one
+  // that runs and does not stream — on a node too, whose Docker this scan
+  // does not see (its row says whether it streams).
+  for (const s of readyStandbys) {
+    if (!s.synchronous || s.streaming || downStandbys.has(s.id)) continue;
+    const owner = dbs.find((d) => d.id === s.databaseId);
+    const name = owner?.name ?? `#${s.databaseId}`;
+    finding({
+      id: `standby_sync_waiting:${s.id}`,
+      kind: 'standby_sync_waiting',
+      severity: 'warn',
+      title: `The standby of "${name}" does not stream, and the database is set to wait for it (synchronous replication)`,
+      // What the database does meanwhile, in the engine's words: a PostgreSQL commit waits for its standby, a Redis or Valkey database refuses writes without one.
+      detail: owner && isReplicaEngine(owner.engine)
+        ? 'The database refuses a write while the standby is away, and the panel lifts that within one pass (thirty seconds). Until the standby is linked again the database writes alone, and what it wrote since is missing if the database fails. Bring the standby back, or turn synchronous replication off.'
+        : 'A commit on the database waits for the standby while it is connected, and the panel lifts that within one pass (thirty seconds). Until the standby streams again the database writes alone, and what it committed since is lost if the primary fails. Bring the standby back, or turn synchronous replication off.',
       target: { type: 'database', name, id: s.databaseId },
       action: null,
     });

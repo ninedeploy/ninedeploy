@@ -38,7 +38,7 @@ const ENABLED = process.env.RUN_INTEGRATION === '1';
 // Generated per run (test-only, never reused) so no credential is hardcoded.
 const PASSWORD = `integ-${process.pid}-${Math.random().toString(36).slice(2)}`;
 const READER_PASSWORD = `reader-${process.pid}-${Math.random().toString(36).slice(2)}`;
-const SLUGS = ['it-sb-planned', 'it-sb-unplanned', 'it-sb-crash', 'it-sb-build', 'it-sb-loop', 'it-sb-killed', 'it-sb-stream', 'it-sb-rewound', 'it-sb-rewound-crash', 'it-sb-rewound-pruned'];
+const SLUGS = ['it-sb-planned', 'it-sb-unplanned', 'it-sb-crash', 'it-sb-build', 'it-sb-loop', 'it-sb-killed', 'it-sb-stream', 'it-sb-rewound', 'it-sb-rewound-crash', 'it-sb-rewound-pruned', 'it-sb-sync'];
 /** The standby polls the archive every 5 s; a base backup of a small cluster takes seconds. */
 const MINUTE = 60_000;
 
@@ -51,14 +51,14 @@ vi.mock('../../src/lib/audit.js', () => ({ audit: vi.fn(async () => undefined) }
 
 const { capture } = await import('../../src/lib/exec.js');
 const { encrypt: encryptSecret } = await import('../../src/lib/crypto.js');
-const { probeDatabaseCredentials, startDatabase, volumeExists, volumeLabels } = await import('../../src/engine/database.js');
+const { probeDatabaseCredentials, startDatabase, volumeExists, volumeLabels, withDatabaseMaintenance } = await import('../../src/engine/database.js');
 const { PITR_ARCHIVE_MOUNT, PITR_HELPER_FLAGS, pitrArchiveOf } = await import('../../src/engine/pitrArchive.js');
-const { prunePitrArchive, readPitrInventory, recoverableRanges, waitForPostgres } = await import('../../src/engine/postgresPitr.js');
+const { prunePitrArchive, readPitrInventory, recoverableRanges, takePitrBaseBackupHeld, waitForPostgres } = await import('../../src/engine/postgresPitr.js');
 const {
   createStandbyVolume, promoteStandby: promoteContainer, removePrimaryContainer, standbyContainerName, standbySpec, standbyState, standbyVolumeName, startStandby,
 } = await import('../../src/engine/postgresStandby.js');
 const {
-  FAILOVER_GRACE_MS, createStandby, finalizeStandby, keptVolume, liveStandby, measureStandby, promoteStandby, recoverInterruptedStandbys, removeStandby, rewindStandby, standbyTick,
+  FAILOVER_GRACE_MS, configureFailover, createStandby, finalizeStandby, keptVolume, liveStandby, measureStandby, promoteStandby, recoverInterruptedStandbys, removeStandby, rewindStandby, standbyTick,
 } = await import('../../src/lib/databaseStandby.js');
 
 let db: DB;
@@ -651,4 +651,69 @@ describe.skipIf(!ENABLED)('a standby of a PostgreSQL database (real Docker)', ()
     },
     900_000,
   );
+  it(
+    'synchronous replication: a commit waits for the standby and loses nothing at its death; a standby that is away is not waited for from the next pass on, and is again once it streams; the removal lifts it, and a promoted volume never keeps it',
+    async () => {
+      const slug = SLUGS[10]!;
+      const d0 = await seed(slug, [1, 1000]);
+      const s = await createStandby(db, d0, 1, log);
+      await waitStatus(s.id, 'ready');
+      const d = await database(d0.id);
+      const setting = () => sql(d.containerName!, 'SHOW synchronous_standby_names');
+      // Off until an admin turns it on; on, the primary says so, and a commit costs a few milliseconds (measured: 2.1 ms asynchronous, 5.3 ms synchronous).
+      expect(await setting()).toBe('');
+      await configureFailover(db, d, 1, { synchronous: true }, log);
+      expect(await setting()).toBe('FIRST 1 (walreceiver)');
+      const before = Date.now();
+      await more(d, [1001, 1100]);
+      expect(Date.now() - before).toBeLessThan(5_000);
+      // At the commit's return the standby flushed what the primary flushed: the crash of the primary would lose nothing acknowledged.
+      expect((await sql(s.containerName, 'SELECT flushed_lsn FROM pg_stat_wal_receiver')).trim()).toBe((await sql(d.containerName!, 'SELECT pg_current_wal_flush_lsn()')).trim());
+      // The standby stops: a commit waits for it (measured: for ever, and no statement timeout cuts it)…
+      await capture('docker', ['stop', '--time', '120', s.containerName]);
+      let ended = false;
+      const waiting = more(d, [1101, 1200]).then(() => {
+        ended = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
+      expect(ended).toBe(false);
+      // …until the pass finds the standby not streaming and tells the primary to wait for none: the waiting commit ends.
+      await measureStandby(db, (await standby(s.id))!);
+      expect(await setting()).toBe('');
+      await waiting;
+      expect(await totals(d)).toBe('1200|720600');
+      // The row still says the database waits. The standby back and streaming, the measure sets it again.
+      expect(await standby(s.id)).toMatchObject({ synchronous: true, streaming: false, error: 'The standby\u2019s container is not running. Remove the standby and create it again.' });
+      await capture('docker', ['start', s.containerName]);
+      await until(
+        'the database waits for the standby again',
+        async () => {
+          await measureStandby(db, (await standby(s.id))!);
+          return (await standby(s.id))?.streaming === true && (await setting()) === 'FIRST 1 (walreceiver)';
+        },
+        MINUTE,
+      );
+      expect(await standby(s.id)).toMatchObject({ streaming: true, error: null });
+      // A base backup taken now carries the setting in the primary's postgresql.auto.conf.
+      const label = await withDatabaseMaintenance(d, log, () => takePitrBaseBackupHeld(d, log));
+      // The removal lifts it first.
+      await removeStandby(db, await database(d.id), 1, log);
+      expect(await setting()).toBe('');
+      // A standby built from that backup carries the setting on its volume. Promoted, it would make every commit of the new primary wait for a standby that is not there:
+      // the promotion tells the new primary to wait for none.
+      const copy = await createStandby(db, await database(d.id), 1, log, undefined, { fromBaseBackup: label });
+      await waitStatus(copy.id, 'ready');
+      expect(await sql(copy.containerName, 'SHOW synchronous_standby_names')).toBe('FIRST 1 (walreceiver)');
+      await promoteStandby(db, await database(d.id), { handover: 'planned' }, 1, log);
+      await waitStatus(copy.id, 'promoted');
+      const now = await database(d.id);
+      expect(await sql(now.containerName!, 'SHOW synchronous_standby_names')).toBe('');
+      const started = Date.now();
+      await more(now, [1201, 1250]);
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(await totals(now)).toBe('1250|781875');
+    },
+    12 * MINUTE,
+  );
+
 });

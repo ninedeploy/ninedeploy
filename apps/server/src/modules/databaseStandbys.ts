@@ -10,8 +10,8 @@ import { configureFailover, createStandby, finalizeStandby, promoteStandby, remo
  * its automatic failover (lib/databaseStandby.ts). Mounted under /databases.
  *
  *   GET    /:id/standby            the standby, why none can be made, why it cannot be promoted, a failover in waiting, the volume a promotion left, why that volume cannot be brought back (viewer)
- *   POST   /:id/standby            build one, armed for the automatic failover or not, with its waits; 202, the build runs in the background (admin)
- *   PUT    /:id/standby            arm or disarm the automatic failover, and set its waits (admin)
+ *   POST   /:id/standby            build one, armed for the automatic failover or not, waited for by the database or not (synchronous replication), with its waits; 202, the build runs in the background (admin)
+ *   PUT    /:id/standby            arm or disarm the automatic failover, set its waits, and make the database's writes wait for the standby or not (admin)
  *   DELETE /:id/standby            remove a standby that is ready (admin)
  *   POST   /:id/standby/promote    promote it, with or without the handover; 202 (admin)
  *   POST   /:id/standby/rewind     bring the volume the database ran on before the promotion back as the standby; 202 (admin)
@@ -49,7 +49,7 @@ export const databaseStandbyRoutes: FastifyPluginAsync = async (app) => {
     admitting.add(d.id);
     let row: Awaited<ReturnType<typeof createStandby>>;
     try {
-      row = await createStandby(app.db, d, req.user!.id, log, undefined, { autoFailover: body.data.autoFailover, settings: standbyWaitsMs.parse(body.data) });
+      row = await createStandby(app.db, d, req.user!.id, log, undefined, { autoFailover: body.data.autoFailover, synchronous: body.data.synchronous, settings: standbyWaitsMs.parse(body.data) });
     } finally {
       admitting.delete(d.id);
     }
@@ -60,8 +60,12 @@ export const databaseStandbyRoutes: FastifyPluginAsync = async (app) => {
     const d = await load(req, 'admin');
     const body = databaseStandbyAutoFailover.safeParse(req.body ?? {});
     if (!body.success) throw unprocessable(body.error.issues[0]!.message);
-    const patch = { ...standbyWaitsMs.parse(body.data), ...(body.data.autoFailover === undefined ? {} : { autoFailover: body.data.autoFailover }) };
-    return { databaseId: d.id, standby: standbyInfo(await configureFailover(app.db, d, req.user!.id, patch)) };
+    const patch = {
+      ...standbyWaitsMs.parse(body.data),
+      ...(body.data.autoFailover === undefined ? {} : { autoFailover: body.data.autoFailover }),
+      ...(body.data.synchronous === undefined ? {} : { synchronous: body.data.synchronous }),
+    };
+    return { databaseId: d.id, standby: standbyInfo(await configureFailover(app.db, d, req.user!.id, patch, log)) };
   });
 
   app.delete('/:id/standby', async (req) => {

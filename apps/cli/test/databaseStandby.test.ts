@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const prompts = vi.hoisted(() => ({ answer: '' }));
 vi.mock('../src/prompts.js', () => ({ prompt: vi.fn(async () => prompts.answer) }));
 
-import { standbyAutoFailover, standbyCreate, standbyFinalize, standbyPromote, standbyRemove, standbyRewind, standbyStatusCmd, standbyWaits } from '../src/commands/databaseStandby.js';
+import { standbyAutoFailover, standbyCreate, standbyFinalize, standbySync, standbyPromote, standbyRemove, standbyRewind, standbyStatusCmd, standbyWaits } from '../src/commands/databaseStandby.js';
 import { prompt } from '../src/prompts.js';
 
 /** N12: `ninedeploy databases standby …`. */
@@ -96,12 +96,12 @@ describe('databases standby', () => {
   it('create asks the panel and says the build runs in the background', async () => {
     const { client: c, standby } = client();
     await standbyCreate(c, '9');
-    expect(standby.create).toHaveBeenCalledWith(9, { autoFailover: false });
+    expect(standby.create).toHaveBeenCalledWith(9, { autoFailover: false, synchronous: false });
     expect(text()).toContain('is being built');
     expect(text()).toContain('ninedeploy databases standby status 9');
     // Armed from its creation.
     await standbyCreate(c, '9', { autoFailover: true });
-    expect(standby.create).toHaveBeenLastCalledWith(9, { autoFailover: true });
+    expect(standby.create).toHaveBeenLastCalledWith(9, { autoFailover: true, synchronous: false });
     expect(text()).toContain('armed for the automatic failover');
   });
 
@@ -125,6 +125,47 @@ describe('databases standby', () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it('sync turns synchronous replication on and off through the settings, and says what it means; a word that is neither is a usage error', async () => {
+    const { client: c, standby } = client();
+    await standbySync(c, '9', 'on');
+    expect(standby.setAutoFailover).toHaveBeenLastCalledWith(9, { synchronous: true });
+    expect(text()).toContain('#4: the writes of the database wait for it while it streams.');
+    expect(text()).toContain('A standby that stops streaming is not waited for from thirty seconds on');
+    await standbySync(c, '9', 'off');
+    expect(standby.setAutoFailover).toHaveBeenLastCalledWith(9, { synchronous: false });
+    expect(text()).toContain('#4: the writes of the database no longer wait for it.');
+    await standbySync(c, '9', 'maybe');
+    expect(standby.setAutoFailover).toHaveBeenCalledTimes(2);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('a standby being built, or one that does not stream now, is said to be waited for once it does', async () => {
+    const building = client({ setAutoFailover: vi.fn(async () => info({ status: 'building', phase: 'backup', synchronous: true })) });
+    await standbySync(building.client, '9', 'on');
+    expect(text()).toContain('It is built first: the database is told once the standby is ready and streams.');
+    const silent = client({ setAutoFailover: vi.fn(async () => info({ synchronous: true, streaming: false })) });
+    await standbySync(silent.client, '9', 'on');
+    expect(text()).toContain('The standby does not stream now: the database is told once it does.');
+  });
+
+  it('create takes --synchronous; the status shows whether the database waits for the standby, and offers to change it', async () => {
+    const { client: c, standby } = client();
+    await standbyCreate(c, '9', { synchronous: true });
+    expect(standby.create).toHaveBeenLastCalledWith(9, { autoFailover: false, synchronous: true });
+    expect(text()).toContain('Synchronous replication: the writes of the database wait for the standby from the moment it streams.');
+    const waiting = client({ status: vi.fn(async () => status({ synchronous: true })) });
+    await standbyStatusCmd(waiting.client, '9');
+    expect(text()).toContain('Synchronous replication');
+    expect(text()).toContain('on: the writes of the database wait for the standby');
+    expect(text()).toContain('ninedeploy databases standby sync 9 off');
+    const alone = client({ status: vi.fn(async () => status({ synchronous: true, streaming: false })) });
+    await standbyStatusCmd(alone.client, '9');
+    expect(text()).toContain('on, and the standby does not stream: the database writes alone until it does');
+    const plain = client();
+    await standbyStatusCmd(plain.client, '9');
+    expect(text()).toContain('ninedeploy databases standby sync 9 on');
+  });
+
   it('status shows whether it is armed, a failover in waiting, and a promotion by the automatic failover', async () => {
     const armed = client({ status: vi.fn(async () => status({ autoFailover: true }, { failover: { since: '2026-11-28T11:05:00.000Z', at: '2026-11-28T11:07:00.000Z', reason: 'its container is restarting' } })) });
     await standbyStatusCmd(armed.client, '9');
@@ -144,7 +185,7 @@ describe('databases standby', () => {
     // The panel answers the row it admitted: what it says about the waits is what it was given.
     const { client: c, standby } = client({ create: vi.fn(async (_id: number, input?: Record<string, unknown>) => info({ status: 'building', phase: 'backup', baseBackup: '', ...(input ?? {}) })) });
     await standbyCreate(c, '9', { autoFailover: true, goneAfter: '1.5', silentAfter: '4', pauseAfter: '2' });
-    expect(standby.create).toHaveBeenLastCalledWith(9, { autoFailover: true, goneAfterSeconds: 90, silentAfterSeconds: 240, pauseAfter: 2 });
+    expect(standby.create).toHaveBeenLastCalledWith(9, { autoFailover: true, synchronous: false, goneAfterSeconds: 90, silentAfterSeconds: 240, pauseAfter: 2 });
     expect(text()).toContain('Its waits: a primary gone for 90 s, or silent for 4 min; paused after 2 automatic failovers a day.');
     await standbyCreate(c, '9', { goneAfter: 'abc' });
     expect(standby.create).toHaveBeenCalledTimes(1);

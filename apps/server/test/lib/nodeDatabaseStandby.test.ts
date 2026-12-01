@@ -138,6 +138,26 @@ describe('the standby journal’s hands for a node', () => {
     ]);
   });
 
+  it('ask the primary whether its commits wait for a standby, and make them wait, or not: each by name; whether the standby streams, read from its state', async () => {
+    h.answers['db.standby'] = async (params) => standby({ out: params['statement'] === 'standby.syncState' ? 'FIRST 1 (walreceiver)\n' : params['statement'] === 'standby.replayState' ? 't|0/3000000|streaming\n' : '' });
+    const deps = hands();
+    expect(await deps.syncState(row)).toBe(true);
+    expect(await deps.standbyStreams(row, 'nd-db-orders-standby')).toBe(true);
+    await deps.setSynchronous(row, false);
+    await deps.setSynchronous(row, true);
+    expect(h.asked.map((a) => [a.params['target'], a.params['statement']])).toEqual([
+      ['database', 'standby.syncState'], ['standby', 'standby.replayState'], ['database', 'standby.syncOff'], ['database', 'standby.syncOn'],
+    ]);
+    // Empty: its commits wait for none. A standby that does not answer does not stream.
+    h.answers['db.standby'] = async (params) => standby({ out: params['statement'] === 'standby.syncState' ? '\n' : '' });
+    expect(await deps.syncState(row)).toBe(false);
+    expect(await deps.standbyStreams(row, 'nd-db-orders-standby')).toBe(false);
+    // A primary that cannot be asked is the node's refusal, as every statement is.
+    h.answers['db.standby'] = async () => refuse(409, 'node_standby_statement_failed', 'The statement standby.syncState failed in nd-db-orders: psql: error: connection refused');
+    expect(await code(deps.syncState(row))).toEqual([409, 'node_standby_statement_failed']);
+    expect(await deps.standbyStreams(row, 'nd-db-orders-standby')).toBe(false);
+  });
+
   it('read the standby’s state, or nothing while it does not answer; how it receives comes with it', async () => {
     const deps = hands();
     h.answers['db.standby'] = async (params) => (params['statement'] === 'standby.replayState' ? standby({ out: 't|0/3000000\n' }) : ok());

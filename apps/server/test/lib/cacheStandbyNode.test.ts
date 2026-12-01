@@ -79,6 +79,9 @@ function replicationOf(c: Container, primary: Container | undefined): string {
 }
 
 /** The fake node's agent: it knows ops, actions and command names, nothing else. */
+/** What the fake node's database holds for `min-replicas-to-write` (synchronous replication): its memory of what it was told. */
+let syncHeld = false;
+
 async function fakeAgent(op: string, params: Record<string, unknown>, opts?: Opts): Promise<Reply> {
   if (h.unreachable) throw new Error('connect ECONNREFUSED 10.0.0.5:4600');
   const answer: Answer = (exitCode, lines = []) => {
@@ -165,6 +168,12 @@ async function standbyOp(params: Record<string, unknown>, answer: Answer) {
         case 'replica.promote':
           c.role = 'master';
           return answer(0, reply({ out: 'OK' }));
+        case 'replica.syncState':
+          return answer(0, reply({ out: `1) "min-replicas-to-write"\n2) "${syncHeld ? 1 : 0}"\n` }));
+        case 'replica.syncOn':
+        case 'replica.syncOff':
+          syncHeld = command === 'replica.syncOn';
+          return answer(0, reply({ out: 'OK' }));
         case 'replica.save':
           return answer(0, reply({ out: 'Background saving started' }));
         case 'replica.persistence': {
@@ -248,6 +257,7 @@ const names = { 'nd-db-orders': 'nd-db-orders', 'nd-db-orders-data': 'nd-db-orde
 void names;
 
 beforeEach(async () => {
+  syncHeld = false;
   h.trace.length = 0;
   h.containers.clear();
   h.volumes.clear();
@@ -390,7 +400,8 @@ describe('a standby of a Redis database on a node', () => {
     // Removed: the standby's container, and the volume it ran on (the previous one); the database's own volume stays.
     h.trace.length = 0;
     await removeStandby(db, promoted, 7, log);
-    expect(h.trace).toEqual(['stop standby', `volume- ${DATA}`]);
+    // Asked first what the database holds for synchronous replication: nothing here, so nothing is told.
+    expect(h.trace).toEqual(['command replica.syncState@database env=REDISCLI_AUTH', 'stop standby', `volume- ${DATA}`]);
     expect(h.volumes.has(SB)).toBe(true);
     // A second promotion keeps the other volume; finalize deletes it where it is.
     const again = await createStandby(db, promoted, 7, log);
@@ -404,6 +415,25 @@ describe('a standby of a Redis database on a node', () => {
     h.trace.length = 0;
     await finalizeStandby(db, await rowOf(d.id), 7, log);
     expect(h.trace).toEqual([`volume- ${SB}`]);
+  });
+
+  it('is waited for by its database through the agent: the catalogue’s commands by name', async () => {
+    const { d, s } = await readyStandby();
+    h.trace.length = 0;
+    await configureFailover(db, d, 7, { synchronous: true }, log);
+    // Asked what the database holds, whether the standby is linked, asked again, and told.
+    expect(h.trace.filter((line) => line.startsWith('command'))).toEqual([
+      'command replica.syncState@database env=REDISCLI_AUTH', 'command replica.state@standby env=REDISCLI_AUTH', 'command replica.syncState@database env=REDISCLI_AUTH', 'command replica.syncOn@database env=REDISCLI_AUTH',
+    ]);
+    expect((await standbyRow(s.id)).synchronous).toBe(true);
+    expect(logs.at(-1)).toBe('The writes of "orders" wait for its standby from now on (synchronous replication).');
+    // The measure asks what the database holds, and tells it nothing while it agrees.
+    h.trace.length = 0;
+    await standbyTick(db, log);
+    expect(h.trace.filter((line) => line.startsWith('command replica.sync'))).toEqual(['command replica.syncState@database env=REDISCLI_AUTH']);
+    // Off: by name too.
+    await configureFailover(db, d, 7, { synchronous: false }, log);
+    expect(h.trace.filter((line) => line.startsWith('command replica.sync')).slice(-2)).toEqual(['command replica.syncState@database env=REDISCLI_AUTH', 'command replica.syncOff@database env=REDISCLI_AUTH']);
   });
 
   it('a database deleted with its standby: the standby goes through the agent, and nothing else', async () => {

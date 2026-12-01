@@ -54,6 +54,8 @@ export const doctorFindingKind = z.enum([
   'standby_failover',
   /** A database (N12) that failed over by itself three times in 24 hours: the standby built again is not armed, and the automatic failover waits for a hand. */
   'standby_failover_paused',
+  /** A standby replica (N12) that the database is set to wait for (synchronous replication) and that does not stream: the database writes alone until it does. */
+  'standby_sync_waiting',
   /** Service row says running, its runtime container is gone or exited. */
   'service_runtime_desync',
   /** A deploy row stuck in queued/building far past any live window. */

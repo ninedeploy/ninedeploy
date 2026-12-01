@@ -38,7 +38,7 @@ vi.mock('../../src/lib/exec.js', async () => {
 });
 
 import {
-  ask, createReplicaVolume, isReplicaEngine, persistDataset, primaryOffset, promoteReplica, replicaArgs, replicaState, resumeWrites, runReplicaArgs,
+  ask, createReplicaVolume, isReplicaEngine, minReplicasOf, persistDataset, primaryOffset, promoteReplica, replicaArgs, replicaState, replicaWrites, replicaWritesNow, resumeWrites, runReplicaArgs,
   serverInfo, startReplica, pauseWrites, typedReply,
 } from '../../src/engine/redisStandby.js';
 
@@ -224,5 +224,29 @@ describe('what is asked of the servers', () => {
     // A server that does not answer cannot be saved.
     h.answer = '';
     await expect(persistDataset('redis', 'c', 'secret', async () => undefined)).rejects.toThrow('does not answer; its dataset cannot be saved');
+  });
+});
+
+describe('synchronous replication', () => {
+  it('the database refuses writes without its replica, or writes alone, by CONFIG SET; what it holds is read from the list the cli prints', async () => {
+    h.answer = 'OK';
+    await replicaWrites('redis', 'nd-db-cache', 'secret', true);
+    expect(execs().at(-1)!.args.slice(6)).toEqual(['CONFIG', 'SET', 'min-replicas-to-write', '1']);
+    await replicaWrites('valkey', 'nd-db-kv', 'secret', false);
+    expect(execs().at(-1)!.args.slice(6)).toEqual(['CONFIG', 'SET', 'min-replicas-to-write', '0']);
+    h.answer = '1) "min-replicas-to-write"\n2) "1"\n';
+    expect(await replicaWritesNow('redis', 'nd-db-cache', 'secret')).toBe(true);
+    expect(execs().at(-1)!.args.slice(6)).toEqual(['CONFIG', 'GET', 'min-replicas-to-write']);
+    h.answer = '1) "min-replicas-to-write"\n2) "0"\n';
+    expect(await replicaWritesNow('redis', 'nd-db-cache', 'secret')).toBe(false);
+    // Nothing that reads as a number is none.
+    expect(minReplicasOf('')).toBe(0);
+    expect(minReplicasOf('1) "min-replicas-to-write"\n2) "x"\n')).toBe(0);
+    // The server's refusal comes with its words; a server that does not answer is null, and a setting is not told.
+    h.answer = '(error) NOAUTH Authentication required.';
+    await expect(replicaWrites('redis', 'nd-db-cache', 'secret', true)).rejects.toThrow('CONFIG SET min-replicas-to-write 1 was refused: NOAUTH Authentication required.');
+    h.answer = '';
+    expect(await replicaWritesNow('redis', 'nd-db-c', 'secret')).toBeNull();
+    await expect(replicaWrites('redis', 'nd-db-c', 'secret', true)).rejects.toThrow('The database was not told to refuse writes without its standby: it does not answer');
   });
 });

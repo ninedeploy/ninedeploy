@@ -194,6 +194,25 @@ export async function promoteStandby(container: string, user = 'nine'): Promise<
   if (answer !== 't') throw new Error(`pg_promote() answered ${answer || 'nothing'}`);
 }
 
+/**
+ * Synchronous replication (N12): whether the primary's commits wait for
+ * its standby (`synchronous_standby_names`: the first standby to flush each
+ * one). Set with `ALTER SYSTEM`, so it survives a restart of the primary
+ * (measured on postgres:18.7) — and lib/databaseStandby.ts lifts it the
+ * moment the standby must not be waited for: a commit waits for ever while
+ * no standby is connected, and `statement_timeout` does not cut that wait
+ * (measured: 30 s waited).
+ */
+export async function setSynchronous(d: Database, on: boolean): Promise<void> {
+  await sqlOnPrimary(d, on ? STANDBY_STATEMENTS['standby.syncOn'] : STANDBY_STATEMENTS['standby.syncOff']);
+}
+
+/** Whether the primary's commits wait for a standby now (`synchronous_standby_names` is set); it throws while the primary does not answer. */
+export async function synchronousNow(d: Database): Promise<boolean> {
+  if (!d.containerName) throw new Error('database has no container name');
+  return (await capture('docker', standbyPsqlArgs(d.containerName, userOf(d), STANDBY_STATEMENTS['standby.syncState']), { timeoutMs: 15_000 })).trim() !== '';
+}
+
 /** After a promotion the server is a primary: the standby's restore setting has no role there any more. */
 export async function resetRestoreSetting(d: Database): Promise<void> {
   await sqlOnPrimary(d, STANDBY_STATEMENTS['standby.resetRestoreSetting']);

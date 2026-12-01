@@ -20,18 +20,22 @@ describe('the waits of the automatic failover', () => {
     expect(standbyWaitsMs.parse({ goneAfterSeconds: 30, silentAfterSeconds: 86_400, pauseAfter: 100 })).toEqual({ goneAfterMs: 30_000, silentAfterMs: 86_400_000, pauseAfter: 100 });
   });
 
-  it('a standby is created armed or not, with or without its waits, and with nothing else', () => {
-    expect(databaseStandbyCreate.parse({})).toEqual({ autoFailover: false });
-    expect(databaseStandbyCreate.parse({ autoFailover: true, goneAfterSeconds: 30, silentAfterSeconds: 60, pauseAfter: 2 })).toEqual({ autoFailover: true, goneAfterSeconds: 30, silentAfterSeconds: 60, pauseAfter: 2 });
-    for (const bad of [{ autoFailover: 'yes' }, { armed: true }, { autoFailover: true, pauseAfter: 0 }, undefined]) {
+  it('a standby is created armed or not, synchronous or not, with or without its waits, and with nothing else', () => {
+    expect(databaseStandbyCreate.parse({})).toEqual({ autoFailover: false, synchronous: false });
+    expect(databaseStandbyCreate.parse({ synchronous: true })).toEqual({ autoFailover: false, synchronous: true });
+    expect(databaseStandbyCreate.parse({ autoFailover: true, goneAfterSeconds: 30, silentAfterSeconds: 60, pauseAfter: 2 })).toEqual({ autoFailover: true, synchronous: false, goneAfterSeconds: 30, silentAfterSeconds: 60, pauseAfter: 2 });
+    for (const bad of [{ autoFailover: 'yes' }, { synchronous: 'yes' }, { armed: true }, { sync: true }, { autoFailover: true, pauseAfter: 0 }, undefined]) {
       expect(databaseStandbyCreate.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
     }
   });
 
-  it('a change gives at least one of arming and the three waits', () => {
+  it('a change gives at least one of arming, synchronous replication and the three waits', () => {
     expect(databaseStandbyAutoFailover.safeParse({}).success).toBe(false);
-    expect(databaseStandbyAutoFailover.safeParse({}).error?.issues[0]?.message).toBe('Give at least one of autoFailover, goneAfterSeconds, silentAfterSeconds and pauseAfter.');
+    expect(databaseStandbyAutoFailover.safeParse({}).error?.issues[0]?.message).toBe('Give at least one of autoFailover, synchronous, goneAfterSeconds, silentAfterSeconds and pauseAfter.');
     expect(databaseStandbyAutoFailover.parse({ autoFailover: true })).toEqual({ autoFailover: true });
+    expect(databaseStandbyAutoFailover.parse({ synchronous: true })).toEqual({ synchronous: true });
+    expect(databaseStandbyAutoFailover.parse({ synchronous: false, autoFailover: false })).toEqual({ synchronous: false, autoFailover: false });
+    expect(databaseStandbyAutoFailover.safeParse({ synchronous: 'no' }).success).toBe(false);
     expect(databaseStandbyAutoFailover.parse({ goneAfterSeconds: 30 })).toEqual({ goneAfterSeconds: 30 });
     expect(databaseStandbyAutoFailover.parse({ silentAfterSeconds: 60 })).toEqual({ silentAfterSeconds: 60 });
     expect(databaseStandbyAutoFailover.parse({ pauseAfter: 2 })).toEqual({ pauseAfter: 2 });
@@ -56,12 +60,15 @@ describe('the waits of the automatic failover', () => {
 describe('a standby as the API shows it', () => {
   const row = {
     id: 4, databaseId: 9, status: 'ready', phase: null, containerName: 'nd-db-orders-standby', volumeName: 'nd-db-orders-data-sb4', baseBackup: 'nd-20261128T110000000Z',
-    previousVolume: null, replayLsn: null, lagBytes: null, measuredAt: null, streaming: true, handover: null, autoFailover: true, goneAfterSeconds: 120, silentAfterSeconds: 600, pauseAfter: 3,
+    previousVolume: null, replayLsn: null, lagBytes: null, measuredAt: null, streaming: true, handover: null, autoFailover: true, synchronous: false, goneAfterSeconds: 120, silentAfterSeconds: 600, pauseAfter: 3,
     failoverReason: null, error: null, createdAt: '2026-11-28T11:00:00.000Z', readyAt: null, promotedAt: null, finalizedAt: null,
   };
 
-  it('carries its waits in seconds and its pause after, whether it streams, and refuses a row without them', () => {
+  it("carries its waits in seconds and its pause after, whether it streams, whether the database's writes wait for it, and refuses a row without them", () => {
     expect(databaseStandby.parse(row)).toEqual(row);
+    expect(databaseStandby.parse({ ...row, synchronous: true })).toMatchObject({ synchronous: true });
+    expect(databaseStandby.safeParse({ ...row, synchronous: undefined }).success).toBe(false);
+    expect(databaseStandby.safeParse({ ...row, synchronous: 1 }).success).toBe(false);
     expect(databaseStandby.parse({ ...row, streaming: false })).toMatchObject({ streaming: false });
     expect(databaseStandby.safeParse({ ...row, streaming: undefined }).success).toBe(false);
     expect(databaseStandby.safeParse({ ...row, streaming: 'yes' }).success).toBe(false);

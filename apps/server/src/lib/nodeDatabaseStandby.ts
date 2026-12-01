@@ -13,7 +13,7 @@ import { nodePitrBaseBackupShape, nodePitrInventoryShape, nodePitrTimeoutMs } fr
 import { NODE_PITR_CAPABILITY, NODE_PITR_REPLY, nodeArchiveOf, nodePitrTarget } from './nodePitrContract.js';
 import { ENGINES, resolveVolumePath, withDatabaseOperationLock } from '../engine/database.js';
 import { PITR_ARCHIVE_MOUNT } from '../engine/pitrArchive.js';
-import type { ContainerFacts } from '../engine/postgresStandby.js';
+import { streamingNow, type ContainerFacts } from '../engine/postgresStandby.js';
 import { standbyConninfo, standbyContainerName, standbyLabels, standbyServerArgs, standbyVolumeName } from '../engine/standbySpec.js';
 import type { StandbyDeps } from './databaseStandby.js';
 
@@ -199,6 +199,19 @@ export function nodeDatabaseStandbyDeps(db: DB, row: Database, opts: NodeDatabas
     },
     resetRestoreSetting: async (x) => {
       await statement(primaryOf(x), 'standby.resetRestoreSetting');
+    },
+    // Synchronous replication: the catalogue's statements by name, as on the panel host. An agent older than the streaming release knows none of them, and is never asked (lib/databaseStandby.ts refuses first; a question it cannot answer reads as a primary that does not).
+    syncState: async (x) => (await statement(primaryOf(x), 'standby.syncState')).trim() !== '',
+    setSynchronous: async (x, on) => {
+      await statement(primaryOf(x), on ? 'standby.syncOn' : 'standby.syncOff');
+    },
+    standbyStreams: async (_x, container) => {
+      try {
+        const receiver = (await statement(container, 'standby.replayState')).trim().split('|')[2] || null;
+        return streamingNow({ inRecovery: true, replayLsn: null, receiver });
+      } catch {
+        return false; // starting, or down
+      }
     },
     probe: (x) => {
       primaryOf(x);

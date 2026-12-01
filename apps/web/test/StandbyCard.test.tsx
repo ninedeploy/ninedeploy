@@ -313,6 +313,43 @@ describe('StandbyCard: the automatic failover', () => {
     expect(screen.queryByText('Disarm automatic failover?')).toBeNull();
   });
 
+  it('synchronous replication is turned on at once, asking for nothing', async () => {
+    standby.setAutoFailover.mockResolvedValue(info({ synchronous: true }));
+    renderCard();
+    expect(screen.queryByTestId('standby-synchronous')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn synchronous replication on' }));
+    await waitFor(() => expect(standby.setAutoFailover).toHaveBeenCalledWith(7, { synchronous: true }));
+    expect(await screen.findByText('Synchronous replication is on.')).toBeTruthy();
+    expect(screen.queryByText('Turn synchronous replication on?')).toBeNull();
+  });
+
+  it('on, synchronous replication is turned off at once', async () => {
+    standby.status.mockResolvedValue(status({ synchronous: true }));
+    standby.setAutoFailover.mockResolvedValue(info({ synchronous: false }));
+    renderCard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn synchronous replication off' }));
+    await waitFor(() => expect(standby.setAutoFailover).toHaveBeenCalledWith(7, { synchronous: false }));
+    expect(await screen.findByText('Synchronous replication is off.')).toBeTruthy();
+  });
+
+  it('on, the card says that the database’s writes wait for the standby while it streams, and that the database writes alone while it does not', async () => {
+    standby.status.mockResolvedValue(status({ synchronous: true }));
+    renderCard();
+    expect((await screen.findByTestId('standby-synchronous')).textContent).toBe('Synchronous replication: the database’s writes wait for the standby.');
+    standby.status.mockResolvedValue(status({ synchronous: true, streaming: false }));
+    renderCard();
+    await waitFor(() =>
+      expect(screen.getAllByTestId('standby-synchronous').at(-1)?.textContent).toBe('Synchronous replication is on, and the standby does not stream: the database writes alone until it does.'),
+    );
+  });
+
+  it('a change of synchronous replication the panel refuses is said', async () => {
+    standby.setAutoFailover.mockRejectedValue(new Error('The database does not answer, so its writes cannot be made to wait for the standby now. Start it first.'));
+    renderCard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn synchronous replication on' }));
+    expect(await screen.findByText('The database does not answer, so its writes cannot be made to wait for the standby now. Start it first.')).toBeTruthy();
+  });
+
   it('while the primary does not answer, the card says what the panel saw and when the standby is promoted', async () => {
     standby.status.mockResolvedValue(
       status({ autoFailover: true }, { failover: { since: '2026-11-28T11:05:00.000Z', at: '2026-11-28T11:07:00.000Z', reason: 'its container is restarting' } }),

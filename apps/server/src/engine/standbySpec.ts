@@ -148,10 +148,13 @@ const appendSetting = `cat >> "$1/postgresql.auto.conf" <<'ND'\n${standbySetting
  * default_transaction_read_only = 'on'`, lib/databaseStandbyNames.ts) and
  * `pg_rewind` does not take that back: promoted again, that volume refused
  * every write (measured on postgres:18.7). A standby needs no such setting,
- * and a primary must not have it.
+ * and a primary must not have it. Nor `synchronous_standby_names`, which a
+ * primary whose commits waited for its standby keeps in the same file: a
+ * volume brought back and promoted again would make every commit wait for a
+ * standby that is not there (lib/databaseStandbyNames.ts `standby.syncOn`).
  */
 const rewindSettings = [
-  `sed -i -e '/^restore_command[[:space:]]*=/d' -e '/^default_transaction_read_only[[:space:]]*=/d' "$1/postgresql.auto.conf"`,
+  `sed -i -e '/^restore_command[[:space:]]*=/d' -e '/^default_transaction_read_only[[:space:]]*=/d' -e '/^synchronous_standby_names[[:space:]]*=/d' "$1/postgresql.auto.conf"`,
   appendSetting,
 ].join('\n');
 

@@ -57,6 +57,12 @@ export const STANDBY_STATEMENTS = {
   'standby.readOnlyOn': { text: "ALTER SYSTEM SET default_transaction_read_only = 'on';\nSELECT pg_reload_conf();\n", timeoutMs: 60_000, target: 'database', script: true },
   /** Undone when a handover is abandoned (a promoted standby never had the setting). */
   'standby.readOnlyOff': { text: 'ALTER SYSTEM RESET default_transaction_read_only;\nSELECT pg_reload_conf();\n', timeoutMs: 60_000, target: 'database', script: true },
+  /** The primary's commits wait for its standby while the standby streams (`synchronous_standby_names`; synchronous replication): `ALTER SYSTEM`, so it survives a restart of the primary — and is lifted by `standby.syncOff` the moment the standby must not be waited for (lib/databaseStandby.ts). */
+  'standby.syncOn': { text: "ALTER SYSTEM SET synchronous_standby_names = 'FIRST 1 (walreceiver)';\nSELECT pg_reload_conf();\n", timeoutMs: 60_000, target: 'database', script: true },
+  /** Lifted: the primary's commits wait for no standby. (Also what a promoted standby is told: a base backup copies the primary's `postgresql.auto.conf`, so the setting is on the volume the standby runs on.) */
+  'standby.syncOff': { text: 'ALTER SYSTEM RESET synchronous_standby_names;\nSELECT pg_reload_conf();\n', timeoutMs: 60_000, target: 'database', script: true },
+  /** What the primary's commits wait for: `synchronous_standby_names`, empty when they wait for no standby. */
+  'standby.syncState': { text: 'SHOW synchronous_standby_names', timeoutMs: 15_000, target: 'database', script: false },
   /** After a promotion the server is a primary: the standby's restore setting has no role there any more. */
   'standby.resetRestoreSetting': { text: 'ALTER SYSTEM RESET restore_command;\nSELECT pg_reload_conf();\n', timeoutMs: 60_000, target: 'database', script: true },
 } as const satisfies Record<string, StandbyStatement>;
@@ -164,6 +170,12 @@ export const STANDBY_COMMANDS = {
   'replica.save': { words: ['BGSAVE'], timeoutMs: 15_000, target: 'either' } as const satisfies StandbyCommand,
   /** `INFO persistence`: whether the save ended well. */
   'replica.persistence': { words: ['INFO', 'persistence'], timeoutMs: 15_000, target: 'either' } as const satisfies StandbyCommand,
+  /** `CONFIG SET min-replicas-to-write 1`: the database refuses a write while its replica is away or more than ten seconds behind (synchronous replication). In the server's memory alone: the pass sets it again after a restart of the database. */
+  'replica.syncOn': { words: ['CONFIG', 'SET', 'min-replicas-to-write', '1'], timeoutMs: 15_000, target: 'database' } as const satisfies StandbyCommand,
+  /** `CONFIG SET min-replicas-to-write 0`: the database writes whether or not its replica is linked. */
+  'replica.syncOff': { words: ['CONFIG', 'SET', 'min-replicas-to-write', '0'], timeoutMs: 15_000, target: 'database' } as const satisfies StandbyCommand,
+  /** `CONFIG GET min-replicas-to-write`: what a write needs. */
+  'replica.syncState': { words: ['CONFIG', 'GET', 'min-replicas-to-write'], timeoutMs: 15_000, target: 'database' } as const satisfies StandbyCommand,
 } as const satisfies Record<string, StandbyCommand>;
 
 export type StandbyCommandName = keyof typeof STANDBY_COMMANDS;
