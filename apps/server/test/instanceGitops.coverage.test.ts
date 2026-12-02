@@ -191,17 +191,16 @@ describe('apply', () => {
     expect(res.statusCode).toBe(200);
     const { steps, check } = res.json() as { steps: Array<{ item: string; ok: boolean; error?: string }>; check: { commit: string | null; drift: unknown[] } };
     expect(steps).toEqual([
-      { item: 'update project shop', ok: true },
-      { item: 'project ghost', ok: false, error: 'No workspace nope' },
-      { item: 'create project newp', ok: false, error: 'quota reached' },
-      { item: 'update service shop/api', ok: true },
-      { item: 'create service shop/loose', ok: false, error: 'The slug loose is taken by a service outside project shop' },
-      { item: 'create service shop/worker', ok: false, error: 'HTTP 502' },
-      { item: 'add domain API.example.com to shop/api', ok: true },
-      { item: 'set bob@example.com to admin on shop', ok: false, error: 'HTTP 403' },
-      { item: 'grant carol@example.com on orphan', ok: false, error: 'Project orphan is in no workspace' },
-    ]);
-    expect(calls).toEqual([
+      { item: 'update project shop', kind: 'project', action: 'update', change: { name: 'Shop Renamed', description: 'The shop', workspace: 'other' }, ok: true },
+      { item: 'project ghost', kind: 'project', action: 'create', change: { name: 'Ghost', description: null, workspace: 'nope' }, refusal: 'No workspace nope', ok: false, error: 'No workspace nope' },
+      { item: 'create project newp', kind: 'project', action: 'create', change: { name: 'New P', description: null }, ok: false, error: 'quota reached' },
+      { item: 'update service shop/api', kind: 'service', action: 'update', change: { name: 'API', type: 'compose', repoUrl: 'https://github.com/acme/api', branch: 'dev', port: 8080 }, ok: true },
+      { item: 'create service shop/loose', kind: 'service', action: 'create', change: { slug: 'loose', type: 'docker' }, refusal: 'The slug loose is taken by a service outside project shop', ok: false, error: 'The slug loose is taken by a service outside project shop' },
+      { item: 'create service shop/worker', kind: 'service', action: 'create', change: { name: 'worker', type: 'docker', repoUrl: 'https://github.com/acme/worker', branch: 'main', port: 9000 }, ok: false, error: 'HTTP 502' },
+      { item: 'add domain API.example.com to shop/api', kind: 'domain', action: 'update', change: { hostname: 'api.example.com' }, ok: true },
+      { item: 'set bob@example.com to admin on shop', kind: 'grant', action: 'update', change: { email: 'bob@example.com', role: 'admin' }, ok: false, error: 'HTTP 403' },
+      { item: 'grant carol@example.com on orphan', kind: 'grant', action: 'create', change: { email: 'carol@example.com', role: 'viewer' }, refusal: 'Project orphan is in no workspace', ok: false, error: 'Project orphan is in no workspace' },
+    ]);    expect(calls).toEqual([
       ['PATCH', '/v1/projects/10', { name: 'Shop Renamed', description: 'The shop', workspaceId: 2 }],
       ['POST', '/v1/projects', { name: 'New P', slug: 'newp', description: null }],
       ['PATCH', '/v1/services/5', { name: 'API', type: 'compose', repoUrl: 'https://github.com/acme/api', branch: 'dev', port: 8080 }],

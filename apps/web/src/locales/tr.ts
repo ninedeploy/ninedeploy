@@ -5895,8 +5895,12 @@ export const TR: Readonly<Record<string, string>> = {
   'In sync': 'Eşit',
   'Instance GitOps': 'Kurulum GitOps',
   'None (public repository)': 'Yok (herkese açık depo)',
-  'Projects, their services, domains and project grants as one YAML file in a repository. The panel reads it on a schedule, shows what differs and alerts when that changes. Applying creates and updates through the API; it never deletes. Secrets stay in the panel.':
-    'Projeler, servisleri, alan adları ve proje yetkileri bir depoda tek bir YAML dosyası olarak. Panel dosyayı düzenli olarak okur, farkları gösterir ve farklar değiştiğinde uyarır. Uygulama API üzerinden oluşturur ve günceller; hiçbir şeyi silmez. Gizli değerler panelde kalır.',
+  'Nothing to apply: the panel matches the file.': 'Uygulanacak bir şey yok: panel dosyayla aynı.',
+  'Plan the apply': 'Uygulamayı planla',
+  'Planned steps': 'Planlanan adımlar',
+  'Planning…': 'Planlanıyor…',
+  'Projects, their services, domains, databases and project grants as one YAML file in a repository. The panel reads it on a schedule, shows what differs and alerts when that changes. Plan the apply to see each step before anything runs; applying creates and updates through the API and never deletes. Secrets stay in the panel.':
+    'Projeler, servisleri, alan adları, veritabanları ve proje yetkileri bir depoda tek bir YAML dosyası olarak. Panel dosyayı düzenli olarak okur, farkları gösterir ve farklar değiştiğinde uyarır. Uygulamayı planla ile her adımı hiçbir şey çalışmadan önce gör; uygulama API üzerinden oluşturur ve günceller, hiçbir şeyi silmez. Gizli değerler panelde kalır.',
   'Scheduled checks': 'Zamanlanmış kontroller',
   'The file was applied': 'Dosya uygulandı',
   'The instance as a file in a repository': 'Kurulum, bir depoda dosya olarak',

@@ -55,6 +55,7 @@ it('routes deployment management, identity and instance operations with their in
     [() => api.gitops.configure({ branch: 'main' } as never), 'PUT', '/v1/gitops', { branch: 'main' }],
     [() => api.gitops.remove(), 'DELETE', '/v1/gitops'],
     [() => api.gitops.check(), 'POST', '/v1/gitops/check'],
+    [() => api.gitops.plan(), 'POST', '/v1/gitops/plan'],
     [() => api.gitops.apply(), 'POST', '/v1/gitops/apply'],
     [() => api.gitops.export(), 'GET', '/v1/gitops/export?format=json'],
   ];

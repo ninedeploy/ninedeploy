@@ -1290,6 +1290,7 @@ export const MATRIX: Record<string, Rule> = {
   'DELETE /v1/gitops': OP,
   'POST /v1/gitops/check': OP,
   'POST /v1/gitops/apply': OP,
+  'POST /v1/gitops/plan': OP,
   'GET /v1/gitops/export': OP,
   'POST /v1/system/import': OP,
   'POST /v1/system/prune-images': OP,

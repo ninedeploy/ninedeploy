@@ -1,8 +1,19 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { eq } from 'drizzle-orm';
-import { sources } from '@ninedeploy/db';
-import { gitopsConfigInput, type GitopsApplyStep, type GitopsCheck, type GitopsView, type InstanceSpec } from '@ninedeploy/schemas';
+import { sources, type DB } from '@ninedeploy/db';
+import {
+  gitopsConfigInput,
+  type GitopsApplyStep,
+  type GitopsCheck,
+  type GitopsDriftItem,
+  type GitopsPlan,
+  type GitopsPlanStep,
+  type GitopsView,
+  type InstanceSpec,
+  type InstanceSpecService,
+} from '@ninedeploy/schemas';
 import { audit } from '../lib/audit.js';
+import { aliasFor } from '../lib/databaseAlias.js';
 import { badRequest } from '../lib/errors.js';
 import {
   getGitopsConfig,
@@ -16,20 +27,32 @@ import {
   setLastCheck,
   computeDrift,
   type GitopsDeps,
+  type LiveInstance,
 } from '../lib/instanceGitops.js';
 
 /**
  * G5.3 instance-wide GitOps, mounted under /v1/gitops. Operators only: the
  * file describes every project of the instance.
  *
- * Applying calls the ordinary API with the caller's own credentials, so
- * every check those routes make still applies. It creates and updates; it
- * never deletes (`extra` items stay until someone removes them).
+ * Planning and applying read the file afresh and make the same steps from it
+ * ({@link planInstance}): the plan shows them and runs nothing, applying runs
+ * them through the ordinary API with the caller's own credentials, so every
+ * check those routes make still applies. Both create and update; neither
+ * deletes (`extra` items stay until someone removes them).
  */
 export function instanceGitopsRoutes(deps?: GitopsDeps): FastifyPluginAsync {
   return async (app) => {
     app.addHook('onRequest', app.authenticate);
     app.addHook('preHandler', app.requireOperator);
+
+    // The file, read afresh: a plan and an apply never work from a stored check.
+    const readDesired = async (cfg: NonNullable<GitopsView['config']>): Promise<{ spec: InstanceSpec; commit: string | null }> => {
+      try {
+        return await readSpecFromRepo(app.db, cfg, deps);
+      } catch (err) {
+        throw badRequest(err instanceof Error ? err.message : String(err), 'gitops_read_failed');
+      }
+    };
 
     app.get('/', async (): Promise<GitopsView> => ({ config: await getGitopsConfig(app.db), lastCheck: await getLastCheck(app.db) }));
 
@@ -66,18 +89,21 @@ export function instanceGitopsRoutes(deps?: GitopsDeps): FastifyPluginAsync {
       return file;
     });
 
+    // N14: what applying would do, step by step, with what is known in advance to be refused. Nothing runs.
+    app.post('/plan', async (req): Promise<GitopsPlan> => {
+      const { config: cfg } = await getGitopsConfigSnapshot(app.db);
+      if (!cfg) throw badRequest('Configure the repository first', 'gitops_not_configured');
+      const { spec: desired, commit } = await readDesired(cfg);
+      const steps = await planInstance(app.db, desired, null);
+      void audit(app.db, req.user!.id, 'gitops.plan', `${commit?.slice(0, 7) ?? '?'}: ${steps.length} step(s), ${steps.filter((s) => s.refusal !== undefined).length} refused in advance`);
+      return { steps, check: { at: new Date().toISOString(), commit, error: null, drift: computeDrift(desired, (await loadLive(app.db)).spec) } };
+    });
+
     app.post('/apply', async (req): Promise<{ steps: GitopsApplyStep[]; check: GitopsCheck }> => {
       const { config: cfg, revision } = await getGitopsConfigSnapshot(app.db);
       if (!cfg) throw badRequest('Configure the repository first', 'gitops_not_configured');
-      // Applied from a fresh read, never from a stored check.
-      let desired: InstanceSpec;
-      let commit: string | null;
-      try {
-        ({ spec: desired, commit } = await readSpecFromRepo(app.db, cfg, deps));
-      } catch (err) {
-        throw badRequest(err instanceof Error ? err.message : String(err), 'gitops_read_failed');
-      }
-      const steps = await applySpec(app, req, desired);
+      const { spec: desired, commit } = await readDesired(cfg);
+      const steps = await planInstance(app.db, desired, callerOf(app, req));
       const check: GitopsCheck = { at: new Date().toISOString(), commit, error: null, drift: computeDrift(desired, (await loadLive(app.db)).spec) };
       // Completed steps still belong to this caller; only the current config
       // may publish their result into the shared last-check record.
@@ -89,64 +115,153 @@ export function instanceGitopsRoutes(deps?: GitopsDeps): FastifyPluginAsync {
   };
 }
 
-/** The API calls that bring the instance to the file, in dependency order. */
-async function applySpec(app: FastifyInstance, req: FastifyRequest, desired: InstanceSpec): Promise<GitopsApplyStep[]> {
-  const headers: Record<string, string> = { 'content-type': 'application/json' };
+/**
+ * One request to an ordinary route, made as the caller (their credentials,
+ * so their checks apply). It throws the route's refusal; creating a database
+ * starts it, as the route does.
+ */
+type Call = (item: string, method: 'POST' | 'PATCH' | 'DELETE', url: string, payload?: object) => Promise<void>;
+
+function callerOf(app: FastifyInstance, req: FastifyRequest): Call {
+  const headers: Record<string, string> = {};
   for (const h of ['authorization', 'cookie']) {
     const v = req.headers[h];
     if (typeof v === 'string') headers[h] = v;
   }
-  const steps: GitopsApplyStep[] = [];
-  const call = async (item: string, method: 'POST' | 'PATCH', url: string, payload: object) => {
-    const res = await app.inject({ method, url, headers, payload });
-    if (res.statusCode < 400) {
-      steps.push({ item, ok: true });
-      return;
-    }
+  return async (_item, method, url, payload) => {
+    // The content type goes with a body only: Fastify refuses an empty JSON body.
+    const res = await app.inject({ method, url, headers: payload === undefined ? headers : { ...headers, 'content-type': 'application/json' }, ...(payload === undefined ? {} : { payload }) });
+    if (res.statusCode < 400) return;
     let error = `HTTP ${res.statusCode}`;
     try {
       error = (res.json() as { error?: { message?: string } }).error?.message ?? error;
     } catch {
       /* not JSON */
     }
-    steps.push({ item, ok: false, error });
+    throw new Error(error);
+  };
+}
+
+/** A step while it is made: how it runs, for applying. */
+interface Step extends GitopsPlanStep {
+  run?: (call: Call) => Promise<void>;
+}
+
+const serviceOf = (instance: LiveInstance, project: string, slug: string): InstanceSpecService | undefined =>
+  instance.spec.projects.find((p) => p.slug === project)?.services.find((s) => s.slug === slug);
+
+/**
+ * The steps that bring the instance to the file, in dependency order: projects,
+ * services, domains, grants, then N14's databases and the attachments that hand
+ * them to services. One source for the plan and for applying.
+ *
+ * With `call`, every step not refused in advance runs, each phase against the
+ * instance as the phases before it left it. Without it, nothing runs and each
+ * phase sees what the steps before it would have made (a made thing has no id
+ * yet; the steps say what they would ask, not where).
+ *
+ * A step is refused in advance when the file cannot be had however the routes
+ * answer: a workspace or a node that does not exist, a slug that belongs to
+ * something outside the file, something the file would change after it was
+ * made (a database's engine, version, node or extensions). It is in the steps
+ * with its reason, for the plan and for applying alike.
+ */
+export async function planInstance(db: DB, desired: InstanceSpec, call: Call | null): Promise<GitopsApplyStep[]> {
+  const steps: GitopsApplyStep[] = [];
+  // What the phases would make, added to the plan's instance as they go (applying reloads the real one instead).
+  let projected: LiveInstance | null = null;
+  const phase = async (): Promise<LiveInstance> => {
+    if (call) return loadLive(db);
+    projected ??= await loadLive(db);
+    return projected;
+  };
+  const made = (make: (instance: LiveInstance) => void) => {
+    if (projected) make(projected);
+  };
+  const outcome = (step: Step, ok: boolean, error: string | undefined): GitopsApplyStep => ({ item: step.item, kind: step.kind, action: step.action, change: step.change, ...(step.refusal !== undefined ? { refusal: step.refusal } : {}), ok, ...(error !== undefined ? { error } : {}) });
+  const refuse = (kind: GitopsDriftItem['kind'], action: GitopsPlanStep['action'], item: string, change: Record<string, unknown>, refusal: string): void => {
+    steps.push({ item, kind, action, change, refusal, ok: false, error: refusal });
+  };
+  const add = async (step: Step): Promise<void> => {
+    if (step.refusal !== undefined) {
+      steps.push(outcome(step, false, step.refusal));
+      return;
+    }
+    if (!call || !step.run) {
+      steps.push(outcome(step, true, undefined));
+      return;
+    }
+    try {
+      await step.run(call);
+      steps.push(outcome(step, true, undefined));
+    } catch (err) {
+      steps.push(outcome(step, false, err instanceof Error ? err.message : String(err)));
+    }
   };
 
   // 1. Projects.
-  let live = await loadLive(app.db);
-  const liveProjects = new Map(live.spec.projects.map((p) => [p.slug, p]));
+  let now = await phase();
   for (const p of desired.projects) {
-    const workspaceId = p.workspace ? live.workspaceIds.get(p.workspace) : undefined;
+    const workspaceId = p.workspace ? now.workspaceIds.get(p.workspace) : undefined;
+    const change = { name: p.name, description: p.description ?? null, ...(p.workspace ? { workspace: p.workspace } : {}) };
+    const have = now.spec.projects.find((x) => x.slug === p.slug);
     if (p.workspace && workspaceId === undefined) {
-      steps.push({ item: `project ${p.slug}`, ok: false, error: `No workspace ${p.workspace}` });
+      refuse('project', 'create', `project ${p.slug}`, change, `No workspace ${p.workspace}`);
       continue;
     }
-    const have = liveProjects.get(p.slug);
     if (!have) {
-      await call(`create project ${p.slug}`, 'POST', '/v1/projects', { name: p.name, slug: p.slug, description: p.description ?? null, ...(workspaceId ? { workspaceId } : {}) });
-    } else {
-      const patch: Record<string, unknown> = {};
-      if (p.name !== have.name) patch['name'] = p.name;
-      if (p.description !== undefined && p.description !== (have.description ?? null)) patch['description'] = p.description;
-      if (workspaceId !== undefined && p.workspace !== have.workspace) patch['workspaceId'] = workspaceId;
-      if (Object.keys(patch).length) await call(`update project ${p.slug}`, 'PATCH', `/v1/projects/${live.projectIds.get(p.slug)!.id}`, patch);
+      await add({
+        item: `create project ${p.slug}`,
+        kind: 'project',
+        action: 'create',
+        change,
+        run: (call) => call(`create project ${p.slug}`, 'POST', '/v1/projects', { name: p.name, slug: p.slug, description: p.description ?? null, ...(workspaceId ? { workspaceId } : {}) }),
+      });
+      made((instance) => {
+        instance.spec.projects.push({ slug: p.slug, name: p.name, ...(p.description !== undefined ? { description: p.description } : {}), ...(p.workspace ? { workspace: p.workspace } : {}), services: [], grants: [] });
+        instance.projectIds.set(p.slug, { id: -1, workspaceId: workspaceId ?? null });
+      });
+      continue;
+    }
+    const patch: Record<string, unknown> = {};
+    if (p.name !== have.name) patch['name'] = p.name;
+    if (p.description !== undefined && p.description !== (have.description ?? null)) patch['description'] = p.description;
+    if (workspaceId !== undefined && p.workspace !== have.workspace) patch['workspaceId'] = workspaceId;
+    if (Object.keys(patch).length) {
+      // Said as the file says it, not as the route is asked.
+      const changed: Record<string, unknown> = {};
+      if (patch['name'] !== undefined) changed['name'] = p.name;
+      if (patch['description'] !== undefined) changed['description'] = p.description;
+      if (patch['workspaceId'] !== undefined) changed['workspace'] = p.workspace;
+      await add({
+        item: `update project ${p.slug}`,
+        kind: 'project',
+        action: 'update',
+        change: changed,
+        run: (call) => call(`update project ${p.slug}`, 'PATCH', `/v1/projects/${now.projectIds.get(p.slug)!.id}`, patch),
+      });
+      made((instance) => {
+        const row = instance.spec.projects.find((x) => x.slug === p.slug)!;
+        if (patch['name'] !== undefined) row.name = String(patch['name']);
+        if (patch['description'] !== undefined) row.description = patch['description'] as string | null;
+        if (patch['workspaceId'] !== undefined) row.workspace = p.workspace;
+      });
     }
   }
 
-  // 2. Services, then 3. domains and 4. grants against the refreshed instance.
-  live = await loadLive(app.db);
-  const liveServices = new Map(live.spec.projects.flatMap((p) => p.services.map((s) => [`${p.slug}/${s.slug}`, s] as const)));
+  // 2. Services.
+  now = await phase();
   for (const p of desired.projects) {
-    const project = live.projectIds.get(p.slug);
-    if (!project) continue; // its creation failed; reported above
+    const project = now.projectIds.get(p.slug);
+    if (!project) continue; // its creation is refused or failed; reported above
     for (const s of p.services) {
-      const have = liveServices.get(`${p.slug}/${s.slug}`);
+      const have = serviceOf(now, p.slug, s.slug);
       if (!have) {
-        if (live.serviceIds.has(s.slug)) {
-          steps.push({ item: `create service ${p.slug}/${s.slug}`, ok: false, error: `The slug ${s.slug} is taken by a service outside project ${p.slug}` });
+        if (now.serviceIds.has(s.slug)) {
+          refuse('service', 'create', `create service ${p.slug}/${s.slug}`, { slug: s.slug, type: s.type }, `The slug ${s.slug} is taken by a service outside project ${p.slug}`);
           continue;
         }
-        await call(`create service ${p.slug}/${s.slug}`, 'POST', '/v1/services', {
+        const payload = {
           name: s.name ?? s.slug,
           slug: s.slug,
           type: s.type,
@@ -155,6 +270,19 @@ async function applySpec(app: FastifyInstance, req: FastifyRequest, desired: Ins
           ...(s.repoUrl ? { repoUrl: s.repoUrl } : {}),
           ...(s.branch ? { branch: s.branch } : {}),
           ...(s.port ? { port: s.port } : {}),
+        };
+        const { tagProjectIds: _tagProjectIds, ...created } = payload;
+        void _tagProjectIds;
+        await add({
+          item: `create service ${p.slug}/${s.slug}`,
+          kind: 'service',
+          action: 'create',
+          change: { name: created.name, type: s.type, ...(s.image ? { image: s.image } : {}), ...(s.repoUrl ? { repoUrl: s.repoUrl } : {}), ...(s.branch ? { branch: s.branch } : {}), ...(s.port ? { port: s.port } : {}) },
+          run: (call) => call(`create service ${p.slug}/${s.slug}`, 'POST', '/v1/services', payload),
+        });
+        made((instance) => {
+          instance.spec.projects.find((x) => x.slug === p.slug)!.services.push({ ...created, domains: [] });
+          instance.serviceIds.set(s.slug, -1);
         });
         continue;
       }
@@ -162,35 +290,180 @@ async function applySpec(app: FastifyInstance, req: FastifyRequest, desired: Ins
       for (const f of ['name', 'type', 'image', 'repoUrl', 'branch', 'port'] as const) {
         if (s[f] !== undefined && s[f] !== (have[f] ?? null)) patch[f] = s[f];
       }
-      if (Object.keys(patch).length) await call(`update service ${p.slug}/${s.slug}`, 'PATCH', `/v1/services/${live.serviceIds.get(s.slug)}`, patch);
+      if (Object.keys(patch).length) {
+        await add({
+          item: `update service ${p.slug}/${s.slug}`,
+          kind: 'service',
+          action: 'update',
+          change: patch,
+          run: (call) => call(`update service ${p.slug}/${s.slug}`, 'PATCH', `/v1/services/${now.serviceIds.get(s.slug)}`, patch),
+        });
+        made((instance) => {
+          Object.assign(serviceOf(instance, p.slug, s.slug)!, patch);
+        });
+      }
     }
   }
-  live = await loadLive(app.db);
-  const after = new Map(live.spec.projects.flatMap((p) => p.services.map((s) => [`${p.slug}/${s.slug}`, s] as const)));
+
+  // 3. Domains.
+  now = await phase();
   for (const p of desired.projects) {
-    const project = live.projectIds.get(p.slug);
     for (const s of p.services) {
-      const have = after.get(`${p.slug}/${s.slug}`);
+      const have = serviceOf(now, p.slug, s.slug);
       if (!have) continue;
       const got = new Set(have.domains.map((d) => d.toLowerCase()));
       for (const d of s.domains) {
-        if (!got.has(d.toLowerCase())) await call(`add domain ${d} to ${p.slug}/${s.slug}`, 'POST', `/v1/services/${live.serviceIds.get(s.slug)}/domains`, { hostname: d.toLowerCase() });
+        if (got.has(d.toLowerCase())) continue;
+        await add({
+          item: `add domain ${d} to ${p.slug}/${s.slug}`,
+          kind: 'domain',
+          action: 'update',
+          change: { hostname: d.toLowerCase() },
+          run: (call) => call(`add domain ${d} to ${p.slug}/${s.slug}`, 'POST', `/v1/services/${now.serviceIds.get(s.slug)}/domains`, { hostname: d.toLowerCase() }),
+        });
+        made((instance) => {
+          serviceOf(instance, p.slug, s.slug)!.domains.push(d.toLowerCase());
+        });
       }
     }
+  }
+
+  // 4. Grants.
+  now = await phase();
+  for (const p of desired.projects) {
+    const project = now.projectIds.get(p.slug);
     if (!project) continue;
-    const haveGrants = new Map(live.spec.projects.find((x) => x.slug === p.slug)?.grants.map((g) => [g.email, g.role]) ?? []);
+    const haveGrants = new Map(now.spec.projects.find((x) => x.slug === p.slug)?.grants.map((g) => [g.email, g.role]) ?? []);
     for (const g of p.grants) {
       const role = haveGrants.get(g.email);
       if (role === g.role) continue;
+      const change = { email: g.email, role: g.role };
       if (project.workspaceId == null) {
-        steps.push({ item: `grant ${g.email} on ${p.slug}`, ok: false, error: `Project ${p.slug} is in no workspace` });
+        refuse('grant', role === undefined ? 'create' : 'update', `grant ${g.email} on ${p.slug}`, change, `Project ${p.slug} is in no workspace`);
         continue;
       }
       if (role === undefined) {
-        await call(`grant ${g.email} ${g.role} on ${p.slug}`, 'POST', `/v1/workspaces/${project.workspaceId}/access-grants`, { email: g.email, projectId: project.id, role: g.role });
+        await add({
+          item: `grant ${g.email} ${g.role} on ${p.slug}`,
+          kind: 'grant',
+          action: 'create',
+          change,
+          run: (call) => call(`grant ${g.email} ${g.role} on ${p.slug}`, 'POST', `/v1/workspaces/${project.workspaceId}/access-grants`, { email: g.email, projectId: project.id, role: g.role }),
+        });
       } else {
-        const grant = live.grantIds.get(`${p.slug}/${g.email}`)!;
-        await call(`set ${g.email} to ${g.role} on ${p.slug}`, 'PATCH', `/v1/workspaces/${grant.workspaceId}/access-grants/${grant.id}`, { role: g.role });
+        await add({
+          item: `set ${g.email} to ${g.role} on ${p.slug}`,
+          kind: 'grant',
+          action: 'update',
+          change,
+          run: (call) => {
+            const grant = now.grantIds.get(`${p.slug}/${g.email}`)!;
+            return call(`set ${g.email} to ${g.role} on ${p.slug}`, 'PATCH', `/v1/workspaces/${grant.workspaceId}/access-grants/${grant.id}`, { role: g.role });
+          },
+        });
+      }
+      made((instance) => {
+        const row = instance.spec.projects.find((x) => x.slug === p.slug)!;
+        row.grants = [...row.grants.filter((x) => x.email !== g.email), { email: g.email, role: g.role }].sort((a, b) => a.email.localeCompare(b.email));
+        instance.grantIds.set(`${p.slug}/${g.email}`, { id: -1, workspaceId: project.workspaceId! });
+      });
+    }
+  }
+
+  // 5. Databases (N14). Creating one starts it, as the route does; what was set when it was made is not changed.
+  now = await phase();
+  const nodeIds = (name: string) => [...now.nodeNames].filter(([, nodeName]) => nodeName === name).map(([id]) => id);
+  for (const p of desired.projects) {
+    const project = now.projectIds.get(p.slug);
+    const haveProject = now.spec.projects.find((x) => x.slug === p.slug);
+    if (!project || !haveProject) continue;
+    for (const d of p.databases ?? []) {
+      const key = `${p.slug}/${d.slug}`;
+      const change = { engine: d.engine, ...(d.version !== undefined ? { version: d.version } : {}), ...(d.node !== undefined ? { node: d.node } : {}), ...(d.extensions.length ? { extensions: d.extensions } : {}) };
+      const have = haveProject.databases?.find((x) => x.slug === d.slug);
+      if (have) {
+        const differs: string[] = [];
+        if (d.engine !== have.engine) differs.push(`engine ${have.engine} → ${d.engine}`);
+        if (d.version !== undefined && d.version !== have.version) differs.push(`version ${have.version ?? 'the engine default'} → ${d.version}`);
+        if (d.node !== undefined && d.node !== (have.node ?? null)) differs.push(`node ${have.node ?? 'the panel host'} → ${d.node}`);
+        if (d.extensions.length && [...d.extensions].sort().join(',') !== [...have.extensions].sort().join(',')) differs.push(`extensions ${have.extensions.join(', ') || 'none'} → ${d.extensions.join(', ')}`);
+        if (differs.length) refuse('database', 'update', `database ${key}`, change, `Not applied: ${differs.join('; ')}. A database's engine, node and extensions are set when it is created, and its version changes by an upgrade, not by the instance file`);
+        continue;
+      }
+      if (now.databaseIds.has(d.slug)) {
+        refuse('database', 'create', `create database ${key}`, change, `The slug ${d.slug} is taken by a database outside project ${p.slug}`);
+        continue;
+      }
+      let serverId: number | undefined;
+      if (d.node !== undefined) {
+        const named = nodeIds(d.node);
+        if (named.length === 0) {
+          refuse('database', 'create', `create database ${key}`, change, `No node is named ${d.node}`);
+          continue;
+        }
+        if (named.length > 1) {
+          refuse('database', 'create', `create database ${key}`, change, `${named.length} nodes are named ${d.node}: rename all but one`);
+          continue;
+        }
+        serverId = named[0];
+      }
+      const payload = { name: d.name ?? d.slug, engine: d.engine, ...(d.version !== undefined ? { version: d.version } : {}), projectId: project.id, ...(serverId !== undefined ? { serverId } : {}), ...(d.extensions.length ? { extensions: d.extensions } : {}) };
+      await add({
+        item: `create database ${key}`,
+        kind: 'database',
+        action: 'create',
+        change,
+        run: (call) => call(`create database ${key}`, 'POST', '/v1/databases', payload),
+      });
+      made((instance) => {
+        haveProject.databases = [...(haveProject.databases ?? []), { slug: d.slug, ...(d.name !== undefined ? { name: d.name } : {}), engine: d.engine, ...(d.version !== undefined ? { version: d.version } : {}), ...(d.node !== undefined ? { node: d.node } : {}), extensions: d.extensions }];
+        instance.databaseIds.set(d.slug, { id: -1, projectId: project.id, engine: d.engine });
+      });
+    }
+  }
+
+  // 6. Attachments: a service gets a database's connection string in an environment variable.
+  now = await phase();
+  for (const p of desired.projects) {
+    for (const s of p.services) {
+      const have = serviceOf(now, p.slug, s.slug);
+      const got = new Map((have?.databases ?? []).map((a) => [a.slug, a.alias]));
+      for (const a of s.databases ?? []) {
+        const database = now.databaseIds.get(a.slug);
+        const alias = a.alias ?? (database ? aliasFor(database.engine) : undefined);
+        const change = { database: a.slug, alias: alias ?? null };
+        const item = `attach ${a.slug} to ${p.slug}/${s.slug}${alias === undefined ? '' : ` as ${alias}`}`;
+        if (!have) {
+          refuse('attachment', 'attach', item, change, `Service ${p.slug}/${s.slug} is not created`);
+          continue;
+        }
+        if (!database || alias === undefined) {
+          refuse('attachment', 'attach', item, change, `Database ${a.slug} is in neither the instance nor the file`);
+          continue;
+        }
+        const has = got.get(a.slug);
+        if (has === alias) continue;
+        const attach = (call: Call, item: string) => call(item, 'POST', `/v1/services/${now.serviceIds.get(s.slug)}/attachments`, { databaseId: now.databaseIds.get(a.slug)!.id, envAlias: alias });
+        if (has === undefined) {
+          await add({ item, kind: 'attachment', action: 'attach', change, run: (call) => attach(call, item) });
+        } else {
+          // The one thing applying replaces: an attachment whose alias the file changes. Detach, then attach.
+          const item = `reattach ${a.slug} to ${p.slug}/${s.slug} as ${alias} (now ${has})`;
+          await add({
+            item,
+            kind: 'attachment',
+            action: 'reattach',
+            change: { ...change, was: has },
+            run: async (call) => {
+              await call(item, 'DELETE', `/v1/services/${now.serviceIds.get(s.slug)}/attachments/${now.attachmentIds.get(`${s.slug}/${a.slug}`)!.id}`);
+              await attach(call, item);
+            },
+          });
+        }
+        made((instance) => {
+          const row = serviceOf(instance, p.slug, s.slug)!;
+          row.databases = [...(row.databases ?? []).filter((x) => x.slug !== a.slug), { slug: a.slug, alias }].sort((x, y) => x.slug.localeCompare(y.slug));
+        });
       }
     }
   }

@@ -484,6 +484,7 @@ POST /v1/github-apps/manifest operator -
 POST /v1/github-apps/manifest/complete operator -
 POST /v1/gitops/apply operator -
 POST /v1/gitops/check operator -
+POST /v1/gitops/plan operator -
 POST /v1/hooks/:id token -
 POST /v1/hooks/github-app/:hookKey token -
 POST /v1/housekeeping/images/prune operator nd://scope/write/housekeeping

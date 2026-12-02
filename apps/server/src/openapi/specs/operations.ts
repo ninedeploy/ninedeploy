@@ -56,22 +56,31 @@ export const operationsSpecs: RouteSpecMap = {
   'POST /v1/gitops/check': {
     summary: 'Read the instance file now and report the drift',
     tag: 'system',
-    description: 'A shallow checkout of the configured branch; the file is size-limited, scanned for secrets and validated. Items are `missing` (in the file only), `extra` (in the instance only) or `changed`. Audited gitops.check. G5.3.',
+    description:
+      'A shallow checkout of the configured branch; the file is size-limited, scanned for secrets and validated. Items are `missing` (in the file only), `extra` (in the instance only) or `changed`, of the kinds project, service, domain, grant, database and attachment (N14). Audited gitops.check. G5.3.',
     floor: 'operator',
     responseType: 'GitopsCheck',
+  },
+  'POST /v1/gitops/plan': {
+    summary: 'Plan an apply of the instance file without running it',
+    tag: 'system',
+    description:
+      'Reads the file afresh and answers the steps applying would run, in order: what each creates, updates or attaches and the values it would write (the file holds no secret, so neither does a step). A step that cannot be had however the routes answer is in the list with its `refusal`: a workspace or a node that does not exist, a slug taken outside the file, a database field that is set when the database is made. Nothing runs. Audited gitops.plan. N14.',
+    floor: 'operator',
+    responseType: 'GitopsPlan',
   },
   'POST /v1/gitops/apply': {
     summary: 'Apply the instance file through the API',
     tag: 'system',
     description:
-      'Reads the file afresh, then creates and updates projects, services, domains and project grants by calling the ordinary routes with the credentials of the caller, so their checks apply. Never deletes: `extra` items stay. Answers each step and the drift left. Audited gitops.apply. G5.3.',
+      'Reads the file afresh, then creates and updates projects, services, domains, project grants, databases and attachments by calling the ordinary routes with the credentials of the caller, so their checks apply (creating a database starts it). Never deletes: `extra` items stay; the one thing it replaces is an attachment whose alias the file changed. Answers each step and the drift left; a step refused in advance is among them with its reason. Audited gitops.apply. G5.3, N14.',
     floor: 'operator',
     responseType: '{ steps: GitopsApplyStep[]; check: GitopsCheck }',
   },
   'GET /v1/gitops/export': {
     summary: 'The live instance as the instance file (YAML)',
     tag: 'system',
-    description: 'Commit it to write edits made in the panel back to the repository. `?format=json` answers `{ file }`. G5.3.',
+    description: 'Commit it to write edits made in the panel back to the repository: projects, services, domains, grants, databases and attachments. `?format=json` answers `{ file }`. G5.3, N14.',
     floor: 'operator',
     queryType: '{ format?: "json" }',
     validation: 'handler',

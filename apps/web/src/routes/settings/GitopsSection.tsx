@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { GitMerge } from 'lucide-react';
-import type { GitopsApplyStep, GitopsCheck, GitopsDriftItem, GitopsView } from '@ninedeploy/sdk';
+import type { GitopsApplyStep, GitopsCheck, GitopsDriftItem, GitopsPlanStep, GitopsView } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { formatDateTime } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
@@ -18,9 +18,10 @@ const errorText = (err: unknown): string => (err instanceof Error ? err.message 
 
 /**
  * Settings → GitOps (G5.3, operator only). The instance's projects, services,
- * domains and project grants as one file in a repository: the drift between
- * the file and the panel, applying the file, and exporting the panel as the
- * file to commit. Applying never deletes.
+ * domains, databases and project grants as one file in a repository: the drift
+ * between the file and the panel, planning and applying the file (N14: the
+ * plan is the apply without running it), and exporting the panel as the file
+ * to commit. Applying never deletes.
  */
 export function GitopsSection() {
   const t = useT();
@@ -30,6 +31,7 @@ export function GitopsSection() {
   const sources = useQuery({ queryKey: ['sources'], queryFn: () => api.sources.list() });
   const [form, setForm] = useState({ enabled: true, repoUrl: '', branch: 'main', path: 'ninedeploy-instance.yaml', sourceId: '', intervalMinutes: '15' });
   const [steps, setSteps] = useState<GitopsApplyStep[] | null>(null);
+  const [plan, setPlan] = useState<GitopsPlanStep[] | null>(null);
   useEffect(() => {
     const c = view.data?.config;
     if (c) setForm({ enabled: c.enabled, repoUrl: c.repoUrl, branch: c.branch, path: c.path, sourceId: c.sourceId ? String(c.sourceId) : '', intervalMinutes: String(c.intervalMinutes) });
@@ -49,6 +51,7 @@ export function GitopsSection() {
     onSuccess: (v) => {
       qc.setQueryData(['gitops'], v);
       setSteps(null);
+      setPlan(null);
       toast(t('GitOps settings saved'), 'success');
     },
     onError: (err) => toast(errorText(err), 'error'),
@@ -58,6 +61,17 @@ export function GitopsSection() {
     onSuccess: (result) => {
       setCheck(result);
       setSteps(null);
+      setPlan(null);
+    },
+    onError: (err) => toast(errorText(err), 'error'),
+  });
+  // N14: the steps applying would run, and which of them is refused in advance. Nothing runs.
+  const planApply = useMutation({
+    mutationFn: () => api.gitops.plan(),
+    onSuccess: (r) => {
+      setCheck(r.check);
+      setPlan(r.steps);
+      setSteps(null);
     },
     onError: (err) => toast(errorText(err), 'error'),
   });
@@ -66,6 +80,7 @@ export function GitopsSection() {
     onSuccess: (r) => {
       setCheck(r.check);
       setSteps(r.steps);
+      setPlan(null);
       const failed = r.steps.filter((s) => !s.ok).length;
       toast(failed ? t('{n} step(s) failed', { n: failed }) : t('The file was applied'), failed ? 'error' : 'success');
     },
@@ -97,7 +112,7 @@ export function GitopsSection() {
             <GitMerge size={15} className="text-slate-500" /> {t('Instance GitOps')}
           </div>
           <p className="text-xs text-slate-500">
-            {t('Projects, their services, domains and project grants as one YAML file in a repository. The panel reads it on a schedule, shows what differs and alerts when that changes. Applying creates and updates through the API; it never deletes. Secrets stay in the panel.')}
+            {t('Projects, their services, domains, databases and project grants as one YAML file in a repository. The panel reads it on a schedule, shows what differs and alerts when that changes. Plan the apply to see each step before anything runs; applying creates and updates through the API and never deletes. Secrets stay in the panel.')}
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label={t('Repository URL')}>
@@ -175,9 +190,28 @@ export function GitopsSection() {
               )
             )}
             {!last.error && last.drift.some((d) => d.change !== 'extra') && (
-              <Button size="sm" onClick={() => apply.mutate()} disabled={apply.isPending}>
-                {apply.isPending ? t('Applying…') : t('Apply the file')}
-              </Button>
+              <>
+                <Button size="sm" variant="ghost" onClick={() => planApply.mutate()} disabled={planApply.isPending || apply.isPending}>
+                  {planApply.isPending ? t('Planning…') : t('Plan the apply')}
+                </Button>
+                <Button size="sm" onClick={() => apply.mutate()} disabled={apply.isPending || planApply.isPending}>
+                  {apply.isPending ? t('Applying…') : t('Apply the file')}
+                </Button>
+              </>
+            )}
+            {plan && (
+              plan.length > 0 ? (
+                <ul className="space-y-1 text-xs" aria-label={t('Planned steps')}>
+                  {plan.map((s, i) => (
+                    <li key={i} className={s.refusal ? 'text-rose-400' : 'text-slate-400'}>
+                      {s.refusal ? '✗' : '→'} {s.item}
+                      {s.refusal ? ` — ${s.refusal}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-xs text-slate-500">{t('Nothing to apply: the panel matches the file.')}</p>
+              )
             )}
             {steps && steps.length > 0 && (
               <ul className="space-y-1 text-xs" aria-label={t('Applied steps')}>

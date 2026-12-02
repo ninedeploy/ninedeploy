@@ -5,9 +5,10 @@ One YAML file in a git repository describes the instance:
 - its projects,
 - their services (identity and source),
 - their domains,
+- their databases, and which service gets which database's connection string,
 - their project grants.
 
-The panel compares the file with the instance on a schedule and shows the drift. When the drift changes, it raises an alert. On request it applies the file through the ordinary API.
+The panel compares the file with the instance on a schedule and shows the drift. When the drift changes, it raises an alert. On request it plans the apply (each step, before anything runs) and applies the file through the ordinary API.
 
 It is set up under **Settings → GitOps** by an operator, or through `/v1/gitops`.
 
@@ -20,6 +21,14 @@ projects:
     name: Shop
     workspace: main          # workspace slug; optional
     description: The web shop
+    databases:
+      - slug: orders                 # unique across the instance
+        engine: postgres             # postgres | mysql | mariadb | redis | valkey | keydb | dragonfly | mongo | clickhouse | meilisearch | rabbitmq
+        version: "17"                # optional: the engine's default release when omitted
+        extensions: [pgvector]       # optional
+      - slug: sessions
+        engine: valkey
+        node: edge-1                 # optional: a node by its name; omitted: the panel host
     services:
       - slug: api
         name: api
@@ -27,6 +36,9 @@ projects:
         image: ghcr.io/acme/api:1.4.2
         port: 3000
         domains: [api.shop.example.com]
+        databases:
+          - orders                                   # the connection string in DATABASE_URL (the engine's own variable)
+          - { slug: sessions, alias: VALKEY_URL }     # or in one you name
       - slug: web
         repoUrl: https://github.com/acme/web
         branch: main
@@ -39,10 +51,14 @@ projects:
 - A service field you leave out is not managed: the panel keeps whatever it has.
 - Domains are hostnames on path `/`.
 - Grants are project grants (no environment).
+- A database is named by its slug, which is unique across the instance as the panel's own slugs are. `name` is what it is created with when it says more than the slug (`Orders` for `orders`); a database that exists keeps its name. `version`, `node` and `extensions` are compared only when the file names them.
+- What a database was made with is not changed by the file. If it names another engine, version, node or extensions for a database that exists, the difference is reported and the step is refused with its reason: an engine or a node means a new database, a version changes by an upgrade.
+- A service's `databases` are attachments: the panel injects each database's connection string into the service's environment, in `alias` or else in the engine's own variable (`DATABASE_URL`, `REDIS_URL`, `MONGODB_URI`, `MYSQL_URL`, `CLICKHOUSE_URL`, `MEILISEARCH_URL`, `RABBITMQ_URL`). A database may be attached across projects. The password itself never leaves the panel.
 
 **Validation**
 - The file is limited to 256 KiB and must use the schema exactly; unknown keys are refused.
-- Each project slug, service slug, domain and grant may appear only once.
+- Each project slug, service slug, database slug, domain and grant may appear only once, and a database is attached to a service at most once.
+- A database's `name` must shorten to its slug, since the panel derives the slug from the name: `Orders` for `orders` is read, `Orders DB` for `orders` is refused.
 - The secret scanner of the service manifest runs over the file. Secrets and environment values stay in the panel.
 
 **Reading the file**
@@ -69,6 +85,28 @@ Each difference is one of three kinds:
 - A file that cannot be read is audited as `alert.gitops_failed`. It is raised once, until a read succeeds again.
 - Both reach the channels that receive alerts, including PagerDuty and Opsgenie as warnings.
 
+## Planning
+
+**Plan the apply** (`POST /v1/gitops/plan`) reads the file again and answers the steps applying would run, in order, without running any of them:
+
+```json
+{
+  "steps": [
+    { "item": "create project shop", "kind": "project", "action": "create", "change": { "name": "Shop", "description": null, "workspace": "main" } },
+    { "item": "create database shop/orders", "kind": "database", "action": "create", "change": { "engine": "postgres", "version": "17" } },
+    { "item": "create database shop/cache", "kind": "database", "action": "create", "change": { "engine": "redis", "node": "edge-9" },
+      "refusal": "No node is named edge-9" },
+    { "item": "attach orders to shop/api as DATABASE_URL", "kind": "attachment", "action": "attach", "change": { "database": "orders", "alias": "DATABASE_URL" } }
+  ],
+  "check": { "at": "…", "commit": "…", "error": null, "drift": [ … ] }
+}
+```
+
+- `change` is what the step writes. The file holds no secret, so neither does a step.
+- A step that cannot be had however the routes answer carries its `refusal`: a workspace or a node that does not exist, two nodes with the name the file uses, a slug that belongs to a service or a database outside the file, a database field that was set when the database was made, an attachment to a database that is in neither the instance nor the file, or to a service whose creation is refused.
+- Steps the routes may still refuse (image policy, domain ownership, grant caps, a node that is offline) are planned without a refusal; applying reports what the route answered.
+- `extra` items get no step. Audited as `gitops.plan`.
+
 ## Applying
 
 **Apply the file** (`POST /v1/gitops/apply`) reads the file again and calls the ordinary routes with the operator's own credentials, in this order:
@@ -77,10 +115,14 @@ Each difference is one of three kinds:
 2. Services are created in their project, or their managed fields are patched.
 3. Domains are added.
 4. Project grants are created, or their role is changed.
+5. Databases are created in their project with the engine, version, node and extensions the file names. Creating a database starts it, as the panel does.
+6. Databases are attached to services, in the alias the file names or the engine's own.
+
+The steps are the plan's, in the plan's order, each answering with what happened to it; a step the plan refuses in advance is among them with its reason and is not attempted.
 
 Every check those routes make still applies: slug rules, image policy, domain ownership and grant caps. A refused step is reported with its reason, and the other steps still run.
 
-Applying never deletes. `extra` items stay until someone removes them in the panel.
+Applying never deletes. `extra` items stay until someone removes them in the panel. The one thing it replaces is an attachment whose alias the file changes: the database is detached from the service and attached again under the new alias, and the service gets the variable at its next deploy.
 
 A service whose slug belongs to a service outside the project is reported and left alone.
 
@@ -88,8 +130,10 @@ A service whose slug belongs to a service outside the project is reported and le
 
 To bring edits made in the panel back to the repository:
 
-1. Export the panel as the file: **Export the panel as the file**, or `GET /v1/gitops/export` (YAML; `?format=json` answers `{ file }`).
+1. Export the panel as the file: **Export the panel as the file**, or `GET /v1/gitops/export` (YAML; `?format=json` answers `{ file }`). Projects, services, domains, grants, databases and attachments are written; a preview's copy of a database (made and removed with its preview) is not.
 2. Commit the result.
+
+An instance built through the API, exported and applied from that file into an empty one is the same instance again, and a second apply has nothing left to do (`test/instanceGitopsRoundTrip.test.ts`, through the ordinary routes).
 
 The panel does not push to the repository itself. It holds no write credential for it.
 

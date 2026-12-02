@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { accessGrants, domains, projects, serviceProjects, services, users, workspaces, type DB } from '@ninedeploy/db';
+import { accessGrants, databaseAttachments, databases, domains, projects, servers, serviceProjects, services, users, workspaces, type DB } from '@ninedeploy/db';
 
 vi.hoisted(() => {
   process.env['NINEDEPLOY_MASTER_KEY'] = 'ab'.repeat(32);
@@ -106,6 +106,98 @@ describe('the instance file', () => {
     expect(lib.computeDrift(lib.parseInstanceSpec(text), live)).toEqual([]);
   });
 
+  it('N14: refuses a database named twice, one attached to a service twice, a name that would make another slug, and an unknown key', () => {
+    expect(() => lib.parseInstanceSpec('version: "1"\nprojects:\n  - slug: a\n    name: Aa\n    databases: [{ slug: orders, engine: postgres }]\n  - slug: b\n    name: Bb\n    databases: [{ slug: orders, engine: mysql }]\n')).toThrow(/database orders twice/);
+    expect(() => lib.parseInstanceSpec('version: "1"\nprojects:\n  - slug: a\n    name: Aa\n    services:\n      - { slug: api, databases: [{ slug: orders }, { slug: orders, alias: DB2 }] }\n')).toThrow(/attaches database orders to service api twice/);
+    expect(() => lib.parseInstanceSpec('version: "1"\nprojects:\n  - slug: a\n    name: Aa\n    databases: [{ slug: orders, name: Orders DB, engine: postgres }]\n')).toThrow(/which the panel would create as orders-db/);
+    expect(() => lib.parseInstanceSpec('version: "1"\nprojects:\n  - slug: a\n    name: Aa\n    databases: [{ slug: orders, engine: postgres, password: x }]\n')).toThrow(/invalid/);
+    expect(() => lib.parseInstanceSpec('version: "1"\nprojects:\n  - slug: a\n    name: Aa\n    services: [{ slug: api, databases: [{ slug: orders, alias: "MY ALIAS" }] }]\n')).toThrow(/invalid/);
+    // What reads back is what the file said, with the list every database has.
+    expect(lib.parseInstanceSpec('version: "1"\nprojects:\n  - slug: a\n    name: Aa\n    databases: [{ slug: orders, name: Orders, engine: postgres, version: "17", extensions: [pgvector] }]\n').projects[0]!.databases).toEqual([
+      { slug: 'orders', name: 'Orders', engine: 'postgres', version: '17', extensions: ['pgvector'] },
+    ]);
+  });
+
+  it('N14: reports databases and attachments as missing, changed and extra', async () => {
+    await db.insert(databases).values([
+      { id: 1, projectId: 10, ownerUserId: 1, name: 'orders', slug: 'orders', engine: 'postgres', version: '17', status: 'running', containerName: 'nd-db-orders', volumeName: 'nd-db-orders-data', passwordEncrypted: 'x' },
+      { id: 2, projectId: 10, ownerUserId: 1, name: 'Cache', slug: 'cache', engine: 'redis', version: '7', status: 'running', containerName: 'nd-db-cache', volumeName: 'nd-db-cache-data', passwordEncrypted: 'x' },
+    ] as never);
+    await db.insert(databaseAttachments).values([
+      { id: 1, serviceId: 5, databaseId: 1, envAlias: 'DATABASE_URL' },
+      { id: 2, serviceId: 5, databaseId: 2, envAlias: 'REDIS_URL' },
+    ] as never);
+    const drift = lib.computeDrift(
+      lib.parseInstanceSpec(`version: "1"
+projects:
+  - slug: shop
+    name: Shop
+    databases:
+      - { slug: orders, engine: mysql, extensions: [pgvector] }
+      - { slug: sessions, engine: valkey }
+    services:
+      - slug: api
+        databases:
+          - { slug: orders, alias: DB_URL }
+          - { slug: sessions }
+    grants: []
+`),
+      (await lib.loadLive(db)).spec,
+    );
+    expect(drift.map((d) => `${d.change} ${d.kind} ${d.key}`).sort()).toEqual(
+      [
+        'changed database shop/orders',
+        'missing database shop/sessions',
+        'extra database shop/cache',
+        'changed attachment shop/api/orders',
+        'missing attachment shop/api/sessions',
+        'extra attachment shop/api/cache',
+        'extra domain shop/api/old.example.com',
+        'extra grant shop/bob@example.com',
+        'extra project legacy',
+      ].sort(),
+    );
+    // Only what the file names is compared: orders' version is not in the file, so it is not in the drift.
+    expect(drift.find((d) => d.key === 'shop/orders')?.fields).toEqual([
+      { field: 'engine', desired: 'mysql', actual: 'postgres' },
+      { field: 'extensions', desired: ['pgvector'], actual: [] },
+    ]);
+    expect(drift.find((d) => d.key === 'shop/api/orders')?.fields).toEqual([{ field: 'alias', desired: 'DB_URL', actual: 'DATABASE_URL' }]);
+    // The same file against itself: nothing.
+    const live = (await lib.loadLive(db)).spec;
+    expect(lib.computeDrift(live, live)).toEqual([]);
+  });
+
+  it('N14: exports databases with their node, extensions and the name that differs, the attachments, and no preview copy; the file reads back without drift', async () => {
+    await db.insert(servers).values({ id: 7, name: 'edge-1', host: '10.0.0.5', port: 4600, tokenEncrypted: 'x', status: 'online' } as never);
+    await db.insert(services).values({ id: 9, name: 'api (PR #12)', slug: 'api-pr-12', type: 'docker', branch: 'main', ownerUserId: 1, image: 'nginx:1.27', previewParentServiceId: 5, isEphemeralPreview: true, prNumber: 12 } as never);
+    await db.insert(databases).values([
+      { id: 1, projectId: 10, ownerUserId: 1, name: 'Orders', slug: 'orders', engine: 'postgres', version: '17', status: 'running', containerName: 'nd-db-orders', volumeName: 'nd-db-orders-data', passwordEncrypted: 'x', extensions: ['pgvector', 'postgis'] },
+      { id: 2, projectId: 10, ownerUserId: 1, name: 'cache', slug: 'cache', engine: 'redis', version: '7', status: 'running', containerName: 'nd-db-cache', volumeName: 'nd-db-cache-data', passwordEncrypted: 'x', serverId: 7 },
+      // A preview's copy of orders (N13): in the project, made and removed with its preview.
+      { id: 3, projectId: 10, ownerUserId: 1, name: 'orders', slug: 'orders-pr-12', engine: 'postgres', version: '17', status: 'running', containerName: 'nd-db-orders-pr-12', volumeName: 'nd-db-orders-pr-12-data', passwordEncrypted: 'x', previewCopyOf: 1, previewServiceId: 9 },
+    ] as never);
+    await db.insert(databaseAttachments).values([
+      { id: 1, serviceId: 5, databaseId: 1, envAlias: 'DATABASE_URL' },
+      { id: 2, serviceId: 9, databaseId: 3, envAlias: 'DATABASE_URL' },
+    ] as never);
+    const live = (await lib.loadLive(db)).spec;
+    const shop = live.projects.find((p) => p.slug === 'shop')!;
+    expect(shop.databases).toEqual([
+      { slug: 'cache', engine: 'redis', version: '7', node: 'edge-1', extensions: [] },
+      { slug: 'orders', name: 'Orders', engine: 'postgres', version: '17', extensions: ['pgvector', 'postgis'] },
+    ]);
+    expect(shop.services[0]!.databases).toEqual([{ slug: 'orders', alias: 'DATABASE_URL' }]);
+    expect((await lib.loadLive(db)).attachmentIds.get('api/orders')).toEqual({ id: 1, alias: 'DATABASE_URL' });
+    const text = lib.renderInstanceSpec(live);
+    expect(text).toContain('node: edge-1');
+    expect(text).toContain('- pgvector');
+    expect(text).toContain('name: Orders');
+    expect(text).not.toContain('orders-pr-12');
+    expect(text).not.toContain('api-pr-12');
+    expect(lib.computeDrift(lib.parseInstanceSpec(text), live)).toEqual([]);
+  });
+
   it('does not follow a symlink out of the repository', async () => {
     const outside = path.join(mkdtempSync(path.join(os.tmpdir(), 'nd-gitops-')), 'host-file.yaml');
     writeFileSync(outside, 'version: "1"\n');
@@ -151,7 +243,7 @@ describe('the checkout', () => {
 describe('routes', () => {
   async function app(deps: lib.GitopsDeps, calls: Array<[string, string, unknown]>) {
     const a = await buildTestApp({ db });
-    for (const method of ['POST', 'PATCH'] as const) {
+    for (const method of ['POST', 'PATCH', 'DELETE'] as const) {
       a.route({
         method,
         url: '/v1/*',
@@ -246,6 +338,175 @@ describe('routes', () => {
       } finally { await a.close(); }
     });
   }
+
+  it('N14: plans the steps without running them, with what is refused in advance; applying runs them through the routes', async () => {
+    await db.insert(databases).values([
+      { id: 1, projectId: 10, ownerUserId: 1, name: 'orders', slug: 'orders', engine: 'postgres', version: '17', status: 'running', containerName: 'nd-db-orders', volumeName: 'nd-db-orders-data', passwordEncrypted: 'x' },
+      // In no project: not the file's, and its slug is taken all the same.
+      { id: 2, projectId: null, ownerUserId: 1, name: 'loose', slug: 'loose', engine: 'mysql', version: '8', status: 'running', containerName: 'nd-db-loose', volumeName: 'nd-db-loose-data', passwordEncrypted: 'x' },
+    ] as never);
+    const file = `version: "1"
+projects:
+  - slug: shop
+    name: Shop
+    databases:
+      - { slug: orders, engine: mysql, version: "16", extensions: [pgvector] }
+      - { slug: sessions, engine: valkey }
+      - { slug: cache, engine: redis, node: edge-9 }
+      - { slug: loose, engine: mysql }
+    services:
+      - slug: api
+        databases:
+          - orders
+          - { slug: sessions, alias: VALKEY_URL }
+          - { slug: ghost }
+      - slug: fresh
+        image: nginx:1.27
+        databases: [orders]
+    grants: []
+`;
+    const calls: Array<[string, string, unknown]> = [];
+    const a = await app(repo({ 'ninedeploy-instance.yaml': file }), calls);
+    await a.inject({ method: 'PUT', url: '/gitops', headers: asUser(1), payload: CFG });
+    // The plan: nothing was asked of the API.
+    const res = await a.inject({ method: 'POST', url: '/gitops/plan', headers: asUser(1) });
+    expect(res.statusCode).toBe(200);
+    const plan = res.json() as { steps: Array<Record<string, unknown>>; check: { commit: string | null; drift: unknown[] } };
+    expect(plan.check).toMatchObject({ commit: 'abc1234def', error: null });
+    expect(plan.check.drift.length).toBeGreaterThan(0);
+    const brief = (s: Record<string, unknown>) => `${s['item']}|${s['action']}|${JSON.stringify(s['change'])}|${s['refusal'] ?? ''}`;
+    expect(plan.steps.map(brief)).toEqual([
+      'create service shop/fresh|create|{"name":"fresh","type":"docker","image":"nginx:1.27"}|',
+      'database shop/orders|update|{"engine":"mysql","version":"16","extensions":["pgvector"]}|Not applied: engine postgres → mysql; version 17 → 16; extensions none → pgvector. A database\'s engine, node and extensions are set when it is created, and its version changes by an upgrade, not by the instance file',
+      'create database shop/sessions|create|{"engine":"valkey"}|',
+      'create database shop/cache|create|{"engine":"redis","node":"edge-9"}|No node is named edge-9',
+      'create database shop/loose|create|{"engine":"mysql"}|The slug loose is taken by a database outside project shop',
+      'attach orders to shop/api as DATABASE_URL|attach|{"database":"orders","alias":"DATABASE_URL"}|',
+      'attach sessions to shop/api as VALKEY_URL|attach|{"database":"sessions","alias":"VALKEY_URL"}|',
+      'attach ghost to shop/api|attach|{"database":"ghost","alias":null}|Database ghost is in neither the instance nor the file',
+      'attach orders to shop/fresh as DATABASE_URL|attach|{"database":"orders","alias":"DATABASE_URL"}|',
+    ]);
+    expect(calls).toEqual([]);
+    // A plan publishes no check: the stored one is whatever a check or an apply left.
+    expect(await lib.getLastCheck(db)).toBeNull();
+    // Members never reach it.
+    expect((await a.inject({ method: 'POST', url: '/gitops/plan', headers: asUser({ id: 2, isOperator: false }) })).statusCode).toBe(403);
+    // Applying: the same steps, run. The stand-ins create nothing here, so the attachments to
+    // what they would have made are refused the way they are for the plan's refusals.
+    const applied = (await a.inject({ method: 'POST', url: '/gitops/apply', headers: asUser(1) })).json() as { steps: Array<{ item: string; ok: boolean; error?: string }> };
+    expect(applied.steps.map((s) => `${s.ok ? 'ok ' : 'no '}${s.item}${s.ok ? '' : ` — ${s.error}`}`)).toEqual([
+      'ok create service shop/fresh',
+      'no database shop/orders — Not applied: engine postgres → mysql; version 17 → 16; extensions none → pgvector. A database\'s engine, node and extensions are set when it is created, and its version changes by an upgrade, not by the instance file',
+      'ok create database shop/sessions',
+      'no create database shop/cache — No node is named edge-9',
+      'no create database shop/loose — The slug loose is taken by a database outside project shop',
+      'ok attach orders to shop/api as DATABASE_URL',
+      'no attach sessions to shop/api as VALKEY_URL — Database sessions is in neither the instance nor the file',
+      'no attach ghost to shop/api — Database ghost is in neither the instance nor the file',
+      'no attach orders to shop/fresh as DATABASE_URL — Service shop/fresh is not created',
+    ]);
+    expect(calls).toEqual([
+      ['POST', '/v1/services', { name: 'fresh', slug: 'fresh', type: 'docker', tagProjectIds: [10], image: 'nginx:1.27' }],
+      ['POST', '/v1/databases', { name: 'sessions', engine: 'valkey', projectId: 10 }],
+      ['POST', '/v1/services/5/attachments', { databaseId: 1, envAlias: 'DATABASE_URL' }],
+    ]);
+    expect(await lib.getLastCheck(db)).toMatchObject({ commit: 'abc1234def', error: null });
+    await a.close();
+  });
+
+  it('N14: a changed alias reattaches through the routes, and a database on a named node is created on it', async () => {
+    await db.insert(servers).values([
+      { id: 7, name: 'edge-1', host: '10.0.0.5', port: 4600, tokenEncrypted: 'x', status: 'online' },
+      { id: 8, name: 'twin', host: '10.0.0.6', port: 4600, tokenEncrypted: 'x', status: 'online' },
+      { id: 9, name: 'twin', host: '10.0.0.7', port: 4600, tokenEncrypted: 'x', status: 'online' },
+    ] as never);
+    await db.insert(databases).values([
+      { id: 1, projectId: 10, ownerUserId: 1, name: 'orders', slug: 'orders', engine: 'postgres', version: '17', status: 'running', containerName: 'nd-db-orders', volumeName: 'nd-db-orders-data', passwordEncrypted: 'x' },
+      // On edge-1 today; the file below would have it on `twin`.
+      { id: 3, projectId: 10, ownerUserId: 1, name: 'queue', slug: 'queue', engine: 'rabbitmq', version: '4', status: 'running', containerName: 'nd-db-queue', volumeName: 'nd-db-queue-data', passwordEncrypted: 'x', serverId: 7 },
+    ] as never);
+    await db.insert(databaseAttachments).values({ id: 1, serviceId: 5, databaseId: 1, envAlias: 'DB_URL' } as never);
+    const file = `version: "1"
+projects:
+  - slug: shop
+    name: Shop
+    databases:
+      - { slug: orders, engine: postgres }
+      - { slug: cache, engine: redis, node: edge-1 }
+      - { slug: queue, engine: rabbitmq, node: twin }
+      - { slug: logs, engine: clickhouse, node: twin }
+    services:
+      - slug: api
+        databases: [{ slug: orders, alias: DATABASE_URL }]
+    grants: []
+`;
+    const calls: Array<[string, string, unknown]> = [];
+    const a = await app(repo({ 'ninedeploy-instance.yaml': file }), calls);
+    await a.inject({ method: 'PUT', url: '/gitops', headers: asUser(1), payload: CFG });
+    const applied = (await a.inject({ method: 'POST', url: '/gitops/apply', headers: asUser(1) })).json() as { steps: Array<Record<string, unknown>> };
+    expect(applied.steps.map((s) => `${s['ok'] ? 'ok ' : 'no '}${s['item']}${s['error'] ? ` — ${s['error']}` : ''}`)).toEqual([
+      'ok create database shop/cache',
+      'no database shop/queue — Not applied: node edge-1 → twin. A database\'s engine, node and extensions are set when it is created, and its version changes by an upgrade, not by the instance file',
+      'no create database shop/logs — 2 nodes are named twin: rename all but one',
+      'ok reattach orders to shop/api as DATABASE_URL (now DB_URL)',
+    ]);
+    expect(applied.steps.find((s) => s['action'] === 'reattach')!['change']).toEqual({ database: 'orders', alias: 'DATABASE_URL', was: 'DB_URL' });
+    expect(calls).toEqual([
+      ['POST', '/v1/databases', { name: 'cache', engine: 'redis', projectId: 10, serverId: 7 }],
+      ['DELETE', '/v1/services/5/attachments/1', undefined],
+      ['POST', '/v1/services/5/attachments', { databaseId: 1, envAlias: 'DATABASE_URL' }],
+    ]);
+    await a.close();
+  });
+
+  it('N14: a plan sees what its own steps would make, so nothing is planned twice and nothing runs', async () => {
+    await db.insert(workspaces).values({ id: 2, name: 'Other', slug: 'other', ownerId: 1 } as never);
+    const file = `version: "1"
+projects:
+  - slug: shop
+    name: Shop Renamed
+    description: The shop
+    workspace: other
+    databases:
+      - { slug: orders, engine: postgres }
+      - { slug: sessions, engine: redis }
+    services:
+      - slug: api
+        image: nginx:1.27
+      - slug: worker
+        repoUrl: https://github.com/acme/worker
+        branch: main
+        databases: [{ slug: orders, alias: DATABASE_URL }, sessions]
+    grants:
+      - { email: bob@example.com, role: admin }
+      - { email: carol@example.com, role: viewer }
+`;
+    const calls: Array<[string, string, unknown]> = [];
+    const a = await app(repo({ 'ninedeploy-instance.yaml': file }), calls);
+    await a.inject({ method: 'PUT', url: '/gitops', headers: asUser(1), payload: CFG });
+    const plan = (await a.inject({ method: 'POST', url: '/gitops/plan', headers: asUser(1) })).json() as {
+      steps: Array<{ item: string; action: string; change: Record<string, unknown> }>;
+      check: { drift: Array<{ change: string; kind: string; key: string }> };
+    };
+    expect(plan.steps.map((s) => `${s.action} ${s.item}`)).toEqual([
+      'update update project shop',
+      'update update service shop/api',
+      'create create service shop/worker',
+      'update set bob@example.com to admin on shop',
+      'create grant carol@example.com viewer on shop',
+      'create create database shop/orders',
+      'create create database shop/sessions',
+      'attach attach orders to shop/worker as DATABASE_URL',
+      'attach attach sessions to shop/worker as REDIS_URL',
+    ]);
+    expect(plan.steps[0]!.change).toEqual({ name: 'Shop Renamed', description: 'The shop', workspace: 'other' });
+    expect(plan.check.drift.map((d) => `${d.change} ${d.kind} ${d.key}`)).toContain('changed project shop');
+    expect(calls).toEqual([]);
+    // Nothing of it was made.
+    expect(await db.query.databases.findMany()).toEqual([]);
+    expect(await db.query.services.findMany({ where: (s, { eq }) => eq(s.slug, 'worker') })).toEqual([]);
+    await a.close();
+  });
 
   it('releases result publication after a settings write fails', async () => {
     const { sql } = await import('drizzle-orm');

@@ -29,6 +29,7 @@ import type {
   GitopsApplyStep,
   GitopsCheck,
   GitopsConfigInput,
+  GitopsPlan,
   GitopsView,
   UsageCosts,
   UsageCostsInput,
@@ -45,6 +46,8 @@ export interface SystemApi {
     remove: () => Promise<{ ok: true }>;
     /** Read the file now and report the drift. */
     check: () => Promise<GitopsCheck>;
+    /** N14: the steps applying would run, with each one known in advance to be refused; nothing runs. */
+    plan: () => Promise<GitopsPlan>;
     /** Create and update what the file names (never deletes). */
     apply: () => Promise<{ steps: GitopsApplyStep[]; check: GitopsCheck }>;
     /** The live instance as the file, to commit. */
@@ -213,6 +216,7 @@ export function systemApi(t: Transport): SystemApi {
       configure: (input) => send<GitopsView>('PUT', '/v1/gitops', input),
       remove: () => send<{ ok: true }>('DELETE', '/v1/gitops'),
       check: () => send<GitopsCheck>('POST', '/v1/gitops/check'),
+      plan: () => send<GitopsPlan>('POST', '/v1/gitops/plan'),
       apply: () => send<{ steps: GitopsApplyStep[]; check: GitopsCheck }>('POST', '/v1/gitops/apply'),
       export: () => get<{ file: string }>('/v1/gitops/export?format=json'),
     },

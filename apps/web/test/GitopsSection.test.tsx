@@ -47,6 +47,46 @@ describe('GitopsSection (G5.3)', () => {
     expect(screen.queryByRole('button', { name: 'Apply the file' })).toBeNull();
   });
 
+  it('N14: plans the apply without applying it, step by step, and names the steps refused in advance', async () => {
+    const check = {
+      at: '2026-12-02T10:00:00Z',
+      commit: 'abc1234def',
+      error: null,
+      drift: [
+        { kind: 'database', key: 'shop/orders', change: 'missing' },
+        { kind: 'attachment', key: 'shop/api/orders', change: 'missing' },
+      ],
+    };
+    mockOf(api.gitops.get).mockResolvedValue({ config: CONFIG, lastCheck: check } as never);
+    mockOf(api.gitops.plan).mockResolvedValue({
+      steps: [
+        { item: 'create database shop/orders', kind: 'database', action: 'create', change: { engine: 'postgres' } },
+        { item: 'attach orders to shop/api as DATABASE_URL', kind: 'attachment', action: 'attach', change: { database: 'orders', alias: 'DATABASE_URL' } },
+        { item: 'create database shop/cache', kind: 'database', action: 'create', change: { engine: 'redis', node: 'edge-9' }, refusal: 'No node is named edge-9' },
+      ],
+      check,
+    } as never);
+    renderWithProviders(<GitopsSection />);
+    expect(await screen.findByText('2 difference(s)')).toBeTruthy();
+    // The new kinds are listed as the others are.
+    expect(screen.getAllByText('database · in the file only')).toHaveLength(1);
+    expect(screen.getAllByText('attachment · in the file only')).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Plan the apply' }));
+    await waitFor(() => expect(api.gitops.plan).toHaveBeenCalledOnce());
+    expect(await screen.findByText('→ create database shop/orders')).toBeTruthy();
+    expect(screen.getByText('→ attach orders to shop/api as DATABASE_URL')).toBeTruthy();
+    expect(screen.getByText('✗ create database shop/cache — No node is named edge-9')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Planning…' })).toBeNull();
+    // A plan runs nothing.
+    expect(api.gitops.apply).not.toHaveBeenCalled();
+    // Applying after the plan replaces the plan with its own steps.
+    mockOf(api.gitops.apply).mockResolvedValue({ steps: [{ item: 'create database shop/orders', kind: 'database', action: 'create', change: { engine: 'postgres' }, ok: true }], check } as never);
+    await userEvent.click(screen.getByRole('button', { name: 'Apply the file' }));
+    await waitFor(() => expect(api.gitops.apply).toHaveBeenCalledOnce());
+    expect(await screen.findByText('✓ create database shop/orders')).toBeTruthy();
+    expect(screen.queryByText('→ attach orders to shop/api as DATABASE_URL')).toBeNull();
+  });
+
   it('shows why the file could not be read', async () => {
     mockOf(api.gitops.get).mockResolvedValue({ config: CONFIG, lastCheck: { at: '2026-10-28T10:00:00Z', commit: null, error: 'ninedeploy-instance.yaml is not in the repository on main', drift: [] } } as never);
     renderWithProviders(<GitopsSection />);

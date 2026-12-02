@@ -41,6 +41,7 @@ import {
 } from '../lib/resourceAccess.js';
 import { studioCookieEpoch, studioCookieName, studioCookieSetHeader, studioProxyPathFor } from './studioProxy.js';
 import { badRequest, conflict, forbidden, HttpError, notFound, parseId as num, unauthorized, unprocessable } from '../lib/errors.js';
+import { aliasFor } from '../lib/databaseAlias.js';
 import { slugify } from '../lib/slug.js';
 import { authCredentialOf } from '../lib/authCredential.js';
 // ── 0.16 T6 node databases ──
@@ -898,29 +899,7 @@ async function publicConnectionString(db: Parameters<typeof getPublicAccessRow>[
 }
 
 // ── Service ↔ database attachments ────────────────────────────────────────
-function aliasFor(engine: string): string {
-  switch (engine.toLowerCase()) {
-    case 'redis':
-    case 'valkey':
-    case 'keydb':
-    case 'dragonfly':
-      return 'REDIS_URL';
-    case 'mongo':
-    case 'mongodb':
-      return 'MONGODB_URI';
-    case 'mysql':
-    case 'mariadb':
-      return 'MYSQL_URL';
-    case 'clickhouse':
-      return 'CLICKHOUSE_URL';
-    case 'meilisearch':
-      return 'MEILISEARCH_URL';
-    case 'rabbitmq':
-      return 'RABBITMQ_URL';
-    default:
-      return 'DATABASE_URL';
-  }
-}
+// The default alias of an engine is lib/databaseAlias.ts (shared with the instance file, N14).
 
 /** Attachment management. Mounted under /services. */
 export const attachmentRoutes: FastifyPluginAsync = async (app) => {
