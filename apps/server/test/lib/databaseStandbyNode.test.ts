@@ -309,7 +309,7 @@ beforeEach(async () => {
   await migrate(db, { migrationsFolder: MIGRATIONS });
   await db.insert(users).values({ id: 7, email: 'op@example.com', passwordHash: 'x', isOperator: true } as never);
   // The node's agent, as the panel last heard it: new enough for a standby, and to stream one.
-  await db.insert(servers).values({ id: 3, name: 'edge-1', host: '10.0.0.5', port: 4600, tokenEncrypted: encrypt('t'), status: 'online', agentVersion: '0.22.0', agentCaps: [], agentCheckedAt: new Date('2026-11-28T11:00:00Z') } as never);
+  await db.insert(servers).values({ id: 3, name: 'edge-1', host: '10.0.0.5', port: 4600, tokenEncrypted: encrypt('t'), status: 'online', agentVersion: '0.21.1', agentCaps: [], agentCheckedAt: new Date('2026-11-28T11:00:00Z') } as never);
   await recoverInterruptedStandbys(db, log);
   h.containers.set(PRIMARY, primary());
   h.volumes.set(DATA, { 'ninedeploy.managed': 'database', 'ninedeploy.database.id': '1', 'ninedeploy.database.slug': 'orders' });
@@ -364,14 +364,14 @@ describe('a standby of a database on a node', () => {
     expect(await standbyRow(s.id)).toMatchObject({ status: 'ready', streaming: false });
     const refusal = (await standbyStatus(db, d)).streamingRefusal!;
     expect(refusal.code).toBe('standby_agent_streams');
-    expect(refusal.message).toContain('0.22.0 or newer');
+    expect(refusal.message).toContain('0.21.1 or newer');
     expect(h.rule).toBe(false);
   });
 
   it('once that agent is updated, the standby is started again with streaming on the next pass, and streams', async () => {
     await db.update(servers).set({ agentVersion: '0.21.0' }).where(eq(servers.id, 3));
     const { d, s } = await readyStandby();
-    await db.update(servers).set({ agentVersion: '0.22.0' }).where(eq(servers.id, 3));
+    await db.update(servers).set({ agentVersion: '0.21.1' }).where(eq(servers.id, 3));
     h.trace.length = 0;
     await standbyTick(db, log);
     expect(h.trace).toEqual([
@@ -497,7 +497,7 @@ describe('a standby of a database on a node', () => {
     await db.update(servers).set({ agentVersion: '0.21.0' }).where(eq(servers.id, 3));
     const refusal = (await standbyStatus(db, d)).rewindRefusal!;
     expect(refusal.code).toBe('standby_agent_rewind');
-    expect(refusal.message).toContain('0.22.0 or newer');
+    expect(refusal.message).toContain('0.21.1 or newer');
     expect(await settled(rewindStandby(db, d, 7, log))).toEqual([409, 'standby_agent_rewind']);
     expect(await live(d.id)).toBeNull();
     expect(await standbyRow(s.id)).toMatchObject({ status: 'promoted', previousVolume: DATA });

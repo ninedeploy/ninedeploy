@@ -383,7 +383,7 @@ describe('streaming from the primary', () => {
     const { d } = await readyStandby(deps);
     const refusal = (await standbyStatus(db, d, deps)).streamingRefusal!;
     expect(refusal.code).toBe('standby_agent_streams');
-    expect(refusal.message).toContain('0.22.0 or newer');
+    expect(refusal.message).toContain('0.21.1 or newer');
     // A host that cannot say whether it can: that is what the page says, not a guess.
     const unsure = await standbyStatus(db, d, world({ canStream: async () => { throw new Error('the server row could not be read'); } }).deps);
     expect(unsure.streamingRefusal).toMatchObject({ code: 'conflict', message: 'the server row could not be read' });
@@ -691,7 +691,7 @@ describe('the previous volume brought back', () => {
     w.rewinds = false;
     const agent = (await standbyStatus(db, d, deps)).rewindRefusal!;
     expect(agent.code).toBe('standby_agent_rewind');
-    expect(agent.message).toContain('0.22.0 or newer');
+    expect(agent.message).toContain('0.21.1 or newer');
     // A host that cannot say whether it can: that is what the page says, not a guess.
     expect((await standbyStatus(db, d, world({ canRewind: async () => { throw new Error('the server row could not be read'); } }).deps)).rewindRefusal).toEqual({ code: 'conflict', message: 'the server row could not be read' });
     w.rewinds = true;
@@ -751,7 +751,7 @@ describe('the previous volume brought back', () => {
     expect(await settled(rewindStandby(db, await promoted(), 7, log, deps))).toEqual([409, 'standby_rewind_volume', `The previous volume ${KEPT} is no longer on its host.`]);
     w.volumes.add(KEPT);
     // A node whose agent is too old for it.
-    expect(await settled(rewindStandby(db, await promoted(), 7, log, world({}, { rewinds: false }).deps))).toEqual([409, 'standby_agent_rewind', "The node's agent is too old to bring the previous volume back; update it to 0.22.0 or newer."]);
+    expect(await settled(rewindStandby(db, await promoted(), 7, log, world({}, { rewinds: false }).deps))).toEqual([409, 'standby_agent_rewind', "The node's agent is too old to bring the previous volume back; update it to 0.21.1 or newer."]);
     await db.update(databases).set({ status: 'stopped' }).where(eq(databases.id, d.id));
     expect((await settled(rewindStandby(db, await promoted(), 7, log, deps)))[1]).toBe('standby_not_running');
     await db.update(databases).set({ status: 'running' }).where(eq(databases.id, d.id));
@@ -1667,7 +1667,7 @@ describe('the waits of the automatic failover', () => {
 
 describe('synchronous replication', () => {
   const log = () => undefined;
-  const tooOld = "The node's agent is too old for synchronous replication; it needs 0.22.0 or newer.";
+  const tooOld = "The node's agent is too old for synchronous replication; it needs 0.21.1 or newer.";
   const notAnswering = (verb: string) => [409, 'standby_sync_primary', `The database does not answer, so its writes cannot be made to ${verb} the standby now. Start it first.`] as const;
 
   it('is off until an admin turns it on: the creation and the settings take it, and the page shows it', async () => {

@@ -352,8 +352,8 @@ export const AGENT_FILE_MOUNTS_VERSION = '0.16.5';
 export const AGENT_RUNTIME_OPTIONS_VERSION = '0.16.6';
 /** N12: `db.upgrade` (a major upgrade of a node database) ships in the release after 0.20.0; an older agent has no such op and is told to update. */
 export const AGENT_DB_UPGRADE_VERSION = '0.21.0';
-/** N12: a standby that streams from its primary needs the agent to start it with `primary_conninfo` and to admit the connection on the primary (`db.standby`, `replicationRule`); both ship in the release after 0.21.0. An older agent gets the standby on the archive alone. */
-export const AGENT_STANDBY_STREAMING_VERSION = '0.22.0';
+/** N12: a standby that streams from its primary needs the agent to start it with `primary_conninfo` and to admit the connection on the primary (`db.standby`, `replicationRule`); both ship in 0.21.1, as do the rewind, a standby of a Redis or Valkey database and synchronous replication on a node, which ask for the same release. An older agent gets the standby on the archive alone. */
+export const AGENT_STANDBY_STREAMING_VERSION = '0.21.1';
 export const AGENT_CAPABILITY_VERSION: Readonly<Record<MultiNodeCapability, string>> = {
   'db.upgrade': AGENT_DB_UPGRADE_VERSION,
   // N12: a standby of a node's database ships in the same release as the upgrade.

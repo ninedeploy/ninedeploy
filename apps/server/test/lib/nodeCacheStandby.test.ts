@@ -278,7 +278,7 @@ describe('the replica journal’s hands for a node', () => {
 
   it('the node’s agent is asked whether it can build this standby: the capability, and the version that brings it', async () => {
     h.capable = [];
-    await expect(hands({ agentVersion: async () => '0.22.0' }).assertHost?.(row)).resolves.toBeUndefined();
+    await expect(hands({ agentVersion: async () => '0.21.1' }).assertHost?.(row)).resolves.toBeUndefined();
     expect(h.capable).toEqual([['db.standby']]);
     expect(await code(hands({ agentVersion: async () => '0.21.0' }).assertHost!(row))).toEqual([409, 'standby_agent_replica']);
     expect(await code(hands({ agentVersion: async () => null }).assertHost!(row))).toEqual([409, 'standby_agent_replica']);

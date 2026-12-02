@@ -84,7 +84,7 @@ describe('a standby as the API shows it', () => {
       failover: { since: '2026-11-28T11:05:00.000Z', at: '2026-11-28T11:07:00.000Z', reason: 'its container is gone' },
       previous: { standbyId: 3, volumeName: 'nd-db-orders-data', promotedAt: null, automatic: true },
       streamingRefusal: { code: 'standby_agent_streams', message: 'The node\u2019s agent is too old to stream a standby from its primary.' },
-      rewindRefusal: { code: 'standby_agent_rewind', message: 'The node\u2019s agent is too old to bring the previous volume back; update it to 0.22.0 or newer.' },
+      rewindRefusal: { code: 'standby_agent_rewind', message: 'The node\u2019s agent is too old to bring the previous volume back; update it to 0.21.1 or newer.' },
     })).toMatchObject({ failover: { reason: 'its container is gone' }, previous: { automatic: true }, streamingRefusal: { code: 'standby_agent_streams' }, rewindRefusal: { code: 'standby_agent_rewind' } });
     // A standby that is the previous volume brought back runs on that volume and names no base backup: a row of the API all the same.
     expect(standbyStatus.parse({

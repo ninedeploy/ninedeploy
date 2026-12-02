@@ -293,7 +293,7 @@ describe('the standby journal’s hands for a node', () => {
     expect(await code(deps.startStandby(row, 7, () => undefined, true, 'nd-db-orders-data-sb7'))).toEqual([409, 'standby_agent_streams']);
     expect(h.asked).toEqual([]);
     // New enough: the rule first, by name; what the rule did is said.
-    version = '0.22.0';
+    version = '0.21.1';
     expect(await deps.canStream(row)).toBe(true);
     const said: string[] = [];
     expect(await deps.allowStreaming(row, (line) => said.push(line))).toBe(true);
@@ -319,13 +319,13 @@ describe('the standby journal’s hands for a node', () => {
   });
 
   it('brings the previous volume back through the agent, with the password in the sealed request: only an agent new enough is asked, never for the volume the database runs on; the standby is started on the volume it is told', async () => {
-    let version: string | null = '0.21.9';
+    let version: string | null = '0.21.0';
     const deps = hands({ agentVersion: async () => version });
     // Too old: nothing is asked of the agent.
     expect(await deps.canRewind(row)).toBe(false);
     expect(await code(deps.rewind(row, 'nd-db-orders-data-sb3', () => undefined))).toEqual([409, 'standby_agent_rewind']);
     expect(h.asked).toEqual([]);
-    version = '0.22.0';
+    version = '0.21.1';
     expect(await deps.canRewind(row)).toBe(true);
     // The volume the database runs on is refused here, before the node is asked.
     expect(await code(deps.rewind(row, 'nd-db-orders-data', () => undefined))).toEqual([409, 'standby_rewind_volume']);
@@ -358,9 +358,9 @@ describe('the standby journal’s hands for a node', () => {
     const deps = hands();
     // Never reached: no version, and no streaming.
     expect(await deps.canStream(row)).toBe(false);
-    await db.update(servers).set({ agentVersion: '0.22.0', agentCaps: [], agentCheckedAt: new Date('2026-11-30T10:00:00Z') }).where(eq(servers.id, 3));
+    await db.update(servers).set({ agentVersion: '0.21.1', agentCaps: [], agentCheckedAt: new Date('2026-11-30T10:00:00Z') }).where(eq(servers.id, 3));
     expect(await deps.canStream(row)).toBe(true);
-    await db.update(servers).set({ agentVersion: '0.21.9' }).where(eq(servers.id, 3));
+    await db.update(servers).set({ agentVersion: '0.21.0' }).where(eq(servers.id, 3));
     expect(await deps.canStream(row)).toBe(false);
     // What cannot be parsed is never new enough.
     await db.update(servers).set({ agentVersion: 'nightly' }).where(eq(servers.id, 3));

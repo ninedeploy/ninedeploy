@@ -203,7 +203,7 @@ describe('standby routes', () => {
     await db.update(databases).set({ status: 'running' }).where(eq(databases.id, 10));
     // A node whose agent is too old for it.
     Object.assign(standbyDeps, { canRewind: async () => false });
-    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toMatchObject({ previous: { volumeName: 'nd-db-orders-data' }, rewindRefusal: { code: 'standby_agent_rewind', message: "The node's agent is too old to bring the previous volume back; update it to 0.22.0 or newer." } });
+    expect((await a.inject({ method: 'GET', url: standbyUrl, headers: as })).json()).toMatchObject({ previous: { volumeName: 'nd-db-orders-data' }, rewindRefusal: { code: 'standby_agent_rewind', message: "The node's agent is too old to bring the previous volume back; update it to 0.21.1 or newer." } });
     const refused = await a.inject({ method: 'POST', url: `${standbyUrl}/rewind`, headers: as });
     expect(refused.statusCode).toBe(409);
     expect(refused.json().error.code).toBe('standby_agent_rewind');

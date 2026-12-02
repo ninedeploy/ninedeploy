@@ -188,7 +188,7 @@ describe.skipIf(!ENABLED)('a standby of a node’s database (real Docker, the ag
     await runMigrations(db, fileURLToPath(new URL('../../../../packages/db/src/migrations', import.meta.url)));
     await db.insert(users).values({ id: 1, email: 'owner@example.com', passwordHash: 'x' });
     // The node's agent, as the panel last heard it: new enough to stream a standby.
-    await db.insert(servers).values({ id: 3, name: 'edge-1', host: '10.0.0.5', port: 4600, tokenEncrypted: encryptSecret('t'), status: 'online', agentVersion: '0.22.0', agentCaps: [], agentCheckedAt: new Date() } as never);
+    await db.insert(servers).values({ id: 3, name: 'edge-1', host: '10.0.0.5', port: 4600, tokenEncrypted: encryptSecret('t'), status: 'online', agentVersion: '0.21.1', agentCaps: [], agentCheckedAt: new Date() } as never);
     await capture('docker', ['pull', 'postgres:18']);
   }, 900_000);
 

@@ -524,10 +524,10 @@ describe('StandbyCard: a standby of a Redis or Valkey database', () => {
   });
 
   it('asks a node for the status of its Redis database, and says why its agent cannot build one there', async () => {
-    standby.status.mockResolvedValue(of(null, { refusal: { code: 'standby_agent_replica', message: "The node's agent is too old to build a standby of a Redis or Valkey database; it needs 0.22.0 or newer." } }));
+    standby.status.mockResolvedValue(of(null, { refusal: { code: 'standby_agent_replica', message: "The node's agent is too old to build a standby of a Redis or Valkey database; it needs 0.21.1 or newer." } }));
     renderCard({ ...cacheDb, serverId: 3 });
     expect(standby.status).toHaveBeenCalledWith(7);
-    expect((await screen.findByTestId('standby-refusal')).textContent).toBe("The node's agent is too old to build a standby of a Redis or Valkey database; it needs 0.22.0 or newer.");
+    expect((await screen.findByTestId('standby-refusal')).textContent).toBe("The node's agent is too old to build a standby of a Redis or Valkey database; it needs 0.21.1 or newer.");
     expect(screen.queryByRole('button', { name: 'Create standby' })).toBeNull();
   });
 });

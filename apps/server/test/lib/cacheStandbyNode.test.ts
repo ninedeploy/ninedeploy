@@ -274,7 +274,7 @@ beforeEach(async () => {
   await migrate(db, { migrationsFolder: MIGRATIONS });
   await db.insert(users).values({ id: 7, email: 'op@example.com', passwordHash: 'x', isOperator: true } as never);
   // The node's agent, as the panel last heard it: new enough for a standby of these engines.
-  await db.insert(servers).values({ id: 3, name: 'edge-1', host: '10.0.0.5', port: 4600, tokenEncrypted: encrypt('t'), status: 'online', agentVersion: '0.22.0', agentCaps: [], agentCheckedAt: new Date('2026-12-01T11:00:00Z') } as never);
+  await db.insert(servers).values({ id: 3, name: 'edge-1', host: '10.0.0.5', port: 4600, tokenEncrypted: encrypt('t'), status: 'online', agentVersion: '0.21.1', agentCaps: [], agentCheckedAt: new Date('2026-12-01T11:00:00Z') } as never);
   await recoverInterrupted(db);
   h.containers.set(PRIMARY, databaseServer(DATA));
   h.volumes.set(DATA, { 'ninedeploy.managed': 'database', 'ninedeploy.database.id': '1', 'ninedeploy.database.slug': 'orders' });
@@ -298,10 +298,10 @@ describe('a standby of a Redis database on a node', () => {
     h.outdated = false;
     // An agent of the release before has the capability but not this standby's commands: it is told to update, and nothing is written.
     await db.update(servers).set({ agentVersion: '0.21.0' }).where(eq(servers.id, 3));
-    expect((await standbyStatus(db, d)).refusal).toMatchObject({ code: 'standby_agent_replica', message: "The node's agent is too old to build a standby of a Redis or Valkey database; it needs 0.22.0 or newer." });
+    expect((await standbyStatus(db, d)).refusal).toMatchObject({ code: 'standby_agent_replica', message: "The node's agent is too old to build a standby of a Redis or Valkey database; it needs 0.21.1 or newer." });
     expect(await settled(createStandby(db, d, 7, log))).toEqual([409, 'standby_agent_replica']);
     expect(await live(d.id)).toBeNull();
-    await db.update(servers).set({ agentVersion: '0.22.0' }).where(eq(servers.id, 3));
+    await db.update(servers).set({ agentVersion: '0.21.1' }).where(eq(servers.id, 3));
     // A node that cannot be reached is not known to be unreachable until something is asked of it (the capability check is the panel's own here): the node hands say it then.
     expect(h.trace).toEqual([]);
   });
