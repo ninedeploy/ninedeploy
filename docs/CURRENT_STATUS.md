@@ -58,7 +58,7 @@ Reconciled on December 2, 2026. This is the one list. The plans keep the evidenc
 | The browser gate | 18 to 20 minutes of journeys that build on one another, one worker by design; 19.9 minutes in the 0.21.0 release and 19.3 in the 0.21.1 release, which waited on it. |
 | R2 as an aggregate milestone | Its components shipped in patches. The checklist below separates the accepted cohorts from the remaining certification. |
 | Documentation-only pushes | They run the six smoke groups and the browser gate. |
-| CI's integration job | The integration tests with real Docker and PostgreSQL run in one job, which the Release's reuse step reads by name, so it is not split: 18:33 at `23845659`, 21:30 at `96612368` and 19:16 on the release commit, of a thirty-minute limit (`0c42f403` raised it from twenty). A slice that adds integration time has to find room first: shorter scenarios, or that gate changed as its own piece of work. |
+| CI's integration job | The integration tests with real Docker and PostgreSQL run in one job, which the Release's reuse step reads by name, so it is not split: 18:33 at `23845659`, 19:16 on the release commit, 21:30 at `96612368` and 23:00 at `03b69900` (its step alone 22.3; the two preview-copy files are 87 s of it), of a limit of forty minutes since December 2, 2026 (`0c42f403` had raised it from twenty to thirty). A slice that adds integration time measures first: shorter scenarios, or this gate again. |
 | The slowest test files, and each file's import | Six files are a third of the suite's time, and imports are 9 to 51 % of a chunk. |
 | CI's build stage | It runs again when the context changes although its inputs did not, about a minute a push. Not explained. |
 

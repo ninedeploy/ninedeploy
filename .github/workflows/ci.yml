@@ -697,8 +697,8 @@ jobs:
   integration:
     name: Integration tests (real Docker + PostgreSQL)
     runs-on: ubuntu-latest
-    # 30 since the automatic failover of a Redis/Valkey standby (N12): the files run one at a time, and the job took 19:15 on the hosted runner after it (three standby files are 46 % of its tests). The release's reuse gate trusts this one job by name (release-workflows.test.ts), so it is not split.
-    timeout-minutes: 30
+    # 40 since the preview copies of MySQL, MariaDB and MongoDB (N13): the files run one at a time, and the job took 19:15 on the hosted runner before them, 21:30 with the first and 23:00 with the third (its step alone 22.3; three standby files are 46 % of its tests). The release's reuse gate trusts this one job by name (release-workflows.test.ts), so it is not split.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
