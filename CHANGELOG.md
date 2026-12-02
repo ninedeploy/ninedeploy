@@ -9,13 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-02
+
 **Highlights**
 
 - A first-run setup no longer answers 500, "database is locked", when a background write begins while the admin password is hashed; a registration, a password reset and an SSO sign-in that enrolls an account had the same order.
 - A standby replica streams from its primary (a committed change is on it within a second, not a minute), and the volume a promotion left behind can be brought back as the database's standby again, rewound in seconds with no copy of the data directory to make.
 - A standby of a Redis or Valkey database: a replica built in seconds with nothing copied, promoted by hand or taking over by itself, the previous volume brought back; and synchronous replication for every engine, opt-in: the database's writes wait for its standby.
 
-**Action needed:** No.
+**Action needed:** No. What is new for a database on a node needs its agent 0.21.1 or newer; the card says so until the agent is updated.
 
 ### Added
 
@@ -32,7 +34,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **The node guide no longer says that a Redis or Valkey database on a node has no standby.** A line from before one could be built there was left in NODE_OPERATIONS.md, under a paragraph that says the opposite.
-
 - **The Doctor no longer says that the standby of a node's database is down.** It looked for the standby's container on the panel host's Docker, where a node's standby never is, so every ready standby of a database on a node was reported as not running (its container "gone"), since standbys came to nodes in 0.21.0. A node's standby is on its node's Docker, which the scan does not see; it is skipped as a node's database is.
 - **The first admin account is no longer created under a lock that a background write could trip over.** The password was hashed inside the transaction that creates the account, after it had read, and for the whole of the hash the transaction held the database's read lock. A write that began in the meantime (the metrics collector's sweep, every thirty seconds) took the write lock, could not commit, and the account could not go on: both waited out the five-second busy timeout, the sweep failed and the setup answered 500. A registration, a password reset and an SSO sign-in that enrolls an account had the same order. In each the password is hashed before the transaction opens, and every check keeps its order. The browser journeys found it on a first run (2026-11-29); `test/lib/passwordHashOutsideTransaction.test.ts` holds each of the four at its hash, on a database file.
 

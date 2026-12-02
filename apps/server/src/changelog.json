@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.21.1",
+    "date": "2026-12-02",
+    "title": "Standbys for every engine, streaming and synchronous replication, the first-run setup fix, MySQL and MariaDB preview copies",
+    "changes": [
+      "A first-run setup no longer answers 500, \"database is locked\", when a background write begins while the admin password is hashed; a registration, a password reset and an SSO sign-in that enrolls an account had the same order.",
+      "A standby replica streams from its primary (a committed change is on it within a second, not a minute), and the volume a promotion left behind can be brought back as the database's standby again, rewound in seconds with no copy of the data directory to make.",
+      "A standby of a Redis or Valkey database: a replica built in seconds with nothing copied, promoted by hand or taking over by itself, the previous volume brought back; and synchronous replication for every engine, opt-in: the database's writes wait for its standby.",
+      "No action is needed. What is new for a database on a node (streaming from the primary, bringing the previous volume back, a standby of a Redis or Valkey database, synchronous replication) needs the node's agent 0.21.1 or newer: the card says so until the agent is updated.",
+      "The Hub's templates converted from the Coolify and Dokploy catalogs are named for their apps (`coolify-apprise-api` is `apprise-api`); every id that was shipped still finds its template.",
+      "The Doctor no longer reports a standby of a node's database as down."
+    ]
+  },
+  {
     "version": "0.21.0",
     "date": "2026-11-29",
     "title": "Standby replicas with automatic failover, more framework starters, Git polling and major upgrades on nodes",
