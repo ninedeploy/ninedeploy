@@ -236,7 +236,14 @@ export function probeCommand(engine: string, cn: string, password: string): DbCo
     };
   }
   if (engine === 'mysql' || engine === 'mariadb') {
-    return mysqlCommand(cn, engine === 'mysql' ? 'mysql' : 'mariadb', password, ['-uroot', '-N', '-e', 'SELECT 1']);
+    // Over TCP, not the image's socket. On a database's first start the image's entrypoint runs a temporary server
+    // on the socket alone (`--skip-networking`) and sets the root password on it, so a probe over the socket can be
+    // answered by that server a moment before it stops; the socket is then gone until the real one is up, and the
+    // first statement sent in that moment fails ("Can't connect to local MySQL server through socket"; measured on
+    // mysql:9.7: answered 0.7 s before the socket went away, gone for 1.2 s, longer on a loaded runner). The
+    // temporary server has no TCP, and TCP is how a service reaches the database (lib/backupRestoreVerification.ts
+    // reads the final server the same way).
+    return mysqlCommand(cn, engine === 'mysql' ? 'mysql' : 'mariadb', password, ['-uroot', '-N', '-h', '127.0.0.1', '--protocol=tcp', '-e', 'SELECT 1']);
   }
   if (engine === 'mongo') return mongoshCommand(cn, password, 'db.getSiblingDB("app").runCommand({ ping: 1 }).ok');
   if (isRedisFamily(engine)) return redisCliCommand(engine, cn, password, 'PING');

@@ -223,6 +223,17 @@ describe('passwords never ride the argv (PostgreSQL, MySQL, MariaDB, MongoDB, th
     expect(probe.env).toEqual({ PGPASSWORD: SECRET, PGREQUIREAUTH: 'scram-sha-256,md5' });
   });
 
+  it('the mysql and mariadb probe signs in over TCP, which the image\'s temporary first-start server does not have', () => {
+    // On a first start the entrypoint runs a temporary server on the socket alone and sets the root password on it: a probe over
+    // the socket is answered by it, and the socket is then gone until the real server is up (measured on mysql:9.7: answered 0.7 s
+    // before the socket went away, gone for 1.2 s). The temporary server has no TCP; a service reaches the database over it.
+    for (const [engine, client] of [['mysql', 'mysql'], ['mariadb', 'mariadb']] as const) {
+      const probe = probeCommand(engine, 'nd-db-my', SECRET)!;
+      expect(probe.argv.slice(7)).toEqual(['sh', client, '-uroot', '-N', '-h', '127.0.0.1', '--protocol=tcp', '-e', 'SELECT 1']);
+      expect(probe.env).toEqual({ [MYSQL_CNF_VAR]: mysqlClientConfig(SECRET) });
+    }
+  });
+
   it('mysql and mariadb read an option file on fd 3, the dump (if any) on stdin', () => {
     const plain = mysqlCommand('nd-db-my', 'mysql', SECRET, ['-uroot', '-N', '-e', 'SELECT 1']);
     expect(plain.argv.slice(0, 7)).toEqual(['exec', '-e', MYSQL_CNF_VAR, 'nd-db-my', 'sh', '-c', expect.stringContaining('--defaults-extra-file=/dev/fd/3')]);
