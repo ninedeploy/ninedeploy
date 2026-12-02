@@ -246,6 +246,25 @@ describe('passwords never ride the argv (PostgreSQL, MySQL, MariaDB, MongoDB, th
     expect(dumpCommands('mariadb', 'c', '/tmp/d', SECRET).dump.argv).not.toContain('--set-gtid-purged=OFF');
   });
 
+  it('N13: the application database alone, for a copy that must keep credentials of its own (mysql and mariadb); the other engines change nothing', () => {
+    for (const engine of ['mysql', 'mariadb'] as const) {
+      const whole = dumpCommands(engine, 'c', '/tmp/d', SECRET);
+      const app = dumpCommands(engine, 'c', '/tmp/d', SECRET, { applicationOnly: true });
+      expect(whole.dump.argv).toContain('--all-databases');
+      const at = whole.dump.argv.indexOf('--all-databases');
+      const appAt = app.dump.argv.indexOf('--databases');
+      expect(at).toBeGreaterThan(0);
+      expect(app.dump.argv.slice(appAt, appAt + 2)).toEqual(['--databases', 'app']);
+      // Nothing else moves: the same dumper, flags, file and password channel.
+      expect([...app.dump.argv.slice(0, appAt), '--all-databases', ...app.dump.argv.slice(appAt + 2)]).toEqual(whole.dump.argv);
+      expect(app.dump.env).toEqual(whole.dump.env);
+      expect([app.file, app.cleanup]).toEqual([whole.file, whole.cleanup]);
+    }
+    for (const engine of ['postgres', 'redis', 'mongo'] as const) {
+      expect(dumpCommands(engine, 'c', '/tmp/d', SECRET, { applicationOnly: true })).toEqual(dumpCommands(engine, 'c', '/tmp/d', SECRET));
+    }
+  });
+
   it('the option file escapes backslash and double quote, and nothing else', () => {
     const BS = String.fromCharCode(92);
     expect(mysqlClientConfig(`a"b${BS}c#d;e $f'g`)).toBe(`[client]\npassword="a${BS}"b${BS}${BS}c#d;e $f'g"\n`);

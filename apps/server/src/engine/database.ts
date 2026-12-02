@@ -15,7 +15,7 @@ import { writeSecretFile } from '../lib/secretFile.js';
 import { createKeyedOperationGuard } from '../lib/keyedOperationGuard.js';
 import { acquireCrossProcessLock, LockUnavailableError, type CrossProcessLock } from '../lib/crossProcessLock.js';
 import { conflict, HttpError } from '../lib/errors.js';
-import { type DbCommand, dbCommandEnv, dumpCommands, isRedisFamily, mongoshCommand, mongoToolCommand, mysqlCommand, probeCommand, redisCliCommand, restoreCommand, saveReplyProblem } from '../lib/databaseCommands.js';
+import { type DbCommand, type DumpScope, dbCommandEnv, dumpCommands, isRedisFamily, mongoshCommand, mongoToolCommand, mysqlCommand, probeCommand, redisCliCommand, restoreCommand, saveReplyProblem } from '../lib/databaseCommands.js';
 import { backupClickhouse, backupMeilisearch, backupRabbitmq, restoreClickhouse, restoreMeilisearch, restoreRabbitmq } from './extraEngineBackups.js';
 import { redisStudioConfig, studioImageForEngine } from '../lib/databaseStudioImages.js';
 export { studioImageForEngine } from '../lib/databaseStudioImages.js';
@@ -1190,10 +1190,15 @@ export async function databaseSize(d: Database): Promise<number> {
  * never break out into shell execution. Passwords travel as a docker argv
  * `--password=` value (visible to a local admin via `docker inspect`, but not
  * shell-injectable) rather than an interpolated shell string.
+ *
+ * `scope.applicationOnly`: the application database alone, where a backup
+ * takes the server whole (lib/databaseCommands.ts `DumpScope`): a preview
+ * copy of a MySQL or MariaDB database is made from such a dump, so that the
+ * server's accounts never reach it (lib/previewDatabases.ts).
  */
-export function backupDatabase(d: Database, file: string, log: (line: string) => void): Promise<void> {
+export function backupDatabase(d: Database, file: string, log: (line: string) => void, scope: DumpScope = {}): Promise<void> {
   return withDatabaseBackupOperation(d.id, () =>
-    withExclusiveOperation(`database-${d.containerName ?? d.id}`, log, () => backupDatabaseUnlocked(d, file, log)));
+    withExclusiveOperation(`database-${d.containerName ?? d.id}`, log, () => backupDatabaseUnlocked(d, file, log, scope)));
 }
 
 /**
@@ -1222,7 +1227,7 @@ export async function waitForPostgresTcp(cn: string, user: string, db: string, l
   return 'not-ready';
 }
 
-async function backupDatabaseUnlocked(d: Database, file: string, log: (line: string) => void): Promise<void> {
+async function backupDatabaseUnlocked(d: Database, file: string, log: (line: string) => void, scope: DumpScope = {}): Promise<void> {
   const DUMP_TMP = `/tmp/ninedeploy-dump-${randomUUID()}`;
   const cfg = ENGINES[d.engine];
   if (!cfg || !d.containerName) throw new Error('database not runnable');
@@ -1264,8 +1269,8 @@ async function backupDatabaseUnlocked(d: Database, file: string, log: (line: str
       // dump is not even a point-in-time-consistent restore. --quick streams
       // row-by-row instead of buffering each table.
       usesDumpTmp = true;
-      // The shared builder: mysqldump (without GTID_PURGED) or mariadb-dump.
-      const dump = dumpCommands(d.engine, cn, DUMP_TMP, pass).dump;
+      // The shared builder: mysqldump (without GTID_PURGED) or mariadb-dump; the server whole, or the application database alone.
+      const dump = dumpCommands(d.engine, cn, DUMP_TMP, pass, scope).dump;
       await run('docker', dump.argv, dbCommandEnv(dump), log);
       await run('docker', ['cp', `${cn}:${DUMP_TMP}`, file], {}, log);
     } else if (isRedisFamily(d.engine)) {

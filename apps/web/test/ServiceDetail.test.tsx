@@ -1328,8 +1328,9 @@ describe('ServiceDetail', () => {
     // 0.16.12: the database-copy switch, with what it copies and what it does not.
     const dbCopy = screen.getByRole('switch', { name: 'Give each preview its own database copies' });
     expect(dbCopy).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByText(/attached PostgreSQL and Redis-family databases, made from the latest backup/)).toBeInTheDocument();
-    expect(screen.getByText(/MySQL, MariaDB and MongoDB are not copied yet/)).toBeInTheDocument();
+    expect(screen.getByText(/attached PostgreSQL, Redis-family, MySQL and MariaDB databases/)).toBeInTheDocument();
+    expect(screen.getByText(/for MySQL and MariaDB from a dump of the application database taken at that moment/)).toBeInTheDocument();
+    expect(screen.getByText(/MongoDB and databases on a node are not copied yet/)).toBeInTheDocument();
     await user.click(dbCopy);
     expect(dbCopy).toHaveAttribute('aria-checked', 'true');
 

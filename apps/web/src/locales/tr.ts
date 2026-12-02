@@ -847,8 +847,8 @@ export const TR: Readonly<Record<string, string>> = {
   'Auto-destroy ephemeral preview container and URL when PR is closed / merged':
     'PR kapatıldığında / birleştirildiğinde geçici önizleme konteynerini ve URL’sini otomatik kaldır',
   'Give each preview its own database copies': 'Her önizlemeye kendi veritabanı kopyalarını ver',
-  'Each PR preview gets a copy of the attached PostgreSQL and Redis-family databases, made from the latest backup, and the copies are removed with the preview. MySQL, MariaDB and MongoDB are not copied yet.':
-    'Her PR önizlemesi, bağlı PostgreSQL ve Redis ailesi veritabanlarının en son yedekten alınmış bir kopyasını alır; kopyalar önizlemeyle birlikte kaldırılır. MySQL, MariaDB ve MongoDB henüz kopyalanmaz.',
+  'Each PR preview gets a copy of the attached PostgreSQL, Redis-family, MySQL and MariaDB databases (from the latest backup; for MySQL and MariaDB from a dump of the application database taken at that moment), and the copies are removed with the preview. MongoDB and databases on a node are not copied yet.':
+    'Her PR önizlemesi, bağlı PostgreSQL, Redis ailesi, MySQL ve MariaDB veritabanlarının bir kopyasını alır (PostgreSQL ve Redis ailesi için en son yedekten; MySQL ve MariaDB için o anda alınmış uygulama veritabanı dökümünden); kopyalar önizlemeyle birlikte kaldırılır. MongoDB ve düğümdeki veritabanları henüz kopyalanmaz.',
   'Build pull requests from forks': 'Fork’lardan gelen pull request’leri derle',
   'A fork\'s pull request gets a preview too, but every one of its deploys waits for an admin to approve it, after reading the code. It is cloned without this service\'s Git credential, so only a public fork builds, and it gets no database copies and none of the secret preview-only values. Docker services only.':
     'Bir fork’un pull request’i de önizleme alır, ancak her dağıtımı bir yöneticinin kodu okuyup onaylamasını bekler. Bu servisin Git kimlik bilgisi olmadan klonlanır, bu yüzden yalnızca herkese açık bir fork derlenir; veritabanı kopyası ve önizlemeye özel gizli değerlerin hiçbirini almaz. Yalnızca Docker servisleri.',

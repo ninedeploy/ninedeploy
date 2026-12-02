@@ -352,10 +352,12 @@ ninedeploy previews database-copies <service> <on|off>    # sends { previewDatab
 ```
 
 With database copies on, each PR preview gets its own copy of the attached
-PostgreSQL and Redis-family databases (Redis, Valkey, KeyDB, Dragonfly) on the
-panel host, made from the parent database's latest backup on the preview's
-first deploy, and named `<database> · PR #<n>`. The copies are removed with the
-preview. MySQL, MariaDB and MongoDB are not copied yet. `database-copies`
+PostgreSQL, Redis-family (Redis, Valkey, KeyDB, Dragonfly), MySQL and MariaDB
+databases on the panel host, made on the preview's first deploy (from the parent
+database's latest backup; for MySQL and MariaDB from a dump of the application
+database taken at that moment), and named `<database> · PR #<n>`. The copies are
+removed with the preview. MongoDB and databases on a node are not copied yet.
+`database-copies`
 checks the value (on/off, true/false, yes/no) before anything is sent.
 `--json` on `show` prints `{ previewDeploymentsEnabled, previewAutoDestroyOnClose,
 previewDatabaseCopy, previewDomainPattern, previewMaxActive }`. See
@@ -529,7 +531,7 @@ const svc = await client.services.get(serviceId);                      // svc.sl
 await client.services.sleep(serviceId);   // { ok: true, asleep: true }; 400 cannot_sleep (the message says why), 409 sleep_failed
 await client.services.wake(serviceId);    // { ok: true, status: 'running' }; 400 not_asleep, 409 wake_failed
 
-// 0.16.12: a database copy per PR preview (postgres and the redis family on the panel host)
+// 0.16.12: a database copy per PR preview (postgres and the redis family on the panel host; N13: mysql and mariadb)
 await client.services.update(serviceId, { previewDatabaseCopy: true });   // false = off (the default); member may change it
 ```
 

@@ -196,7 +196,7 @@ Docker services on the panel host. It needs traffic analytics on (Traefik → Tr
 ninedeploy previews show web [--json]           # Previews on/off, auto-destroy, database copies, domain pattern, max active
 ninedeploy previews database-copies web on      # Give each preview its own database copies (off turns it off)
 ```
-Each PR preview gets a copy of the attached PostgreSQL and Redis-family databases, made from the latest backup, named `<database> · PR #<n>`; the copies are removed with the preview. MySQL, MariaDB and MongoDB are not copied yet.
+Each PR preview gets a copy of the attached PostgreSQL, Redis-family, MySQL and MariaDB databases (from the latest backup; for MySQL and MariaDB from a dump of the application database taken at that moment), named `<database> · PR #<n>`; the copies are removed with the preview. MongoDB and databases on a node are not copied yet.
 
 ---
 

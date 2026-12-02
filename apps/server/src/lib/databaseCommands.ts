@@ -194,6 +194,8 @@ export function redisCliCommand(engine: string, cn: string, password: string, ..
 /** The user and the database every managed PostgreSQL database has (`ENGINES.postgres` defaults; the node's builders use them). */
 export const PG_USER = 'nine';
 export const PG_DB = 'app';
+/** mysql and mariadb: the application database a managed server is initialized with (engine/database.ts `ENGINES`). */
+export const MYSQL_DB = 'app';
 const MONGO_USER = 'nine';
 
 /** `databaseSize`: the engine's size query, or null when the engine has none (size 0). */
@@ -263,13 +265,25 @@ export function sandboxFlagFrom(engine: string, help: string): string | null {
 export const SANDBOX_FLAGS: ReadonlySet<string> = new Set(['--sandbox', '--system-command=OFF']);
 
 /**
+ * What a dump covers. A backup's is the server's whole (MySQL and MariaDB:
+ * `--all-databases`, the `mysql` database with the server's accounts among
+ * it); `applicationOnly` is the application database alone, for a copy that
+ * must keep credentials of its own (lib/previewDatabases.ts). The other
+ * engines' dumps cover the application database already, or carry no
+ * credentials, and do not change.
+ */
+export interface DumpScope {
+  applicationOnly?: boolean;
+}
+
+/**
  * `backupDatabase`: the dump, written INSIDE the container (`tmp`, or redis'
  * own `/data/dump.rdb`), then read out. `dump` is the panel host's argv;
  * `file` is the in-container file that holds the dump afterwards (the panel
  * host `docker cp`s it, the node streams it with `cat`); `cleanup` removes a
  * temporary dump (null: redis' own file stays).
  */
-export function dumpCommands(engine: string, cn: string, tmp: string, password: string): { dump: DbCommand; file: string; cleanup: string[] | null } {
+export function dumpCommands(engine: string, cn: string, tmp: string, password: string, scope: DumpScope = {}): { dump: DbCommand; file: string; cleanup: string[] | null } {
   if (engine === 'postgres') {
     return {
       dump: { argv: ['exec', cn, 'pg_dump', '-U', PG_USER, '-d', PG_DB, '--clean', '--if-exists', `--file=${tmp}`], env: {} },
@@ -282,7 +296,7 @@ export function dumpCommands(engine: string, cn: string, tmp: string, password: 
     return {
       // MySQL: no SET @@GLOBAL.GTID_PURGED (see DROP_GTID_PURGED); mariadb-dump has no such statement or flag.
       dump: mysqlCommand(cn, dumper, password, [
-        '-uroot', '--single-transaction', '--quick', '--all-databases', ...(engine === 'mysql' ? ['--set-gtid-purged=OFF'] : []), `--result-file=${tmp}`,
+        '-uroot', '--single-transaction', '--quick', ...(scope.applicationOnly ? ['--databases', MYSQL_DB] : ['--all-databases']), ...(engine === 'mysql' ? ['--set-gtid-purged=OFF'] : []), `--result-file=${tmp}`,
       ]),
       file: tmp,
       cleanup: ['exec', cn, 'rm', '-f', tmp],

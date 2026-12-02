@@ -36,19 +36,33 @@ import { slugifyWithSuffix } from './slug.js';
  * once their preview is gone some other way.
  *
  * Engines: postgres (its dump holds only the `app` database, owned by the
- * same user on both sides) and the redis family (an RDB file carries no
- * credentials). A mysql/mariadb or mongo dump carries the server's own users
- * and would replace the copy's credentials, so those are not copied yet; nor
- * are databases on a node (previews run on the panel host).
+ * same user on both sides), the redis family (an RDB file carries no
+ * credentials), and mysql and mariadb (N13). Their backup is the server
+ * whole, and the rows of its accounts land in a copy's grant tables and take
+ * effect at the copy's next start (measured on mysql:9.7 and mariadb:12.3:
+ * production's accounts are listed in the copy's `mysql.user` right after
+ * the restore). So their copy never comes from the backup: a dump of the
+ * application database alone is taken at that moment, and the copy keeps the
+ * credentials of its own first start. A mongo dump is not copied yet; nor are
+ * databases on a node (previews run on the panel host).
  */
 
-export const PREVIEW_COPY_ENGINES = new Set(['postgres', 'redis', 'valkey', 'keydb', 'dragonfly']);
+export const PREVIEW_COPY_ENGINES = new Set(['postgres', 'redis', 'valkey', 'keydb', 'dragonfly', 'mysql', 'mariadb']);
+
+/**
+ * The copied engines whose backup is the server whole, accounts included:
+ * their copy is made from a dump of the application database taken at the
+ * moment, never from the backup (lib/databaseCommands.ts `DumpScope`).
+ */
+export const BACKUP_CARRIES_ACCOUNTS = new Set(['mysql', 'mariadb']);
 
 export interface PreviewDatabaseDeps {
   start: (d: Database, log: (line: string) => void) => Promise<void>;
   /** Whether the database accepts its own credentials (waits while it starts). */
   ready: (d: Database) => Promise<boolean>;
   dump: (d: Database, file: string, log: (line: string) => void) => Promise<void>;
+  /** A dump of the application database alone (a copy whose backup would carry the server's accounts). */
+  dumpApplication: (d: Database, file: string, log: (line: string) => void) => Promise<void>;
   restore: (d: Database, file: string, log: (line: string) => void) => Promise<void>;
   fetchRemote: (db: DB, backup: typeof backups.$inferSelect, file: string) => Promise<string>;
   stop: (d: Database, log: (line: string) => void) => Promise<void>;
@@ -61,6 +75,7 @@ export const previewDatabaseDeps: PreviewDatabaseDeps = {
   start: (d, log) => startDatabase(d, log),
   ready: (d) => probeDatabaseCredentials(d, 45, 2_000),
   dump: (d, file, log) => backupDatabase(d, file, log),
+  dumpApplication: (d, file, log) => backupDatabase(d, file, log, { applicationOnly: true }),
   restore: (d, file, log) => restoreDatabase(d, file, log),
   fetchRemote: (db, b, file) => fetchRemoteBackup(db, b, file),
   stop: (d, log) => stopDatabase(d, log),
@@ -70,7 +85,7 @@ export const previewDatabaseDeps: PreviewDatabaseDeps = {
 /** Why `d` is not copied for a preview, or null when it is. */
 export function previewCopyRefusal(d: Pick<Database, 'engine' | 'serverId' | 'status'>): string | null {
   if (d.serverId != null) return 'it runs on a node; previews run on the panel host';
-  if (!PREVIEW_COPY_ENGINES.has(d.engine)) return `${d.engine} copies are not supported yet (postgres and the redis family are)`;
+  if (!PREVIEW_COPY_ENGINES.has(d.engine)) return `${d.engine} copies are not supported yet (postgres, the redis family, mysql and mariadb are)`;
   if (d.status !== 'running') return 'it is not running';
   return null;
 }
@@ -156,7 +171,9 @@ export async function ensurePreviewDatabaseCopies(
       log(`Preview database: copying ${d.name} to ${copy!.name} …`);
       await deps.start(copy!, log);
       if (!(await deps.ready(copy!))) throw new Error(`${copy!.containerName} did not start accepting connections`);
-      const latest = await db.query.backups.findFirst({
+      const accountsInBackup = BACKUP_CARRIES_ACCOUNTS.has(d.engine);
+      // A backup of these engines is the server whole, its accounts among it: never the source of a copy (the module's header).
+      const latest = accountsInBackup ? undefined : await db.query.backups.findFirst({
         where: and(eq(backups.databaseId, d.id), eq(backups.status, 'completed')),
         orderBy: [desc(backups.createdAt), desc(backups.id)],
       });
@@ -170,6 +187,12 @@ export async function ensurePreviewDatabaseCopies(
         temp.push(file);
         await deps.fetchRemote(db, latest, file);
         source = `backup #${latest.id} of ${latest.createdAt?.toISOString() ?? 'an unknown time'} (from remote storage)`;
+      } else if (accountsInBackup) {
+        file = path.join(config.paths.backupsDir, `preview-copy-${randomUUID()}.dump`);
+        temp.push(file);
+        log(`Preview database: ${d.name}: its backup would carry the server's accounts into the copy, so the copy comes from a dump of its application database taken now`);
+        await deps.dumpApplication(d, file, log);
+        source = 'a dump of the application database taken now (the backup holds the server\u2019s accounts)';
       } else {
         file = path.join(config.paths.backupsDir, `preview-copy-${randomUUID()}.dump`);
         temp.push(file);

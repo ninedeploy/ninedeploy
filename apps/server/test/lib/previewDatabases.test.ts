@@ -45,11 +45,13 @@ beforeEach(async () => {
     { id: 10, ownerUserId: 7, name: 'orders', slug: 'orders', engine: 'postgres', status: 'running', containerName: 'nd-db-orders', volumeName: 'nd-db-orders-data', passwordEncrypted: 'x', username: 'nine', dbName: 'app', memLimitMb: 256 },
     { id: 11, ownerUserId: 7, name: 'cache', slug: 'cache', engine: 'redis', status: 'running', containerName: 'nd-db-cache', volumeName: 'nd-db-cache-data', passwordEncrypted: 'x' },
     { id: 12, ownerUserId: 7, name: 'legacy', slug: 'legacy', engine: 'mysql', status: 'running', containerName: 'nd-db-legacy', volumeName: 'nd-db-legacy-data', passwordEncrypted: 'x' },
+    { id: 13, ownerUserId: 7, name: 'nosql', slug: 'nosql', engine: 'mongo', status: 'running', containerName: 'nd-db-nosql', volumeName: 'nd-db-nosql-data', passwordEncrypted: 'x' },
   ] as never);
   await db.insert(databaseAttachments).values([
     { serviceId: 1, databaseId: 10, envAlias: 'DATABASE_URL' },
     { serviceId: 1, databaseId: 11, envAlias: 'REDIS_URL' },
     { serviceId: 1, databaseId: 12, envAlias: 'MYSQL_URL' },
+    { serviceId: 1, databaseId: 13, envAlias: 'MONGO_URL' },
   ]);
 });
 
@@ -63,6 +65,10 @@ function fakeDeps(over: Partial<Deps> = {}) {
     dump: vi.fn(async (d: Database, file: string) => {
       calls.push(`dump ${d.containerName}`);
       writeFileSync(file, 'live');
+    }),
+    dumpApplication: vi.fn(async (d: Database, file: string) => {
+      calls.push(`dump-application ${d.containerName}`);
+      writeFileSync(file, 'application only');
     }),
     restore: vi.fn(async (d: Database, file: string) => {
       calls.push(`restore ${d.containerName} < ${path.basename(file)}`);
@@ -87,35 +93,50 @@ const preview = async () => (await db.query.services.findFirst({ where: (s, { eq
 const copies = async () => (await db.select().from(databases)).filter((d) => d.previewServiceId != null);
 
 describe('ensurePreviewDatabaseCopies', () => {
-  it('copies postgres and redis from their latest backups, attaches them under the parent aliases, and skips mysql', async () => {
+  it('copies postgres and redis from their latest backups, mysql from a dump of the application database whatever backups exist, attaches them under the parent aliases, and skips mongo', async () => {
     const dump = path.join(tmp, 'backups', 'orders-1.dump');
     writeFileSync(dump, 'sql');
+    const full = path.join(tmp, 'backups', 'legacy-1.dump');
+    writeFileSync(full, 'the server whole, its accounts among it');
     await db.insert(backups).values([
       { databaseId: 10, scope: 'scheduled', status: 'completed', path: path.join(tmp, 'old.dump'), createdAt: new Date(1000) },
       { databaseId: 10, scope: 'scheduled', status: 'completed', path: dump, createdAt: new Date(2000) },
       { databaseId: 10, scope: 'scheduled', status: 'failed', path: dump, createdAt: new Date(3000) },
+      // A backup of the MySQL database exists: it is never the copy's source (N13).
+      { databaseId: 12, scope: 'scheduled', status: 'completed', path: full, createdAt: new Date(2000) },
     ] as never);
     const lines: string[] = [];
     const { deps, calls } = fakeDeps();
-    expect(await ensurePreviewDatabaseCopies(db, await preview(), (l) => lines.push(l), deps)).toBe(2);
+    expect(await ensurePreviewDatabaseCopies(db, await preview(), (l) => lines.push(l), deps)).toBe(3);
     const made = await copies();
     expect(made.map((c) => [c.name, c.engine, c.status, c.previewCopyOf, c.ownerUserId])).toEqual([
       ['orders · PR #12', 'postgres', 'running', 10, 7],
       ['cache · PR #12', 'redis', 'running', 11, 7],
+      ['legacy · PR #12', 'mysql', 'running', 12, 7],
     ]);
     expect(made[0]!.slug).toMatch(/^orders-pr12-[a-z0-9]+$/);
     expect(made[0]).toMatchObject({ containerName: `nd-db-${made[0]!.slug}`, volumeName: `nd-db-${made[0]!.slug}-data`, memLimitMb: 256, internalPort: 5432 });
     expect(made[0]!.passwordEncrypted).not.toBe('x');
+    expect(made[2]).toMatchObject({ username: 'root', dbName: 'app', internalPort: 3306 });
+    expect(made[2]!.passwordEncrypted).not.toBe('x');
     // The postgres copy came from the newest completed backup; redis had none, so a live dump.
     expect(calls).toContain(`restore ${made[0]!.containerName} < orders-1.dump`);
     expect(calls).toContain('dump nd-db-cache');
+    // The mysql copy came from a dump of the application database taken now, not from its backup.
+    expect(calls).toContain('dump-application nd-db-legacy');
+    expect(calls.some((c) => c.startsWith(`restore ${made[2]!.containerName} < preview-copy-`))).toBe(true);
+    expect(calls.some((c) => c.endsWith('< legacy-1.dump'))).toBe(false);
+    expect(calls).not.toContain('dump nd-db-legacy');
     const att = await db.select().from(databaseAttachments).where((await import('drizzle-orm')).eq(databaseAttachments.serviceId, 2));
     expect(att.map((a) => [a.envAlias, a.databaseId])).toEqual([
       ['DATABASE_URL', made[0]!.id],
       ['REDIS_URL', made[1]!.id],
+      ['MYSQL_URL', made[2]!.id],
     ]);
-    expect(lines).toContain('Preview database: legacy is not copied (mysql copies are not supported yet (postgres and the redis family are)); the preview gets no MYSQL_URL');
+    expect(lines).toContain('Preview database: nosql is not copied (mongo copies are not supported yet (postgres, the redis family, mysql and mariadb are)); the preview gets no MONGO_URL');
+    expect(lines).toContain('Preview database: legacy: its backup would carry the server\'s accounts into the copy, so the copy comes from a dump of its application database taken now');
     expect(lines.some((l) => l.startsWith('Preview database: orders copied to orders · PR #12 from backup #'))).toBe(true);
+    expect(lines.some((l) => l.startsWith('Preview database: legacy copied to legacy · PR #12 from a dump of the application database taken now'))).toBe(true);
     // The temporary live dump is gone; the backup file is left alone.
     expect(existsSync(dump)).toBe(true);
     expect((await import('node:fs')).readdirSync(path.join(tmp, 'backups')).filter((f) => f.startsWith('preview-copy-'))).toEqual([]);
@@ -187,7 +208,7 @@ describe('teardown', () => {
     const orphan = (await db.select().from(databases)).find((d) => d.previewCopyOf === 10)!;
     expect(orphan.previewServiceId).toBeNull();
     expect(await sweepOrphanPreviewCopies(db, () => undefined, deps)).toBe(1);
-    expect((await db.select().from(databases)).map((d) => d.id).sort()).toEqual([10, 11, 12]);
+    expect((await db.select().from(databases)).map((d) => d.id).sort()).toEqual([10, 11, 12, 13]);
   });
 
   it('a failed stop or volume removal is logged; the row still goes', async () => {
@@ -206,7 +227,10 @@ describe('previewCopyRefusal, isPreviewCopy', () => {
   it('names why a database is not copied', () => {
     expect(previewCopyRefusal({ engine: 'postgres', serverId: null, status: 'running' })).toBeNull();
     expect(previewCopyRefusal({ engine: 'postgres', serverId: 3, status: 'running' })).toMatch(/node/);
-    expect(previewCopyRefusal({ engine: 'mongo', serverId: null, status: 'running' })).toMatch(/mongo copies/);
+    expect(previewCopyRefusal({ engine: 'mongo', serverId: null, status: 'running' })).toBe('mongo copies are not supported yet (postgres, the redis family, mysql and mariadb are)');
+    expect(previewCopyRefusal({ engine: 'mysql', serverId: null, status: 'running' })).toBeNull();
+    expect(previewCopyRefusal({ engine: 'mariadb', serverId: null, status: 'running' })).toBeNull();
+    expect(previewCopyRefusal({ engine: 'mariadb', serverId: 3, status: 'running' })).toMatch(/node/);
     expect(previewCopyRefusal({ engine: 'valkey', serverId: null, status: 'stopped' })).toBe('it is not running');
   });
 
@@ -217,6 +241,6 @@ describe('previewCopyRefusal, isPreviewCopy', () => {
   });
 
   it('the default deps call the engine when used', () => {
-    expect(Object.keys(previewDatabaseDeps).sort()).toEqual(['dump', 'fetchRemote', 'ready', 'removeVolume', 'restore', 'start', 'stop']);
+    expect(Object.keys(previewDatabaseDeps).sort()).toEqual(['dump', 'dumpApplication', 'fetchRemote', 'ready', 'removeVolume', 'restore', 'start', 'stop']);
   });
 });
