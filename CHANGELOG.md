@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- A pull request preview can get a copy of its MongoDB database too, from the latest backup, without any of the server's accounts: every database the application made is on the copy, whatever it named them.
+
+**Action needed:** No.
+
+### Added
+
+- **A preview copy of a MongoDB database.** A pull request preview could get a copy of its PostgreSQL, Redis-family, MySQL and MariaDB databases. MongoDB joins them, on the panel host. Its copy comes from the latest completed backup, or from a dump taken at that moment when there is none, as a PostgreSQL copy does; and it is restored with the server's own databases left out (`admin`, `config` and `local`). MongoDB keeps the account of every database, the copy's as much as production's, in `admin`, and its open sessions in `config`, and the backup holds them: measured on MongoDB 8.0 and 7.0, a fresh copy restored from a backup the usual way takes production's root password at once and stops taking its own, and an account made in production signs in to the copy. With the server's databases left out, the copy keeps the credentials of its own first start, production's password fails on the copy and the copy's in production, and no account of production is on the copy. The application's data comes whole: every database the application made, whatever it named them (the panel leaves the name to the application), with its views and indexes; a database with no application data yet gives an empty copy. The deploy log says what was left out. Databases on a node are not copied yet.
+
+### Internal
+
+- The MongoDB copy: `RestoreScope` on the restore builders (`lib/databaseCommands.ts`: `restoreCommand(engine, cn, tmp, password, scope)` with `withoutServer`, `MONGO_SERVER_EXCLUDED` as `mongorestore --nsExclude` for `admin`, `config` and `local`; a scope refused for any other engine, so a wrong wiring cannot pass as a whole restore), `restoreDatabase(d, file, log, scope)` in the engine, and `RESTORE_WITHOUT_SERVER` in `lib/previewDatabases.ts` (the copy comes from the latest backup as a PostgreSQL one does; a mongo database is not in `BACKUP_CARRIES_ACCOUNTS`). Measured before the design on `mongo:8.0` (8.0.38) and `mongo:7.0` (7.0.48): the panel's backup is `mongodump --archive --gzip` of the whole server with `admin.system.users` in it; `mongodump` has no namespace filter (`--nsExclude` is `mongorestore`'s), so a database cannot be left out of a dump, and a dump of one database would miss the ones the application named otherwise (the guide's own example uses `shop`); a restore with `--nsExclude admin.* --nsExclude config.* --nsExclude local.*` is clean. Tests: `test/databaseCommands.test.ts`, `test/database.test.ts`, `test/lib/previewDatabases.test.ts`, `test/lib/previewDatabaseDeps.test.ts`, and real Docker through the real flow (`test/integration/previewDatabasesMongo.integ.test.ts`: 35 s, production ready in 6.2 s and the copy made in 7.3 s).
+
 ## [0.21.1] - 2026-12-02
 
 **Highlights**

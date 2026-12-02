@@ -10,6 +10,7 @@ import {
   dumpCommands,
   dumpTmpPath,
   MYSQL_CNF_VAR,
+  MONGO_SERVER_EXCLUDED,
   mysqlClientConfig,
   mysqlCommand,
   isDatabaseEngine,
@@ -262,6 +263,21 @@ describe('passwords never ride the argv (PostgreSQL, MySQL, MariaDB, MongoDB, th
     }
     for (const engine of ['postgres', 'redis', 'mongo'] as const) {
       expect(dumpCommands(engine, 'c', '/tmp/d', SECRET, { applicationOnly: true })).toEqual(dumpCommands(engine, 'c', '/tmp/d', SECRET));
+    }
+  });
+
+  it('N13: a mongo restore with the server\'s own databases left out, for a copy; the other engines have no such scope', () => {
+    expect(MONGO_SERVER_EXCLUDED).toEqual(['--nsExclude', 'admin.*', '--nsExclude', 'config.*', '--nsExclude', 'local.*']);
+    const whole = restoreCommand('mongo', 'c', '/tmp/r.archive', SECRET);
+    const copy = restoreCommand('mongo', 'c', '/tmp/r.archive', SECRET, { withoutServer: true });
+    expect(whole.argv.slice(-3)).toEqual(['--archive=/tmp/r.archive', '--gzip', '--drop']);
+    expect(copy.argv.slice(-9)).toEqual(['--archive=/tmp/r.archive', '--gzip', '--drop', ...MONGO_SERVER_EXCLUDED]);
+    // Nothing else moves: the same tool, user and password channel.
+    expect([...copy.argv.slice(0, -9), ...whole.argv.slice(-3)]).toEqual(whole.argv);
+    expect(copy.env).toEqual(whole.env);
+    // A scope another engine does not have is refused, so a wrong wiring cannot pass as a whole restore.
+    for (const engine of ['postgres', 'mysql', 'mariadb'] as const) {
+      expect(() => restoreCommand(engine, 'c', '/tmp/r.sql', SECRET, { withoutServer: true })).toThrow(`a restore without the server's databases is for mongo, not ${engine}`);
     }
   });
 

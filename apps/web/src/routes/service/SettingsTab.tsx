@@ -699,7 +699,7 @@ function PreviewEnvironmentsCard({ svc }: { svc: Service }) {
               <div className="min-w-0">
                 <div className="text-xs text-slate-300">{t('Give each preview its own database copies')}</div>
                 <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-                  {t('Each PR preview gets a copy of the attached PostgreSQL, Redis-family, MySQL and MariaDB databases (from the latest backup; for MySQL and MariaDB from a dump of the application database taken at that moment), and the copies are removed with the preview. MongoDB and databases on a node are not copied yet.')}
+                  {t('Each PR preview gets a copy of the attached PostgreSQL, Redis-family, MySQL, MariaDB and MongoDB databases (from the latest backup; for MySQL and MariaDB from a dump of the application database taken at that moment; a MongoDB copy comes without the server\'s accounts), and the copies are removed with the preview. Databases on a node are not copied yet.')}
                 </p>
               </div>
               <Switch checked={dbCopy} onChange={setDbCopy} label={t('Give each preview its own database copies')} />

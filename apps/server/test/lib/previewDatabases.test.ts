@@ -70,8 +70,8 @@ function fakeDeps(over: Partial<Deps> = {}) {
       calls.push(`dump-application ${d.containerName}`);
       writeFileSync(file, 'application only');
     }),
-    restore: vi.fn(async (d: Database, file: string) => {
-      calls.push(`restore ${d.containerName} < ${path.basename(file)}`);
+    restore: vi.fn(async (d: Database, file: string, _log: (line: string) => void, withoutServer?: boolean) => {
+      calls.push(`restore ${d.containerName} < ${path.basename(file)}${withoutServer ? ' (without the server)' : ''}`);
     }),
     fetchRemote: vi.fn(async (_db: DB, _b: unknown, file: string) => {
       calls.push('fetch remote');
@@ -93,32 +93,39 @@ const preview = async () => (await db.query.services.findFirst({ where: (s, { eq
 const copies = async () => (await db.select().from(databases)).filter((d) => d.previewServiceId != null);
 
 describe('ensurePreviewDatabaseCopies', () => {
-  it('copies postgres and redis from their latest backups, mysql from a dump of the application database whatever backups exist, attaches them under the parent aliases, and skips mongo', async () => {
+  it('copies postgres, redis and mongo from their latest backups, mysql from a dump of the application database whatever backups exist, and attaches them under the parent aliases', async () => {
     const dump = path.join(tmp, 'backups', 'orders-1.dump');
     writeFileSync(dump, 'sql');
     const full = path.join(tmp, 'backups', 'legacy-1.dump');
     writeFileSync(full, 'the server whole, its accounts among it');
+    const archive = path.join(tmp, 'backups', 'nosql-1.dump');
+    writeFileSync(archive, 'the server whole, every account in admin among it');
     await db.insert(backups).values([
       { databaseId: 10, scope: 'scheduled', status: 'completed', path: path.join(tmp, 'old.dump'), createdAt: new Date(1000) },
       { databaseId: 10, scope: 'scheduled', status: 'completed', path: dump, createdAt: new Date(2000) },
       { databaseId: 10, scope: 'scheduled', status: 'failed', path: dump, createdAt: new Date(3000) },
       // A backup of the MySQL database exists: it is never the copy's source (N13).
       { databaseId: 12, scope: 'scheduled', status: 'completed', path: full, createdAt: new Date(2000) },
+      // A backup of the mongo database is the copy's source, restored with the server's databases left out (N13).
+      { databaseId: 13, scope: 'scheduled', status: 'completed', path: archive, createdAt: new Date(2000) },
     ] as never);
     const lines: string[] = [];
     const { deps, calls } = fakeDeps();
-    expect(await ensurePreviewDatabaseCopies(db, await preview(), (l) => lines.push(l), deps)).toBe(3);
+    expect(await ensurePreviewDatabaseCopies(db, await preview(), (l) => lines.push(l), deps)).toBe(4);
     const made = await copies();
     expect(made.map((c) => [c.name, c.engine, c.status, c.previewCopyOf, c.ownerUserId])).toEqual([
       ['orders · PR #12', 'postgres', 'running', 10, 7],
       ['cache · PR #12', 'redis', 'running', 11, 7],
       ['legacy · PR #12', 'mysql', 'running', 12, 7],
+      ['nosql · PR #12', 'mongo', 'running', 13, 7],
     ]);
     expect(made[0]!.slug).toMatch(/^orders-pr12-[a-z0-9]+$/);
     expect(made[0]).toMatchObject({ containerName: `nd-db-${made[0]!.slug}`, volumeName: `nd-db-${made[0]!.slug}-data`, memLimitMb: 256, internalPort: 5432 });
     expect(made[0]!.passwordEncrypted).not.toBe('x');
     expect(made[2]).toMatchObject({ username: 'root', dbName: 'app', internalPort: 3306 });
     expect(made[2]!.passwordEncrypted).not.toBe('x');
+    expect(made[3]).toMatchObject({ username: 'nine', dbName: null, internalPort: 27017 });
+    expect(made[3]!.passwordEncrypted).not.toBe('x');
     // The postgres copy came from the newest completed backup; redis had none, so a live dump.
     expect(calls).toContain(`restore ${made[0]!.containerName} < orders-1.dump`);
     expect(calls).toContain('dump nd-db-cache');
@@ -127,19 +134,51 @@ describe('ensurePreviewDatabaseCopies', () => {
     expect(calls.some((c) => c.startsWith(`restore ${made[2]!.containerName} < preview-copy-`))).toBe(true);
     expect(calls.some((c) => c.endsWith('< legacy-1.dump'))).toBe(false);
     expect(calls).not.toContain('dump nd-db-legacy');
+    // The mongo copy came from its newest completed backup, restored with the server's own databases left out; the others as they are.
+    expect(calls).toContain(`restore ${made[3]!.containerName} < nosql-1.dump (without the server)`);
+    expect(calls.filter((c) => c.includes(' (without the server)'))).toHaveLength(1);
     const att = await db.select().from(databaseAttachments).where((await import('drizzle-orm')).eq(databaseAttachments.serviceId, 2));
     expect(att.map((a) => [a.envAlias, a.databaseId])).toEqual([
       ['DATABASE_URL', made[0]!.id],
       ['REDIS_URL', made[1]!.id],
       ['MYSQL_URL', made[2]!.id],
+      ['MONGO_URL', made[3]!.id],
     ]);
-    expect(lines).toContain('Preview database: nosql is not copied (mongo copies are not supported yet (postgres, the redis family, mysql and mariadb are)); the preview gets no MONGO_URL');
+    expect(lines.find((l) => l.startsWith('Preview database: nosql copied to nosql · PR #12 from backup #'))).toContain('; the server\u2019s accounts and open sessions are left out; the preview\'s MONGO_URL points at the copy');
     expect(lines).toContain('Preview database: legacy: its backup would carry the server\'s accounts into the copy, so the copy comes from a dump of its application database taken now');
     expect(lines.some((l) => l.startsWith('Preview database: orders copied to orders · PR #12 from backup #'))).toBe(true);
     expect(lines.some((l) => l.startsWith('Preview database: legacy copied to legacy · PR #12 from a dump of the application database taken now'))).toBe(true);
     // The temporary live dump is gone; the backup file is left alone.
     expect(existsSync(dump)).toBe(true);
     expect((await import('node:fs')).readdirSync(path.join(tmp, 'backups')).filter((f) => f.startsWith('preview-copy-'))).toEqual([]);
+  });
+
+  it('a database that is not running is left out with the reason in the log, and the preview gets no variable for it', async () => {
+    const { eq } = await import('drizzle-orm');
+    await db.update(databases).set({ status: 'stopped' }).where(eq(databases.id, 13));
+    const { deps, calls } = fakeDeps();
+    const lines: string[] = [];
+    expect(await ensurePreviewDatabaseCopies(db, await preview(), (l) => lines.push(l), deps)).toBe(3);
+    expect(calls.filter((c) => c.includes('nosql'))).toEqual([]);
+    expect(lines).toContain('Preview database: nosql is not copied (it is not running); the preview gets no MONGO_URL');
+    const attached = await db.select().from(databaseAttachments).where(eq(databaseAttachments.serviceId, 2));
+    expect(attached.map((a) => a.envAlias).sort()).toEqual(['DATABASE_URL', 'MYSQL_URL', 'REDIS_URL']);
+  });
+
+  it('a mongo database with no backup yet is copied from a dump taken at that moment, restored with the server\'s databases left out', async () => {
+    await db.delete(databaseAttachments).where((await import('drizzle-orm')).eq(databaseAttachments.serviceId, 1));
+    await db.insert(databaseAttachments).values({ serviceId: 1, databaseId: 13, envAlias: 'MONGO_URL' });
+    const { deps, calls } = fakeDeps();
+    const lines: string[] = [];
+    expect(await ensurePreviewDatabaseCopies(db, await preview(), (l) => lines.push(l), deps)).toBe(1);
+    const [copy] = await copies();
+    expect(copy).toMatchObject({ engine: 'mongo', username: 'nine', dbName: null, internalPort: 27017, previewCopyOf: 13 });
+    // The panel's own dump (the server whole), not one of the application database: the restore is what leaves the server out.
+    expect(calls).toContain('dump nd-db-nosql');
+    expect(calls).not.toContain('dump-application nd-db-nosql');
+    expect(calls.some((c) => c.startsWith(`restore ${copy!.containerName} < preview-copy-`) && c.endsWith(' (without the server)'))).toBe(true);
+    expect(lines).toContain('Preview database: nosql has no backup yet; taking a dump of it now');
+    expect(lines).toContain('Preview database: nosql copied to nosql · PR #12 from a dump taken now; the server\u2019s accounts and open sessions are left out; the preview\'s MONGO_URL points at the copy');
   });
 
   it('fetches a remote-only backup to a temporary file', async () => {
@@ -227,7 +266,9 @@ describe('previewCopyRefusal, isPreviewCopy', () => {
   it('names why a database is not copied', () => {
     expect(previewCopyRefusal({ engine: 'postgres', serverId: null, status: 'running' })).toBeNull();
     expect(previewCopyRefusal({ engine: 'postgres', serverId: 3, status: 'running' })).toMatch(/node/);
-    expect(previewCopyRefusal({ engine: 'mongo', serverId: null, status: 'running' })).toBe('mongo copies are not supported yet (postgres, the redis family, mysql and mariadb are)');
+    expect(previewCopyRefusal({ engine: 'mongo', serverId: null, status: 'running' })).toBeNull();
+    expect(previewCopyRefusal({ engine: 'mongo', serverId: 3, status: 'running' })).toMatch(/node/);
+    expect(previewCopyRefusal({ engine: 'clickhouse', serverId: null, status: 'running' })).toBe('clickhouse copies are not supported yet (postgres, the redis family, mysql, mariadb and mongodb are)');
     expect(previewCopyRefusal({ engine: 'mysql', serverId: null, status: 'running' })).toBeNull();
     expect(previewCopyRefusal({ engine: 'mariadb', serverId: null, status: 'running' })).toBeNull();
     expect(previewCopyRefusal({ engine: 'mariadb', serverId: 3, status: 'running' })).toMatch(/node/);

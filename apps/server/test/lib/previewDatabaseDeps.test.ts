@@ -8,7 +8,9 @@ import { describe, expect, it, vi } from 'vitest';
  * delegates each hand to the engine function it names (wrappers, so module
  * mocks apply), as test/lib/standbyDeps.test.ts does for a standby. The copy
  * of a MySQL or MariaDB database goes through `backupDatabase` with the scope
- * that keeps the server's accounts out of it.
+ * that keeps the server's accounts out of it, and the copy of a mongo
+ * database through `restoreDatabase` with the scope that leaves the server's
+ * own databases out.
  */
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'nd-preview-deps-'));
 vi.mock('../../src/config.js', () => ({ config: { paths: { backupsDir: path.join(tmp, 'backups') } } }));
@@ -49,6 +51,9 @@ describe('previewDatabaseDeps', () => {
     // The application database alone: what a copy of a MySQL or MariaDB database is made from.
     await previewDatabaseDeps.dumpApplication(d, 'app.dump', log);
     await previewDatabaseDeps.restore(d, 'app.dump', log);
+    // The server's own databases left out: what the copy of a mongo database is restored with.
+    const mongo = { id: 5, engine: 'mongo', containerName: 'nd-db-nosql', volumeName: 'nd-db-nosql-data', passwordEncrypted: 'enc:x', username: 'nine' } as never;
+    await previewDatabaseDeps.restore(mongo, 'backup.dump', log, true);
     await previewDatabaseDeps.fetchRemote({} as never, { id: 9 } as never, 'remote.dump');
     await previewDatabaseDeps.stop(d, log);
     await previewDatabaseDeps.removeVolume('nd-db-gone-data', log);
@@ -59,6 +64,8 @@ describe('previewDatabaseDeps', () => {
       // The application database alone: what a copy of a MySQL or MariaDB database is made from.
       'backupDatabase(nd-db-legacy, "app.dump", {"applicationOnly":true})',
       'restoreDatabase(nd-db-legacy, "app.dump")',
+      // The server's own databases left out: what the copy of a mongo database is restored with.
+      'restoreDatabase(nd-db-nosql, "backup.dump", {"withoutServer":true})',
       'fetchRemoteBackup({}, {"id":9}, "remote.dump")',
       'stopDatabase(nd-db-legacy)',
       'removeVolume("nd-db-gone-data")',

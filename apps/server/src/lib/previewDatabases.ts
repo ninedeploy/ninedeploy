@@ -37,17 +37,24 @@ import { slugifyWithSuffix } from './slug.js';
  *
  * Engines: postgres (its dump holds only the `app` database, owned by the
  * same user on both sides), the redis family (an RDB file carries no
- * credentials), and mysql and mariadb (N13). Their backup is the server
- * whole, and the rows of its accounts land in a copy's grant tables and take
- * effect at the copy's next start (measured on mysql:9.7 and mariadb:12.3:
- * production's accounts are listed in the copy's `mysql.user` right after
- * the restore). So their copy never comes from the backup: a dump of the
- * application database alone is taken at that moment, and the copy keeps the
- * credentials of its own first start. A mongo dump is not copied yet; nor are
- * databases on a node (previews run on the panel host).
+ * credentials), mysql and mariadb, and mongo (N13). The backup of mysql and
+ * mariadb is the server whole, and the rows of its accounts land in a copy's
+ * grant tables and take effect at the copy's next start (measured on
+ * mysql:9.7 and mariadb:12.3). So their copy never comes from the backup: a
+ * dump of the application database alone is taken at that moment, and the
+ * copy keeps the credentials of its own first start. MongoDB keeps every
+ * account of every database in `admin`, and a fresh copy restored from the
+ * backup the usual way takes production's root password at once and stops
+ * taking its own (measured on mongo:8.0 and mongo:7.0); its tools cannot
+ * leave a database out of a dump, so a mongo copy comes from the backup as a
+ * postgres one does and is restored with the server's own databases left out
+ * (RESTORE_WITHOUT_SERVER; lib/databaseCommands.ts `RestoreScope`): every
+ * database the application made is on the copy, whatever it named them, and
+ * no account and no open session. Databases on a node are not copied
+ * (previews run on the panel host).
  */
 
-export const PREVIEW_COPY_ENGINES = new Set(['postgres', 'redis', 'valkey', 'keydb', 'dragonfly', 'mysql', 'mariadb']);
+export const PREVIEW_COPY_ENGINES = new Set(['postgres', 'redis', 'valkey', 'keydb', 'dragonfly', 'mysql', 'mariadb', 'mongo']);
 
 /**
  * The copied engines whose backup is the server whole, accounts included:
@@ -56,6 +63,14 @@ export const PREVIEW_COPY_ENGINES = new Set(['postgres', 'redis', 'valkey', 'key
  */
 export const BACKUP_CARRIES_ACCOUNTS = new Set(['mysql', 'mariadb']);
 
+/**
+ * The copied engines restored with the server's own databases left out
+ * (lib/databaseCommands.ts `RestoreScope`): mongo, whose backup carries every
+ * account of every database in `admin` and the open sessions in `config`. The
+ * other engines' restore covers the whole dump.
+ */
+export const RESTORE_WITHOUT_SERVER = new Set(['mongo']);
+
 export interface PreviewDatabaseDeps {
   start: (d: Database, log: (line: string) => void) => Promise<void>;
   /** Whether the database accepts its own credentials (waits while it starts). */
@@ -63,7 +78,8 @@ export interface PreviewDatabaseDeps {
   dump: (d: Database, file: string, log: (line: string) => void) => Promise<void>;
   /** A dump of the application database alone (a copy whose backup would carry the server's accounts). */
   dumpApplication: (d: Database, file: string, log: (line: string) => void) => Promise<void>;
-  restore: (d: Database, file: string, log: (line: string) => void) => Promise<void>;
+  /** `withoutServer`: the restore leaves the server's own databases out (`RESTORE_WITHOUT_SERVER`). */
+  restore: (d: Database, file: string, log: (line: string) => void, withoutServer?: boolean) => Promise<void>;
   fetchRemote: (db: DB, backup: typeof backups.$inferSelect, file: string) => Promise<string>;
   stop: (d: Database, log: (line: string) => void) => Promise<void>;
   removeVolume: (name: string, log: (line: string) => void) => Promise<void>;
@@ -76,7 +92,7 @@ export const previewDatabaseDeps: PreviewDatabaseDeps = {
   ready: (d) => probeDatabaseCredentials(d, 45, 2_000),
   dump: (d, file, log) => backupDatabase(d, file, log),
   dumpApplication: (d, file, log) => backupDatabase(d, file, log, { applicationOnly: true }),
-  restore: (d, file, log) => restoreDatabase(d, file, log),
+  restore: (d, file, log, withoutServer) => (withoutServer ? restoreDatabase(d, file, log, { withoutServer: true }) : restoreDatabase(d, file, log)),
   fetchRemote: (db, b, file) => fetchRemoteBackup(db, b, file),
   stop: (d, log) => stopDatabase(d, log),
   removeVolume: (name, log) => removeVolume(name, log),
@@ -85,7 +101,7 @@ export const previewDatabaseDeps: PreviewDatabaseDeps = {
 /** Why `d` is not copied for a preview, or null when it is. */
 export function previewCopyRefusal(d: Pick<Database, 'engine' | 'serverId' | 'status'>): string | null {
   if (d.serverId != null) return 'it runs on a node; previews run on the panel host';
-  if (!PREVIEW_COPY_ENGINES.has(d.engine)) return `${d.engine} copies are not supported yet (postgres, the redis family, mysql and mariadb are)`;
+  if (!PREVIEW_COPY_ENGINES.has(d.engine)) return `${d.engine} copies are not supported yet (postgres, the redis family, mysql, mariadb and mongodb are)`;
   if (d.status !== 'running') return 'it is not running';
   return null;
 }
@@ -200,14 +216,16 @@ export async function ensurePreviewDatabaseCopies(
         await deps.dump(d, file, log);
         source = 'a dump taken now';
       }
-      await deps.restore(copy!, file, log);
+      // mongo: the backup carries every account in `admin` and the open sessions in `config`; the restore leaves the server's own databases out.
+      const withoutServer = RESTORE_WITHOUT_SERVER.has(d.engine);
+      await deps.restore(copy!, file, log, withoutServer);
       if (!(await deps.ready(copy!))) throw new Error(`${copy!.containerName} does not accept its credentials after the restore`);
       await db
         .update(databases)
         .set({ status: 'running', internalHost: copy!.containerName, internalPort: defaultPort(d.engine), initializedAt: new Date() })
         .where(eq(databases.id, copy!.id));
       await db.insert(databaseAttachments).values({ serviceId: preview.id, databaseId: copy!.id, envAlias: alias });
-      log(`Preview database: ${d.name} copied to ${copy!.name} from ${source}; the preview's ${alias} points at the copy`);
+      log(`Preview database: ${d.name} copied to ${copy!.name} from ${source}${withoutServer ? '; the server\u2019s accounts and open sessions are left out' : ''}; the preview's ${alias} points at the copy`);
       made++;
     } catch (err) {
       await removeCopy(db, copy!, deps, log);

@@ -305,7 +305,7 @@ export const createService = z.object({
   publishedPort: z.number().int().min(1).max(65535).nullable().optional(),
   previewDeploymentsEnabled: z.boolean().optional(),
   previewAutoDestroyOnClose: z.boolean().optional(),
-  /** 0.16.12: each PR preview gets its own copy of the attached databases (postgres and the redis family on the panel host; N13: mysql and mariadb). */
+  /** 0.16.12: each PR preview gets its own copy of the attached databases (postgres, the redis family, mysql, mariadb and mongodb on the panel host; N13). */
   previewDatabaseCopy: z.boolean().optional(),
   /** 0.16.14: build previews of PRs from forks too; each of their deploys waits for approval, and they clone with no credential. */
   previewForks: z.boolean().optional(),
@@ -418,7 +418,7 @@ export const updateService = z.object({
   portMappings: portMappings.nullable().optional(),
   previewDeploymentsEnabled: z.boolean().optional(),
   previewAutoDestroyOnClose: z.boolean().optional(),
-  /** 0.16.12: each PR preview gets its own copy of the attached databases (postgres and the redis family on the panel host; N13: mysql and mariadb). */
+  /** 0.16.12: each PR preview gets its own copy of the attached databases (postgres, the redis family, mysql, mariadb and mongodb on the panel host; N13). */
   previewDatabaseCopy: z.boolean().optional(),
   /** 0.16.14: build previews of PRs from forks too; each of their deploys waits for approval, and they clone with no credential. */
   previewForks: z.boolean().optional(),
@@ -530,7 +530,7 @@ export const service = z.object({
   replicas: z.number().int(),
   previewDeploymentsEnabled: z.boolean().optional(),
   previewAutoDestroyOnClose: z.boolean().optional(),
-  /** 0.16.12: each PR preview gets its own copy of the attached databases (postgres and the redis family on the panel host; N13: mysql and mariadb). */
+  /** 0.16.12: each PR preview gets its own copy of the attached databases (postgres, the redis family, mysql, mariadb and mongodb on the panel host; N13). */
   previewDatabaseCopy: z.boolean().optional(),
   /** 0.16.14: build previews of PRs from forks too; each of their deploys waits for approval, and they clone with no credential. */
   previewForks: z.boolean().optional(),

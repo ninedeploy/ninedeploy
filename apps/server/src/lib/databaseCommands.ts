@@ -319,18 +319,41 @@ export function dumpCommands(engine: string, cn: string, tmp: string, password: 
 }
 
 /**
+ * What a restore covers. `withoutServer` leaves the server's own databases
+ * out of a mongo restore (`MONGO_SERVER_EXCLUDED`): for a copy of a database
+ * (lib/previewDatabases.ts). MongoDB keeps every account of every database in
+ * `admin`, its open sessions in `config`, and its backup holds them: measured
+ * on mongo:8.0 and mongo:7.0, a fresh copy restored from a backup the usual
+ * way takes production's root password at once and stops taking its own.
+ * `mongodump` cannot leave a database out of a dump (it has no namespace
+ * filter), so the copy leaves them out here. The other engines have no such
+ * scope, and asking for it is an error rather than a silent whole restore.
+ */
+export interface RestoreScope {
+  withoutServer?: boolean;
+}
+
+/**
+ * `mongorestore`'s arguments that leave the server's own databases out of a
+ * restore (RestoreScope): `admin` (every account and role, of every database),
+ * `config` (the open sessions) and `local`.
+ */
+export const MONGO_SERVER_EXCLUDED: readonly string[] = ['admin', 'config', 'local'].flatMap((db) => ['--nsExclude', `${db}.*`]);
+
+/**
  * `restoreDatabase` for the SQL/archive engines: the restore of the dump the
  * caller copied to `tmp` inside the container. redis/valkey have no command —
  * their restore is stop, copy over `/data/dump.rdb`, start.
  */
-export function restoreCommand(engine: string, cn: string, tmp: string, password: string): DbCommand {
+export function restoreCommand(engine: string, cn: string, tmp: string, password: string, scope: RestoreScope = {}): DbCommand {
+  if (scope.withoutServer && engine !== 'mongo') throw new Error(`a restore without the server's databases is for mongo, not ${engine}`);
   if (engine === 'postgres') return { argv: ['exec', cn, 'psql', '-v', 'ON_ERROR_STOP=1', '--single-transaction', '-U', PG_USER, '-d', PG_DB, '-f', tmp], env: {} };
   if (engine === 'mysql' || engine === 'mariadb') {
     // The dump on stdin: a batch-mode client stops at the first failing statement and exits non-zero.
     return mysqlCommand(cn, engine === 'mysql' ? 'mysql' : 'mariadb', password, ['-uroot'], tmp, { dropGtidPurged: engine === 'mysql' });
   }
   if (engine === 'mongo') {
-    return mongoToolCommand(cn, 'mongorestore', password, [`--archive=${tmp}`, '--gzip', '--drop']);
+    return mongoToolCommand(cn, 'mongorestore', password, [`--archive=${tmp}`, '--gzip', '--drop', ...(scope.withoutServer ? MONGO_SERVER_EXCLUDED : [])]);
   }
   throw new Error(`restore not supported for ${engine}`);
 }

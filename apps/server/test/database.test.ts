@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mongoToolCommand, mysqlCommand } from '../src/lib/databaseCommands.js';
+import { MONGO_SERVER_EXCLUDED, mongoToolCommand, mysqlCommand, restoreCommand } from '../src/lib/databaseCommands.js';
 import { existsSync as existsSyncMock, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createCipheriv, createDecipheriv } from 'node:crypto';
 import os from 'node:os';
@@ -1043,6 +1043,15 @@ describe('restoreDatabase', () => {
     expect(h.run).toHaveBeenCalledWith('docker', ['cp', expect.stringMatching(/\.[a-f0-9-]+\.dec$/), expect.stringMatching(/^c:\/tmp\/ninedeploy-restore-[a-f0-9-]+$/)], {}, log);
     const restore = mongoToolCommand('c', 'mongorestore', 'pw:enc', [expect.stringMatching(/^--archive=\/tmp\/ninedeploy-restore-[a-f0-9-]+$/) as unknown as string, '--gzip', '--drop']);
     expect(h.run).toHaveBeenCalledWith('docker', restore.argv, { env: restore.env }, log);
+  });
+
+  it('restores a copy of mongo with the server\'s own databases left out (N13)', async () => {
+    const log = vi.fn();
+    await restoreDatabase(dbRow({ engine: 'mongo' }), encFile('MONGO'), log, { withoutServer: true });
+    const restore = mongoToolCommand('c', 'mongorestore', 'pw:enc', [expect.stringMatching(/^--archive=\/tmp\/ninedeploy-restore-[a-f0-9-]+$/) as unknown as string, '--gzip', '--drop', ...MONGO_SERVER_EXCLUDED]);
+    expect(h.run).toHaveBeenCalledWith('docker', restore.argv, { env: restore.env }, log);
+    // The scope is refused for another engine: a wrong wiring cannot pass as a whole restore.
+    expect(() => restoreCommand('mysql', 'c', '/tmp/r.sql', 'pw:enc', { withoutServer: true })).toThrow('for mongo, not mysql');
   });
 
   it('restores redis via docker cp to /data/dump.rdb + docker restart', async () => {

@@ -15,7 +15,7 @@ import { writeSecretFile } from '../lib/secretFile.js';
 import { createKeyedOperationGuard } from '../lib/keyedOperationGuard.js';
 import { acquireCrossProcessLock, LockUnavailableError, type CrossProcessLock } from '../lib/crossProcessLock.js';
 import { conflict, HttpError } from '../lib/errors.js';
-import { type DbCommand, type DumpScope, dbCommandEnv, dumpCommands, isRedisFamily, mongoshCommand, mongoToolCommand, mysqlCommand, probeCommand, redisCliCommand, restoreCommand, saveReplyProblem } from '../lib/databaseCommands.js';
+import { type DbCommand, type DumpScope, type RestoreScope, dbCommandEnv, dumpCommands, isRedisFamily, mongoshCommand, mongoToolCommand, mysqlCommand, probeCommand, redisCliCommand, restoreCommand, saveReplyProblem } from '../lib/databaseCommands.js';
 import { backupClickhouse, backupMeilisearch, backupRabbitmq, restoreClickhouse, restoreMeilisearch, restoreRabbitmq } from './extraEngineBackups.js';
 import { redisStudioConfig, studioImageForEngine } from '../lib/databaseStudioImages.js';
 export { studioImageForEngine } from '../lib/databaseStudioImages.js';
@@ -1324,14 +1324,17 @@ async function backupDatabaseUnlocked(d: Database, file: string, log: (line: str
  * the container at a unique temp path, restored via a file-reading flag, then
  * removed — no host shell, no stdin plumbing, no interpolation. Encrypted
  * backups are transparently decrypted to a temp sibling first; legacy
- * plaintext backups (pre-encryption) restore as-is.
+ * plaintext backups (pre-encryption) restore as-is. `scope` narrows what a
+ * mongo restore covers (lib/databaseCommands.ts `RestoreScope`): a copy of a
+ * database leaves the server's own databases out; a restore of the database
+ * itself covers the whole dump.
  */
-export function restoreDatabase(d: Database, file: string, log: (line: string) => void): Promise<void> {
+export function restoreDatabase(d: Database, file: string, log: (line: string) => void, scope: RestoreScope = {}): Promise<void> {
   return withDatabaseBackupOperation(d.id, () =>
-    withExclusiveOperation(`database-${d.containerName ?? d.id}`, log, () => restoreDatabaseUnlocked(d, file, log)));
+    withExclusiveOperation(`database-${d.containerName ?? d.id}`, log, () => restoreDatabaseUnlocked(d, file, log, scope)));
 }
 
-async function restoreDatabaseUnlocked(d: Database, file: string, log: (line: string) => void): Promise<void> {
+async function restoreDatabaseUnlocked(d: Database, file: string, log: (line: string) => void, scope: RestoreScope = {}): Promise<void> {
   const RESTORE_TMP = `/tmp/ninedeploy-restore-${randomUUID()}`;
   const cfg = ENGINES[d.engine];
   if (!cfg || !d.containerName) throw new Error('database not runnable');
@@ -1402,8 +1405,8 @@ async function restoreDatabaseUnlocked(d: Database, file: string, log: (line: st
         const restore = restoreCommand(d.engine, cn, RESTORE_TMP, decrypt(d.passwordEncrypted));
         await run('docker', restore.argv, dbCommandEnv(restore), log);
       } else {
-        // mongo: the shared builder (the password in a config file on fd 3)
-        const restore = restoreCommand('mongo', cn, RESTORE_TMP, decrypt(d.passwordEncrypted));
+        // mongo: the shared builder (the password in a config file on fd 3); with the scope, the server's own databases are left out
+        const restore = restoreCommand('mongo', cn, RESTORE_TMP, decrypt(d.passwordEncrypted), scope);
         await run('docker', restore.argv, dbCommandEnv(restore), log);
       }
     }
