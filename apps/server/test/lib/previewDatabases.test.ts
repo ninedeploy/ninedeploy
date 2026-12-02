@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { backups, createDb, type Database, databaseAttachments, databases, type DB, runMigrations, services, users } from '@ninedeploy/db';
+import { backups, createDb, type Database, databaseAttachments, databases, type DB, runMigrations, servers, services, users } from '@ninedeploy/db';
 
 /**
  * 0.16.12: a database copy per PR preview — made from the parent database's
@@ -15,12 +15,20 @@ import { backups, createDb, type Database, databaseAttachments, databases, type 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'nd-preview-db-'));
 vi.mock('../../src/config.js', () => ({ config: { paths: { backupsDir: path.join(tmp, 'backups') } } }));
 mkdirSync(path.join(tmp, 'backups'), { recursive: true });
+const caps = vi.hoisted(() => ({ asked: [] as unknown[], answer: null as Error | null }));
+vi.mock('../../src/lib/agentCapabilities.js', async (original) => ({
+  ...(await original<typeof import('../../src/lib/agentCapabilities.js')>()),
+  assertNodeCapability: vi.fn(async (_db: unknown, serverId: number, opts: { cap: unknown; feature: string; sealedRequired: boolean }) => {
+    caps.asked.push([serverId, opts]);
+    if (caps.answer) throw caps.answer;
+  }),
+}));
 vi.mock('../../src/lib/crypto.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/lib/crypto.js')>()),
   encrypt: (v: string) => `enc:${v}`,
 }));
 
-const { ensurePreviewDatabaseCopies, isPreviewCopy, previewCopyRefusal, removePreviewDatabaseCopies, sweepOrphanPreviewCopies, previewDatabaseDeps } = await import(
+const { ensurePreviewDatabaseCopies, isPreviewCopy, previewCopyRefusal, previewNodeRefusal, removePreviewDatabaseCopies, sweepOrphanPreviewCopies, previewDatabaseDeps } = await import(
   '../../src/lib/previewDatabases.js'
 );
 type Deps = typeof previewDatabaseDeps;
@@ -62,14 +70,15 @@ function fakeDeps(over: Partial<Deps> = {}) {
       calls.push(`start ${d.containerName}`);
     }),
     ready: vi.fn(async () => true),
-    dump: vi.fn(async (d: Database, file: string) => {
-      calls.push(`dump ${d.containerName}`);
+    dump: vi.fn(async (_db: DB, d: Database, file: string) => {
+      calls.push(`dump ${d.containerName ?? d.nodeContainerName}${d.serverId == null ? '' : ` on node #${d.serverId}`}`);
       writeFileSync(file, 'live');
     }),
-    dumpApplication: vi.fn(async (d: Database, file: string) => {
-      calls.push(`dump-application ${d.containerName}`);
+    dumpApplication: vi.fn(async (_db: DB, d: Database, file: string) => {
+      calls.push(`dump-application ${d.containerName ?? d.nodeContainerName}${d.serverId == null ? '' : ` on node #${d.serverId}`}`);
       writeFileSync(file, 'application only');
     }),
+    nodeRefusal: vi.fn(async (_db: DB, _d: Database) => null),
     restore: vi.fn(async (d: Database, file: string, _log: (line: string) => void, withoutServer?: boolean) => {
       calls.push(`restore ${d.containerName} < ${path.basename(file)}${withoutServer ? ' (without the server)' : ''}`);
     }),
@@ -181,6 +190,67 @@ describe('ensurePreviewDatabaseCopies', () => {
     expect(lines).toContain('Preview database: nosql copied to nosql · PR #12 from a dump taken now; the server\u2019s accounts and open sessions are left out; the preview\'s MONGO_URL points at the copy');
   });
 
+  it('N13: a database on a node is copied on the panel host from what its node streams, the application database alone for mysql; a node whose agent cannot is left out with the agent named', async () => {
+    const { eq } = await import('drizzle-orm');
+    await db.insert(servers).values({ id: 3, name: 'edge-1', host: '10.0.0.5', port: 4600, tokenEncrypted: 'x', status: 'online', agentVersion: '0.22.0', agentCaps: [], agentCheckedAt: new Date() } as never);
+    // The parent's postgres and mysql databases run on the node now; neither has a backup.
+    await db.delete(databaseAttachments).where(eq(databaseAttachments.serviceId, 1));
+    await db.update(databases).set({ serverId: 3, containerName: null, volumeName: null, nodeContainerName: 'nd-db-orders', nodeVolumeName: 'nd-db-orders-data' }).where(eq(databases.id, 10));
+    await db.update(databases).set({ serverId: 3, containerName: null, volumeName: null, nodeContainerName: 'nd-db-legacy', nodeVolumeName: 'nd-db-legacy-data' }).where(eq(databases.id, 12));
+    await db.insert(databaseAttachments).values([{ serviceId: 1, databaseId: 10, envAlias: 'DATABASE_URL' }, { serviceId: 1, databaseId: 12, envAlias: 'MYSQL_URL' }]);
+    const { deps, calls } = fakeDeps();
+    const lines: string[] = [];
+    expect(await ensurePreviewDatabaseCopies(db, await preview(), (l) => lines.push(l), deps)).toBe(2);
+    const made = await copies();
+    // The copies are the panel host's, wherever their parents run.
+    expect(made.map((c) => [c.engine, c.serverId, c.previewCopyOf, c.containerName!.startsWith('nd-db-'), c.volumeName!.endsWith('-data')])).toEqual([
+      ['postgres', null, 10, true, true],
+      ['mysql', null, 12, true, true],
+    ]);
+    expect(calls).toContain('dump nd-db-orders on node #3');
+    expect(calls).toContain('dump-application nd-db-legacy on node #3');
+    expect(calls.filter((c) => c.startsWith('dump'))).toHaveLength(2);
+    expect(deps.nodeRefusal).toHaveBeenCalledTimes(2);
+    expect(lines).toContain('Preview database: orders has no backup yet; taking a dump of it now');
+    expect(lines).toContain('Preview database: orders copied to orders · PR #12 from a dump taken now on node #3; the preview\'s DATABASE_URL points at the copy');
+    expect(lines).toContain('Preview database: legacy: its backup would carry the server\'s accounts into the copy, so the copy comes from a dump of its application database taken now on node #3');
+    expect(lines).toContain('Preview database: legacy copied to legacy · PR #12 from a dump of the application database taken now on node #3 (the backup holds the server\u2019s accounts); the preview\'s MYSQL_URL points at the copy');
+    const attached = await db.select().from(databaseAttachments).where(eq(databaseAttachments.serviceId, 2));
+    expect(attached.map((a) => a.envAlias).sort()).toEqual(['DATABASE_URL', 'MYSQL_URL']);
+
+    // A node whose agent cannot dump the application database alone: nothing is asked of the node, the log names the agent, the preview gets no variable.
+    const refusal = 'The agent on node edge-1 (version 0.21.1) cannot copy its mysql database for a pull request preview. Update the node agent to v0.22.0 or newer (re-run the node\'s bootstrap from the Servers page).';
+    const { deps: older, calls: none } = fakeDeps({ nodeRefusal: vi.fn(async (_db: DB, d: Database) => (d.engine === 'mysql' ? refusal : null)) });
+    await db.delete(databaseAttachments).where(eq(databaseAttachments.serviceId, 2));
+    await db.delete(databases).where(eq(databases.previewServiceId, 2));
+    expect(await ensurePreviewDatabaseCopies(db, await preview(), (l) => lines.push(l), older)).toBe(1);
+    expect(none.filter((c) => c.includes('legacy'))).toEqual([]);
+    expect(lines).toContain(`Preview database: legacy is not copied (${refusal}); the preview gets no MYSQL_URL`);
+  });
+
+  it('N13: a node is asked for the stream and the database operations, and for the application-only dump only where a copy needs it; the panel host is asked nothing', async () => {
+    const { HttpError } = await import('../../src/lib/errors.js');
+    caps.asked.length = 0;
+    expect(await previewNodeRefusal(db, { engine: 'mysql', serverId: null })).toBeNull();
+    expect(caps.asked).toEqual([]);
+    expect(await previewNodeRefusal(db, { engine: 'postgres', serverId: 3 })).toBeNull();
+    expect(await previewNodeRefusal(db, { engine: 'mysql', serverId: 4 })).toBeNull();
+    expect(await previewNodeRefusal(db, { engine: 'mariadb', serverId: 5 })).toBeNull();
+    expect(await previewNodeRefusal(db, { engine: 'mongo', serverId: 6 })).toBeNull();
+    expect(caps.asked).toEqual([
+      [3, { cap: ['db.manage', 'stream'], feature: 'copy its postgres database for a pull request preview', sealedRequired: true }],
+      [4, { cap: ['db.manage', 'stream', 'db.dump.scope'], feature: 'copy its mysql database for a pull request preview', sealedRequired: true }],
+      [5, { cap: ['db.manage', 'stream', 'db.dump.scope'], feature: 'copy its mariadb database for a pull request preview', sealedRequired: true }],
+      [6, { cap: ['db.manage', 'stream'], feature: 'copy its mongo database for a pull request preview', sealedRequired: true }],
+    ]);
+    // The refusal's own message; anything else is not a refusal.
+    caps.answer = new HttpError(422, 'node_agent_outdated', 'The agent on node edge-1 cannot copy it');
+    expect(await previewNodeRefusal(db, { engine: 'mysql', serverId: 4 })).toBe('The agent on node edge-1 cannot copy it');
+    caps.answer = new Error('socket hang up');
+    await expect(previewNodeRefusal(db, { engine: 'mysql', serverId: 4 })).rejects.toThrow('socket hang up');
+    caps.answer = null;
+  });
+
   it('fetches a remote-only backup to a temporary file', async () => {
     await db.insert(backups).values({ databaseId: 10, scope: 'db', status: 'completed', path: path.join(tmp, 'gone.dump'), remoteKey: 'k/orders.dump' } as never);
     await db.delete(databaseAttachments).where((await import('drizzle-orm')).ne(databaseAttachments.databaseId, 10));
@@ -263,16 +333,13 @@ describe('teardown', () => {
 });
 
 describe('previewCopyRefusal, isPreviewCopy', () => {
-  it('names why a database is not copied', () => {
-    expect(previewCopyRefusal({ engine: 'postgres', serverId: null, status: 'running' })).toBeNull();
-    expect(previewCopyRefusal({ engine: 'postgres', serverId: 3, status: 'running' })).toMatch(/node/);
-    expect(previewCopyRefusal({ engine: 'mongo', serverId: null, status: 'running' })).toBeNull();
-    expect(previewCopyRefusal({ engine: 'mongo', serverId: 3, status: 'running' })).toMatch(/node/);
-    expect(previewCopyRefusal({ engine: 'clickhouse', serverId: null, status: 'running' })).toBe('clickhouse copies are not supported yet (postgres, the redis family, mysql, mariadb and mongodb are)');
-    expect(previewCopyRefusal({ engine: 'mysql', serverId: null, status: 'running' })).toBeNull();
-    expect(previewCopyRefusal({ engine: 'mariadb', serverId: null, status: 'running' })).toBeNull();
-    expect(previewCopyRefusal({ engine: 'mariadb', serverId: 3, status: 'running' })).toMatch(/node/);
-    expect(previewCopyRefusal({ engine: 'valkey', serverId: null, status: 'stopped' })).toBe('it is not running');
+  it('names why a database is not copied by what it is (where it runs is its node\'s answer)', () => {
+    expect(previewCopyRefusal({ engine: 'postgres', status: 'running' })).toBeNull();
+    expect(previewCopyRefusal({ engine: 'mongo', status: 'running' })).toBeNull();
+    expect(previewCopyRefusal({ engine: 'clickhouse', status: 'running' })).toBe('clickhouse copies are not supported yet (postgres, the redis family, mysql, mariadb and mongodb are)');
+    expect(previewCopyRefusal({ engine: 'mysql', status: 'running' })).toBeNull();
+    expect(previewCopyRefusal({ engine: 'mariadb', status: 'running' })).toBeNull();
+    expect(previewCopyRefusal({ engine: 'valkey', status: 'stopped' })).toBe('it is not running');
   });
 
   it('marks copies', () => {
@@ -282,6 +349,6 @@ describe('previewCopyRefusal, isPreviewCopy', () => {
   });
 
   it('the default deps call the engine when used', () => {
-    expect(Object.keys(previewDatabaseDeps).sort()).toEqual(['dump', 'dumpApplication', 'fetchRemote', 'ready', 'removeVolume', 'restore', 'start', 'stop']);
+    expect(Object.keys(previewDatabaseDeps).sort()).toEqual(['dump', 'dumpApplication', 'fetchRemote', 'nodeRefusal', 'ready', 'removeVolume', 'restore', 'start', 'stop']);
   });
 });

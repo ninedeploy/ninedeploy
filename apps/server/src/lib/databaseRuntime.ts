@@ -1,6 +1,7 @@
 import type { Database, DB } from '@ninedeploy/db';
 import * as engine from '../engine/database.js';
 import type { DatabaseImportPlan, RetainedVolumeAdoption } from '../engine/database.js';
+import type { DumpScope } from './databaseCommands.js';
 import { type NodeDatabaseDeps, nodeDatabaseRuntime } from './nodeDatabase.js';
 
 /**
@@ -25,7 +26,8 @@ export interface DatabaseRuntime {
   restart(log: (line: string) => void): Promise<void>;
   logs(lines?: number): Promise<string[]>;
   size(): Promise<number>;
-  backup(file: string, log: (line: string) => void): Promise<void>;
+  /** `scope`: what a dump covers (lib/databaseCommands.ts `DumpScope`); a backup covers the whole server as before. */
+  backup(file: string, log: (line: string) => void, scope?: DumpScope): Promise<void>;
   restore(file: string, log: (line: string) => void): Promise<void>;
   import(file: string, plan: DatabaseImportPlan, log: (line: string) => void): Promise<void>;
   probeCredentials(attempts?: number, delayMs?: number): Promise<boolean>;
@@ -43,7 +45,7 @@ function panelRuntime(d: Database): DatabaseRuntime {
     restart: (log) => engine.restartDatabase(d, log),
     logs: (lines) => (lines === undefined ? engine.databaseLogs(d) : engine.databaseLogs(d, lines)),
     size: () => engine.databaseSize(d),
-    backup: (file, log) => engine.backupDatabase(d, file, log),
+    backup: (file, log, scope) => (scope === undefined ? engine.backupDatabase(d, file, log) : engine.backupDatabase(d, file, log, scope)),
     restore: (file, log) => engine.restoreDatabase(d, file, log),
     import: (file, plan, log) => engine.importDatabase(d, file, plan, log),
     probeCredentials: (attempts, delayMs) =>

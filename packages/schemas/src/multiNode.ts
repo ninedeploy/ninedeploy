@@ -99,6 +99,8 @@ export const MULTI_NODE_CAPABILITIES = [
   'db.upgrade',
   // N12: a standby replica of a node's PostgreSQL database — the panel's journal, the node's hands (facts, a statement by name, a measure, the standby's volume, a stop).
   'db.standby',
+  // N13: a dump of the application database alone over `db.dump` (`scope: 'application'`), for a preview copy of a MySQL or MariaDB database that runs on a node
+  'db.dump.scope',
 ] as const;
 export const multiNodeCapability = z.enum(MULTI_NODE_CAPABILITIES);
 export type MultiNodeCapability = z.infer<typeof multiNodeCapability>;

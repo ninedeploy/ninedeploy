@@ -609,6 +609,31 @@ describe('backups, restores and imports over the stream channel', () => {
     expect(h.streams.length).toBe(streamsBefore);
   });
 
+  it('N13: a MySQL or MariaDB database on a node dumps its application database alone over db.dump only with an agent that advertises db.dump.scope; another engine is refused before the node is asked', async () => {
+    const my = await nodeRow({ name: 'my', slug: 'my', engine: 'mysql', nodeContainerName: 'nd-db-my', nodeVolumeName: 'nd-db-my-data' });
+    const streamsBefore = h.streams.length;
+    // An agent before 0.22.0 is told to update before anything is streamed.
+    h.ping = 'ND-AGENT ' + JSON.stringify({ version: '0.21.1', caps: MULTI_NODE_CAPABILITIES.filter((cap) => cap !== 'db.dump.scope') });
+    caps.resetNodeCapabilityCache();
+    await expect(databaseRuntime(db, my).backup(path.join(tmp, 'my.dump'), () => undefined, { applicationOnly: true })).rejects.toThrow(
+      /cannot dump the application database alone of mysql on a node\. Update the node agent to v0\.22\.0 or newer/,
+    );
+    expect(h.streams.length).toBe(streamsBefore);
+    // With the capability the scope crosses on the stream; a whole dump asks for nothing new.
+    h.ping = 'ND-AGENT ' + JSON.stringify({ version: '0.22.0', caps: MULTI_NODE_CAPABILITIES });
+    caps.resetNodeCapabilityCache();
+    await databaseRuntime(db, my).backup(path.join(tmp, 'my.dump'), () => undefined, { applicationOnly: true });
+    expect(h.streams.at(-1)).toEqual({ kind: 'db.dump', params: { container: 'nd-db-my', engine: 'mysql', password: expect.any(String), scope: 'application' } });
+    await databaseRuntime(db, my).backup(path.join(tmp, 'my-whole.dump'), () => undefined);
+    expect(h.streams.at(-1)).toEqual({ kind: 'db.dump', params: { container: 'nd-db-my', engine: 'mysql', password: expect.any(String) } });
+    // Only the two engines have such a dump (lib/databaseCommands.ts `DumpScope`): refused before the node is asked.
+    const pg = await nodeRow({ name: 'pg', slug: 'pg', engine: 'postgres', nodeContainerName: 'nd-db-pg', nodeVolumeName: 'nd-db-pg-data' });
+    await expect(databaseRuntime(db, pg).backup(path.join(tmp, 'pg.dump'), () => undefined, { applicationOnly: true })).rejects.toThrow(
+      'a dump of the application database alone is for mysql and mariadb, not postgres',
+    );
+    expect(h.streams.length).toBe(streamsBefore + 2);
+  });
+
   it('0.14 import: the safety backup and the import under one lock, plan fields on the stream, the probe on the node', async () => {
     const d = await nodeRow();
     const file = path.join(tmp, 'import.sql');

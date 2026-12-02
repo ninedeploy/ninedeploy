@@ -94,10 +94,12 @@ describe('agent capabilities (multi-node §1.1)', () => {
       'db.pitr.archive',
       'db.upgrade',
       'db.standby',
+      'db.dump.scope',
     ]);
     expect(multiNodeCapability.parse('db.manage')).toBe('db.manage');
     expect(multiNodeCapability.parse('db.pitr.archive')).toBe('db.pitr.archive');
     expect(multiNodeCapability.parse('db.standby')).toBe('db.standby');
+    expect(multiNodeCapability.parse('db.dump.scope')).toBe('db.dump.scope');
     expect(multiNodeCapability.parse('docker.retireHandoff')).toBe('docker.retireHandoff');
     // A 0.15 capability is not one of them.
     expect(multiNodeCapability.safeParse('terminal').success).toBe(false);

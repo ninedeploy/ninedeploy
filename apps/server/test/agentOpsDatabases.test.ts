@@ -136,7 +136,41 @@ describe('the db.dump stream kind', () => {
     await expect(dbDumpKind.prepare({ container: 'nd-db-rogue', engine: 'clickhouse', password: 'pw' }, { maxBytes: 1 })).rejects.toThrow(/does not exist/);
     expect((await dbDumpKind.prepare({ container: 'nd-db-pg', engine: 'clickhouse', password: 'pw' }, { maxBytes: 1 })).direction).toBe('agent-to-panel');
     await expect(dbDumpKind.prepare({ container: '../x', engine: 'postgres', password: 'pw' }, { maxBytes: 1 })).rejects.toThrow(/nd-db-/);
-    expect(dbDumpKind.keys).toEqual(['container', 'engine', 'password']);
+    expect(dbDumpKind.keys).toEqual(['container', 'engine', 'password', 'scope']);
+  });
+
+  it('N13: scope "application" dumps the application database alone of mysql and mariadb with the panel host\'s own argv; anything else is refused', async () => {
+    h.managed.add('nd-db-maria');
+    for (const engine of ['mysql', 'mariadb'] as const) {
+      h.calls.length = 0;
+      h.streams.length = 0;
+      const cn = engine === 'mysql' ? 'nd-db-my' : 'nd-db-maria';
+      const prepared = await dbDumpKind.prepare({ container: cn, engine, password: 'pw', scope: 'application' }, { maxBytes: 1024 });
+      if (prepared.direction !== 'agent-to-panel') throw new Error('direction');
+      const source = await prepared.start();
+      for await (const chunk of source.stream) void chunk;
+      expect(await source.done).toEqual({ engine });
+      const dump = h.calls.find((argv) => argv.includes(engine === 'mysql' ? 'mysqldump' : 'mariadb-dump'))!;
+      const tmp = `/tmp/${(dump.find((a) => a.includes('/tmp/ninedeploy-dump-')) ?? '').split('/tmp/').pop()}`;
+      expect(dump).toEqual(dumpCommands(engine, cn, tmp, 'pw', { applicationOnly: true }).dump.argv);
+      expect(dump.join(' ')).toContain('--databases app');
+      expect(dump.join(' ')).not.toContain('--all-databases');
+      expect(h.streams).toEqual([['exec', cn, 'cat', tmp]]);
+      expect(h.calls.at(-1)).toEqual(['exec', cn, 'rm', '-f', tmp]);
+    }
+    // Without the scope the dump is the server whole, as a backup is.
+    const whole = await dbDumpKind.prepare({ container: 'nd-db-my', engine: 'mysql', password: 'pw' }, { maxBytes: 1024 });
+    if (whole.direction !== 'agent-to-panel') throw new Error('direction');
+    await whole.start();
+    expect(h.calls.at(-2)?.join(' ')).toContain('--all-databases');
+    // The scope is one value, for two engines.
+    for (const params of [
+      { container: 'nd-db-my', engine: 'mysql', password: 'pw', scope: 'server' },
+      { container: 'nd-db-pg', engine: 'postgres', password: 'pw', scope: 'application' },
+      { container: 'nd-db-mongo', engine: 'mongo', password: 'pw', scope: 'application' },
+    ]) {
+      await expect(dbDumpKind.prepare(params, { maxBytes: 1024 })).rejects.toThrow('Invalid dump scope');
+    }
   });
 
   it('a failed dump fails the stream and still removes the temp file', async () => {

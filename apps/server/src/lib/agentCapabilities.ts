@@ -354,6 +354,8 @@ export const AGENT_RUNTIME_OPTIONS_VERSION = '0.16.6';
 export const AGENT_DB_UPGRADE_VERSION = '0.21.0';
 /** N12: a standby that streams from its primary needs the agent to start it with `primary_conninfo` and to admit the connection on the primary (`db.standby`, `replicationRule`); both ship in 0.21.1, as do the rewind, a standby of a Redis or Valkey database and synchronous replication on a node, which ask for the same release. An older agent gets the standby on the archive alone. */
 export const AGENT_STANDBY_STREAMING_VERSION = '0.21.1';
+/** N13: a dump of the application database alone over `db.dump` (`scope: 'application'`) ships in the release after 0.21.1; an older agent refuses the param, so it is told to update. */
+export const AGENT_DUMP_SCOPE_VERSION = '0.22.0';
 export const AGENT_CAPABILITY_VERSION: Readonly<Record<MultiNodeCapability, string>> = {
   'db.upgrade': AGENT_DB_UPGRADE_VERSION,
   // N12: a standby of a node's database ships in the same release as the upgrade.
@@ -417,6 +419,8 @@ export const AGENT_CAPABILITY_VERSION: Readonly<Record<MultiNodeCapability, stri
   'agent.rekey': '0.18.6',
   // G1.8 backups of node ClickHouse / Meilisearch / RabbitMQ
   'db.dump.extra': '0.18.7',
+  // N13: the application database alone over `db.dump` (a preview copy of a node's MySQL or MariaDB database).
+  'db.dump.scope': AGENT_DUMP_SCOPE_VERSION,
   // G5.1 image scans of node services
   'image.scan': '0.18.7',
   // G3.1 compose stacks moved with their volumes
@@ -476,6 +480,7 @@ export const CAPABILITY_SWITCH: Readonly<Partial<Record<MultiNodeCapability, str
   'db.standby': 'NINEDEPLOY_AGENT_DATABASES',
   'db.pitr.archive': 'NINEDEPLOY_AGENT_PITR',
   'db.dump.extra': 'NINEDEPLOY_AGENT_DATABASES',
+  'db.dump.scope': 'NINEDEPLOY_AGENT_DATABASES',
   'image.scan': 'NINEDEPLOY_AGENT_IMAGE_SCAN',
   'volume.compose': 'NINEDEPLOY_AGENT_VOLUME_COMPOSE',
   'tunnel.tcp': 'NINEDEPLOY_AGENT_TUNNELS',

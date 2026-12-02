@@ -190,6 +190,8 @@ export const AGENT_KILL_SWITCHES: Readonly<Partial<Record<MultiNodeCapability, r
   'db.manage': ['NINEDEPLOY_AGENT_DATABASES'],
   'db.pitr.archive': ['NINEDEPLOY_AGENT_DATABASES', 'NINEDEPLOY_AGENT_PITR'],
   'db.dump.extra': ['NINEDEPLOY_AGENT_DATABASES'],
+  // N13: the application database alone over `db.dump`, a database operation like the rest.
+  'db.dump.scope': ['NINEDEPLOY_AGENT_DATABASES'],
   // N12: a major upgrade of a node database is a database operation like the rest.
   'db.upgrade': ['NINEDEPLOY_AGENT_DATABASES'],
   // N12: a standby runs a database. A PostgreSQL one replays the archive too: the op reads the archive's switch for such a request itself, and the panel asks for `db.pitr` beside this capability (a standby of a Redis or Valkey database needs no archive).

@@ -2,10 +2,10 @@ import { existsSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { backups, type Database, databaseAttachments, databases, type DB, type Service, services } from '@ninedeploy/db';
+import type { MultiNodeCapability } from '@ninedeploy/schemas';
 import { and, desc, eq, isNotNull, isNull } from 'drizzle-orm';
 import { config } from '../config.js';
 import {
-  backupDatabase,
   defaultPort,
   ENGINES,
   probeDatabaseCredentials,
@@ -14,6 +14,9 @@ import {
   startDatabase,
   stopDatabase,
 } from '../engine/database.js';
+import { assertNodeCapability } from './agentCapabilities.js';
+import { databaseRuntime } from './databaseRuntime.js';
+import { HttpError } from './errors.js';
 import { fetchRemoteBackup } from './backupRemote.js';
 import { encrypt, randomToken } from './crypto.js';
 import { slugifyWithSuffix } from './slug.js';
@@ -50,8 +53,16 @@ import { slugifyWithSuffix } from './slug.js';
  * postgres one does and is restored with the server's own databases left out
  * (RESTORE_WITHOUT_SERVER; lib/databaseCommands.ts `RestoreScope`): every
  * database the application made is on the copy, whatever it named them, and
- * no account and no open session. Databases on a node are not copied
- * (previews run on the panel host).
+ * no account and no open session.
+ *
+ * Databases on a node (N13, the third slice): the copy is made on the panel
+ * host, where previews run, from a dump the node's agent streams to the panel
+ * (`db.dump`: the file the panel's backups are made of, encrypted at rest
+ * here), or from the node database's latest completed backup as for the panel
+ * host's. A MySQL or MariaDB copy needs the application database alone, which
+ * the agent dumps only with `scope: 'application'` (capability
+ * `db.dump.scope`, agent 0.22.0 or newer): with an older agent the database is
+ * left out, and the deploy log names the agent.
  */
 
 export const PREVIEW_COPY_ENGINES = new Set(['postgres', 'redis', 'valkey', 'keydb', 'dragonfly', 'mysql', 'mariadb', 'mongo']);
@@ -75,9 +86,12 @@ export interface PreviewDatabaseDeps {
   start: (d: Database, log: (line: string) => void) => Promise<void>;
   /** Whether the database accepts its own credentials (waits while it starts). */
   ready: (d: Database) => Promise<boolean>;
-  dump: (d: Database, file: string, log: (line: string) => void) => Promise<void>;
-  /** A dump of the application database alone (a copy whose backup would carry the server's accounts). */
-  dumpApplication: (d: Database, file: string, log: (line: string) => void) => Promise<void>;
+  /** A dump of the parent database: the panel host's engine, or the node's agent (`db.dump`) for a database on a node. */
+  dump: (db: DB, d: Database, file: string, log: (line: string) => void) => Promise<void>;
+  /** A dump of the application database alone (a copy whose backup would carry the server's accounts); on a node it needs the agent's `db.dump.scope`. */
+  dumpApplication: (db: DB, d: Database, file: string, log: (line: string) => void) => Promise<void>;
+  /** Why a database on a node cannot be copied by its node's agent (null when it can, and for the panel host's). */
+  nodeRefusal: (db: DB, d: Database) => Promise<string | null>;
   /** `withoutServer`: the restore leaves the server's own databases out (`RESTORE_WITHOUT_SERVER`). */
   restore: (d: Database, file: string, log: (line: string) => void, withoutServer?: boolean) => Promise<void>;
   fetchRemote: (db: DB, backup: typeof backups.$inferSelect, file: string) => Promise<string>;
@@ -90,20 +104,42 @@ export interface PreviewDatabaseDeps {
 export const previewDatabaseDeps: PreviewDatabaseDeps = {
   start: (d, log) => startDatabase(d, log),
   ready: (d) => probeDatabaseCredentials(d, 45, 2_000),
-  dump: (d, file, log) => backupDatabase(d, file, log),
-  dumpApplication: (d, file, log) => backupDatabase(d, file, log, { applicationOnly: true }),
+  dump: (db, d, file, log) => databaseRuntime(db, d).backup(file, log),
+  dumpApplication: (db, d, file, log) => databaseRuntime(db, d).backup(file, log, { applicationOnly: true }),
+  nodeRefusal: (db, d) => previewNodeRefusal(db, d),
   restore: (d, file, log, withoutServer) => (withoutServer ? restoreDatabase(d, file, log, { withoutServer: true }) : restoreDatabase(d, file, log)),
   fetchRemote: (db, b, file) => fetchRemoteBackup(db, b, file),
   stop: (d, log) => stopDatabase(d, log),
   removeVolume: (name, log) => removeVolume(name, log),
 };
 
-/** Why `d` is not copied for a preview, or null when it is. */
-export function previewCopyRefusal(d: Pick<Database, 'engine' | 'serverId' | 'status'>): string | null {
-  if (d.serverId != null) return 'it runs on a node; previews run on the panel host';
+/** Why `d` is not copied for a preview by what it is (its engine and its state), or null when it is; a node's agent is {@link previewNodeRefusal}. */
+export function previewCopyRefusal(d: Pick<Database, 'engine' | 'status'>): string | null {
   if (!PREVIEW_COPY_ENGINES.has(d.engine)) return `${d.engine} copies are not supported yet (postgres, the redis family, mysql, mariadb and mongodb are)`;
   if (d.status !== 'running') return 'it is not running';
   return null;
+}
+
+/**
+ * N13: why a database on a node is not copied by its node's agent, or null
+ * (and for the panel host's databases, always). The copy is made on the panel
+ * host from what the agent streams, so the node needs `db.manage` and
+ * `stream`; a MySQL or MariaDB database is copied from its application
+ * database alone, which an agent dumps only with `db.dump.scope` (0.22.0).
+ * The message is the capability refusal's own, so it names the agent and the
+ * version to update to.
+ */
+export async function previewNodeRefusal(db: DB, d: Pick<Database, 'engine' | 'serverId'>): Promise<string | null> {
+  if (d.serverId == null) return null;
+  const caps: MultiNodeCapability[] = ['db.manage', 'stream'];
+  if (BACKUP_CARRIES_ACCOUNTS.has(d.engine)) caps.push('db.dump.scope');
+  try {
+    await assertNodeCapability(db, d.serverId, { cap: caps, feature: `copy its ${d.engine} database for a pull request preview`, sealedRequired: true });
+    return null;
+  } catch (err) {
+    if (err instanceof HttpError) return err.message;
+    throw err;
+  }
 }
 
 /** Remove one copy: its container, volume, backups and row (its attachment goes with the row). */
@@ -151,7 +187,7 @@ export async function ensurePreviewDatabaseCopies(
       await db.insert(databaseAttachments).values({ serviceId: preview.id, databaseId: existing.id, envAlias: alias }).onConflictDoNothing();
       continue;
     }
-    const refusal = previewCopyRefusal(d);
+    const refusal = previewCopyRefusal(d) ?? (await deps.nodeRefusal(db, d));
     if (refusal) {
       log(`Preview database: ${d.name} is not copied (${refusal}); the preview gets no ${alias}`);
       continue;
@@ -188,6 +224,7 @@ export async function ensurePreviewDatabaseCopies(
       await deps.start(copy!, log);
       if (!(await deps.ready(copy!))) throw new Error(`${copy!.containerName} did not start accepting connections`);
       const accountsInBackup = BACKUP_CARRIES_ACCOUNTS.has(d.engine);
+      const onNode = d.serverId == null ? '' : ` on node #${d.serverId}`;
       // A backup of these engines is the server whole, its accounts among it: never the source of a copy (the module's header).
       const latest = accountsInBackup ? undefined : await db.query.backups.findFirst({
         where: and(eq(backups.databaseId, d.id), eq(backups.status, 'completed')),
@@ -206,15 +243,15 @@ export async function ensurePreviewDatabaseCopies(
       } else if (accountsInBackup) {
         file = path.join(config.paths.backupsDir, `preview-copy-${randomUUID()}.dump`);
         temp.push(file);
-        log(`Preview database: ${d.name}: its backup would carry the server's accounts into the copy, so the copy comes from a dump of its application database taken now`);
-        await deps.dumpApplication(d, file, log);
-        source = 'a dump of the application database taken now (the backup holds the server\u2019s accounts)';
+        log(`Preview database: ${d.name}: its backup would carry the server's accounts into the copy, so the copy comes from a dump of its application database taken now${onNode}`);
+        await deps.dumpApplication(db, d, file, log);
+        source = `a dump of the application database taken now${onNode} (the backup holds the server\u2019s accounts)`;
       } else {
         file = path.join(config.paths.backupsDir, `preview-copy-${randomUUID()}.dump`);
         temp.push(file);
         log(`Preview database: ${d.name} has no backup yet; taking a dump of it now`);
-        await deps.dump(d, file, log);
-        source = 'a dump taken now';
+        await deps.dump(db, d, file, log);
+        source = `a dump taken now${onNode}`;
       }
       // mongo: the backup carries every account in `admin` and the open sessions in `config`; the restore leaves the server's own databases out.
       const withoutServer = RESTORE_WITHOUT_SERVER.has(d.engine);

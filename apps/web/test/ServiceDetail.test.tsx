@@ -1330,7 +1330,7 @@ describe('ServiceDetail', () => {
     expect(dbCopy).toHaveAttribute('aria-checked', 'false');
     expect(screen.getByText(/attached PostgreSQL, Redis-family, MySQL, MariaDB and MongoDB databases/)).toBeInTheDocument();
     expect(screen.getByText(/for MySQL and MariaDB from a dump of the application database taken at that moment/)).toBeInTheDocument();
-    expect(screen.getByText(/Databases on a node are not copied yet/)).toBeInTheDocument();
+    expect(screen.getByText(/on the panel host or on a node/)).toBeInTheDocument();
     await user.click(dbCopy);
     expect(dbCopy).toHaveAttribute('aria-checked', 'true');
 

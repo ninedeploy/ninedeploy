@@ -343,6 +343,32 @@ describe('nodeDatabaseRuntime: backups, restores and imports', () => {
     expect(bytes.length).toBe(newline + 1 + 16);
   });
 
+  it('N13: the application database alone asks the node for db.dump.scope first, then opens db.dump with scope "application"; another engine is refused before the node is asked', async () => {
+    const dir = mkdtempSync(path.join(tmp, 'a-'));
+    const assertCapable = vi.fn(async () => undefined);
+    const rt = nd.nodeDatabaseRuntime(fakeDb, row({ engine: 'mysql' }), { ...noCaps, assertCapable });
+    await rt.backup(path.join(dir, 'app.dump'), () => undefined, { applicationOnly: true });
+    expect(assertCapable.mock.calls.map((call) => call.slice(0, 4))).toEqual([[fakeDb, 3, ['db.dump.scope'], 'dump the application database alone of mysql on a node']]);
+    expect(h.streamOpens).toEqual([{ serverId: 3, kind: 'db.dump', params: { container: 'nd-db-orders', engine: 'mysql', password: 'pw-orders', scope: 'application' } }]);
+    expect(readdirSync(dir)).toEqual(['app.dump']);
+    // A whole dump asks for nothing new (the capability check for that is the entry point's).
+    h.streamOpens.length = 0;
+    await rt.backup(path.join(dir, 'whole.dump'), () => undefined);
+    expect(assertCapable).toHaveBeenCalledTimes(1);
+    expect(h.streamOpens).toEqual([{ serverId: 3, kind: 'db.dump', params: { container: 'nd-db-orders', engine: 'mysql', password: 'pw-orders' } }]);
+    // Another engine has no such dump: refused before the node is asked.
+    await expect(nd.nodeDatabaseRuntime(fakeDb, row(), { ...noCaps, assertCapable }).backup(path.join(dir, 'x.dump'), () => undefined, { applicationOnly: true })).rejects.toThrow(
+      'a dump of the application database alone is for mysql and mariadb, not postgres',
+    );
+    expect(assertCapable).toHaveBeenCalledTimes(1);
+    expect(h.streamOpens).toHaveLength(1);
+    // A refused node is refused before the stream opens, and the file is not written.
+    const refused = vi.fn(async () => { throw new Error('The agent on node "edge-1" (#3) (version 0.21.1) cannot dump the application database alone of mysql on a node.'); });
+    await expect(nd.nodeDatabaseRuntime(fakeDb, row({ engine: 'mysql' }), { ...noCaps, assertCapable: refused }).backup(path.join(dir, 'refused.dump'), () => undefined, { applicationOnly: true })).rejects.toThrow(/version 0\.21\.1/);
+    expect(h.streamOpens).toHaveLength(1);
+    expect(readdirSync(dir)).toEqual(['app.dump', 'whole.dump']);
+  });
+
   it('refuses a stream answered in the wrong direction (dump and restore)', async () => {
     const wrong = vi.fn(async (_db: DB, _id: number, kind: string) =>
       (kind === 'db.dump'

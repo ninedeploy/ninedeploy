@@ -24,6 +24,7 @@ import { createBackupCipher, decrypt } from './crypto.js';
 import {
   AGENT_REDIS_FAMILY_VERSION,
   DUMPABLE_ENGINES,
+  type DumpScope,
   PANEL_ONLY_DUMPABLE_ENGINES,
   NODE_ENGINES_NEEDING_NEWER_AGENT,
   mysqlHelpCommand,
@@ -209,11 +210,17 @@ export function nodeDatabaseRuntime(db: DB, d: Database, deps: NodeDatabaseDeps 
       await (deps.assertCapable ?? defaultAssert)(db, serverId, ['db.manage', 'db.dump.extra'], `back up and restore ${d.engine} on a node`);
     }
   };
-  const dumpUnlocked = async (file: string, log: (line: string) => void): Promise<void> => {
+  const dumpUnlocked = async (file: string, log: (line: string) => void, scope: DumpScope = {}): Promise<void> => {
     await assertExtra();
     if (!DUMPABLE_ENGINES.has(d.engine) && !PANEL_ONLY_DUMPABLE_ENGINES.has(d.engine)) throw new Error(`backup not supported for ${d.engine}`);
+    // N13: the application database alone goes over the stream as `scope: 'application'`, which an agent before 0.22.0 refuses: it is told to update first.
+    const applicationOnly = scope.applicationOnly === true;
+    if (applicationOnly) {
+      if (d.engine !== 'mysql' && d.engine !== 'mariadb') throw new Error(`a dump of the application database alone is for mysql and mariadb, not ${d.engine}`);
+      await (deps.assertCapable ?? defaultAssert)(db, serverId, ['db.dump.scope'], `dump the application database alone of ${d.engine} on a node`);
+    }
     log(`Dumping ${d.name} on node #${serverId} …`);
-    const handle = await openStream(db, serverId, 'db.dump', { container, engine: d.engine, password: password() });
+    const handle = await openStream(db, serverId, 'db.dump', { container, engine: d.engine, password: password(), ...(applicationOnly ? { scope: 'application' } : {}) });
     if (handle.direction !== 'agent-to-panel') throw new Error('db.dump answered the wrong stream direction');
     handle.done.catch(() => undefined);
     try {
@@ -379,12 +386,12 @@ export function nodeDatabaseRuntime(db: DB, d: Database, deps: NodeDatabaseDeps 
     },
 
     /** Dump into `file` (the panel's backups directory), encrypted at rest. Serialised with restores and imports of this database. */
-    backup(file: string, log: (line: string) => void): Promise<void> {
-      return withDatabaseOperationLock(d.id, log, () => dumpUnlocked(file, log));
+    backup(file: string, log: (line: string) => void, scope: DumpScope = {}): Promise<void> {
+      return withDatabaseOperationLock(d.id, log, () => dumpUnlocked(file, log, scope));
     },
     /** {@link backup} for a caller that already holds the database's operation lock (a major upgrade does). */
-    dumpHeld(file: string, log: (line: string) => void): Promise<void> {
-      return dumpUnlocked(file, log);
+    dumpHeld(file: string, log: (line: string) => void, scope: DumpScope = {}): Promise<void> {
+      return dumpUnlocked(file, log, scope);
     },
 
     /** Restore an encrypted (or legacy plaintext) backup file from the panel into the node database. */

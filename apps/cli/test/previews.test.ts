@@ -162,8 +162,8 @@ describe('previews database-copies', () => {
     const text = out();
     expect(text).toContain('web: database copies per preview on.');
     expect(text).not.toContain(`${ESC}[2J`);
-    expect(text).toContain('attached PostgreSQL and Redis-family databases, made from the latest backup');
-    expect(text).toContain('MySQL, MariaDB and MongoDB are not copied yet.');
+    expect(text).toContain('attached PostgreSQL, Redis-family, MySQL, MariaDB and MongoDB databases, on the panel host or on a node');
+    expect(text).toContain('a MySQL or MariaDB database on a node needs its agent 0.22.0 or newer');
     expect(text).not.toContain('PR previews are off');
   });
 

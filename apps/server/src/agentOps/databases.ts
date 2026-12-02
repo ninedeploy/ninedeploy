@@ -45,7 +45,9 @@ import type { PreparedStream, StreamKindHandler } from './stream.js';
  *  - `db.exec {container, engine, query, password}`: `size`, `probe` (a real
  *    sign-in with the stored credentials) or `mysqlHelp` (the sandbox probe).
  *  - stream `db.dump` (agent→panel): the panel host's dump into a temp file
- *    inside the container, streamed out with `cat`, then removed.
+ *    inside the container, streamed out with `cat`, then removed. `scope:
+ *    'application'` (`db.dump.scope`) dumps the application database alone, for
+ *    mysql and mariadb only: what a preview copy is made of.
  *  - stream `db.restore` (panel→agent): the verified file is `docker cp`d in
  *    and restored with the panel host's restore (`mode: 'restore'`) or 0.14
  *    import (`mode: 'import'`, the plan fields are enums) argv.
@@ -142,7 +144,7 @@ async function execOp(params: Params, onLine: (line: string) => void): Promise<n
 
 export const databaseOps: AgentOpModule = {
   name: 'agentOps/databases.ts',
-  caps: ['db.manage', 'db.dump.extra'],
+  caps: ['db.manage', 'db.dump.extra', 'db.dump.scope'],
   ops: {
     'docker.restart': { cap: 'db.manage', sealedOnly: true, run: (p, onLine) => restartOp(p, onLine) },
     'db.exec': { cap: 'db.manage', sealedOnly: true, run: (p, onLine) => execOp(p, onLine) },
@@ -186,13 +188,17 @@ async function extraRestore(engine: string, cn: string, password: string, file: 
   return x.restoreMeilisearch({ cn, password, volumeName, image: image.trim() }, file, log);
 }
 
-/** `db.dump {container, engine, password}` (agent→panel). */
+/** `db.dump {container, engine, password, scope?}` (agent→panel); `scope: 'application'` is the application database alone (mysql, mariadb). */
 export const dbDumpKind: StreamKindHandler = {
-  keys: ['container', 'engine', 'password'],
+  keys: ['container', 'engine', 'password', 'scope'],
   async prepare(params) {
     const cn = containerOperand(params['container']);
     const engine = engineOperand(params['engine']);
     const password = passwordOperand(params['password']);
+    const scope = params['scope'];
+    if (scope !== undefined && scope !== 'application') throw new Error('Invalid dump scope');
+    // The application database alone is a mysql and mariadb thing (lib/databaseCommands.ts `DumpScope`); another engine has no such dump.
+    if (scope !== undefined && engine !== 'mysql' && engine !== 'mariadb') throw new Error('Invalid dump scope');
     if (PANEL_ONLY_DUMPABLE_ENGINES.has(engine)) {
       await assertManagedDatabase(cn);
       return {
@@ -236,7 +242,7 @@ export const dbDumpKind: StreamKindHandler = {
       } satisfies PreparedStream;
     }
     // The panel host's own refusal, before the channel exists.
-    const plan = dumpCommands(engine, cn, dumpTmpPath(randomUUID()), password);
+    const plan = dumpCommands(engine, cn, dumpTmpPath(randomUUID()), password, scope === 'application' ? { applicationOnly: true } : {});
     await assertManagedDatabase(cn);
     return {
       direction: 'agent-to-panel',

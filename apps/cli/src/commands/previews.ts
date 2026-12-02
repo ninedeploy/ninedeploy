@@ -11,9 +11,9 @@ import { resolveServiceRef } from './uptime.js';
  *   ninedeploy previews forks <service> <on|off>             (0.16.14)
  *
  * `<service>` is an id, a slug or a name. With database copies on, each PR
- * preview gets its own copy of the attached PostgreSQL and Redis-family
- * databases, made from the latest backup, and the copies are removed with the
- * preview. MySQL, MariaDB and MongoDB are not copied yet. With forks on, a
+ * preview gets its own copy of the attached PostgreSQL, Redis-family, MySQL,
+ * MariaDB and MongoDB databases, wherever they run, and the copies are
+ * removed with the preview. With forks on, a
  * fork's pull request gets a preview too; each of its deploys waits for an
  * admin's approval, and it is cloned without the service's Git credential.
  */
@@ -32,7 +32,7 @@ export function parseOnOff(raw: string | undefined): boolean | null {
 }
 
 const COPY_SCOPE =
-  'Each PR preview gets a copy of the attached PostgreSQL and Redis-family databases, made from the latest backup; the copies are removed with the preview. MySQL, MariaDB and MongoDB are not copied yet.';
+  'Each PR preview gets a copy of the attached PostgreSQL, Redis-family, MySQL, MariaDB and MongoDB databases, on the panel host or on a node (from the latest backup; for MySQL and MariaDB from a dump of the application database taken at that moment; a MySQL or MariaDB database on a node needs its agent 0.22.0 or newer); the copies are removed with the preview.';
 
 /** `ninedeploy previews show <service> [--json]` */
 export async function previewsShow(client: NineDeployClient, ref: string, opts: { json?: boolean } = {}): Promise<void> {

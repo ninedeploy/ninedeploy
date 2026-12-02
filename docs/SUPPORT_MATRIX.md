@@ -48,19 +48,19 @@ Each pair is **panel host / node**. These are structural eligibility checks for 
 
 | Engine | PITR | Major upgrade eligibility | Preview copy | Isolated restore adapter |
 |---|---|---|---|---|
-| postgres | ✅ / ✅ | ✅ / ✅ | ✅ / — | ✅ |
-| mysql | — / — | ✅ / ✅ | ✅ / — | ✅ |
-| mariadb | — / — | ✅ / ✅ | ✅ / — | ✅ |
-| mongo | — / — | ✅ / ✅ | ✅ / — | ✅ |
-| redis | — / — | — / — | ✅ / — | ✅ |
-| valkey | — / — | — / — | ✅ / — | ✅ |
-| keydb | — / — | — / — | ✅ / — | ✅ |
-| dragonfly | — / — | — / — | ✅ / — | ✅ |
+| postgres | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ |
+| mysql | — / — | ✅ / ✅ | ✅ / ✅ | ✅ |
+| mariadb | — / — | ✅ / ✅ | ✅ / ✅ | ✅ |
+| mongo | — / — | ✅ / ✅ | ✅ / ✅ | ✅ |
+| redis | — / — | — / — | ✅ / ✅ | ✅ |
+| valkey | — / — | — / — | ✅ / ✅ | ✅ |
+| keydb | — / — | — / — | ✅ / ✅ | ✅ |
+| dragonfly | — / — | — / — | ✅ / ✅ | ✅ |
 | clickhouse | — / — | — / — | — / — | ✅ |
 | meilisearch | — / — | — / — | — / — | ✅ |
 | rabbitmq | — / — | — / — | — / — | ✅ |
 
-PITR keeps a live archive on the database's host. Node archiving/export requires a sealed agent advertising `db.pitr.archive`; managed replay remains panel-host only. Opt-in remote checkpoints/continuous WAL provide off-host recovery; see [Remote PITR archives](PITR_REMOTE_CHECKPOINTS.md). Major upgrades exclude pgvector, previews and databases with PITR enabled. Preview copies require the source to be running. Restore verification runs in an isolated helper on the panel host and measures the supplied backup, not high availability or recovery after host loss. RabbitMQ backups contain definitions, not queued messages.
+PITR keeps a live archive on the database's host. Node archiving/export requires a sealed agent advertising `db.pitr.archive`; managed replay remains panel-host only. Opt-in remote checkpoints/continuous WAL provide off-host recovery; see [Remote PITR archives](PITR_REMOTE_CHECKPOINTS.md). Major upgrades exclude pgvector, previews and databases with PITR enabled. Preview copies require the source to be running, wherever it runs: the copy is made on the panel host, and a MySQL or MariaDB database on a node needs a sealed agent advertising `db.dump.scope` (0.22.0). Restore verification runs in an isolated helper on the panel host and measures the supplied backup, not high availability or recovery after host loss. RabbitMQ backups contain definitions, not queued messages.
 
 Read the actual database state through `GET /v1/databases/:id/pitr` and `GET /v1/databases/:id/upgrades/options`; live refusals are authoritative. See [Databases and backups](DATABASES_BACKUPS.md) and [Restore verification](RESTORE_VERIFICATION.md).
 
