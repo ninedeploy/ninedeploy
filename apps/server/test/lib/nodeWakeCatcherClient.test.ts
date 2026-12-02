@@ -11,8 +11,11 @@ let reply: Record<string, unknown>, caps: string[], exitCode: number, raw: strin
 const since = () => Date.now() - 10_000;
 beforeEach(() => {
   caps = ['wake.catcher']; exitCode = 0; raw = undefined;
-  reply = { catcherId: catcher, startedAt: new Date(Date.now() - 60_000).toISOString(), cursorMs: Date.now(), truncated: false,
-    items: [{ token, count: 2, lastAt: Date.now() }] };
+  // One reading of the clock for the whole reply: a cursor and an item read apart can differ by a millisecond under
+  // load, and an item later than the cursor is refused as stale.
+  const now = Date.now();
+  reply = { catcherId: catcher, startedAt: new Date(now - 60_000).toISOString(), cursorMs: now, truncated: false,
+    items: [{ token, count: 2, lastAt: now }] };
   io.sealed.mockReset().mockResolvedValue(true); io.agent.mockReset().mockImplementation(async (_db, node, op) => {
     expect(node).toBe(4);
     if (op === 'agent.ping') return { exitCode: 0, lines: [`ND-AGENT ${JSON.stringify({ version: '0.19.0', caps })}`] };
