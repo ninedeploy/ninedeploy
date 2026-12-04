@@ -84,6 +84,8 @@ The channel has two carriers, and the workflow writes both of them.
 
 Panels and the installer take the newer release the two name. [Current status](docs/CURRENT_STATUS.md#the-stable-channel) records how the channel behaved before the file existed.
 
+The website is built from this repository, in its own. [ninedeploy.com](https://ninedeploy.com) is built once a day, from `main` as it stands then: the changelog, the guides, the template registry and the installer. After a release is published, run that build by hand, or the site lists the release's entries as unreleased work until the next daily one: `gh workflow run deploy.yml -R ninedeploy/ninedeploy-com --ref main`. The Release workflow does not start it: its `GITHUB_TOKEN` reaches this repository only.
+
 ## Pull requests
 
 - Keep one change per pull request, and describe what an operator will notice.
