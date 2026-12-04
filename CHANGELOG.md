@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-04
+
 **Highlights**
 
 - A pull request preview can get a copy of its MongoDB database too, from the latest backup, without any of the server's accounts: every database the application made is on the copy, whatever it named them.

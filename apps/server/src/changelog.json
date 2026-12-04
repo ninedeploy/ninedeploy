@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.22.0",
+    "date": "2026-12-04",
+    "title": "Preview copies of MongoDB and node databases, databases in the instance file with a plan of the apply, a MySQL readiness fix",
+    "changes": [
+      "A pull request preview can get a copy of its MongoDB database too, from the latest backup, without any of the server's accounts: every database the application made is on the copy, whatever it named them.",
+      "A preview's database copies now come from a node too: a database that runs on a node is copied onto the panel host, where previews run, from what the node's agent streams.",
+      "The instance file (GitOps) names a project's databases and which service gets each one's connection string, and **Plan the apply** shows every step before anything runs.",
+      "No action is needed. A preview copy of a MySQL or MariaDB database that runs on a node needs its agent 0.22.0 or newer; with an older one the deploy log names the agent, and the preview gets no copy of that database.",
+      "What a database was made with is not changed by the instance file: another engine, version, node or extensions for a database that exists is reported, and the step is refused with its reason.",
+      "A MySQL or MariaDB database is ready only when its own server answers. On its first start the image ran a temporary server on its socket alone, and what the panel sent next could fail with \"Can't connect to local MySQL server through socket\"; the first deploy of a preview with a fresh copy met it."
+    ]
+  },
+  {
     "version": "0.21.1",
     "date": "2026-12-02",
     "title": "Standbys for every engine, streaming and synchronous replication, the first-run setup fix, MySQL and MariaDB preview copies",
