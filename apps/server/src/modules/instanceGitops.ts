@@ -16,6 +16,9 @@ import { audit } from '../lib/audit.js';
 import { aliasFor } from '../lib/databaseAlias.js';
 import { badRequest } from '../lib/errors.js';
 import {
+  buildAfter,
+  changedBuild,
+  exportBuild,
   getGitopsConfig,
   getGitopsConfigSnapshot,
   getLastCheck,
@@ -26,6 +29,9 @@ import {
   setGitopsConfig,
   setLastCheck,
   computeDrift,
+  SERVICE_PATCH_FIELDS,
+  volumeLabelOf,
+  volumeNameOf,
   type GitopsDeps,
   type LiveInstance,
 } from '../lib/instanceGitops.js';
@@ -152,8 +158,10 @@ const serviceOf = (instance: LiveInstance, project: string, slug: string): Insta
 
 /**
  * The steps that bring the instance to the file, in dependency order: projects,
- * services, domains, grants, then N14's databases and the attachments that hand
- * them to services. One source for the plan and for applying.
+ * services, domains, grants, N14's databases and the attachments that hand
+ * them to services, then N14's build settings, secret references and volumes
+ * (the volumes last: attaching one redeploys the service). One source for the
+ * plan and for applying.
  *
  * With `call`, every step not refused in advance runs, each phase against the
  * instance as the phases before it left it. Without it, nothing runs and each
@@ -261,6 +269,9 @@ export async function planInstance(db: DB, desired: InstanceSpec, call: Call | n
           refuse('service', 'create', `create service ${p.slug}/${s.slug}`, { slug: s.slug, type: s.type }, `The slug ${s.slug} is taken by a service outside project ${p.slug}`);
           continue;
         }
+        // N14: the build as the create route takes it: all but the single-page fallback, which is patched after.
+        const { staticSpa: _staticSpa, ...buildAtCreate } = s.build ?? {};
+        void _staticSpa;
         const payload = {
           name: s.name ?? s.slug,
           slug: s.slug,
@@ -270,24 +281,28 @@ export async function planInstance(db: DB, desired: InstanceSpec, call: Call | n
           ...(s.repoUrl ? { repoUrl: s.repoUrl } : {}),
           ...(s.branch ? { branch: s.branch } : {}),
           ...(s.port ? { port: s.port } : {}),
+          ...(s.volumeMount ? { volumeMount: s.volumeMount } : {}),
+          ...(s.build ? { build: buildAtCreate } : {}),
         };
-        const { tagProjectIds: _tagProjectIds, ...created } = payload;
+        const { tagProjectIds: _tagProjectIds, build: _build, ...created } = payload;
         void _tagProjectIds;
+        void _build;
         await add({
           item: `create service ${p.slug}/${s.slug}`,
           kind: 'service',
           action: 'create',
-          change: { name: created.name, type: s.type, ...(s.image ? { image: s.image } : {}), ...(s.repoUrl ? { repoUrl: s.repoUrl } : {}), ...(s.branch ? { branch: s.branch } : {}), ...(s.port ? { port: s.port } : {}) },
+          change: { name: created.name, type: s.type, ...(s.image ? { image: s.image } : {}), ...(s.repoUrl ? { repoUrl: s.repoUrl } : {}), ...(s.branch ? { branch: s.branch } : {}), ...(s.port ? { port: s.port } : {}), ...(s.volumeMount ? { volumeMount: s.volumeMount } : {}), ...(s.build ? { build: buildAtCreate } : {}) },
           run: (call) => call(`create service ${p.slug}/${s.slug}`, 'POST', '/v1/services', payload),
         });
         made((instance) => {
-          instance.spec.projects.find((x) => x.slug === p.slug)!.services.push({ ...created, domains: [] });
+          // The build the service is left with: what it was created with, the rest as it never was set.
+          instance.spec.projects.find((x) => x.slug === p.slug)!.services.push({ ...created, ...(exportBuild(buildAtCreate) ? { build: exportBuild(buildAtCreate) } : {}), domains: [] });
           instance.serviceIds.set(s.slug, -1);
         });
         continue;
       }
       const patch: Record<string, unknown> = {};
-      for (const f of ['name', 'type', 'image', 'repoUrl', 'branch', 'port'] as const) {
+      for (const f of SERVICE_PATCH_FIELDS) {
         if (s[f] !== undefined && s[f] !== (have[f] ?? null)) patch[f] = s[f];
       }
       if (Object.keys(patch).length) {
@@ -463,6 +478,130 @@ export async function planInstance(db: DB, desired: InstanceSpec, call: Call | n
         made((instance) => {
           const row = serviceOf(instance, p.slug, s.slug)!;
           row.databases = [...(row.databases ?? []).filter((x) => x.slug !== a.slug), { slug: a.slug, alias }].sort((x, y) => x.slug.localeCompare(y.slug));
+        });
+      }
+    }
+  }
+  // 7. Build settings (N14): the keys the file names and the service does not hold, a service made in this
+  // plan included (the create route takes all of them but the single-page fallback). Nothing deploys: a build
+  // change takes effect at the service's next deploy, as a patch made in the panel does.
+  now = await phase();
+  for (const p of desired.projects) {
+    for (const s of p.services) {
+      const have = serviceOf(now, p.slug, s.slug);
+      if (!have) continue; // its creation is refused or failed; reported above
+      const changed = changedBuild(s.build, have.build);
+      if (!changed.length) continue;
+      const build = Object.fromEntries(changed.map((c) => [c.key, c.key === 'buildArgs' ? [...(c.desired as string[])].sort() : c.desired]));
+      await add({
+        item: `update build of ${p.slug}/${s.slug}`,
+        kind: 'service',
+        action: 'update',
+        change: { build },
+        run: (call) => call(`update build of ${p.slug}/${s.slug}`, 'PATCH', `/v1/services/${now.serviceIds.get(s.slug)}`, { build }),
+      });
+      made((instance) => {
+        const row = serviceOf(instance, p.slug, s.slug)!;
+        row.build = buildAfter(row.build, build);
+      });
+    }
+  }
+
+  // 8. Secret references (N14): a variable whose whole value is one reference, written as the env route takes
+  // it. The route keeps the variable's own classification; the reference is resolved at the deploy.
+  now = await phase();
+  for (const p of desired.projects) {
+    for (const s of p.services) {
+      const have = serviceOf(now, p.slug, s.slug);
+      for (const [name, reference] of Object.entries(s.secrets ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+        const current = have?.secrets?.[name];
+        const item = `${current === undefined ? 'add' : 'update'} secret ${name} on ${p.slug}/${s.slug}`;
+        const change = { name, reference };
+        if (!have) {
+          refuse('secret', 'create', item, change, `Service ${p.slug}/${s.slug} is not created`);
+          continue;
+        }
+        if (current === reference) continue;
+        await add({
+          item,
+          kind: 'secret',
+          action: current === undefined ? 'create' : 'update',
+          change,
+          run: (call) => call(item, 'POST', `/v1/services/${now.serviceIds.get(s.slug)}/env`, { key: name, value: reference, overwriteExisting: true }),
+        });
+        made((instance) => {
+          const row = serviceOf(instance, p.slug, s.slug)!;
+          row.secrets = { ...(row.secrets ?? {}), [name]: reference };
+        });
+      }
+    }
+  }
+
+  // 9. Volumes (N14): what the panel does when someone adds a volume to a service. A volume the file names by
+  // its label is made when it is attached; one named by its name must exist, as the route insists. Every
+  // change here redeploys the service, so it comes last, with the rest of the file already in place.
+  now = await phase();
+  for (const p of desired.projects) {
+    for (const s of p.services) {
+      const have = serviceOf(now, p.slug, s.slug);
+      for (const v of s.volumes ?? []) {
+        const label = volumeLabelOf(v);
+        const readOnly = v.readOnly ?? false;
+        const change = { volume: label, path: v.path, ...(readOnly ? { readOnly: true } : {}) };
+        if (!have) {
+          refuse('volume', 'attach', `attach volume ${label} to ${p.slug}/${s.slug} at ${v.path}`, change, `Service ${p.slug}/${s.slug} is not created`);
+          continue;
+        }
+        const name = volumeNameOf(s.slug, v);
+        const has = have.volumes?.find((x) => volumeNameOf(s.slug, x) === name);
+        if (!has) {
+          const item = `attach volume ${label} to ${p.slug}/${s.slug} at ${v.path}`;
+          // Two refusals the attach route makes that the file and the instance already tell.
+          if (v.path === have.volumeMount) {
+            refuse('volume', 'attach', item, change, `Path ${v.path} is where ${p.slug}/${s.slug} mounts its own data volume`);
+            continue;
+          }
+          const taken = have.volumes?.find((x) => x.path === v.path);
+          if (taken) {
+            refuse('volume', 'attach', item, change, `Path ${v.path} is taken on ${p.slug}/${s.slug} by volume ${volumeLabelOf(taken)}`);
+            continue;
+          }
+          await add({
+            item,
+            kind: 'volume',
+            action: 'attach',
+            change,
+            run: (call) =>
+              call(item, 'POST', `/v1/services/${now.serviceIds.get(s.slug)}/volumes`, {
+                ...(v.create !== undefined ? { create: { label: v.create } } : { volumeName: v.name }),
+                containerPath: v.path,
+                ...(readOnly ? { readOnly: true } : {}),
+              }),
+          });
+          made((instance) => {
+            const row = serviceOf(instance, p.slug, s.slug)!;
+            row.volumes = [...(row.volumes ?? []), v].sort((x, y) => volumeNameOf(s.slug, x).localeCompare(volumeNameOf(s.slug, y)));
+            instance.volumeIds.set(`${s.slug}/${name}`, { id: -1 });
+          });
+          continue;
+        }
+        const patch: Record<string, unknown> = {};
+        if (has.path !== v.path) patch['containerPath'] = v.path;
+        if ((has.readOnly ?? false) !== readOnly) patch['readOnly'] = readOnly;
+        if (!Object.keys(patch).length) continue;
+        const moved = patch['containerPath'] !== undefined;
+        const item = moved ? `move volume ${label} on ${p.slug}/${s.slug} to ${v.path}` : `set volume ${label} on ${p.slug}/${s.slug} ${readOnly ? 'read-only' : 'read-write'}`;
+        await add({
+          item,
+          kind: 'volume',
+          action: 'update',
+          change: { volume: label, ...(moved ? { path: v.path, was: has.path } : {}), ...(patch['readOnly'] !== undefined ? { readOnly } : {}) },
+          run: (call) => call(item, 'PATCH', `/v1/services/${now.serviceIds.get(s.slug)}/volumes/${now.volumeIds.get(`${s.slug}/${name}`)!.id}`, patch),
+        });
+        made((instance) => {
+          const row = serviceOf(instance, p.slug, s.slug)!;
+          const kept = (row.volumes ?? []).filter((x) => volumeNameOf(s.slug, x) !== name);
+          row.volumes = [...kept, { ...has, ...(moved ? { path: v.path } : {}), ...(patch['readOnly'] !== undefined ? { readOnly } : {}) }].sort((x, y) => volumeNameOf(s.slug, x).localeCompare(volumeNameOf(s.slug, y)));
         });
       }
     }

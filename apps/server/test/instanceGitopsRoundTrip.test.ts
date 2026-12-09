@@ -1,32 +1,50 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: literal secret references under test, not templates
 /**
  * N14: instance GitOps through the REAL routes. The stand-ins of the other
  * GitOps files record what apply would ask; here the ordinary API answers, so
  * the whole way is proved: an instance built through the API, exported, and
  * applied from that file into an empty instance — the plan first, then the
  * steps, then a second apply that has nothing left to do; what the plan refuses
- * in advance stays unmade; an alias the file changes is reattached.
+ * in advance stays unmade; an alias the file changes is reattached. The second
+ * slice adds a service's build settings, where it mounts its own data volume,
+ * a volume attached to it and a variable that is a secret reference.
  *
- * Only the database engine is a stand-in (no server is started); no Docker is
- * asked anything (the retained-volume probe of a new service's slug is a no-op).
+ * Only the database engine and Docker's volumes are stand-ins (no server is
+ * started, no volume is made); the deploy a volume attachment queues is a row
+ * no worker claims here.
  */
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, expect, it, vi } from 'vitest';
-import { databaseAttachments, databases, users, workspaces, type DB } from '@ninedeploy/db';
+import { databases, users, workspaces, type DB } from '@ninedeploy/db';
 
 vi.hoisted(() => {
   process.env['NINEDEPLOY_MASTER_KEY'] = 'ab'.repeat(32);
 });
 vi.mock('../src/lib/audit.js', () => ({ audit: vi.fn(async () => undefined) }));
+// `docker volume ls` answers nothing: no volume exists on the host until one is made here. Any other command
+// fails, as one that is not answered at all: an empty answer read as a success once made the database engine
+// see a retained volume where there was none.
+const execMocks = vi.hoisted(() => ({
+  capture: vi.fn(async (_cmd: string, args: string[]) => {
+    if (args[0] === 'volume' && args[1] === 'ls') return '';
+    throw new Error('docker is not asked anything in this test');
+  }),
+}));
+vi.mock('../src/lib/exec.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/exec.js')>();
+  return { ...actual, capture: execMocks.capture };
+});
 const engineMocks = vi.hoisted(() => ({
   startDatabase: vi.fn(async (_d: unknown, log: (l: string) => void) => {
     log('started');
   }),
   volumeExists: vi.fn(async (_name: string) => false),
+  createDockerVolume: vi.fn(async (_name: string) => undefined),
 }));
 vi.mock('../src/engine/database.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/engine/database.js')>();
-  return { ...actual, startDatabase: engineMocks.startDatabase, volumeExists: engineMocks.volumeExists };
+  return { ...actual, startDatabase: engineMocks.startDatabase, volumeExists: engineMocks.volumeExists, createDockerVolume: engineMocks.createDockerVolume };
 });
 vi.mock('../src/lib/retainedSlugVolume.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/lib/retainedSlugVolume.js')>();
@@ -41,6 +59,9 @@ const { servicesRoutes } = await import('../src/modules/services.js');
 const { domainsRoutes } = await import('../src/modules/domains.js');
 const { databasesRoutes, attachmentRoutes } = await import('../src/modules/databases.js');
 const { accessGrantRoutes } = await import('../src/modules/accessGrants.js');
+const { envRoutes } = await import('../src/modules/env.js');
+const { serviceVolumesRoutes } = await import('../src/modules/serviceVolumes.js');
+const { decrypt } = await import('../src/lib/crypto.js');
 
 const open: DB[] = [];
 afterAll(async () => {
@@ -76,6 +97,8 @@ async function app(db: DB, file: string | null) {
     [databasesRoutes, '/v1/databases'],
     [attachmentRoutes, '/v1/services'],
     [accessGrantRoutes, '/v1/workspaces'],
+    [envRoutes, '/v1/services'],
+    [serviceVolumesRoutes, '/v1/services'],
   ] as const) {
     await a.register(routes, { prefix });
   }
@@ -112,7 +135,17 @@ it('N14: an instance built through the API, exported, is planned and applied int
   await seed(dbA);
   const a = await app(dbA, null);
   await call(a, 'POST', '/projects', { name: 'Shop', slug: 'shop', description: 'the shop', workspaceId: 1 });
-  await call(a, 'POST', '/services', { name: 'api', slug: 'api', type: 'docker', tagProjectIds: [1], image: 'nginx:1.27', port: 3000 });
+  // The second slice: where the service mounts its own data volume, and its build settings (the create route takes
+  // all of them but the single-page fallback, which is set after).
+  await call(a, 'POST', '/services', { name: 'api', slug: 'api', type: 'docker', tagProjectIds: [1], image: 'nginx:1.27', port: 3000, volumeMount: '/data', build: { buildPack: 'dockerfile', dockerfilePath: 'Dockerfile.app', buildArgs: ['NODE_ENV'], stopGraceSeconds: 20 } });
+  await call(a, 'PATCH', '/services/1', { build: { staticSpa: false } });
+  await call(a, 'POST', '/services/1/volumes', { create: { label: 'uploads' }, containerPath: '/app/uploads' });
+  // One variable that is a whole secret reference, and three the file must not carry: a plain value, a
+  // reference inside other text, and a value the panel keeps hidden.
+  await call(a, 'POST', '/services/1/env', { key: 'API_KEY', value: '${{vault:prod/api#key}}' });
+  await call(a, 'POST', '/services/1/env', { key: 'PLAIN', value: 'hello', isSecret: false });
+  await call(a, 'POST', '/services/1/env', { key: 'MIXED', value: 'prefix-${{vault:prod/api#key}}', isSecret: false });
+  await call(a, 'POST', '/services/1/env', { key: 'HIDDEN', value: 'topsecret', isSecret: true });
   await call(a, 'POST', '/services', { name: 'web', slug: 'web', type: 'docker', tagProjectIds: [1], repoUrl: 'https://github.com/acme/web', branch: 'main' });
   await call(a, 'POST', '/services/1/domains', { hostname: 'api.example.com' });
   await call(a, 'POST', '/workspaces/1/access-grants', { email: 'bob@example.com', projectId: 1, role: 'admin' });
@@ -126,6 +159,17 @@ it('N14: an instance built through the API, exported, is planned and applied int
   expect(file).toContain('- pgvector');
   expect(file).toContain('alias: DATABASE_URL');
   expect(file).not.toContain('password');
+  // The build as it differs from a service that was never set, the mount, the reference and the volume.
+  expect(file).toContain('volumeMount: /data');
+  expect(file).toContain('buildPack: dockerfile');
+  expect(file).toContain('dockerfilePath: Dockerfile.app');
+  expect(file).toContain('staticSpa: false');
+  expect(file).toContain('stopGraceSeconds: 20');
+  expect(file).toContain('- NODE_ENV');
+  expect(file).toContain('API_KEY: ${{vault:prod/api#key}}');
+  expect(file).toContain('- create: uploads');
+  expect(file).toContain('path: /app/uploads');
+  for (const value of ['hello', 'topsecret', 'prefix-', 'PLAIN', 'MIXED', 'HIDDEN', 'baseDir', 'restartPolicy']) expect(file, value).not.toContain(value);
   await a.close();
 
   // ── Instance B, empty; its GitOps reads A's export.
@@ -135,8 +179,9 @@ it('N14: an instance built through the API, exported, is planned and applied int
   const b = await app(dbB, file);
   await call(b, 'PUT', '/gitops', { enabled: true, repoUrl: 'https://github.com/acme/instance' });
   engineMocks.startDatabase.mockClear();
+  engineMocks.createDockerVolume.mockClear();
 
-  // The plan: seven steps, none refused, and nothing made.
+  // The plan: ten steps, none refused, and nothing made.
   const plan = (await call(b, 'POST', '/gitops/plan')) as { steps: Array<{ item: string; ok?: boolean; refusal?: string }>; check: { drift: unknown[] } };
   expect(plan.steps.map(line)).toEqual([
     '→ create project shop',
@@ -146,11 +191,20 @@ it('N14: an instance built through the API, exported, is planned and applied int
     '→ grant bob@example.com admin on shop',
     '→ create database shop/orders',
     '→ attach orders to shop/api as DATABASE_URL',
+    // The single-page fallback the create route does not take, the reference, and the volume last.
+    '→ update build of shop/api',
+    '→ add secret API_KEY on shop/api',
+    '→ attach volume uploads to shop/api at /app/uploads',
   ]);
-  expect(plan.check.drift).toHaveLength(7);
+  // Nine differences make the ten steps: the api service is one, and what only it can have — its domain, its
+  // attachment, its volume and its reference — are five more.
+  expect(plan.check.drift).toHaveLength(9);
   expect(await dbB.query.projects.findMany()).toEqual([]);
   expect(await dbB.query.databases.findMany()).toEqual([]);
+  expect(await dbB.query.envVars.findMany()).toEqual([]);
+  expect(await dbB.query.serviceVolumeAttachments.findMany()).toEqual([]);
   expect(engineMocks.startDatabase).not.toHaveBeenCalled();
+  expect(engineMocks.createDockerVolume).not.toHaveBeenCalled();
 
   // Applying runs exactly the plan.
   const applied = (await call(b, 'POST', '/gitops/apply')) as { steps: Array<Parameters<typeof line>[0]>; check: { drift: unknown[] } };
@@ -163,6 +217,24 @@ it('N14: an instance built through the API, exported, is planned and applied int
   const att = await dbB.query.databaseAttachments.findMany();
   expect(att).toHaveLength(1);
   expect(att[0]).toMatchObject({ databaseId: db!.id, envAlias: 'DATABASE_URL' });
+  // The service is as it was made in A: its mount, its whole build, its volume and its one reference.
+  const api = await dbB.query.services.findFirst({ where: (s, { eq }) => eq(s.slug, 'api') });
+  expect(api!.volumeMount).toBe('/data');
+  expect(await dbB.query.buildConfigs.findMany({ where: (b, { eq }) => eq(b.serviceId, api!.id) })).toMatchObject([
+    { buildPack: 'dockerfile', baseDir: '/', dockerfilePath: 'Dockerfile.app', staticSpa: false, buildArgs: ['NODE_ENV'], stopGraceSeconds: 20, restartPolicy: 'unless-stopped' },
+  ]);
+  expect(await dbB.query.serviceVolumeAttachments.findMany()).toMatchObject([{ serviceId: api!.id, volumeName: 'nd-svc-api-uploads', containerPath: '/app/uploads', readOnly: false }]);
+  // Attaching a volume is what the panel does when someone adds one: the volume is made and the service is told to deploy again.
+  expect(engineMocks.createDockerVolume.mock.calls.map((c) => c[0])).toEqual(['nd-svc-api-uploads']);
+  const deploys = await dbB.query.deployments.findMany();
+  expect(deploys).toHaveLength(1);
+  expect(deploys[0]).toMatchObject({ serviceId: api!.id, status: 'queued' });
+  expect(String(deploys[0]!.message)).toContain('Volume attached');
+  // Only the reference crossed; the route classifies the variable as it does one given by hand.
+  const variables = await dbB.query.envVars.findMany();
+  expect(variables).toHaveLength(1);
+  expect(variables[0]).toMatchObject({ serviceId: api!.id, key: 'API_KEY', isSecret: false });
+  expect(decrypt(variables[0]!.valueEncrypted)).toBe('${{vault:prod/api#key}}');
 
   // The second apply is a no-op, and B exports the file it was made from.
   const again = (await call(b, 'POST', '/gitops/apply')) as { steps: unknown[]; check: { drift: unknown[] } };
@@ -221,6 +293,56 @@ projects:
     ['orders', 'DATABASE_URL'],
     ['sessions', 'REDIS_URL'],
   ]);
+  await c.close();
+});
+
+it('N14: a reference the file changes is written and the variable keeps its classification; a volume where the service mounts its own data volume is refused in advance', async () => {
+  const db = await migratedDb();
+  open.push(db);
+  await seed(db);
+  const a = await app(db, null);
+  await call(a, 'POST', '/projects', { name: 'Shop', slug: 'shop', workspaceId: 1 });
+  await call(a, 'POST', '/services', { name: 'api', slug: 'api', type: 'docker', tagProjectIds: [1], image: 'nginx:1.27', volumeMount: '/data' });
+  await call(a, 'POST', '/services/1/volumes', { create: { label: 'cache' }, containerPath: '/cache', readOnly: true });
+  // A reference the panel keeps hidden: its classification is the panel's, and stays so.
+  await call(a, 'POST', '/services/1/env', { key: 'TOKEN', value: '${{aws:old/token}}', isSecret: true });
+  await a.close();
+
+  // The file keeps the volume as it is, changes the reference, and asks for a volume where the service mounts
+  // its own data volume. The file itself cannot say that when it names the mount; the instance can.
+  const file = `version: "1"
+projects:
+  - slug: shop
+    name: Shop
+    services:
+      - slug: api
+        image: nginx:1.27
+        secrets: { TOKEN: "\${{aws:prod/token}}" }
+        volumes:
+          - { create: cache, path: /cache, readOnly: true }
+          - { create: data, path: /data }
+    grants: []
+`;
+  const c = await app(db, file);
+  await call(c, 'PUT', '/gitops', { enabled: true, repoUrl: 'https://github.com/acme/instance' });
+  engineMocks.createDockerVolume.mockClear();
+  const plan = (await call(c, 'POST', '/gitops/plan')) as { steps: Array<Parameters<typeof line>[0]> };
+  expect(plan.steps.map(line)).toEqual([
+    '→ update secret TOKEN on shop/api',
+    '✗ attach volume data to shop/api at /data — Path /data is where shop/api mounts its own data volume',
+  ]);
+  const applied = (await call(c, 'POST', '/gitops/apply')) as { steps: Array<Parameters<typeof line>[0]>; check: { drift: unknown[] } };
+  expect(applied.steps.map(line)).toEqual(plan.steps.map(line));
+  expect(applied.check.drift).toEqual([expect.objectContaining({ kind: 'volume', key: 'shop/api/data', change: 'missing' })]);
+  // The reference is the file's now; the panel's own classification of the variable is untouched.
+  const variables = await db.query.envVars.findMany();
+  expect(variables).toHaveLength(1);
+  expect(variables[0]).toMatchObject({ key: 'TOKEN', isSecret: true });
+  expect(decrypt(variables[0]!.valueEncrypted)).toBe('${{aws:prod/token}}');
+  // Nothing was attached, no volume was made and no deploy was queued: the refusal is the attach route's own, known before it ran.
+  expect(await db.query.serviceVolumeAttachments.findMany()).toMatchObject([{ volumeName: 'nd-svc-api-cache', containerPath: '/cache', readOnly: true }]);
+  expect(engineMocks.createDockerVolume).not.toHaveBeenCalled();
+  expect(await db.query.deployments.findMany()).toHaveLength(1);
   await c.close();
 });
 

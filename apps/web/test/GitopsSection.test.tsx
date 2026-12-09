@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: literal secret references under test, not templates
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -85,6 +86,39 @@ describe('GitopsSection (G5.3)', () => {
     await waitFor(() => expect(api.gitops.apply).toHaveBeenCalledOnce());
     expect(await screen.findByText('✓ create database shop/orders')).toBeTruthy();
     expect(screen.queryByText('→ attach orders to shop/api as DATABASE_URL')).toBeNull();
+  });
+
+  it('N14: lists build keys, secret references and volumes as the other kinds are, with the plan steps that write them', async () => {
+    const check = {
+      at: '2026-12-09T10:00:00Z',
+      commit: 'abc1234def',
+      error: null,
+      drift: [
+        { kind: 'service', key: 'shop/api', change: 'changed', fields: [{ field: 'build.buildPack', desired: 'dockerfile', actual: 'auto' }] },
+        // The reference the panel holds is never said back: the check says only that it is another one.
+        { kind: 'secret', key: 'shop/api/API_KEY', change: 'changed', fields: [{ field: 'reference', desired: '${{vault:prod/api#key}}', actual: 'another reference' }] },
+        { kind: 'volume', key: 'shop/api/uploads', change: 'missing' },
+      ],
+    };
+    mockOf(api.gitops.get).mockResolvedValue({ config: CONFIG, lastCheck: check } as never);
+    mockOf(api.gitops.plan).mockResolvedValue({
+      steps: [
+        { item: 'update build of shop/api', kind: 'service', action: 'update', change: { build: { buildPack: 'dockerfile' } } },
+        { item: 'add secret API_KEY on shop/api', kind: 'secret', action: 'update', change: { name: 'API_KEY', reference: '${{vault:prod/api#key}}' } },
+        { item: 'attach volume uploads to shop/api at /app/uploads', kind: 'volume', action: 'attach', change: { volume: 'uploads', path: '/app/uploads' }, refusal: 'Path /app/uploads is taken on shop/api by volume cache' },
+      ],
+      check,
+    } as never);
+    renderWithProviders(<GitopsSection />);
+    expect(await screen.findByText('3 difference(s)')).toBeTruthy();
+    expect(screen.getByText('build.buildPack: auto → dockerfile')).toBeTruthy();
+    expect(screen.getByText('reference: another reference → ${{vault:prod/api#key}}')).toBeTruthy();
+    expect(screen.getAllByText('volume · in the file only')).toHaveLength(1);
+    expect(screen.getAllByText('secret · different')).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Plan the apply' }));
+    expect(await screen.findByText('→ update build of shop/api')).toBeTruthy();
+    expect(screen.getByText('→ add secret API_KEY on shop/api')).toBeTruthy();
+    expect(screen.getByText('✗ attach volume uploads to shop/api at /app/uploads — Path /app/uploads is taken on shop/api by volume cache')).toBeTruthy();
   });
 
   it('shows why the file could not be read', async () => {

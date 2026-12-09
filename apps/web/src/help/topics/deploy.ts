@@ -175,14 +175,16 @@ export const DEPLOY_TOPICS: Record<string, HelpTopic> = {
   'settings.gitops': {
     title: 'Settings · GitOps',
     summary:
-      'The instance as one YAML file in a repository: projects, their services, domains, databases and project grants. The panel shows what differs from the file, alerts when that changes, plans an apply step by step, and applies the file on request.',
+      'The instance as one YAML file in a repository: projects, their services (with build settings, volumes and secret references), domains, databases and project grants. The panel shows what differs from the file, alerts when that changes, plans an apply step by step, and applies the file on request.',
     sections: [
       {
         heading: 'The file',
         bullets: [
           'version: "1", then projects, each with slug, name, an optional workspace slug and description, services (slug, name, type, image or repoUrl and branch, port, domains, and the databases whose connection strings the service gets), databases (slug, engine, and optionally version, node and extensions) and grants (email and role).',
           'A database is created by the file with the engine, version, node and extensions it names, and started; a database that exists keeps them. Its password stays in the panel.',
-          'Fields you leave out are not managed. Secrets never belong in it: a file that looks like it holds one is refused.',
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: a literal secret reference in the help text, not a template
+          'A service can also carry volumeMount (where its own data volume is mounted), build (the settings that differ from a build that was never set; a key you leave out is not managed), volumes (a volume of its own by a label, or an existing managed volume by its name, each at a path) and secrets (environment variables whose whole value is a secret reference, such as ${{vault:path#field}}, resolved at the deploy).',
+          'Fields you leave out are not managed. Secrets never belong in it: a file that looks like it holds one is refused, and so is a variable that carries anything but one reference.',
           'Export the panel as the file to start, or to write edits made in the panel back: commit the downloaded file.',
         ],
       },
@@ -193,6 +195,7 @@ export const DEPLOY_TOPICS: Record<string, HelpTopic> = {
           'A new difference, or a file that cannot be read, is audited as alert.gitops_drift or alert.gitops_failed, which notifies the channels that receive alerts.',
           'Plan the apply lists each step applying would run, and the steps known in advance to be refused with their reason; nothing runs.',
           'Applying reads the file again and creates and updates through the ordinary API with your rights, so every check still applies. It never deletes: what is in the panel only stays until you remove it.',
+          'A build setting takes effect at the service\'s next deploy. Attaching a volume makes the volume when the file names a label, and tells the service to deploy again.',
         ],
       },
     ],

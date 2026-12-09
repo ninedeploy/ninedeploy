@@ -66,6 +66,8 @@ it('deals the chunks round-robin, runs every listed file once, and leaves each f
   const out = run('durations.json');
   expect(out).toContain('12 files in 6 chunks (dealt round-robin), 2 processes at once');
   expect(out).toContain('12 files passed in');
+  // The verdict comes before the chunk logs: a hosted log can lose its tail, and the verdict is what is read.
+  expect(out.indexOf('12 files passed in')).toBeLessThan(out.indexOf('===== server chunk 1/6'));
   const written = parseDurations(readFileSync(path.join(home, 'durations.json'), 'utf8'))!;
   expect(Object.keys(written.files)).toHaveLength(listed.length);
   expect(written.files['test/file-07.test.ts']).toBe(240_000);

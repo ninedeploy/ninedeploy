@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { envVarName, gitBranch, gitRepoUrl } from './common.js';
+import { containerPath, envVarName, gitBranch, gitRepoUrl, repoBaseDir, repoRelativePath } from './common.js';
+import { buildArgNames, buildPack, dockerBuildTarget } from './service.js';
 
 // ── Instance-wide GitOps (G5.3) ──────────────────────────────────────────────
 //
@@ -48,6 +49,61 @@ export const instanceSpecAttachment = z
   .transform((value) => (typeof value === 'string' ? { slug: value } : value));
 export type InstanceSpecAttachment = z.infer<typeof instanceSpecAttachment>;
 
+// ── N14: build, storage and secret references ─────────────────────────────
+// A service's build settings, where it mounts its own data volume, the other
+// volumes mounted into it, and the environment variables that are secret
+// references. No value crosses: a reference names where the panel looks a
+// secret up at the deploy (`${{vault:path#field}}`), and it is all the file
+// carries of a variable.
+
+export const instanceSpecBuild = z
+  .object({
+    /** A key the file leaves out is not managed. */
+    buildPack: buildPack.optional(),
+    baseDir: repoBaseDir.optional(),
+    installCmd: z.string().optional(),
+    buildCmd: z.string().optional(),
+    startCmd: z.string().optional(),
+    dockerfilePath: repoRelativePath.optional(),
+    outputDir: repoRelativePath.optional(),
+    /** The static build pack's single-page fallback. */
+    staticSpa: z.boolean().optional(),
+    /** `null`: no command. */
+    preDeployCmd: z.string().nullable().optional(),
+    postDeployCmd: z.string().nullable().optional(),
+    preStopCmd: z.string().nullable().optional(),
+    restartPolicy: z.string().regex(/^(no|always|unless-stopped|on-failure(?::\d{1,3})?)$/).optional(),
+    stopGraceSeconds: z.number().int().min(0).max(300).optional(),
+    buildArgs: buildArgNames.optional(),
+    buildTarget: dockerBuildTarget.optional(),
+  })
+  .strict();
+export type InstanceSpecBuild = z.infer<typeof instanceSpecBuild>;
+
+/** A label of a service's own volume: the panel makes the volume `nd-svc-<slug>-<label>`. */
+const volumeLabel = z.string().min(1).max(40).regex(/^[a-z0-9][a-z0-9-]*$/, 'lowercase letters, digits and dashes');
+
+export const instanceSpecVolume = z
+  .object({
+    /** The service's own volume: `nd-svc-<slug>-<create>`, made when it is attached. */
+    create: volumeLabel.optional(),
+    /** A volume that exists, by its name: another service's, or a database's. */
+    name: z.string().min(1).max(64).regex(/^nd-(svc|db)-[a-z0-9_.-]+$/, 'a managed volume (nd-svc-* or nd-db-*)').optional(),
+    /** Where the service mounts it. */
+    path: containerPath,
+    readOnly: z.boolean().optional(),
+  })
+  .strict()
+  .refine((v) => (v.create !== undefined) !== (v.name !== undefined), { message: 'exactly one of create and name', path: [] });
+export type InstanceSpecVolume = z.output<typeof instanceSpecVolume>;
+
+/**
+ * One secret reference and nothing else, as ${{vault:path#field}} or ${{aws:id}}. As long as the env route
+ * takes a value: every reference the panel holds is then one the file takes back.
+ */
+// biome-ignore lint/suspicious/noTemplateCurlyInString: a literal secret reference in the message, not a template
+export const secretReference = z.string().max(32 * 1024).regex(/^\$\{\{[^{}]+\}\}$/, 'one secret reference, as ${{vault:path#field}}');
+
 export const instanceSpecService = z
   .object({
     slug,
@@ -57,6 +113,14 @@ export const instanceSpecService = z
     repoUrl: gitRepoUrl.optional(),
     branch: gitBranch.optional(),
     port: z.number().int().min(1).max(65535).optional(),
+    /** Where the service mounts its own data volume (`nd-svc-<slug>-data`). */
+    volumeMount: containerPath.optional(),
+    /** N14: the service's build settings. */
+    build: instanceSpecBuild.optional(),
+    /** N14: environment variables whose whole value is a secret reference, resolved at the deploy. */
+    secrets: z.record(envVarName.max(100), secretReference).optional(),
+    /** N14: more volumes mounted into the service. */
+    volumes: z.array(instanceSpecVolume).max(20).optional(),
     /** Hostnames routed to the service (path `/`). */
     domains: z.array(z.string().min(3).max(253)).max(50).default([]),
     /** N14: the databases whose connection strings the service gets. */
@@ -117,8 +181,8 @@ export type GitopsConfigInput = z.infer<typeof gitopsConfigInput>;
 export type GitopsConfig = z.output<typeof gitopsConfigInput>;
 
 export interface GitopsDriftItem {
-  kind: 'project' | 'service' | 'domain' | 'grant' | 'database' | 'attachment';
-  /** `shop`, `shop/api`, `shop/api/api.example.com`, `shop/bob@example.com`, `shop/orders` (a database), `shop/api/orders` (an attachment). */
+  kind: 'project' | 'service' | 'domain' | 'grant' | 'database' | 'attachment' | 'volume' | 'secret';
+  /** `shop`, `shop/api`, `shop/api/api.example.com`, `shop/bob@example.com`, `shop/orders` (a database), `shop/api/orders` (an attachment), `shop/api/uploads` (a volume, by its label or its name), `shop/api/API_KEY` (a secret reference). */
   key: string;
   /** missing: in the file, not here. extra: here, not in the file. changed: both, different. */
   change: 'missing' | 'extra' | 'changed';

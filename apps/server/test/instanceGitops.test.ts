@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: literal secret references under test, not templates
 /**
  * G5.3 instance GitOps: the file's rules, the drift against a migrated
  * instance, the export round trip, and applying through the API (the
@@ -7,7 +8,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { accessGrants, databaseAttachments, databases, domains, projects, servers, serviceProjects, services, users, workspaces, type DB } from '@ninedeploy/db';
+import { eq } from 'drizzle-orm';
+import { accessGrants, buildConfigs, databaseAttachments, databases, domains, envVars, projects, serviceVolumeAttachments, servers, serviceProjects, services, users, workspaces, type DB } from '@ninedeploy/db';
 
 vi.hoisted(() => {
   process.env['NINEDEPLOY_MASTER_KEY'] = 'ab'.repeat(32);
@@ -15,6 +17,7 @@ vi.hoisted(() => {
 vi.mock('../src/lib/audit.js', () => ({ audit: vi.fn(async () => undefined) }));
 
 const lib = await import('../src/lib/instanceGitops.js');
+const { encrypt } = await import('../src/lib/crypto.js');
 const { instanceGitopsRoutes } = await import('../src/modules/instanceGitops.js');
 const { buildTestApp, asUser } = await import('./helpers.js');
 const { closeMigratedDb, migratedDb } = await import('./lib/githubAppKit.js');
@@ -196,6 +199,176 @@ projects:
     expect(text).not.toContain('orders-pr-12');
     expect(text).not.toContain('api-pr-12');
     expect(lib.computeDrift(lib.parseInstanceSpec(text), live)).toEqual([]);
+  });
+
+  it('N14: refuses a volume twice, two volumes at one path, one where the service mounts its own data volume, a volume that is neither made nor named, and a secret that is not one reference', () => {
+    const file = (service: string) => `version: "1"\nprojects:\n  - slug: a\n    name: Aa\n    services:\n      - { slug: api, ${service} }\n`;
+    const said = (service: string) => {
+      try {
+        lib.parseInstanceSpec(file(service));
+      } catch (err) {
+        return err instanceof Error ? err.message : String(err);
+      }
+      return '';
+    };
+    expect(said('volumes: [{ create: uploads, path: /a }, { create: uploads, path: /b }]')).toMatch(/mounts the volume with label uploads on service api twice/);
+    expect(said('volumes: [{ create: a, path: /x }, { name: nd-svc-web-data, path: /x }]')).toMatch(/mounts two volumes at \/x on service api/);
+    expect(said('volumeMount: /data, volumes: [{ create: a, path: /data }]')).toMatch(/mounts a volume at \/data on service api, where the service mounts its own data volume/);
+    expect(said('volumes: [{ path: /x }]')).toMatch(/exactly one of create and name/);
+    expect(said('volumes: [{ create: a, name: nd-svc-web-data, path: /x }]')).toMatch(/exactly one of create and name/);
+    expect(said('volumes: [{ name: random-vol, path: /x }]')).toMatch(/a managed volume/);
+    expect(said('volumes: [{ create: a }]')).toMatch(/invalid/);
+    expect(said('volumes: [{ create: Uploads, path: /x }]')).toMatch(/lowercase letters/);
+    expect(said('volumeMount: data')).toMatch(/invalid/);
+    // A value that is not one whole reference: refused by the file's shape, and never said back (what was written
+    // there may be a secret). A reference of a provider the panel does not know is refused by the panel's own rule.
+    expect(said('secrets: { API_KEY: hunter2 }')).toMatch(/one secret reference/);
+    expect(said('secrets: { API_KEY: hunter2 }')).not.toContain('hunter2');
+    expect(said('secrets: { API_KEY: "${{vault:a#b}} and more" }')).toMatch(/one secret reference/);
+    expect(said('secrets: { API_KEY: "${{foo:bar}}" }')).toMatch(/variable API_KEY a value that is not one secret reference/);
+    expect(said('secrets: { API_KEY: "${{gcp:proj/key}}" }')).toMatch(/not one secret reference/);
+    expect(said('secrets: { "MY KEY": "${{vault:a#b}}" }')).toMatch(/invalid/);
+    // The build: what the service routes take, and no other key.
+    for (const bad of ['build: { buildPack: herokuish }', 'build: { baseDir: ../x }', 'build: { restartPolicy: sometimes }', 'build: { buildTarget: 1stage }', 'build: { dockerfile: x }']) {
+      expect(said(bad), bad).toMatch(/invalid/);
+    }
+    // What reads back is what the file said.
+    const api = lib.parseInstanceSpec(
+      file('volumeMount: /data, build: { buildPack: dockerfile, buildArgs: [NODE_ENV], preDeployCmd: null, stopGraceSeconds: 20 }, secrets: { B_KEY: "${{aws:prod/aws}}", A_KEY: "${{vault:p/f#x}}" }, volumes: [{ create: uploads, path: /app/uploads }, { name: nd-db-orders-data, path: /shared, readOnly: true }]'),
+    ).projects[0]!.services[0]!;
+    expect(api.volumeMount).toBe('/data');
+    expect(api.build).toEqual({ buildPack: 'dockerfile', buildArgs: ['NODE_ENV'], preDeployCmd: null, stopGraceSeconds: 20 });
+    expect(api.secrets).toEqual({ B_KEY: '${{aws:prod/aws}}', A_KEY: '${{vault:p/f#x}}' });
+    expect(api.volumes).toEqual([{ create: 'uploads', path: '/app/uploads' }, { name: 'nd-db-orders-data', path: '/shared', readOnly: true }]);
+  });
+
+  it('N14: reports build keys, secret references and volumes as missing, changed and extra', async () => {
+    await db.update(services).set({ volumeMount: '/data' }).where(eq(services.id, 5));
+    await db.insert(buildConfigs).values({ serviceId: 5, buildPack: 'nixpacks', installCmd: 'pnpm install', staticSpa: false, buildArgs: ['B', 'A'], restartPolicy: 'always' } as never);
+    await db.insert(envVars).values([
+      { id: 1, serviceId: 5, key: 'API_KEY', valueEncrypted: encrypt('${{vault:prod/api#key}}'), isSecret: false },
+      { id: 2, serviceId: 5, key: 'OLD_KEY', valueEncrypted: encrypt('${{aws:old/token}}'), isSecret: true },
+      // Of the project, not of a service: not the file's.
+      { id: 5, serviceId: null, scope: 'project', scopeKey: 10, key: 'PROJECT_KEY', valueEncrypted: encrypt('${{vault:p#k}}'), isSecret: false },
+      { id: 6, serviceId: 5, key: 'GONE_KEY', valueEncrypted: encrypt('${{ssm:/x}}'), isSecret: false },
+    ] as never);
+    await db.insert(serviceVolumeAttachments).values([
+      { id: 1, serviceId: 5, volumeName: 'nd-svc-api-uploads', containerPath: '/app/uploads', readOnly: false },
+      { id: 2, serviceId: 5, volumeName: 'nd-svc-web-data', containerPath: '/shared', readOnly: true },
+      { id: 3, serviceId: 5, volumeName: 'nd-svc-api-logs', containerPath: '/logs', readOnly: true },
+    ] as never);
+    const drift = lib.computeDrift(
+      lib.parseInstanceSpec(`version: "1"
+projects:
+  - slug: shop
+    name: Shop
+    services:
+      - slug: api
+        volumeMount: /data
+        build: { buildPack: dockerfile, dockerfilePath: Dockerfile, buildArgs: [A, B] }
+        secrets: { API_KEY: "\${{vault:prod/api#key}}", NEW_KEY: "\${{gcp:proj-new}}", OLD_KEY: "\${{aws:new/token}}" }
+        volumes:
+          - { create: uploads, path: /app/uploads }
+          - { name: nd-svc-web-data, path: /shared2 }
+          - { create: cache, path: /cache }
+      - slug: fresh
+        image: nginx:1.27
+        secrets: { A_KEY: "\${{vault:a#b}}" }
+        volumes: [{ create: uploads, path: /data }]
+    grants: []
+`),
+      (await lib.loadLive(db)).spec,
+    );
+    expect(drift.map((d) => `${d.change} ${d.kind} ${d.key}`).sort()).toEqual(
+      [
+        'changed service shop/api',
+        'changed secret shop/api/OLD_KEY',
+        'missing secret shop/api/NEW_KEY',
+        'extra secret shop/api/GONE_KEY',
+        'changed volume shop/api/nd-svc-web-data',
+        'missing volume shop/api/cache',
+        'extra volume shop/api/logs',
+        'missing service shop/fresh',
+        'missing secret shop/fresh/A_KEY',
+        'missing volume shop/fresh/uploads',
+        'extra domain shop/api/old.example.com',
+        'extra grant shop/bob@example.com',
+        'extra project legacy',
+      ].sort(),
+    );
+    // Only the build keys the file names are compared, each as `build.<key>`; the build arguments as a set.
+    expect(drift.find((d) => d.key === 'shop/api')?.fields).toEqual([
+      { field: 'build.buildPack', desired: 'dockerfile', actual: 'nixpacks' },
+      { field: 'build.dockerfilePath', desired: 'Dockerfile', actual: null },
+    ]);
+    // The reference the instance holds is not said back.
+    expect(drift.find((d) => d.key === 'shop/api/OLD_KEY')?.fields).toEqual([{ field: 'reference', desired: '${{aws:new/token}}', actual: 'another reference' }]);
+    expect(JSON.stringify(drift)).not.toContain('${{aws:old/token}}');
+    // The path, and the access: the file says nothing of read-only, so it asks for a volume it can write to.
+    expect(drift.find((d) => d.key === 'shop/api/nd-svc-web-data')?.fields).toEqual([
+      { field: 'path', desired: '/shared2', actual: '/shared' },
+      { field: 'readOnly', desired: false, actual: true },
+    ]);
+    // The same file against itself: nothing.
+    const live = (await lib.loadLive(db)).spec;
+    expect(lib.computeDrift(live, live)).toEqual([]);
+  });
+
+  it('N14: exports the build settings that differ from an unset build, secret references and no other variable, and volumes by their label or their name; the file reads back without drift', async () => {
+    await db.update(services).set({ volumeMount: '/data' }).where(eq(services.id, 5));
+    await db.insert(services).values([
+      { id: 6, name: 'shop', slug: 'shop', type: 'docker', branch: 'main', ownerUserId: 1, image: 'nginx:1.27' },
+      // Its slug is how `nd-svc-shop-api-uploads` begins: that volume is its own, or the next service's.
+      { id: 7, name: 'shop-api', slug: 'shop-api', type: 'docker', branch: 'main', ownerUserId: 1, image: 'nginx:1.27' },
+    ] as never);
+    await db.insert(serviceProjects).values([{ serviceId: 6, projectId: 10 }, { serviceId: 7, projectId: 10 }] as never);
+    await db.insert(buildConfigs).values({ serviceId: 5, buildPack: 'dockerfile', dockerfilePath: 'Dockerfile.app', staticSpa: false, buildArgs: ['B', 'A'], stopGraceSeconds: 20, postDeployCmd: 'echo done' } as never);
+    // What a service created with no build holds: nothing the file writes.
+    await db.insert(buildConfigs).values({ serviceId: 7 } as never);
+    await db.insert(envVars).values([
+      // The variable's own classification is not the file's: a reference is one whatever the panel calls it.
+      { id: 1, serviceId: 5, key: 'Z_KEY', valueEncrypted: encrypt('${{vault:prod/api#key}}'), isSecret: true },
+      { id: 2, serviceId: 5, key: 'A_KEY', valueEncrypted: encrypt('${{aws:prod/aws}}'), isSecret: false },
+      { id: 3, serviceId: 5, key: 'PLAIN', valueEncrypted: encrypt('hello'), isSecret: false },
+      { id: 4, serviceId: 5, key: 'HIDDEN', valueEncrypted: encrypt('topsecret'), isSecret: true },
+      { id: 5, serviceId: 5, key: 'MIXED', valueEncrypted: encrypt('prefix-${{vault:x#y}}'), isSecret: false },
+      { id: 6, serviceId: null, scope: 'project', scopeKey: 10, key: 'PROJECT_KEY', valueEncrypted: encrypt('${{vault:p#k}}'), isSecret: false },
+      // A value the panel cannot read today, and a row of no service: neither is the file's, and nothing of them is
+      // written. (A row of a service that is gone cannot exist: the key is enforced and a deletion cascades.)
+      { id: 7, serviceId: 5, key: 'BROKEN', valueEncrypted: 'not-a-cipher', isSecret: true },
+      { id: 8, serviceId: null, scope: 'service', scopeKey: 8, key: 'ORPHAN', valueEncrypted: encrypt('${{vault:orphan#k}}'), isSecret: false },
+    ] as never);
+    await db.insert(serviceVolumeAttachments).values([
+      { id: 1, serviceId: 5, volumeName: 'nd-svc-api-uploads', containerPath: '/app/uploads', readOnly: false },
+      // Another service's data volume, and a database's: by name.
+      { id: 2, serviceId: 5, volumeName: 'nd-svc-web-data', containerPath: '/shared', readOnly: true },
+      { id: 3, serviceId: 5, volumeName: 'nd-db-orders-data', containerPath: '/mnt/orders', readOnly: true },
+      { id: 4, serviceId: 6, volumeName: 'nd-svc-shop-api-uploads', containerPath: '/theirs', readOnly: false },
+      { id: 5, serviceId: 6, volumeName: 'nd-svc-shop-uploads', containerPath: '/mine', readOnly: false },
+    ] as never);
+    const instance = await lib.loadLive(db);
+    const [api, own, neighbour] = instance.spec.projects.find((p) => p.slug === 'shop')!.services;
+    expect(api).toMatchObject({ volumeMount: '/data', build: { buildPack: 'dockerfile', dockerfilePath: 'Dockerfile.app', staticSpa: false, buildArgs: ['A', 'B'], stopGraceSeconds: 20, postDeployCmd: 'echo done' } });
+    expect(api!.secrets).toEqual({ A_KEY: '${{aws:prod/aws}}', Z_KEY: '${{vault:prod/api#key}}' });
+    expect(api!.volumes).toEqual([
+      { name: 'nd-db-orders-data', path: '/mnt/orders', readOnly: true },
+      { create: 'uploads', path: '/app/uploads' },
+      { name: 'nd-svc-web-data', path: '/shared', readOnly: true },
+    ]);
+    expect(own!.volumes).toEqual([{ name: 'nd-svc-shop-api-uploads', path: '/theirs' }, { create: 'uploads', path: '/mine' }]);
+    // A service whose build was never set has no `build`; one with no variable and no volume has neither.
+    expect(own).not.toHaveProperty('build');
+    expect(own).not.toHaveProperty('secrets');
+    expect(neighbour).not.toHaveProperty('build');
+    expect(instance.volumeIds.get('api/nd-svc-api-uploads')).toEqual({ id: 1 });
+    const text = lib.renderInstanceSpec(instance.spec);
+    expect(text).toContain('volumeMount: /data');
+    expect(text).toContain('buildPack: dockerfile');
+    expect(text).toContain('Z_KEY: ${{vault:prod/api#key}}');
+    expect(text).toContain('create: uploads');
+    expect(text).toContain('name: nd-db-orders-data');
+    for (const value of ['hello', 'topsecret', 'prefix-', 'PROJECT_KEY', 'installCmd', 'buildPack: auto', 'not-a-cipher', 'ORPHAN']) expect(text, value).not.toContain(value);
+    expect(lib.computeDrift(lib.parseInstanceSpec(text), instance.spec)).toEqual([]);
   });
 
   it('does not follow a symlink out of the repository', async () => {
@@ -505,6 +678,110 @@ projects:
     // Nothing of it was made.
     expect(await db.query.databases.findMany()).toEqual([]);
     expect(await db.query.services.findMany({ where: (s, { eq }) => eq(s.slug, 'worker') })).toEqual([]);
+    await a.close();
+  });
+
+  it('N14: build settings, secret references and volumes are planned and applied through the routes, with the refusals the file and the instance already tell', async () => {
+    await db.update(services).set({ volumeMount: '/data' }).where(eq(services.id, 5));
+    await db.insert(buildConfigs).values({ serviceId: 5, buildPack: 'nixpacks', installCmd: 'pnpm install', buildArgs: ['OLD'] } as never);
+    await db.insert(envVars).values({ id: 1, serviceId: 5, key: 'TOKEN', valueEncrypted: encrypt('${{aws:old/token}}'), isSecret: true } as never);
+    await db.insert(serviceVolumeAttachments).values([
+      { id: 3, serviceId: 5, volumeName: 'nd-svc-api-cache', containerPath: '/cache', readOnly: false },
+      { id: 4, serviceId: 5, volumeName: 'nd-svc-api-logs', containerPath: '/logs', readOnly: false },
+      { id: 5, serviceId: 5, volumeName: 'nd-svc-api-metrics', containerPath: '/metrics', readOnly: false },
+    ] as never);
+    // `old` is mounted where the service mounts its own data volume today; the file moves that to /data2 first.
+    const file = `version: "1"
+projects:
+  - slug: shop
+    name: Shop
+    services:
+      - slug: api
+        volumeMount: /data2
+        build: { buildPack: dockerfile, buildArgs: [Z, A], installCmd: pnpm i }
+        secrets: { API_KEY: "\${{vault:prod/api#key}}", TOKEN: "\${{aws:prod/token}}" }
+        volumes:
+          - { create: logs, path: /logs, readOnly: true }
+          - { create: metrics, path: /metrics2 }
+          - { name: nd-svc-web-data, path: /cache }
+          - { create: uploads, path: /app/uploads }
+          - { create: old, path: /data }
+      - slug: fresh
+        image: nginx:1.27
+        volumeMount: /data
+        build: { buildPack: static, outputDir: dist, staticSpa: false }
+        secrets: { A_KEY: "\${{vault:a#b}}" }
+        volumes: [{ create: uploads, path: /app/uploads }]
+    grants: []
+`;
+    const calls: Array<[string, string, unknown]> = [];
+    const a = await app(repo({ 'ninedeploy-instance.yaml': file }), calls);
+    await a.inject({ method: 'PUT', url: '/gitops', headers: asUser(1), payload: CFG });
+    // The plan sees what its own steps would make: the data volume moved to /data2, so /data is free.
+    const plan = (await a.inject({ method: 'POST', url: '/gitops/plan', headers: asUser(1) })).json() as { steps: Array<Record<string, unknown>>; check: { drift: Array<{ change: string; kind: string; key: string }> } };
+    const brief = (s: Record<string, unknown>) => `${s['item']}|${s['action']}|${JSON.stringify(s['change'])}|${s['refusal'] ?? ''}`;
+    expect(plan.steps.map(brief)).toEqual([
+      'update service shop/api|update|{"volumeMount":"/data2"}|',
+      'create service shop/fresh|create|{"name":"fresh","type":"docker","image":"nginx:1.27","volumeMount":"/data","build":{"buildPack":"static","outputDir":"dist"}}|',
+      'update build of shop/api|update|{"build":{"buildPack":"dockerfile","installCmd":"pnpm i","buildArgs":["A","Z"]}}|',
+      // The create route takes every build key but the single-page fallback: it follows as a patch.
+      'update build of shop/fresh|update|{"build":{"staticSpa":false}}|',
+      'add secret API_KEY on shop/api|create|{"name":"API_KEY","reference":"${{vault:prod/api#key}}"}|',
+      'update secret TOKEN on shop/api|update|{"name":"TOKEN","reference":"${{aws:prod/token}}"}|',
+      'add secret A_KEY on shop/fresh|create|{"name":"A_KEY","reference":"${{vault:a#b}}"}|',
+      'set volume logs on shop/api read-only|update|{"volume":"logs","readOnly":true}|',
+      'move volume metrics on shop/api to /metrics2|update|{"volume":"metrics","path":"/metrics2","was":"/metrics"}|',
+      'attach volume nd-svc-web-data to shop/api at /cache|attach|{"volume":"nd-svc-web-data","path":"/cache"}|Path /cache is taken on shop/api by volume cache',
+      'attach volume uploads to shop/api at /app/uploads|attach|{"volume":"uploads","path":"/app/uploads"}|',
+      'attach volume old to shop/api at /data|attach|{"volume":"old","path":"/data"}|',
+      'attach volume uploads to shop/fresh at /app/uploads|attach|{"volume":"uploads","path":"/app/uploads"}|',
+    ]);
+    expect(plan.steps.map((s) => s['kind'])).toEqual(['service', 'service', 'service', 'service', 'secret', 'secret', 'secret', 'volume', 'volume', 'volume', 'volume', 'volume', 'volume']);
+    expect(plan.check.drift.map((d) => `${d.change} ${d.kind} ${d.key}`)).toEqual(
+      expect.arrayContaining([
+        'changed service shop/api',
+        'changed secret shop/api/TOKEN',
+        'missing secret shop/api/API_KEY',
+        'changed volume shop/api/logs',
+        'changed volume shop/api/metrics',
+        'extra volume shop/api/cache',
+        'missing volume shop/api/uploads',
+        'missing volume shop/api/nd-svc-web-data',
+        'missing volume shop/api/old',
+        'missing service shop/fresh',
+        'missing secret shop/fresh/A_KEY',
+        'missing volume shop/fresh/uploads',
+      ]),
+    );
+    expect(calls).toEqual([]);
+    // Applying: the same steps against the instance as the stand-ins leave it (nothing is made here), so what
+    // depended on an earlier step is refused where it stood, and the rest is asked of the routes. The build of a
+    // service that was not made has nothing to patch: its creation is what was reported.
+    const applied = (await a.inject({ method: 'POST', url: '/gitops/apply', headers: asUser(1) })).json() as { steps: Array<{ item: string; ok: boolean; error?: string }> };
+    expect(applied.steps.map((s) => `${s.ok ? 'ok ' : 'no '}${s.item}${s.ok ? '' : ` — ${s.error}`}`)).toEqual([
+      'ok update service shop/api',
+      'ok create service shop/fresh',
+      'ok update build of shop/api',
+      'ok add secret API_KEY on shop/api',
+      'ok update secret TOKEN on shop/api',
+      'no add secret A_KEY on shop/fresh — Service shop/fresh is not created',
+      'ok set volume logs on shop/api read-only',
+      'ok move volume metrics on shop/api to /metrics2',
+      'no attach volume nd-svc-web-data to shop/api at /cache — Path /cache is taken on shop/api by volume cache',
+      'ok attach volume uploads to shop/api at /app/uploads',
+      'no attach volume old to shop/api at /data — Path /data is where shop/api mounts its own data volume',
+      'no attach volume uploads to shop/fresh at /app/uploads — Service shop/fresh is not created',
+    ]);
+    expect(calls).toEqual([
+      ['PATCH', '/v1/services/5', { volumeMount: '/data2' }],
+      ['POST', '/v1/services', { name: 'fresh', slug: 'fresh', type: 'docker', tagProjectIds: [10], image: 'nginx:1.27', volumeMount: '/data', build: { buildPack: 'static', outputDir: 'dist' } }],
+      ['PATCH', '/v1/services/5', { build: { buildPack: 'dockerfile', installCmd: 'pnpm i', buildArgs: ['A', 'Z'] } }],
+      ['POST', '/v1/services/5/env', { key: 'API_KEY', value: '${{vault:prod/api#key}}', overwriteExisting: true }],
+      ['POST', '/v1/services/5/env', { key: 'TOKEN', value: '${{aws:prod/token}}', overwriteExisting: true }],
+      ['PATCH', '/v1/services/5/volumes/4', { readOnly: true }],
+      ['PATCH', '/v1/services/5/volumes/5', { containerPath: '/metrics2' }],
+      ['POST', '/v1/services/5/volumes', { create: { label: 'uploads' }, containerPath: '/app/uploads' }],
+    ]);
     await a.close();
   });
 

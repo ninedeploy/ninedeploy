@@ -2,7 +2,7 @@ import { closeSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, read
 import path from 'node:path';
 import yaml from 'js-yaml';
 import { and, eq, isNull, isNotNull } from 'drizzle-orm';
-import { accessGrants, databaseAttachments, databases, domains, projects, servers, serviceProjects, services, settings, users, workspaces, type DB } from '@ninedeploy/db';
+import { accessGrants, buildConfigs, databaseAttachments, databases, domains, envVars, projects, servers, serviceVolumeAttachments, serviceProjects, services, settings, users, workspaces, type DB } from '@ninedeploy/db';
 import {
   instanceSpec,
   scanForSecrets,
@@ -10,14 +10,18 @@ import {
   type GitopsConfig,
   type GitopsDriftItem,
   type InstanceSpec,
+  type InstanceSpecBuild,
   type InstanceSpecDatabase,
   type InstanceSpecProject,
   type InstanceSpecService,
+  type InstanceSpecVolume,
 } from '@ninedeploy/schemas';
 import { config } from '../config.js';
 import { aliasFor } from './databaseAlias.js';
 import { classifyCloneFailure, displayRepoUrl, redactGitOutput } from './cloneFailure.js';
+import { decrypt } from './crypto.js';
 import { checkoutCommit, type CloneCreds } from './git.js';
+import { findSecretRefs } from './secretRefs.js';
 import { getSettingJson, setSettingJson } from './settings.js';
 import { slugify } from './slug.js';
 import { resolveCloneCreds } from './sourceCreds.js';
@@ -107,6 +111,23 @@ export function parseInstanceSpec(text: string): InstanceSpec {
       for (const a of s.databases ?? []) {
         if (attached.has(a.slug)) throw new Error(`The instance file attaches database ${a.slug} to service ${s.slug} twice`);
         attached.add(a.slug);
+      }
+      // N14: a volume once and a path once, as the panel's own unique keys are; never where the
+      // service mounts its own data volume (the attach route refuses it).
+      const mounted = new Set<string>();
+      const paths = new Set<string>();
+      for (const v of s.volumes ?? []) {
+        const volume = v.create !== undefined ? `label ${v.create}` : `name ${v.name ?? ''}`;
+        if (mounted.has(volume)) throw new Error(`The instance file mounts the volume with ${volume} on service ${s.slug} twice`);
+        mounted.add(volume);
+        if (paths.has(v.path)) throw new Error(`The instance file mounts two volumes at ${v.path} on service ${s.slug}`);
+        paths.add(v.path);
+        if (v.path === s.volumeMount) throw new Error(`The instance file mounts a volume at ${v.path} on service ${s.slug}, where the service mounts its own data volume`);
+      }
+      // N14: a variable is the file's only as one whole secret reference. The value is never said back:
+      // what was written there may be a secret that belongs in the panel.
+      for (const [name, value] of Object.entries(s.secrets ?? {})) {
+        if (!isSecretReference(value)) throw new Error(`The instance file gives service ${s.slug} the variable ${name} a value that is not one secret reference: keep values in the panel and write the reference, as \${{vault:path#field}}`);
       }
     }
     // N14: a database's slug is unique across the instance, as the panel's is; and the panel derives
@@ -232,6 +253,69 @@ async function readSpecOnce(db: DB, cfg: GitopsConfig, deps: GitopsDeps): Promis
   }
 }
 
+/** True when the whole value is one secret reference: all the file may carry of a variable. */
+export const isSecretReference = (value: string): boolean => findSecretRefs(value)[0]?.raw === value;
+
+type BuildKey = keyof InstanceSpecBuild;
+type BuildValue = string | number | boolean | string[] | null;
+const BUILD_KEYS: ReadonlyArray<BuildKey> = ['buildPack', 'baseDir', 'installCmd', 'buildCmd', 'startCmd', 'dockerfilePath', 'outputDir', 'staticSpa', 'buildTarget', 'buildArgs', 'preDeployCmd', 'postDeployCmd', 'preStopCmd', 'restartPolicy', 'stopGraceSeconds'];
+/** What a service holds whose build was never set: the values the file leaves out. */
+const BUILD_DEFAULTS: Record<BuildKey, BuildValue> = {
+  buildPack: 'auto', baseDir: '/', installCmd: null, buildCmd: null, startCmd: null, dockerfilePath: null, outputDir: null, staticSpa: true,
+  buildTarget: null, buildArgs: [], preDeployCmd: null, postDeployCmd: null, preStopCmd: null, restartPolicy: 'unless-stopped', stopGraceSeconds: 5,
+};
+
+/** What the instance holds for one build key: the row's value, or what an unset one means. */
+export function buildValue(build: Partial<Record<BuildKey, unknown>> | undefined, key: BuildKey): BuildValue {
+  const value = build?.[key];
+  if (value === undefined || value === null || value === '') return BUILD_DEFAULTS[key];
+  return value as BuildValue;
+}
+const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(Array.isArray(a) ? [...a].sort() : a) === JSON.stringify(Array.isArray(b) ? [...b].sort() : b);
+
+/** Which build keys the file names with another value than the instance holds, and what to write. */
+export function changedBuild(desired: InstanceSpecBuild | undefined, have: InstanceSpecBuild | undefined): Array<{ key: BuildKey; desired: unknown; actual: BuildValue }> {
+  const out: Array<{ key: BuildKey; desired: unknown; actual: BuildValue }> = [];
+  for (const key of BUILD_KEYS) {
+    const want = desired?.[key];
+    if (want === undefined) continue; // not managed by the file
+    const got = buildValue(have, key);
+    if (!sameValue(want, got)) out.push({ key, desired: want, actual: got });
+  }
+  return out;
+}
+
+/** A build as the file writes it: only what differs from a service that was never set, the build arguments sorted. */
+export function exportBuild(build: Partial<Record<BuildKey, unknown>> | undefined): InstanceSpecBuild | undefined {
+  const out: Record<string, unknown> = {};
+  for (const key of BUILD_KEYS) {
+    const value = buildValue(build, key);
+    if (sameValue(value, BUILD_DEFAULTS[key])) continue;
+    out[key] = Array.isArray(value) ? [...value].sort() : value;
+  }
+  return Object.keys(out).length ? (out as InstanceSpecBuild) : undefined;
+}
+
+/** A build after the given keys are written to it, as the file writes it. */
+export function buildAfter(have: InstanceSpecBuild | undefined, written: Partial<Record<BuildKey, unknown>>): InstanceSpecBuild | undefined {
+  const merged = {} as Record<BuildKey, unknown>;
+  for (const key of BUILD_KEYS) merged[key] = buildValue(have, key);
+  return exportBuild({ ...merged, ...written });
+}
+
+/** The name a volume of the file means: the service's own is `nd-svc-<slug>-<label>`. */
+export const volumeNameOf = (slug: string, v: Pick<InstanceSpecVolume, 'create' | 'name'>): string => (v.create !== undefined ? `nd-svc-${slug}-${v.create}` : v.name!);
+/** How the file names a volume on a service: its label, or its name. */
+export const volumeLabelOf = (v: Pick<InstanceSpecVolume, 'create' | 'name'>): string => v.create ?? v.name!;
+
+/** A volume as the file writes it: the service's own by its label, any other by its name. */
+function volumeAsWritten(volumeName: string, slug: string, slugs: string[], path: string, readOnly: boolean): InstanceSpecVolume {
+  // The longest service slug the name could belong to: `nd-svc-shop-api-uploads` is shop-api's, not shop's with the label `api-uploads`.
+  const owner = slugs.filter((other) => volumeName.startsWith(`nd-svc-${other}-`)).sort((a, b) => b.length - a.length)[0];
+  const rest = { path, ...(readOnly ? { readOnly: true } : {}) };
+  return owner === slug ? { create: volumeName.slice(`nd-svc-${slug}-`.length), ...rest } : { name: volumeName, ...rest };
+}
+
 /** The live instance, with the ids applying needs. */
 export interface LiveInstance {
   spec: InstanceSpec;
@@ -247,10 +331,12 @@ export interface LiveInstance {
   databaseIds: Map<string, { id: number; projectId: number | null; engine: string }>;
   attachmentIds: Map<string, { id: number; alias: string }>;
   nodeNames: Map<number, string>;
+  /** N14: a service's volume attachments, by service slug and volume name. */
+  volumeIds: Map<string, { id: number }>;
 }
 
 export async function loadLive(db: DB): Promise<LiveInstance> {
-  const [ws, projectRows, tags, serviceRows, domainRows, grantRows, databaseRows, attachmentRows, nodeRows] = await Promise.all([
+  const [ws, projectRows, tags, serviceRows, domainRows, grantRows, databaseRows, attachmentRows, nodeRows, buildRows, volumeRows, envRows] = await Promise.all([
     db.select({ id: workspaces.id, slug: workspaces.slug }).from(workspaces),
     db.select().from(projects),
     db.select().from(serviceProjects),
@@ -277,6 +363,11 @@ export async function loadLive(db: DB): Promise<LiveInstance> {
       .where(and(isNull(databases.previewCopyOf), isNull(databases.previewServiceId))),
     db.select({ id: databaseAttachments.id, serviceId: databaseAttachments.serviceId, databaseId: databaseAttachments.databaseId, alias: databaseAttachments.envAlias }).from(databaseAttachments),
     db.select({ id: servers.id, name: servers.name }).from(servers),
+    // N14: every service's build settings, the volumes mounted into services (a service's own data volume is its
+    // `volumeMount`), and its variables. Only a variable that is one whole secret reference is the file's.
+    db.select().from(buildConfigs),
+    db.select({ id: serviceVolumeAttachments.id, serviceId: serviceVolumeAttachments.serviceId, volumeName: serviceVolumeAttachments.volumeName, containerPath: serviceVolumeAttachments.containerPath, readOnly: serviceVolumeAttachments.readOnly }).from(serviceVolumeAttachments),
+    db.select({ serviceId: envVars.serviceId, key: envVars.key, valueEncrypted: envVars.valueEncrypted }).from(envVars).where(eq(envVars.scope, 'service')),
   ]);
   const wsSlug = new Map(ws.map((w) => [w.id, w.slug]));
   const svcById = new Map(serviceRows.map((s) => [s.id, s]));
@@ -294,7 +385,25 @@ export async function loadLive(db: DB): Promise<LiveInstance> {
         .map((a) => [`${svcById.get(a.serviceId)!.slug}/${databaseRows.find((d) => d.id === a.databaseId)!.slug}`, { id: a.id, alias: a.alias }]),
     ),
     nodeNames,
+    volumeIds: new Map(),
   };
+  // N14: build settings by service, and each service's variables that are one whole secret reference.
+  // Another variable is read here and written nowhere: its value stays in the panel.
+  const buildByService = new Map(buildRows.map((b) => [b.serviceId, b]));
+  const secretsByService = new Map<number, Array<[string, string]>>();
+  for (const e of envRows) {
+    // A variable of no service (project scope) is not a service's own.
+    if (e.serviceId === null || !svcById.has(e.serviceId)) continue;
+    let value: string;
+    try {
+      value = decrypt(e.valueEncrypted);
+    } catch {
+      continue; // a value the panel cannot read today is not the file's
+    }
+    if (!isSecretReference(value)) continue;
+    secretsByService.set(e.serviceId!, [...(secretsByService.get(e.serviceId!) ?? []), [e.key, value]]);
+  }
+  const slugs = serviceRows.map((s) => s.slug);
   for (const p of [...projectRows].sort((a, b) => a.slug.localeCompare(b.slug))) {
     live.projectIds.set(p.slug, { id: p.id, workspaceId: p.workspaceId ?? null });
     const svcs: InstanceSpecService[] = tags
@@ -307,6 +416,15 @@ export async function loadLive(db: DB): Promise<LiveInstance> {
           .filter((a) => a.serviceId === s.id)
           .map((a) => ({ slug: databaseRows.find((d) => d.id === a.databaseId)!.slug, alias: a.alias }))
           .sort((a, b) => a.slug.localeCompare(b.slug));
+        const build = exportBuild(buildByService.get(s.id));
+        const secretRows = (secretsByService.get(s.id) ?? []).sort((a, b) => a[0].localeCompare(b[0]));
+        const mounted = volumeRows
+          .filter((a) => a.serviceId === s.id)
+          .sort((a, b) => a.volumeName.localeCompare(b.volumeName))
+          .map((a) => {
+            live.volumeIds.set(`${s.slug}/${a.volumeName}`, { id: a.id });
+            return volumeAsWritten(a.volumeName, s.slug, slugs, a.containerPath, a.readOnly);
+          });
         return {
           slug: s.slug,
           name: s.name,
@@ -315,6 +433,10 @@ export async function loadLive(db: DB): Promise<LiveInstance> {
           ...(s.repoUrl ? { repoUrl: s.repoUrl } : {}),
           ...(s.repoUrl && s.branch ? { branch: s.branch } : {}),
           ...(s.port ? { port: s.port } : {}),
+          ...(s.volumeMount ? { volumeMount: s.volumeMount } : {}),
+          ...(build ? { build } : {}),
+          ...(secretRows.length ? { secrets: Object.fromEntries(secretRows) } : {}),
+          ...(mounted.length ? { volumes: mounted } : {}),
           domains: domainRows.filter((d) => d.serviceId === s.id && d.path === '/').map((d) => d.hostname).sort(),
           ...(attached.length ? { databases: attached } : {}),
         };
@@ -358,7 +480,11 @@ export function renderInstanceSpec(spec: InstanceSpec): string {
   return `# NineDeploy instance file (G5.3). Secrets stay in the panel.\n${yaml.dump(spec, { noRefs: true, lineWidth: 120, sortKeys: false })}`;
 }
 
-const SERVICE_FIELDS = ['name', 'type', 'image', 'repoUrl', 'branch', 'port'] as const;
+const SERVICE_FIELDS = ['name', 'type', 'image', 'repoUrl', 'branch', 'port', 'volumeMount'] as const;
+/** The service fields a step patches (the name is said as the file says it, not as the route is asked). */
+export const SERVICE_PATCH_FIELDS = ['name', 'type', 'image', 'repoUrl', 'branch', 'port', 'volumeMount'] as const;
+/** A service's secret references, by name. */
+const secretNames = (s: InstanceSpecService): string[] => Object.keys(s.secrets ?? {}).sort((a, b) => a.localeCompare(b));
 /** What is compared on a database. `name` is not among them: it is what a database is created with, never what renames it. */
 const DATABASE_FIELDS = ['engine', 'version', 'node'] as const;
 
@@ -404,9 +530,13 @@ export function computeDrift(desired: InstanceSpec, live: InstanceSpec): GitopsD
         drift.push({ kind: 'service', key, change: 'missing' });
         for (const d of s.domains) drift.push({ kind: 'domain', key: `${key}/${d.toLowerCase()}`, change: 'missing' });
         for (const a of s.databases ?? []) drift.push({ kind: 'attachment', key: `${key}/${a.slug}`, change: 'missing' });
+        for (const v of s.volumes ?? []) drift.push({ kind: 'volume', key: `${key}/${volumeLabelOf(v)}`, change: 'missing' });
+        for (const name of secretNames(s)) drift.push({ kind: 'secret', key: `${key}/${name}`, change: 'missing' });
         continue;
       }
       const fields = changedFields<InstanceSpecService>(s, hs, SERVICE_FIELDS);
+      // N14: the build keys the file names, each as `build.<key>`.
+      fields.push(...changedBuild(s.build, hs.build).map((c) => ({ field: `build.${c.key}`, desired: c.desired, actual: c.actual })));
       if (fields.length) drift.push({ kind: 'service', key, change: 'changed', fields });
       const wantHosts = new Set(s.domains.map((d) => d.toLowerCase()));
       const got = new Set(hs.domains.map((d) => d.toLowerCase()));
@@ -424,6 +554,33 @@ export function computeDrift(desired: InstanceSpec, live: InstanceSpec): GitopsD
         else if (alias !== undefined && has !== alias) drift.push({ kind: 'attachment', key: `${key}/${a.slug}`, change: 'changed', fields: [{ field: 'alias', desired: alias, actual: has }] });
       }
       for (const slug of gotAttached.keys()) if (!wantAttached.has(slug)) drift.push({ kind: 'attachment', key: `${key}/${slug}`, change: 'extra' });
+      // N14: secret references. Only a variable that is one whole reference is the file's, here or in the instance.
+      const gotSecrets = hs.secrets ?? {};
+      for (const name of secretNames(s)) {
+        if (!(name in gotSecrets)) drift.push({ kind: 'secret', key: `${key}/${name}`, change: 'missing' });
+        else if (gotSecrets[name] !== s.secrets![name]) {
+          // The reference the instance holds is not said back: it is read where a variable is read, not here.
+          drift.push({ kind: 'secret', key: `${key}/${name}`, change: 'changed', fields: [{ field: 'reference', desired: s.secrets![name], actual: 'another reference' }] });
+        }
+      }
+      for (const name of Object.keys(gotSecrets).sort()) if (!(name in (s.secrets ?? {}))) drift.push({ kind: 'secret', key: `${key}/${name}`, change: 'extra' });
+      // N14: volumes, by the name they mean (the service's own is `nd-svc-<slug>-<label>`).
+      const gotVolumes = new Map((hs.volumes ?? []).map((v) => [volumeNameOf(s.slug, v), v]));
+      const wanted = new Set<string>();
+      for (const v of s.volumes ?? []) {
+        const name = volumeNameOf(s.slug, v);
+        wanted.add(name);
+        const has = gotVolumes.get(name);
+        if (!has) {
+          drift.push({ kind: 'volume', key: `${key}/${volumeLabelOf(v)}`, change: 'missing' });
+          continue;
+        }
+        const moved: Array<{ field: string; desired: unknown; actual: unknown }> = [];
+        if (has.path !== v.path) moved.push({ field: 'path', desired: v.path, actual: has.path });
+        if ((v.readOnly ?? false) !== (has.readOnly ?? false)) moved.push({ field: 'readOnly', desired: v.readOnly ?? false, actual: has.readOnly ?? false });
+        if (moved.length) drift.push({ kind: 'volume', key: `${key}/${volumeLabelOf(v)}`, change: 'changed', fields: moved });
+      }
+      for (const [name, v] of gotVolumes) if (!wanted.has(name)) drift.push({ kind: 'volume', key: `${key}/${volumeLabelOf(v)}`, change: 'extra' });
     }
     for (const hs of have?.services ?? []) {
       if (!want.services.some((s) => s.slug === hs.slug)) drift.push({ kind: 'service', key: `${want.slug}/${hs.slug}`, change: 'extra' });

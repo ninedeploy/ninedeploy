@@ -106,9 +106,6 @@ if (durationsFile) {
   writeFileSync(durationsFile, `${JSON.stringify(durationsDocument(logs.flat(), busyMs, files.length), null, 1)}\n`);
 }
 
-// Every chunk's output goes to the log as the single invocation's did: which files ran, how long
-// each took, and what failed.
-for (const [i, outcome] of outcomes.entries()) console.log(`\n===== ${outcome.line} =====\n${logs[i].join('\n')}`);
 const failed = outcomes.filter((outcome) => !outcome.ok);
 const killed = failed.some((outcome) => outcome.killed);
 const ran = outcomes.reduce((sum, outcome) => sum + outcome.passed, 0);
@@ -144,3 +141,8 @@ if (failed.length) {
   console.log(`\nserver unit suite: ${files.length} files passed in ${minutes()} with ${workers} processes; ${unmet.length ? unmet.join('\n') : 'every coverage floor is met'}`);
   process.exitCode = unmet.length ? 1 : 0;
 }
+
+// Every chunk's output goes to the log as the single invocation's did: which files ran, how long
+// each took, and what failed. After the verdict: a hosted log can lose its tail, and the verdict
+// is what is read.
+for (const [i, outcome] of outcomes.entries()) console.log(`\n===== ${outcome.line} =====\n${logs[i].join('\n')}`);
