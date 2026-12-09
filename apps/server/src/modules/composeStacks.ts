@@ -9,7 +9,7 @@ import { slugify, slugifyWithSuffix } from '../lib/slug.js';
 import { assertSlugVolumeNotRetained } from '../lib/retainedSlugVolume.js';
 import { config } from '../config.js';
 import { materialiseComposeFile } from '../lib/composeWorkspace.js';
-import { composeReleaseOutlook } from '../lib/composeRelease.js';
+import { composeBesideFileReasons, composeReleaseOutlook } from '../lib/composeRelease.js';
 import { getAcmeEmail } from '../engine/proxy.js';
 import {
   preflightCompose,
@@ -59,7 +59,7 @@ export function analyseComposeContent(content: string, port?: number): ComposePr
   const pre = preflightCompose(content);
   interface ComposeDoc { services?: Record<string, unknown> }
   // Nothing to say about a file that cannot run.
-  const noOutlook = { recordable: false, blockers: [], dependsOn: [] };
+  const noOutlook = { recordable: false, blockers: [], dependsOn: [], carries: 0 };
   let parsed: ComposeDoc | null = null;
   try {
     parsed = (yaml.load(content) ?? null) as ComposeDoc | null;
@@ -102,6 +102,9 @@ export function analyseComposeContent(content: string, port?: number): ComposePr
   // `docker compose up` on a file with no services is a no-op that reports
   // success — the deploy would go green with nothing running.
   if (names.length === 0) reasons.push('no services declared');
+  // A secret or config read from a file next to the Compose file cannot be one here (the panel writes that one
+  // file and no other): the deploy would refuse it at its gate, where Docker would mount a folder otherwise.
+  if (names.length > 0) reasons.push(...composeBesideFileReasons((parsed ?? {}) as Record<string, unknown>));
 
   const main = names.length > 0 ? pickMainService(serviceMap, content, port ?? 0) : null;
   return {

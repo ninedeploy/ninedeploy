@@ -135,7 +135,8 @@ export const SERVICE_TAB_TOPICS: Record<string, HelpTopic> = {
         steps: [
           'Edit the YAML and press Save — the server validates it with the same preflight the create wizard runs.',
           'Press Save & redeploy (or redeploy later) — running containers only change on the next deploy.',
-          'Under the editor, read whether the next deploy leaves a restorable release record. A bind or anonymous mount, Compose secrets or configs, a watch rule or a variable with no value keeps the record from being made; releases are recorded on the panel host only.',
+          'Under the editor, read whether the next deploy leaves a restorable release record. A bind or anonymous mount, a secret or config that is not a file on the host, a watch rule or a variable with no value keeps the record from being made; releases are recorded on the panel host only.',
+          'A secret or config the stack reads from a file on the host is carried inside the record, in encrypted form, and a restore puts it back into the container where the service reads it. One read from a file next to the Compose file is refused: a stack in the panel has no other file, so name a file by its absolute path on the host.',
         ],
         tip: 'The routed compose service must still be declared in the file, or the save is refused.',
       },

@@ -11,7 +11,7 @@ describe('composePreview', () => {
   });
 
   it("carries what the file says about its next deploy's record (N14)", () => {
-    const release = { recordable: false, blockers: [{ service: 'web', field: 'volumes', message: 'a bind mount' }], dependsOn: ['PASS'] };
+    const release = { recordable: false, blockers: [{ service: 'web', field: 'volumes', message: 'a bind mount' }], dependsOn: ['PASS'], carries: 0 };
     const response = {
       ok: true,
       reasons: [],
@@ -26,8 +26,19 @@ describe('composePreview', () => {
     expect(composePreviewResponse.parse(response)).toEqual(response);
     expect(composePreviewRelease.parse(response.release)).toEqual(release);
     // A blocker of the whole file has no service; a recordable file has no blocker.
-    expect(composePreviewRelease.parse({ recordable: false, blockers: [{ service: null, field: 'services', message: 'none' }], dependsOn: [] }).blockers[0]!.service).toBeNull();
-    for (const bad of [{ ...response, release: undefined }, { ...response, release: { recordable: 'yes', blockers: [], dependsOn: [] } }, { ...response, release: { recordable: true, blockers: [], dependsOn: 'PASS' } }]) {
+    const wholeFile = { recordable: false, blockers: [{ service: null, field: 'services', message: 'none' }], dependsOn: [], carries: 0 };
+    expect(composePreviewRelease.parse(wholeFile).blockers[0]!.service).toBeNull();
+    // How many files the record would carry (N14): a whole number, never negative, always said.
+    expect(composePreviewRelease.parse({ recordable: true, blockers: [], dependsOn: [], carries: 2 }).carries).toBe(2);
+    const withoutCarries = { ...release, carries: undefined };
+    for (const bad of [
+      { ...response, release: undefined },
+      { ...response, release: { recordable: 'yes', blockers: [], dependsOn: [], carries: 0 } },
+      { ...response, release: { recordable: true, blockers: [], dependsOn: 'PASS', carries: 0 } },
+      { ...response, release: withoutCarries },
+      { ...response, release: { ...release, carries: -1 } },
+      { ...response, release: { ...release, carries: 1.5 } },
+    ]) {
       expect(composePreviewResponse.safeParse(bad).success).toBe(false);
     }
   });

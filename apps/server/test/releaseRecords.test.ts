@@ -20,7 +20,7 @@ let serviceId: number;
 let deploymentId: number;
 const image = `sha256:${'a'.repeat(64)}`;
 const secret = 'release-only-private-$HOME-token';
-const record = () => createComposeRelease({ serviceId, slug: 'recorded-stack', composeService: 'web', runtimeId: 'ndcmp-recorded-stack-web-1', port: 80, healthPath: '/' }, JSON.stringify({ services: { web: { image: 'nginx:alpine', environment: { SECRET: secret } } } }), { web: image });
+const record = async () => createComposeRelease({ serviceId, slug: 'recorded-stack', composeService: 'web', runtimeId: 'ndcmp-recorded-stack-web-1', port: 80, healthPath: '/' }, JSON.stringify({ services: { web: { image: 'nginx:alpine', environment: { SECRET: secret } } } }), { web: image }, async () => null);
 
 beforeEach(async () => {
   docker.capture.mockReset().mockResolvedValue(`${image}\n`);
@@ -48,7 +48,7 @@ const url = (action: string) => `/v1/services/${serviceId}/deploys/${deploymentI
 
 describe('encrypted release persistence and restore API', () => {
   it('distinguishes Docker failure from missing images and hides host details', async () => {
-    await storeReleaseRecord(db, deploymentId, record());
+    await storeReleaseRecord(db, deploymentId, (await record()));
     docker.capture.mockRejectedValue(new Error('daemon unavailable tcp://private-host:2375 secret=private'));
     const server = await app();
     const info = await server.inject({ url: url('release'), headers: headers() });
@@ -60,7 +60,7 @@ describe('encrypted release persistence and restore API', () => {
   });
 
   it('rechecks images on submission after an eligible preview', async () => {
-    await storeReleaseRecord(db, deploymentId, record());
+    await storeReleaseRecord(db, deploymentId, (await record()));
     const server = await app();
     expect((await server.inject({ url: url('release'), headers: headers() })).json()).toMatchObject({ available: true, imageAvailability: 'present', missingImageCount: 0 });
     docker.capture.mockResolvedValue('');
@@ -71,7 +71,7 @@ describe('encrypted release persistence and restore API', () => {
   });
 
   it('counts unique missing IDs across services and accepts untagged image IDs', async () => {
-    const original = record();
+    const original = (await record());
     const otherImage = `sha256:${'b'.repeat(64)}`;
     original.model.services = { web: { image, pull_policy: 'never' }, worker: { image, pull_policy: 'never' }, db: { image: otherImage, pull_policy: 'never' } };
     await storeReleaseRecord(db, deploymentId, original);
@@ -83,7 +83,7 @@ describe('encrypted release persistence and restore API', () => {
   });
 
   it('refuses missing recorded images before queueing and reports their absence without secrets', async () => {
-    await storeReleaseRecord(db, deploymentId, record());
+    await storeReleaseRecord(db, deploymentId, (await record()));
     docker.capture.mockResolvedValue('');
     const server = await app();
     const info = await server.inject({ url: url('release'), headers: headers() });
@@ -96,7 +96,7 @@ describe('encrypted release persistence and restore API', () => {
   });
 
   it('stores encrypted values separately, refuses overwrite, and removes records with their deployment', async () => {
-    const original = record();
+    const original = (await record());
     await storeReleaseRecord(db, deploymentId, original);
     const row = await db.query.deploymentReleaseRecords.findFirst();
     expect(row!.payloadEncrypted).not.toContain(secret);
@@ -108,7 +108,7 @@ describe('encrypted release persistence and restore API', () => {
   });
 
   it('returns only metadata and copies immutable restore input before the original is pruned', async () => {
-    await storeReleaseRecord(db, deploymentId, record());
+    await storeReleaseRecord(db, deploymentId, (await record()));
     const server = await app();
     const info = await server.inject({ url: url('release'), headers: headers() });
     expect(info.statusCode).toBe(200);
@@ -126,13 +126,13 @@ describe('encrypted release persistence and restore API', () => {
     const queued = response.json().deploymentId as number;
     expect((await db.query.deployments.findFirst({ where: eq(deployments.id, queued) }))!.restoredFromDeploymentId).toBe(deploymentId);
     await db.delete(deployments).where(eq(deployments.id, deploymentId));
-    expect(await readReleaseRecord(db, queued)).toEqual(record());
+    expect(await readReleaseRecord(db, queued)).toEqual((await record()));
   });
 
   it('refuses old inline history, unserved records and changed hosts without enqueuing', async () => {
     const server = await app();
     expect((await server.inject({ method: 'POST', url: url('rollback'), headers: headers() })).statusCode).toBe(400);
-    await storeReleaseRecord(db, deploymentId, record());
+    await storeReleaseRecord(db, deploymentId, (await record()));
     await db.update(deployments).set({ status: 'failed' }).where(eq(deployments.id, deploymentId));
     expect((await server.inject({ method: 'POST', url: url('rollback'), headers: headers() })).statusCode).toBe(400);
     await db.update(deployments).set({ status: 'superseded' }).where(eq(deployments.id, deploymentId));
@@ -142,7 +142,7 @@ describe('encrypted release persistence and restore API', () => {
   });
 
   it('does not expose or enqueue corrupt ciphertext or another service record', async () => {
-    await storeReleaseRecord(db, deploymentId, record());
+    await storeReleaseRecord(db, deploymentId, (await record()));
     await db.update(deploymentReleaseRecords).set({ payloadEncrypted: 'corrupt' });
     const server = await app();
     expect((await server.inject({ url: url('release'), headers: headers() })).json().available).toBe(false);
@@ -154,7 +154,7 @@ describe('encrypted release persistence and restore API', () => {
   });
 
   it('keeps service and host privilege checks in front of a restore', async () => {
-    await storeReleaseRecord(db, deploymentId, record());
+    await storeReleaseRecord(db, deploymentId, (await record()));
     const server = await app();
     const denied = await server.inject({ method: 'POST', url: url('rollback'), headers: { ...headers(), 'x-test-operator': 'false' } });
     expect(denied.statusCode).toBe(403);
@@ -167,17 +167,17 @@ describe('encrypted release persistence and restore API', () => {
   });
 
   it('rolls back the enqueue when the copied record cannot be stored', async () => {
-    await storeReleaseRecord(db, deploymentId, record());
+    await storeReleaseRecord(db, deploymentId, (await record()));
     await db.run(sql.raw(`create trigger reject_copy before insert on deployment_release_records when new.deployment_id != ${deploymentId} begin select raise(abort, 'storage proof'); end`));
     const server = await app();
     const response = await server.inject({ method: 'POST', url: url('rollback'), headers: headers() });
     expect(response.statusCode).toBe(500);
     expect(await db.query.deployments.findMany()).toHaveLength(1);
-    expect(await readReleaseRecord(db, deploymentId)).toEqual(record());
+    expect(await readReleaseRecord(db, deploymentId)).toEqual((await record()));
   });
 
   it('refuses a changed primary container identity before enqueuing', async () => {
-    await storeReleaseRecord(db, deploymentId, record());
+    await storeReleaseRecord(db, deploymentId, (await record()));
     await db.update(services).set({ runtimeId: 'different-primary-container' }).where(eq(services.id, serviceId));
     const server = await app();
     expect((await server.inject({ url: url('release'), headers: headers() })).json().available).toBe(false);

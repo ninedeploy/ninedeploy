@@ -1615,6 +1615,8 @@ export const TR: Readonly<Record<string, string>> = {
   'Recorded as a restorable release when it deploys.': 'Deploy edildiğinde geri yüklenebilir bir sürüm olarak kaydedilir.',
   'The record is made only if these variables have a value, an empty one included: {names}':
     'Kayıt, yalnız bu değişkenlerin bir değeri varsa alınır (boş değer de sayılır): {names}',
+  'The record carries {count} file(s) the stack reads, in encrypted form.':
+    'Kayıt, yığının okuduğu {count} dosyayı şifreli olarak içinde taşır.',
   'Main service (Traefik and healthchecks point here)': 'Ana servis (Traefik ve sağlık kontrolleri buraya yönelir)',
   'Generated for you:': 'Sizin için oluşturulanlar:',
   '{label} {names} — add them on the Environment step, or the stack starts with empty values.':

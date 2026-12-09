@@ -27,11 +27,11 @@ const recordable = {
   magicTokens: [],
   openPlaceholders: [],
   configurableEnv: [],
-  release: { recordable: true, blockers: [], dependsOn: [] },
+  release: { recordable: true, blockers: [], dependsOn: [], carries: 0 },
 };
 const blocked = {
   ...recordable,
-  release: { recordable: false, blockers: [{ service: 'web', field: 'volumes', message: 'Service web mounts a bind or anonymous volume: a recorded release keeps named volumes only' }], dependsOn: [] },
+  release: { recordable: false, blockers: [{ service: 'web', field: 'volumes', message: 'Service web mounts a bind or anonymous volume: a recorded release keeps named volumes only' }], dependsOn: [], carries: 0 },
 };
 
 // Only the fields the tab reads; the full Service shape is not the subject here.
@@ -95,14 +95,22 @@ describe('ComposeTab', () => {
   });
 
   it('N14: names the variables the record depends on, and says a stack on a node gets none', async () => {
-    apiMock.api.services.composePreview.mockResolvedValue({ ...recordable, release: { recordable: true, blockers: [], dependsOn: ['PASS'] } });
+    apiMock.api.services.composePreview.mockResolvedValue({ ...recordable, release: { recordable: true, blockers: [], dependsOn: ['PASS'], carries: 0 } });
     const { update } = renderTab();
     expect(await screen.findByText('Recorded as a restorable release when it deploys.', {}, { timeout: 4000 })).toBeInTheDocument();
     expect(screen.getByText('PASS')).toBeInTheDocument();
+    // Nothing is said of files when the record carries none.
+    expect(screen.queryByText(/file\(s\) the stack reads/)).toBeNull();
 
     update({ serverId: 3 });
     expect(await screen.findByText(/Releases are recorded on the panel host only/)).toBeInTheDocument();
     expect(screen.queryByText('Recorded as a restorable release when it deploys.')).toBeNull();
+  });
+
+  it('N14: says how many files the record carries', async () => {
+    apiMock.api.services.composePreview.mockResolvedValue({ ...recordable, release: { recordable: true, blockers: [], dependsOn: [], carries: 2 } });
+    renderTab();
+    expect(await screen.findByText('The record carries 2 file(s) the stack reads, in encrypted form.', {}, { timeout: 4000 })).toBeInTheDocument();
   });
 
   it('N14: drops an answer that arrives after the draft moved on, and says nothing when the preview fails', async () => {

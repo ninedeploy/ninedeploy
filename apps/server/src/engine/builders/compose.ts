@@ -7,9 +7,96 @@ import { capture, run } from '../../lib/exec.js';
 import { repoRelative } from '../../lib/repoPath.js';
 import { INLINE_COMPOSE_FILE } from '../../lib/composeWorkspace.js';
 import { connectTraefikToComposeNetwork } from '../../lib/serviceBridge.js';
-import { ComposeReleaseRefused, createComposeRelease, IMAGE_ID, type ComposeRelease } from '../../lib/composeRelease.js';
+import {
+  ComposeReleaseFileTooLarge,
+  ComposeReleaseRefused,
+  carriedFilesOf,
+  composeFileSources,
+  createComposeRelease,
+  IMAGE_ID,
+  MAX_COMPOSE_RELEASE_FILE_BYTES,
+  tarOfCarriedFiles,
+  type CarriedFilesOf,
+  type ComposeRelease,
+} from '../../lib/composeRelease.js';
+import { ensureHostFileHelper, HOST_FILE_TIMEOUT_MS, HostFileTooLarge, probeHostFile, readHostFile } from '../../lib/hostFile.js';
 
 const DEPLOY_HEARTBEAT_MS = 20_000;
+
+const isMapping = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * Refuse, while the previous revision still serves, a stack whose file secret
+ * or config is not a file where the daemon looks. Measured on Docker 29.10.1:
+ * `up` succeeds then, mounts an empty folder in the file's place and makes one
+ * on the host. Each file is looked at through the daemon (`probeHostFile`):
+ * the panel may be in a container with no path of its own to the host. One
+ * that could not be looked at is not judged — the deploy goes on as it did,
+ * and the log says so. The model is read back with `config --format json`; if
+ * that fails the check is skipped the same way. The refusal names the services
+ * and the secrets or configs, never a path or a value.
+ */
+export async function assertComposeFilesAreFiles(stackArgs: string[], opts: { cwd: string; env: Record<string, string> }, log: (line: string) => void): Promise<void> {
+  let sources: ReturnType<typeof composeFileSources>;
+  try {
+    const model: unknown = JSON.parse(await capture('docker', [...stackArgs, 'config', '--format', 'json'], { ...opts, timeoutMs: 120_000 }));
+    sources = isMapping(model) ? composeFileSources(model) : [];
+  } catch {
+    log('warning: the resolved Compose model could not be read back; its file secrets and configs were not checked');
+    return;
+  }
+  if (sources.length === 0) return;
+  try {
+    await ensureHostFileHelper(log);
+  } catch (err) {
+    log(`warning: the helper that looks at the files a stack reads is not there (${err instanceof Error ? err.message : err}); they were not checked`);
+    return;
+  }
+  const notFiles: typeof sources = [];
+  let unchecked: string | null = null;
+  for (const source of sources) {
+    try {
+      if ((await probeHostFile(source.file)) !== 'file') notFiles.push(source);
+    } catch (err) {
+      unchecked ??= err instanceof Error ? err.message : String(err);
+    }
+  }
+  if (unchecked !== null) log(`warning: a file the stack reads could not be looked at (${unchecked}); it was not judged`);
+  if (notFiles.length === 0) return;
+  const said = notFiles.map((s) => `${s.readers.length ? `service ${s.readers.join(', ')}` : 'no service'} reads the ${s.kind === 'secrets' ? 'secret' : 'config'} ${s.name}`);
+  throw new Error(
+    `Deploy refused before the running stack was touched: ${said.slice(0, 8).join('; ')}${said.length > 8 ? `; and ${said.length - 8} more` : ''}. Each is read from a path that is not a file where the Docker daemon looks: it is missing, a folder was made in its place on an earlier start, or it cannot be read. A stack pasted in the panel has no file next to its Compose file, so the path must be an absolute one on the host.`,
+  );
+}
+
+/**
+ * Put the files a record carries into the containers a restore just made and
+ * has not started (`compose up -d --no-start`): one `docker cp -` per service
+ * that reads one, an archive at the root of its container. The names come from
+ * `compose ps -a`, so a pinned `container_name:` is followed. Nothing is
+ * written on the host.
+ */
+async function putCarriedFiles(stackArgs: string[], carried: CarriedFilesOf[], opts: { cwd: string; env: Record<string, string> }): Promise<number> {
+  const listed = await capture('docker', [...stackArgs, 'ps', '-a', '--format', 'json'], { ...opts, timeoutMs: 60_000 });
+  const entries: Array<{ Name?: string; Service?: string }> = [];
+  for (const line of listed.trim().split('\n').filter(Boolean)) {
+    try {
+      const whole: unknown = JSON.parse(line);
+      if (Array.isArray(whole)) entries.push(...(whole as Array<{ Name?: string; Service?: string }>));
+      else if (isMapping(whole)) entries.push(whole as { Name?: string; Service?: string });
+    } catch {
+      /* a line that is not JSON names no container */
+    }
+  }
+  let put = 0;
+  for (const { service, files } of carried) {
+    const container = entries.find((entry) => entry.Service === service && entry.Name)?.Name;
+    if (!container) throw new Error(`Restore stopped: the container of service ${service} was not made, so its recorded files could not be put into it. Nothing was started.`);
+    await run('docker', ['cp', '-', `${container}:/`], { timeoutMs: HOST_FILE_TIMEOUT_MS }, () => undefined, tarOfCarriedFiles(files));
+    put += files.length;
+  }
+  return put;
+}
 
 /**
  * Render one .env VALUE for compose's dotenv parser, verified against
@@ -346,6 +433,8 @@ export const composeBuilder: Builder = {
       // Every step gets a hard ceiling so ONE hung docker call can never pin
       // the worker's per-server deploy slot for the default 30-minute timeout.
       await run('docker', [...stackArgs, 'config', '--quiet'], { ...gateOpts, timeoutMs: 120_000 }, log);
+      // A file secret or config that is not a file gets a folder mounted in its place: refused here, before anything is stopped.
+      await assertComposeFilesAreFiles(stackArgs, gateOpts, log);
       if (ctx.restoreComposeRelease) {
         const ids = [...new Set(Object.values(ctx.restoreComposeRelease.model.services as Record<string, { image: string }>).map(s => s.image))];
         const present = (await capture('docker', ['image', 'inspect', ...ids, '--format', '{{.Id}}'], { timeoutMs: 30_000 })).trim().split(/\s+/);
@@ -422,6 +511,15 @@ export const composeBuilder: Builder = {
       // A restore runs its recorded images; a scanned deploy runs exactly the images it scanned
       // (no `pull_policy: always` re-pull, no rebuild at `up`).
       if (ctx.restoreComposeRelease || scanGated) upArgs.push('--pull', 'never', '--no-build');
+      // A record that carries files reads nothing from the host (N14): the
+      // containers are made without being started, each file is put where its
+      // service reads it, and `up` then starts those same containers.
+      const carried = ctx.restoreComposeRelease?.files ? carriedFilesOf(ctx.restoreComposeRelease) : [];
+      if (carried.length > 0) {
+        await run('docker', [...upArgs, '--no-start'], { ...gateOpts, timeoutMs: 1_200_000, heartbeatLabel: `Making the recorded Compose project ${project}` }, log);
+        const put = await putCarriedFiles(stackArgs, carried, gateOpts);
+        log(`Put ${put} carried file(s) of the recorded release into their containers`);
+      }
       await run(
         'docker',
         upArgs,
@@ -481,7 +579,20 @@ export const composeBuilder: Builder = {
             if (!name || !image || !IMAGE_ID.test(image) || (images[name] && images[name] !== image)) throw new Error('Inconsistent Compose container images');
             images[name] = image;
           }
-          composeRelease = createComposeRelease({ serviceId: service.id, slug: service.slug, composeService, runtimeId, port: service.port ?? null, healthPath: service.healthPath || '/' }, resolved, images);
+          // Read where the daemon reads: the bytes carried are the ones the stack was given, with their owner and mode.
+          composeRelease = await createComposeRelease(
+            { serviceId: service.id, slug: service.slug, composeService, runtimeId, port: service.port ?? null, healthPath: service.healthPath || '/' },
+            resolved,
+            images,
+            async (file) => {
+              try {
+                return await readHostFile(file, MAX_COMPOSE_RELEASE_FILE_BYTES);
+              } catch (err) {
+                if (err instanceof HostFileTooLarge) throw new ComposeReleaseFileTooLarge(err.bytes);
+                throw err;
+              }
+            },
+          );
           log('Recorded the resolved Compose release and container image IDs');
         } catch (err) {
           // Never print the resolved model or command stderr: both can contain secrets.

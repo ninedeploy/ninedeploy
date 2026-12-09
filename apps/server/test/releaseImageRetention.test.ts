@@ -16,7 +16,7 @@ let db: DB;
 let close: () => void;
 let serviceId: number;
 let deploymentId: number;
-const record = () => createComposeRelease({ serviceId, slug: 'retained', runtimeId: 'ndcmp-retained-web-1', composeService: 'web', port: 80, healthPath: '/' }, JSON.stringify({ services: { web: { environment: { TOKEN: 'private-release-token' } }, worker: {} } }), { web: ids[0]!, worker: ids[1]! });
+const record = async () => createComposeRelease({ serviceId, slug: 'retained', runtimeId: 'ndcmp-retained-web-1', composeService: 'web', port: 80, healthPath: '/' }, JSON.stringify({ services: { web: { environment: { TOKEN: 'private-release-token' } }, worker: {} } }), { web: ids[0]!, worker: ids[1]! }, async () => null);
 
 beforeEach(async () => {
   vi.stubEnv('NINEDEPLOY_MASTER_KEY', 'c'.repeat(64));
@@ -30,7 +30,7 @@ beforeEach(async () => {
   serviceId = service!.id;
   const [dep] = await db.insert(deployments).values({ serviceId, status: 'superseded' }).returning();
   deploymentId = dep!.id;
-  await storeReleaseRecord(db, deploymentId, record());
+  await storeReleaseRecord(db, deploymentId, (await record()));
   h.capture.mockReset().mockImplementation(async (_cmd: string, args: string[]) => {
     if (args[0] === 'image' && args[1] === 'ls') return inventory.map(i => JSON.stringify(i)).join('\n');
     if (args[0] === 'ps') return '';
@@ -72,7 +72,7 @@ describe('recorded release image retention', () => {
 
   it('keeps a copied queued restore protected after source deletion, then releases it with its final record', async () => {
     const [copy] = await db.insert(deployments).values({ serviceId, status: 'queued', restoredFromDeploymentId: deploymentId }).returning();
-    await storeReleaseRecord(db, copy!.id, record());
+    await storeReleaseRecord(db, copy!.id, (await record()));
     await db.delete(deployments).where(eq(deployments.id, deploymentId));
     expect(await retainedReleaseImageIds(db)).toEqual(new Set(ids.slice(0, 2)));
     await db.delete(deployments).where(eq(deployments.id, copy!.id));
@@ -95,7 +95,7 @@ describe('recorded release image retention', () => {
   it('paginates retained records instead of silently ignoring later history', async () => {
     for (let i = 0; i < 33; i++) {
       const [dep] = await db.insert(deployments).values({ serviceId, status: 'failed' }).returning();
-      await storeReleaseRecord(db, dep!.id, record());
+      await storeReleaseRecord(db, dep!.id, (await record()));
     }
     expect(await retainedReleaseImageIds(db)).toEqual(new Set(ids.slice(0, 2)));
     const rows = await db.query.deploymentReleaseRecords.findMany({ orderBy: (t, { desc }) => desc(t.id), limit: 1 });
@@ -113,7 +113,7 @@ describe('recorded release image retention', () => {
     await waiting;
     const [dep] = await db.insert(deployments).values({ serviceId, status: 'queued' }).returning();
     let stored = false;
-    const save = storeReleaseRecord(db, dep!.id, record()).then(() => { stored = true; });
+    const save = storeReleaseRecord(db, dep!.id, (await record())).then(() => { stored = true; });
     await Promise.resolve();
     expect(stored).toBe(false);
     resume();

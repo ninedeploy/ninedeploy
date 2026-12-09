@@ -1338,6 +1338,8 @@ export const composePreviewRelease = z.object({
   blockers: z.array(z.object({ service: z.string().nullable(), field: z.string(), message: z.string() })),
   /** Variables the file passes through without a value (`- NAME`). The record is made only for those that have one at the deploy, an empty one included. */
   dependsOn: z.array(z.string()),
+  /** How many files the record would carry: the secrets and configs read from a file on the host (N14). */
+  carries: z.number().int().nonnegative(),
 });
 export type ComposePreviewRelease = z.infer<typeof composePreviewRelease>;
 

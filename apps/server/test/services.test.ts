@@ -1806,7 +1806,7 @@ describe('inline compose stacks', () => {
       services: ['web'],
       suggestedService: 'web',
       magicTokens: ['SERVICE_PASSWORD_32'],
-      release: { recordable: true, blockers: [], dependsOn: [] },
+      release: { recordable: true, blockers: [], dependsOn: [], carries: 0 },
     });
     expect(composeWorkspaceMocks.materialiseComposeFile).not.toHaveBeenCalled();
   });
@@ -1817,19 +1817,45 @@ describe('inline compose stacks', () => {
     const preview = (content: string) => app.inject({ method: 'POST', url: '/compose/preview', headers: asUser(), payload: { content } });
 
     const clean = await preview('services:\n  web:\n    image: nginx\n    volumes:\n      - data:/data\n    environment:\n      - PASS\nvolumes:\n  data: {}\n');
-    expect(clean.json().release).toEqual({ recordable: true, blockers: [], dependsOn: ['PASS'] });
+    expect(clean.json().release).toEqual({ recordable: true, blockers: [], dependsOn: ['PASS'], carries: 0 });
 
     const bound = await preview('services:\n  web:\n    image: nginx\n    volumes:\n      - ./site:/usr/share/nginx/html:ro\n');
     expect(bound.json().release).toEqual({
       recordable: false,
       blockers: [{ service: 'web', field: 'volumes', message: 'Service web mounts a bind or anonymous volume: a recorded release keeps named volumes only' }],
       dependsOn: [],
+      carries: 0,
     });
 
     // An env file is resolved into the model, so it is not what keeps a record; the paste step refuses it all the same.
     const envFile = await preview('services:\n  web:\n    image: nginx\n    env_file: .env\n');
     expect(envFile.json().ok).toBe(false);
     expect(envFile.json().release.recordable).toBe(true);
+
+    // A secret or config read from a file on the host is carried in the record.
+    const onHost = await preview('services:\n  web:\n    image: nginx\n    secrets:\n      - cert\nsecrets:\n  cert:\n    file: /etc/stack/cert.pem\n');
+    expect(onHost.json()).toMatchObject({ ok: true, release: { recordable: true, blockers: [], dependsOn: [], carries: 1 } });
+
+    // One read from a file next to the Compose file cannot be one here: the panel writes that file and no other,
+    // so the deploy is refused while the file can still be changed.
+    const beside = await preview('services:\n  web:\n    image: nginx\n    secrets:\n      - cert\n    configs:\n      - nginx\nsecrets:\n  cert:\n    file: ./cert.pem\nconfigs:\n  nginx:\n    file: nginx.conf\n');
+    expect(beside.json().ok).toBe(false);
+    expect(beside.json().reasons).toEqual([
+      'Service web reads the secret cert from a file next to the Compose file: a stack in the panel has no other file, so its path must be absolute',
+      'Service web reads the config nginx from a file next to the Compose file: a stack in the panel has no other file, so its path must be absolute',
+    ]);
+    expect(beside.json().release).toMatchObject({ recordable: false, carries: 0 });
+    expect(beside.json().release.blockers.map((b: { field: string }) => b.field)).toEqual(['secrets', 'configs']);
+
+    // Read from an environment variable: the deploy can run, the record is not made.
+    const fromEnv = await preview('services:\n  web:\n    image: nginx\n    secrets:\n      - key\nsecrets:\n  key:\n    environment: KEY_VALUE\n');
+    expect(fromEnv.json().ok).toBe(true);
+    expect(fromEnv.json().release).toEqual({
+      recordable: false,
+      blockers: [{ service: 'web', field: 'secrets', message: 'Service web reads the secret key from an environment variable: a recorded release does not carry it' }],
+      dependsOn: [],
+      carries: 0,
+    });
   });
 
   it('reports why a bad file cannot run instead of failing the request', async () => {
@@ -1847,7 +1873,7 @@ describe('inline compose stacks', () => {
     expect(res.json().ok).toBe(false);
     expect(res.json().reasons.join(' ')).toMatch(/unparsable YAML/);
     // Nothing to say of a file that cannot run.
-    expect(res.json().release).toEqual({ recordable: false, blockers: [], dependsOn: [] });
+    expect(res.json().release).toEqual({ recordable: false, blockers: [], dependsOn: [], carries: 0 });
   });
 
   it('refuses the preview to a member (it is the analysis half of a host-privileged deploy)', async () => {

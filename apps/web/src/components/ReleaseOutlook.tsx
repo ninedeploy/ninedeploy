@@ -32,6 +32,9 @@ export function ReleaseOutlook({ release, onNode }: { release: ComposePreviewRel
   return (
     <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3 text-[11px] leading-relaxed text-slate-400 space-y-1">
       <p>{t('Recorded as a restorable release when it deploys.')}</p>
+      {release.carries > 0 && (
+        <p>{fill(t('The record carries {count} file(s) the stack reads, in encrypted form.'), { count: release.carries })}</p>
+      )}
       {release.dependsOn.length > 0 && (
         <p>
           {fill(t('The record is made only if these variables have a value, an empty one included: {names}'), {

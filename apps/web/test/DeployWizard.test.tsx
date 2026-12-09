@@ -1591,7 +1591,7 @@ describe('DeployWizard — advanced review and repository-picker variants', () =
     it('N14: says whether the next deploy leaves a restorable release record, and what keeps it', async () => {
       apiMock.api.services.composePreview.mockResolvedValue({
         ...okPreview,
-        release: { recordable: false, blockers: [{ service: 'db', field: 'volumes', message: 'Service db mounts a bind or anonymous volume: a recorded release keeps named volumes only' }], dependsOn: [] },
+        release: { recordable: false, blockers: [{ service: 'db', field: 'volumes', message: 'Service db mounts a bind or anonymous volume: a recorded release keeps named volumes only' }], dependsOn: [], carries: 0 },
       });
       renderWizard();
       const user = userEvent.setup();
@@ -1605,7 +1605,7 @@ describe('DeployWizard — advanced review and repository-picker variants', () =
     });
 
     it('N14: says a recordable stack is recorded, and names the variables the record depends on', async () => {
-      apiMock.api.services.composePreview.mockResolvedValue({ ...okPreview, release: { recordable: true, blockers: [], dependsOn: ['PASS'] } });
+      apiMock.api.services.composePreview.mockResolvedValue({ ...okPreview, release: { recordable: true, blockers: [], dependsOn: ['PASS'], carries: 1 } });
       renderWizard();
       const user = userEvent.setup();
       await user.type(screen.getByPlaceholderText('my-app'), 'stack');
@@ -1615,6 +1615,21 @@ describe('DeployWizard — advanced review and repository-picker variants', () =
       expect(await screen.findByText('Recorded as a restorable release when it deploys.', {}, { timeout: 4000 })).toBeInTheDocument();
       expect(screen.getByText(/an empty one included:/)).toBeInTheDocument();
       expect(screen.getByText('PASS')).toBeInTheDocument();
+      expect(screen.getByText('The record carries 1 file(s) the stack reads, in encrypted form.')).toBeInTheDocument();
+    });
+
+    it('N14: names a secret read from a file next to the Compose file, and waits', async () => {
+      const beside = 'Service web reads the secret cert from a file next to the Compose file: a stack in the panel has no other file, so its path must be absolute';
+      // The server's preview says the stack cannot run: the panel writes the Compose file and no other.
+      apiMock.api.services.composePreview.mockResolvedValue({ ...okPreview, ok: false, reasons: [beside] });
+      renderWizard();
+      const user = userEvent.setup();
+      await user.type(screen.getByPlaceholderText('my-app'), 'stack');
+      await pasteStack(user);
+
+      expect(await screen.findByText(beside, {}, { timeout: 4000 })).toBeInTheDocument();
+      expect(screen.getByText('This stack cannot run here')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /continue/i })).toBeDisabled();
     });
 
     it('sends the YAML and the chosen main service, and prefills the file’s own variables', async () => {

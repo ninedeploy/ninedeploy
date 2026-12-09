@@ -99,7 +99,7 @@ export const servicesSpecs: RouteSpecMap = {
     summary: 'Dry-run a compose file (nothing is written)',
     tag: 'services',
     description:
-      'Whether the stack can run here, the services it declares and the variables it will ask for; `release` says whether its next deploy on the panel host would leave a restorable Compose release record, with what in the file keeps it from one (a service and a field, never a value) and the variables the record depends on (N14).',
+      'Whether the stack can run here, the services it declares and the variables it will ask for; `release` says whether its next deploy on the panel host would leave a restorable Compose release record, with what in the file keeps it from one (a service and a field, never a value), the variables the record depends on and how many files it would carry, each read from a file on the host (N14).',
     floor: 'operator',
     body: composePreviewRequest,
     responseType: 'ComposePreviewResponse',

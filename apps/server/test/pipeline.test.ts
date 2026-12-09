@@ -2,9 +2,9 @@
 import os from 'node:os';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { auditLog, buildConfigs, databaseAttachments, databases, deploymentReleaseRecords, deploymentRuntimeOwners, deployments, domains, nodeAutoscaleCapacity, nodeDeploymentPreparations, nodeLifecycleIntents, servers, serviceFiles, serviceRuntimeOwners, services, serviceTargets, serviceVolumeAttachments } from '@ninedeploy/db';
-import { createComposeRelease } from '../src/lib/composeRelease.js';
+import { createComposeRelease, type ComposeRelease } from '../src/lib/composeRelease.js';
 import { logBus } from '../src/engine/logs.js';
 import { filterTrustworthyProjectLinks, runDeployment, splitHookCommand } from '../src/engine/pipeline.js';
 import { resetNodeCapabilityCache } from '../src/lib/agentCapabilities.js';
@@ -5023,7 +5023,14 @@ describe('0.16.12 preview database copies in the pipeline', () => {
 // ── end 0.16.12 ──
 
 describe('recorded Compose restore pipeline', () => {
-  const saved = () => createComposeRelease({ serviceId: 5, slug: 'web', composeService: 'app', runtimeId: 'ndcmp-web-app-1', port: 8080, healthPath: '/old-ready' }, JSON.stringify({ services: { app: { image: 'old:latest', environment: { TOKEN: 'old-$$HOME-secret' } } } }), { app: `sha256:${'a'.repeat(64)}` });
+  const makeSaved = () => createComposeRelease({ serviceId: 5, slug: 'web', composeService: 'app', runtimeId: 'ndcmp-web-app-1', port: 8080, healthPath: '/old-ready' }, JSON.stringify({ services: { app: { image: 'old:latest', environment: { TOKEN: 'old-$$HOME-secret' } } } }), { app: `sha256:${'a'.repeat(64)}` }, async () => null);
+  // The capture reads the files of a stack before it answers; one record serves the whole describe.
+  let savedRecord: ComposeRelease;
+  let savedJson: string;
+  beforeAll(async () => {
+    savedRecord = await makeSaved();
+    savedJson = JSON.stringify(savedRecord);
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     logBus.removeAllListeners();
@@ -5033,7 +5040,7 @@ describe('recorded Compose restore pipeline', () => {
     h.builder.stop.mockResolvedValue(undefined);
     h.writeDynamicConfig.mockResolvedValue(undefined);
     h.getAcmeEmail.mockResolvedValue(null);
-    h.decrypt.mockImplementation(value => value === 'record' ? JSON.stringify(saved()) : `dec:${value}`);
+    h.decrypt.mockImplementation(value => value === 'record' ? savedJson : `dec:${value}`);
   });
   afterEach(() => { logBus.removeAllListeners(); });
 
@@ -5048,7 +5055,7 @@ describe('recorded Compose restore pipeline', () => {
     await runDeployment(db as never, 1);
     const ctx = h.builder.buildAndRun.mock.calls.at(-1)![0];
     expect(ctx.service).toMatchObject({ port: 8080, healthPath: '/old-ready', composeService: 'app' });
-    expect(ctx.restoreComposeRelease).toEqual(saved());
+    expect(ctx.restoreComposeRelease).toEqual(savedRecord);
     expect(ctx.env).toEqual({});
     expect(ctx.volumeAttachments).toEqual([]);
     expect(ctx.buildConfig).toBeUndefined();
@@ -5073,10 +5080,10 @@ describe('recorded Compose restore pipeline', () => {
   it('stores a builder release record encrypted after a normal inline deployment', async () => {
     const { db, inserts } = makeDb();
     baseSetup(db, { type: 'compose', composeContent: 'services: {}', repoUrl: null });
-    h.builder.buildAndRun.mockResolvedValueOnce({ runtimeId: 'ndcmp-web-app-1', port: 8080, healthPath: '/', composeRelease: saved() } as never);
+    h.builder.buildAndRun.mockResolvedValueOnce({ runtimeId: 'ndcmp-web-app-1', port: 8080, healthPath: '/', composeRelease: savedRecord } as never);
     await runDeployment(db as never, 1);
     const row = inserts.find(r => r.table === deploymentReleaseRecords);
     expect(row?.values.deploymentId).toBe(1);
-    expect(row?.values.payloadEncrypted).toBe(`sealed:${JSON.stringify(saved())}`);
+    expect(row?.values.payloadEncrypted).toBe(`sealed:${savedJson}`);
   });
 });

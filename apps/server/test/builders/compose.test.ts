@@ -1,10 +1,11 @@
-﻿import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+﻿import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { composeBuilder } from '../../src/engine/builders/compose.js';
 import { NOW } from '../helpers.js';
-import { createComposeRelease } from '../../src/lib/composeRelease.js';
+import { createComposeRelease, renderComposeRelease } from '../../src/lib/composeRelease.js';
+import { HostFileTooLarge } from '../../src/lib/hostFile.js';
 
 const h = vi.hoisted(() => {
   const run = vi.fn(async (_cmd: string, _args: unknown[], _opts: unknown, sink?: (line: string) => void) => {
@@ -14,6 +15,23 @@ const h = vi.hoisted(() => {
   return { run, capture };
 });
 vi.mock('../../src/lib/exec.js', () => ({ run: h.run, sleep: vi.fn(async () => undefined), capture: h.capture }));
+// The files a stack reads are looked at through the daemon (lib/hostFile): here by three answers.
+const host = vi.hoisted(() => ({
+  ensure: vi.fn(async () => undefined),
+  probe: vi.fn(async (_file: string): Promise<'file' | 'folder' | 'missing'> => 'file'),
+  read: vi.fn(async (_file: string, _maxBytes: number): Promise<Buffer | null> => null),
+}));
+vi.mock('../../src/lib/hostFile.js', () => ({
+  ensureHostFileHelper: host.ensure,
+  probeHostFile: host.probe,
+  readHostFile: host.read,
+  HOST_FILE_TIMEOUT_MS: 60_000,
+  HostFileTooLarge: class HostFileTooLarge extends Error {
+    constructor(readonly bytes: number) {
+      super('too large');
+    }
+  },
+}));
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'nd-compose-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -31,42 +49,52 @@ const makeCtx = (over: Record<string, unknown> = {}) => ({
 
 describe('recorded Compose runtime', () => {
   const image = `sha256:${'a'.repeat(64)}`;
-  const input = () => createComposeRelease({ serviceId: 3, slug: 'stack', composeService: 'api', runtimeId: 'ndcmp-stack-api-1', port: 3000, healthPath: '/' }, JSON.stringify({ services: { api: { image: 'example:latest', environment: { TOKEN: 'snapshot-secret' } } } }), { api: image });
+  const identity = { serviceId: 3, slug: 'stack', composeService: 'api', runtimeId: 'ndcmp-stack-api-1', port: 3000, healthPath: '/' };
+  const input = () => createComposeRelease(identity, JSON.stringify({ services: { api: { image: 'example:latest', environment: { TOKEN: 'snapshot-secret' } } } }), { api: image }, async () => null);
+  const inline = () => ({ id: 3, slug: 'stack', composeService: 'api', composeContent: 'services: {}', port: 3000, healthPath: '/' });
+  /** The capture's answers, with a model of one service that may read a file. */
+  const captureOf = (model: unknown) => async (_cmd: string, raw: unknown) => {
+    const args = raw as string[];
+    if (args[0] === 'image') return image;
+    if (args[0] === 'inspect') return `api|${image}`;
+    if (args.includes('config')) return JSON.stringify(model);
+    if (args.includes('-aq')) return 'a'.repeat(64);
+    return JSON.stringify({ Name: 'ndcmp-stack-api-1', State: 'running' });
+  };
+  const modelWith = (file: string) => ({ services: { api: { image: 'example:latest', secrets: [{ source: 'cert', target: '/run/secrets/cert' }] } }, secrets: { cert: { name: 'stack_cert', file } } });
+  const linesOf = (ctx: { log: { mock: { calls: unknown[][] } } }) => ctx.log.mock.calls.map((c: unknown[]) => String(c[0]));
+  const ran = () => h.run.mock.calls.map((c) => c[1] as string[]);
   beforeEach(() => {
     h.run.mockReset();
     h.run.mockResolvedValue(undefined);
     h.capture.mockReset();
-    h.capture.mockImplementation(async (_cmd, raw) => {
-      const args = raw as string[];
-      if (args[0] === 'image') return image;
-      if (args[0] === 'inspect') return `api|${image}`;
-      if (args.includes('config')) return JSON.stringify({ services: { api: { image: 'example:latest', environment: { TOKEN: 'snapshot-secret' } } } });
-      if (args.includes('-aq')) return 'a'.repeat(64);
-      return JSON.stringify({ Name: 'ndcmp-stack-api-1', State: 'running' });
-    });
+    h.capture.mockImplementation(captureOf({ services: { api: { image: 'example:latest', environment: { TOKEN: 'snapshot-secret' } } } }));
+    host.ensure.mockReset();
+    host.ensure.mockResolvedValue(undefined);
+    host.probe.mockReset();
+    host.probe.mockResolvedValue('file');
+    host.read.mockReset();
+    host.read.mockResolvedValue(null);
   });
   afterAll(() => { h.capture.mockReset(); h.capture.mockResolvedValue('running'); });
 
   it('records the actual running image and resolved environment without logging secrets', async () => {
-    const ctx = makeCtx({ service: { id: 3, slug: 'stack', composeService: 'api', composeContent: 'services: {}', port: 3000, healthPath: '/' } });
+    const ctx = makeCtx({ service: inline() });
     const runtime = await composeBuilder.buildAndRun(ctx as never);
-    expect(runtime.composeRelease).toEqual(input());
+    expect(runtime.composeRelease).toEqual(await input());
     expect(JSON.stringify(ctx.log.mock.calls)).not.toContain('snapshot-secret');
+    // A model that names no file has none to look at: neither the helper nor a reader is asked.
+    expect(host.ensure).not.toHaveBeenCalled();
+    expect(host.probe).not.toHaveBeenCalled();
+    expect(host.read).not.toHaveBeenCalled();
   });
 
   it('N14: says in the log what keeps the model from being a release, naming services and fields and nothing else of the model', async () => {
-    h.capture.mockImplementation(async (_cmd, raw) => {
-      const args = raw as string[];
-      if (args[0] === 'image') return image;
-      if (args[0] === 'inspect') return `api|${image}`;
-      if (args.includes('config')) return JSON.stringify({ services: { api: { image: 'example:latest', volumes: [{ type: 'bind', source: '/etc/private-path', target: '/etc' }], environment: { TOKEN: 'snapshot-secret' } } } });
-      if (args.includes('-aq')) return 'a'.repeat(64);
-      return JSON.stringify({ Name: 'ndcmp-stack-api-1', State: 'running' });
-    });
-    const ctx = makeCtx({ service: { id: 3, slug: 'stack', composeService: 'api', composeContent: 'services: {}', port: 3000, healthPath: '/' } });
+    h.capture.mockImplementation(captureOf({ services: { api: { image: 'example:latest', volumes: [{ type: 'bind', source: '/etc/private-path', target: '/etc' }], environment: { TOKEN: 'snapshot-secret' } } } }));
+    const ctx = makeCtx({ service: inline() });
     const runtime = await composeBuilder.buildAndRun(ctx as never);
     expect(runtime).not.toHaveProperty('composeRelease');
-    const lines = ctx.log.mock.calls.map((c: unknown[]) => String(c[0]));
+    const lines = linesOf(ctx);
     expect(lines).toContain('Release record unavailable: Service api mounts a bind or anonymous volume: a recorded release keeps named volumes only');
     expect(lines.join('\n')).not.toContain('/etc/private-path');
     expect(lines.join('\n')).not.toContain('snapshot-secret');
@@ -82,10 +110,10 @@ describe('recorded Compose runtime', () => {
       if (args.includes('-aq')) return 'a'.repeat(64);
       return JSON.stringify({ Name: 'ndcmp-stack-a-1', State: 'running' });
     });
-    let ctx = makeCtx({ service: { id: 3, slug: 'stack', composeService: 'a', composeContent: 'services: {}', port: 3000, healthPath: '/' } });
+    let ctx = makeCtx({ service: { ...inline(), composeService: 'a' } });
     await composeBuilder.buildAndRun(ctx as never);
-    const line = ctx.log.mock.calls.map((c: unknown[]) => String(c[0])).find((l) => l.startsWith('Release record unavailable'))!;
-    expect(line).toMatch(/^Release record unavailable: Service a declares secrets.*Service a mounts a bind.*Service d declares secrets.*Service d mounts a bind.*; and 2 more$/);
+    const line = linesOf(ctx).find((l) => l.startsWith('Release record unavailable'))!;
+    expect(line).toMatch(/^Release record unavailable: Service a reads the secret cert, which the model does not define; Service a mounts a bind.*Service d reads the secret cert.*Service d mounts a bind.*; and 2 more$/);
 
     // The capture's own command failing says nothing of what it might have carried.
     h.capture.mockImplementation(async (_cmd, raw) => {
@@ -96,16 +124,16 @@ describe('recorded Compose runtime', () => {
       if (args.includes('-aq')) return 'a'.repeat(64);
       return JSON.stringify({ Name: 'ndcmp-stack-api-1', State: 'running' });
     });
-    ctx = makeCtx({ service: { id: 3, slug: 'stack', composeService: 'api', composeContent: 'services: {}', port: 3000, healthPath: '/' } });
+    ctx = makeCtx({ service: inline() });
     await composeBuilder.buildAndRun(ctx as never);
-    const lines = ctx.log.mock.calls.map((c: unknown[]) => String(c[0]));
+    const lines = linesOf(ctx);
     expect(lines).toContain('Release record unavailable: this stack could not be captured as a self-contained model with all container images');
     expect(lines.join('\n')).not.toContain('private detail');
   });
 
   it('restores only local pinned images, skipping pulls and builds', async () => {
-    await composeBuilder.buildAndRun(makeCtx({ restoreComposeRelease: input(), env: {}, volumeAttachments: [] }) as never);
-    const commands = h.run.mock.calls.map(c => c[1] as string[]);
+    await composeBuilder.buildAndRun(makeCtx({ restoreComposeRelease: await input(), env: {}, volumeAttachments: [] }) as never);
+    const commands = ran();
     expect(commands.some(a => a.includes('pull') || a.includes('build'))).toBe(false);
     expect(commands.find(a => a.includes('up'))).toEqual(expect.arrayContaining(['--pull', 'never', '--no-build']));
     expect(commands.some(a => a.includes('down'))).toBe(true);
@@ -113,10 +141,184 @@ describe('recorded Compose runtime', () => {
   });
 
   it('refuses a pruned image before stopping or replacing the running project', async () => {
-    h.capture.mockRejectedValueOnce(new Error('No such image'));
-    await expect(composeBuilder.buildAndRun(makeCtx({ restoreComposeRelease: input(), env: {} }) as never)).rejects.toThrow('No such image');
-    const commands = h.run.mock.calls.map(c => c[1] as string[]);
+    const record = await input();
+    const answer = captureOf(JSON.parse(renderComposeRelease(record)));
+    h.capture.mockImplementation(async (cmd, raw) => {
+      if ((raw as string[])[0] === 'image') throw new Error('No such image');
+      return answer(cmd, raw);
+    });
+    await expect(composeBuilder.buildAndRun(makeCtx({ restoreComposeRelease: record, env: {} }) as never)).rejects.toThrow('No such image');
+    const commands = ran();
     expect(commands.some(a => a.includes('down') || a.includes('up') || a.includes('pull') || a.includes('build'))).toBe(false);
+  });
+
+  it('N14: refuses the record when a file the stack reads is too large to carry, naming the secret and the service, and the deploy itself goes on', async () => {
+    h.capture.mockImplementation(captureOf(modelWith('/wherever/too-big.pem')));
+    host.read.mockRejectedValue(new HostFileTooLarge(65 * 1024));
+    const ctx = makeCtx({ service: inline() });
+    const runtime = await composeBuilder.buildAndRun(ctx as never);
+    expect(runtime).not.toHaveProperty('composeRelease');
+    const lines = linesOf(ctx);
+    expect(lines).toContain('Release record unavailable: The secret cert, read by api, is 65.0 KiB: a recorded release carries files of at most 64 KiB');
+    expect(lines.join('\n')).not.toContain('too-big.pem');
+    expect(ran().map((a) => a[5])).toContain('up');
+    // Both looks go where the daemon looks, by the model's own path, and never through this process's filesystem.
+    expect(host.ensure).toHaveBeenCalledTimes(1);
+    expect(host.probe).toHaveBeenCalledWith('/wherever/too-big.pem');
+    expect(host.read).toHaveBeenCalledWith('/wherever/too-big.pem', 64 * 1024);
+  });
+
+  it('N14: carries a file the stack reads, with its owner and mode, reading it through the daemon', async () => {
+    h.capture.mockImplementation(captureOf(modelWith('/wherever/cert.pem')));
+    host.read.mockResolvedValue({ bytes: Buffer.from([0, 1, 2, 255]), mode: 0o400, uid: 1000, gid: 1010 });
+    const ctx = makeCtx({ service: inline() });
+    const runtime = await composeBuilder.buildAndRun(ctx as never);
+    expect(Object.keys(runtime.composeRelease!.files ?? {})).toEqual(['secrets/cert']);
+    expect(Buffer.from(runtime.composeRelease!.files!['secrets/cert']!.content, 'base64')).toEqual(Buffer.from([0, 1, 2, 255]));
+    expect(runtime.composeRelease!.files!['secrets/cert']).toMatchObject({ mode: 0o400, uid: 1000, gid: 1010, path: '/wherever/cert.pem' });
+    expect(linesOf(ctx)).toContain('Recorded the resolved Compose release and container image IDs');
+  });
+
+  it('N14: refuses the deploy, before anything is stopped, when a file secret is not a file where the daemon looks', async () => {
+    for (const verdict of ['folder', 'missing'] as const) {
+      h.capture.mockImplementation(captureOf(modelWith('/wherever/made-by-docker')));
+      host.probe.mockResolvedValue(verdict);
+      const ctx = makeCtx();
+      await expect(composeBuilder.buildAndRun(ctx as never)).rejects.toThrow(
+        'Deploy refused before the running stack was touched: service api reads the secret cert. Each is read from a path that is not a file',
+      );
+      expect(ran().some((a) => ['pull', 'build', 'down', 'up'].includes(String(a[5])))).toBe(false);
+      expect(host.probe).toHaveBeenCalledWith('/wherever/made-by-docker');
+      // The path is in no log: the refusal names the service and the secret.
+      expect(JSON.stringify(ctx.log.mock.calls)).not.toContain('/wherever');
+    }
+    // A restore of a record made before files were carried reads the host as before: it meets the same gate.
+    const older = await createComposeRelease(identity, JSON.stringify(modelWith('/wherever/cert.pem')), { api: image }, async () => ({ bytes: Buffer.from('x'), mode: 0o400, uid: 0, gid: 0 }));
+    delete older.files;
+    expect(older).not.toHaveProperty('files');
+    h.capture.mockImplementation(captureOf(modelWith('/wherever/cert.pem')));
+    host.probe.mockResolvedValue('missing');
+    await expect(composeBuilder.buildAndRun(makeCtx({ restoreComposeRelease: older, env: {} }) as never)).rejects.toThrow('Deploy refused before the running stack was touched');
+  });
+
+  it('N14: lets the deploy go with a warning when a file could not be looked at, when the helper is not there, or when the model cannot be read back', async () => {
+    const file = modelWith('/wherever/cert.pem');
+    // One file could not be looked at: it is not judged, and the other is.
+    h.capture.mockImplementation(captureOf({ services: { api: { image: 'example:latest', secrets: ['cert', 'other'] } }, secrets: { cert: { file: '/wherever/cert.pem' }, other: { file: '/wherever/other.pem' } } }));
+    host.probe.mockResolvedValueOnce('file').mockRejectedValueOnce(new Error('it timed out'));
+    let ctx = makeCtx({ service: inline() });
+    await composeBuilder.buildAndRun(ctx as never);
+    expect(linesOf(ctx)).toContain('warning: a file the stack reads could not be looked at (it timed out); it was not judged');
+    expect(ran().map((a) => a[5])).toContain('up');
+
+    // The helper that looks at the files is not there: nothing is looked at.
+    host.ensure.mockRejectedValue(new Error('pull failed: private detail'));
+    h.capture.mockImplementation(captureOf(file));
+    host.probe.mockClear();
+    ctx = makeCtx({ service: inline() });
+    await composeBuilder.buildAndRun(ctx as never);
+    expect(linesOf(ctx)).toContain('warning: the helper that looks at the files a stack reads is not there (pull failed: private detail); they were not checked');
+    expect(host.probe).not.toHaveBeenCalled();
+    expect(ran().map((a) => a[5])).toContain('up');
+
+    // The model cannot be read back: the same, and the log keeps the reason to itself.
+    host.ensure.mockResolvedValue(undefined);
+    h.capture.mockImplementation(async (_cmd, raw) => {
+      const args = raw as string[];
+      if (args.includes('config') && args.includes('--format')) throw new Error('could not read the model: private detail');
+      if (args[0] === 'inspect') return `api|${image}`;
+      if (args.includes('-aq')) return 'a'.repeat(64);
+      return JSON.stringify({ Name: 'ndcmp-stack-api-1', State: 'running' });
+    });
+    ctx = makeCtx({ service: inline() });
+    await composeBuilder.buildAndRun(ctx as never);
+    expect(linesOf(ctx)).toContain('warning: the resolved Compose model could not be read back; its file secrets and configs were not checked');
+    expect(linesOf(ctx).join('\n')).not.toContain('private detail');
+    expect(ran().map((a) => a[5])).toContain('up');
+  });
+
+  it('N14: names a config as it names a secret, and counts the files past eight', async () => {
+    // A config that is not a file is refused the same way, and named as a config.
+    h.capture.mockImplementation(captureOf({ services: { api: { image: 'example:latest', configs: ['nginxconf'] } }, configs: { nginxconf: { name: 'stack_nginxconf', file: '/wherever/nginx.conf' } } }));
+    host.probe.mockResolvedValue('folder');
+    const ctx = makeCtx();
+    await expect(composeBuilder.buildAndRun(ctx as never)).rejects.toThrow('Deploy refused before the running stack was touched: service api reads the config nginxconf');
+    expect(host.probe).toHaveBeenCalledWith('/wherever/nginx.conf');
+    expect(JSON.stringify(ctx.log.mock.calls)).not.toContain('/wherever');
+    expect(ran().some((a) => ['pull', 'build', 'down', 'up'].includes(String(a[5])))).toBe(false);
+    // Ten that are not files: each is looked at, eight are named and the rest are counted.
+    const ten: Record<string, { file: string }> = {};
+    for (let i = 0; i < 10; i++) ten[`s${i}`] = { file: `/wherever/s${i}` };
+    h.capture.mockImplementation(captureOf({ services: { api: { image: 'example:latest', secrets: Object.keys(ten) } }, secrets: ten }));
+    host.probe.mockClear();
+    host.probe.mockResolvedValue('missing');
+    await expect(composeBuilder.buildAndRun(makeCtx() as never)).rejects.toThrow(
+      'service api reads the secret s7; and 2 more. Each is read from a path that is not a file',
+    );
+    expect(host.probe).toHaveBeenCalledTimes(10);
+  });
+
+  it('N14: a restore that carries files makes the containers, puts each file where its service reads it, and only then starts them', async () => {
+    const bytes = Buffer.from('CARRIED-CONTENT\n');
+    const record = await createComposeRelease(identity, JSON.stringify(modelWith('/wherever/cert.pem')), { api: image }, async () => ({ bytes, mode: 0o400, uid: 1000, gid: 1010 }));
+    // What `config` answers for the file a restore runs: the recorded model without the host's files.
+    const capture = captureOf(JSON.parse(renderComposeRelease(record)));
+    h.capture.mockImplementation(async (cmd, raw) => {
+      const args = raw as string[];
+      if (args.includes('ps') && args.includes('-a')) return JSON.stringify({ Name: 'ndcmp-stack-pinned', Service: 'api', State: 'created' });
+      return capture(cmd, raw);
+    });
+    const ctx = makeCtx({ restoreComposeRelease: record, env: {}, volumeAttachments: [] });
+    await composeBuilder.buildAndRun(ctx as never);
+
+    // Make, put, start: the same model both times, and no file of the host in it.
+    const commands = ran();
+    const ups = commands.filter((a) => a.includes('up'));
+    expect(ups).toHaveLength(2);
+    expect(ups[0]).toEqual(expect.arrayContaining(['--no-start', '--pull', 'never', '--no-build']));
+    expect(ups[1]).toEqual(expect.arrayContaining(['-d', '--pull', 'never', '--no-build']));
+    expect(ups[1]).not.toContain('--no-start');
+    const cpAt = commands.findIndex((a) => a.includes('cp'));
+    expect(commands[cpAt]).toEqual(['cp', '-', 'ndcmp-stack-pinned:/']);
+    expect(commands.findIndex((a) => a.includes('--no-start'))).toBeLessThan(cpAt);
+    expect(cpAt).toBeLessThan(commands.length - 1);
+    // The archive: the file at the place the service reads it, with the owner and mode the deploy found.
+    const tar = h.run.mock.calls[cpAt]![4] as Buffer;
+    expect(tar.subarray(0, 100).toString('utf8').replace(/\0.*$/, '')).toBe('run/secrets/cert');
+    expect(Number.parseInt(tar.subarray(100, 107).toString('latin1'), 8)).toBe(0o400);
+    expect(Number.parseInt(tar.subarray(108, 115).toString('latin1'), 8)).toBe(1000);
+    expect(Number.parseInt(tar.subarray(116, 123).toString('latin1'), 8)).toBe(1010);
+    expect(tar.subarray(512, 512 + bytes.length).equals(bytes)).toBe(true);
+    // Nothing of the file is in a command, a log or the workspace.
+    expect(commands.some((a) => a.join(' ').includes('CARRIED'))).toBe(false);
+    expect(linesOf(ctx).join('\n')).not.toContain('CARRIED-CONTENT');
+    expect(linesOf(ctx)).toContain('Put 1 carried file(s) of the recorded release into their containers');
+    expect(readdirSync(tmp).some((name) => name.startsWith('.ninedeploy'))).toBe(false);
+    // The restored model names no file: there was nothing to look at.
+    expect(host.probe).not.toHaveBeenCalled();
+    // A Compose that answers its container list as one array is read the same way.
+    h.run.mockClear();
+    h.capture.mockImplementation(async (cmd, raw) => {
+      const args = raw as string[];
+      if (args.includes('ps') && args.includes('-a')) return JSON.stringify([{ Name: 'ndcmp-stack-other', Service: 'db', State: 'created' }, { Name: 'ndcmp-stack-listed', Service: 'api', State: 'created' }]);
+      return capture(cmd, raw);
+    });
+    await composeBuilder.buildAndRun(makeCtx({ restoreComposeRelease: record, env: {}, volumeAttachments: [] }) as never);
+    const again = ran();
+    expect(again.find((a) => a.includes('cp'))).toEqual(['cp', '-', 'ndcmp-stack-listed:/']);
+    expect(again.findIndex((a) => a.includes('--no-start'))).toBeLessThan(again.findIndex((a) => a.includes('cp')));
+  });
+
+  it('N14: a restore stops before anything starts when the container a file goes into was not made', async () => {
+    const record = await createComposeRelease(identity, JSON.stringify(modelWith('/wherever/cert.pem')), { api: image }, async () => ({ bytes: Buffer.from('x'), mode: 0o400, uid: 0, gid: 0 }));
+    h.capture.mockImplementation(async (cmd, raw) => {
+      const args = raw as string[];
+      if (args.includes('ps') && args.includes('-a')) return JSON.stringify({ Name: 'ndcmp-other', Service: 'db', State: 'created' });
+      return captureOf(modelWith('/wherever/cert.pem'))(cmd, raw);
+    });
+    await expect(composeBuilder.buildAndRun(makeCtx({ restoreComposeRelease: record, env: {} }) as never)).rejects.toThrow('Restore stopped: the container of service api was not made');
+    expect(ran().filter((a) => a.includes('up'))).toHaveLength(1);
+    expect(ran().some((a) => a.includes('cp'))).toBe(false);
   });
 });
 
