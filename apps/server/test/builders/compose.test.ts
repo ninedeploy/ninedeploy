@@ -54,6 +54,55 @@ describe('recorded Compose runtime', () => {
     expect(JSON.stringify(ctx.log.mock.calls)).not.toContain('snapshot-secret');
   });
 
+  it('N14: says in the log what keeps the model from being a release, naming services and fields and nothing else of the model', async () => {
+    h.capture.mockImplementation(async (_cmd, raw) => {
+      const args = raw as string[];
+      if (args[0] === 'image') return image;
+      if (args[0] === 'inspect') return `api|${image}`;
+      if (args.includes('config')) return JSON.stringify({ services: { api: { image: 'example:latest', volumes: [{ type: 'bind', source: '/etc/private-path', target: '/etc' }], environment: { TOKEN: 'snapshot-secret' } } } });
+      if (args.includes('-aq')) return 'a'.repeat(64);
+      return JSON.stringify({ Name: 'ndcmp-stack-api-1', State: 'running' });
+    });
+    const ctx = makeCtx({ service: { id: 3, slug: 'stack', composeService: 'api', composeContent: 'services: {}', port: 3000, healthPath: '/' } });
+    const runtime = await composeBuilder.buildAndRun(ctx as never);
+    expect(runtime).not.toHaveProperty('composeRelease');
+    const lines = ctx.log.mock.calls.map((c: unknown[]) => String(c[0]));
+    expect(lines).toContain('Release record unavailable: Service api mounts a bind or anonymous volume: a recorded release keeps named volumes only');
+    expect(lines.join('\n')).not.toContain('/etc/private-path');
+    expect(lines.join('\n')).not.toContain('snapshot-secret');
+  });
+
+  it('N14: lists at most eight reasons of a model in the log, and keeps one sentence for a failure that is not the model\'s', async () => {
+    const bound = { image: 'example:latest', secrets: ['cert'], volumes: [{ type: 'bind', source: '/etc', target: '/etc' }] };
+    h.capture.mockImplementation(async (_cmd, raw) => {
+      const args = raw as string[];
+      if (args.includes('config')) return JSON.stringify({ services: Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((n) => [n, bound])) });
+      if (args[0] === 'image') return image;
+      if (args[0] === 'inspect') return `a|${image}`;
+      if (args.includes('-aq')) return 'a'.repeat(64);
+      return JSON.stringify({ Name: 'ndcmp-stack-a-1', State: 'running' });
+    });
+    let ctx = makeCtx({ service: { id: 3, slug: 'stack', composeService: 'a', composeContent: 'services: {}', port: 3000, healthPath: '/' } });
+    await composeBuilder.buildAndRun(ctx as never);
+    const line = ctx.log.mock.calls.map((c: unknown[]) => String(c[0])).find((l) => l.startsWith('Release record unavailable'))!;
+    expect(line).toMatch(/^Release record unavailable: Service a declares secrets.*Service a mounts a bind.*Service d declares secrets.*Service d mounts a bind.*; and 2 more$/);
+
+    // The capture's own command failing says nothing of what it might have carried.
+    h.capture.mockImplementation(async (_cmd, raw) => {
+      const args = raw as string[];
+      if (args.includes('config') && args.includes('--format')) throw new Error('could not read the model: private detail');
+      if (args[0] === 'image') return image;
+      if (args[0] === 'inspect') return `api|${image}`;
+      if (args.includes('-aq')) return 'a'.repeat(64);
+      return JSON.stringify({ Name: 'ndcmp-stack-api-1', State: 'running' });
+    });
+    ctx = makeCtx({ service: { id: 3, slug: 'stack', composeService: 'api', composeContent: 'services: {}', port: 3000, healthPath: '/' } });
+    await composeBuilder.buildAndRun(ctx as never);
+    const lines = ctx.log.mock.calls.map((c: unknown[]) => String(c[0]));
+    expect(lines).toContain('Release record unavailable: this stack could not be captured as a self-contained model with all container images');
+    expect(lines.join('\n')).not.toContain('private detail');
+  });
+
   it('restores only local pinned images, skipping pulls and builds', async () => {
     await composeBuilder.buildAndRun(makeCtx({ restoreComposeRelease: input(), env: {}, volumeAttachments: [] }) as never);
     const commands = h.run.mock.calls.map(c => c[1] as string[]);

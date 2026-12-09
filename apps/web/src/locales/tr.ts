@@ -1609,6 +1609,12 @@ export const TR: Readonly<Record<string, string>> = {
   'Base directory (build context)': 'Temel dizin (derleme bağlamı)',
   '/ — repo root, or /apps/web for a monorepo sub-app': '/ — depo kökü ya da monorepo alt uygulaması için /apps/web',
   'This stack cannot run here': 'Bu yığın burada çalışamaz',
+  'Releases are recorded on the panel host only: a stack on a node gets no restorable release record.':
+    'Sürüm kaydı yalnızca panel host’unda tutulur: düğümdeki bir yığının geri yüklenebilir sürüm kaydı olmaz.',
+  'This stack gets no restorable release record': 'Bu yığının geri yüklenebilir sürüm kaydı olmaz',
+  'Recorded as a restorable release when it deploys.': 'Deploy edildiğinde geri yüklenebilir bir sürüm olarak kaydedilir.',
+  'The record is made only if these variables have a value, an empty one included: {names}':
+    'Kayıt, yalnız bu değişkenlerin bir değeri varsa alınır (boş değer de sayılır): {names}',
   'Main service (Traefik and healthchecks point here)': 'Ana servis (Traefik ve sağlık kontrolleri buraya yönelir)',
   'Generated for you:': 'Sizin için oluşturulanlar:',
   '{label} {names} — add them on the Environment step, or the stack starts with empty values.':

@@ -1588,6 +1588,35 @@ describe('DeployWizard — advanced review and repository-picker variants', () =
       await waitFor(() => expect(screen.getByRole('button', { name: /continue/i })).toBeEnabled());
     });
 
+    it('N14: says whether the next deploy leaves a restorable release record, and what keeps it', async () => {
+      apiMock.api.services.composePreview.mockResolvedValue({
+        ...okPreview,
+        release: { recordable: false, blockers: [{ service: 'db', field: 'volumes', message: 'Service db mounts a bind or anonymous volume: a recorded release keeps named volumes only' }], dependsOn: [] },
+      });
+      renderWizard();
+      const user = userEvent.setup();
+      await user.type(screen.getByPlaceholderText('my-app'), 'stack');
+      await pasteStack(user);
+
+      expect(await screen.findByText('This stack gets no restorable release record', {}, { timeout: 4000 })).toBeInTheDocument();
+      expect(screen.getByText(/Service db mounts a bind or anonymous volume/)).toBeInTheDocument();
+      // A stack that gets no record still deploys.
+      await waitFor(() => expect(screen.getByRole('button', { name: /continue/i })).toBeEnabled(), { timeout: 4000 });
+    });
+
+    it('N14: says a recordable stack is recorded, and names the variables the record depends on', async () => {
+      apiMock.api.services.composePreview.mockResolvedValue({ ...okPreview, release: { recordable: true, blockers: [], dependsOn: ['PASS'] } });
+      renderWizard();
+      const user = userEvent.setup();
+      await user.type(screen.getByPlaceholderText('my-app'), 'stack');
+      await pasteStack(user);
+
+      // The preview comes after the paste with a pause of 600 ms: the wait outlasts a loaded machine.
+      expect(await screen.findByText('Recorded as a restorable release when it deploys.', {}, { timeout: 4000 })).toBeInTheDocument();
+      expect(screen.getByText(/an empty one included:/)).toBeInTheDocument();
+      expect(screen.getByText('PASS')).toBeInTheDocument();
+    });
+
     it('sends the YAML and the chosen main service, and prefills the file’s own variables', async () => {
       apiMock.api.services.composePreview.mockResolvedValue(okPreview);
       renderWizard();

@@ -1806,8 +1806,30 @@ describe('inline compose stacks', () => {
       services: ['web'],
       suggestedService: 'web',
       magicTokens: ['SERVICE_PASSWORD_32'],
+      release: { recordable: true, blockers: [], dependsOn: [] },
     });
     expect(composeWorkspaceMocks.materialiseComposeFile).not.toHaveBeenCalled();
+  });
+
+  it('N14: says from the file whether the next deploy leaves a restorable release record, and what keeps it', async () => {
+    const app = await buildTestApp({ db: createFakeDb({}) });
+    await app.register(servicesRoutes);
+    const preview = (content: string) => app.inject({ method: 'POST', url: '/compose/preview', headers: asUser(), payload: { content } });
+
+    const clean = await preview('services:\n  web:\n    image: nginx\n    volumes:\n      - data:/data\n    environment:\n      - PASS\nvolumes:\n  data: {}\n');
+    expect(clean.json().release).toEqual({ recordable: true, blockers: [], dependsOn: ['PASS'] });
+
+    const bound = await preview('services:\n  web:\n    image: nginx\n    volumes:\n      - ./site:/usr/share/nginx/html:ro\n');
+    expect(bound.json().release).toEqual({
+      recordable: false,
+      blockers: [{ service: 'web', field: 'volumes', message: 'Service web mounts a bind or anonymous volume: a recorded release keeps named volumes only' }],
+      dependsOn: [],
+    });
+
+    // An env file is resolved into the model, so it is not what keeps a record; the paste step refuses it all the same.
+    const envFile = await preview('services:\n  web:\n    image: nginx\n    env_file: .env\n');
+    expect(envFile.json().ok).toBe(false);
+    expect(envFile.json().release.recordable).toBe(true);
   });
 
   it('reports why a bad file cannot run instead of failing the request', async () => {
@@ -1824,6 +1846,8 @@ describe('inline compose stacks', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().ok).toBe(false);
     expect(res.json().reasons.join(' ')).toMatch(/unparsable YAML/);
+    // Nothing to say of a file that cannot run.
+    expect(res.json().release).toEqual({ recordable: false, blockers: [], dependsOn: [] });
   });
 
   it('refuses the preview to a member (it is the analysis half of a host-privileged deploy)', async () => {

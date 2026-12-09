@@ -135,6 +135,7 @@ export const SERVICE_TAB_TOPICS: Record<string, HelpTopic> = {
         steps: [
           'Edit the YAML and press Save — the server validates it with the same preflight the create wizard runs.',
           'Press Save & redeploy (or redeploy later) — running containers only change on the next deploy.',
+          'Under the editor, read whether the next deploy leaves a restorable release record. A bind or anonymous mount, Compose secrets or configs, a watch rule or a variable with no value keeps the record from being made; releases are recorded on the panel host only.',
         ],
         tip: 'The routed compose service must still be declared in the file, or the save is refused.',
       },

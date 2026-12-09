@@ -7,7 +7,7 @@ import { capture, run } from '../../lib/exec.js';
 import { repoRelative } from '../../lib/repoPath.js';
 import { INLINE_COMPOSE_FILE } from '../../lib/composeWorkspace.js';
 import { connectTraefikToComposeNetwork } from '../../lib/serviceBridge.js';
-import { createComposeRelease, IMAGE_ID, type ComposeRelease } from '../../lib/composeRelease.js';
+import { ComposeReleaseRefused, createComposeRelease, IMAGE_ID, type ComposeRelease } from '../../lib/composeRelease.js';
 
 const DEPLOY_HEARTBEAT_MS = 20_000;
 
@@ -483,9 +483,15 @@ export const composeBuilder: Builder = {
           }
           composeRelease = createComposeRelease({ serviceId: service.id, slug: service.slug, composeService, runtimeId, port: service.port ?? null, healthPath: service.healthPath || '/' }, resolved, images);
           log('Recorded the resolved Compose release and container image IDs');
-        } catch {
+        } catch (err) {
           // Never print the resolved model or command stderr: both can contain secrets.
-          log('Release record unavailable: this stack could not be captured as a self-contained model with all container images');
+          // What keeps the model from being a release names services and fields only, so it can be said.
+          const reasons = err instanceof ComposeReleaseRefused ? err.blockers.map((b) => b.message) : [];
+          log(
+            reasons.length
+              ? `Release record unavailable: ${reasons.slice(0, 8).join('; ')}${reasons.length > 8 ? `; and ${reasons.length - 8} more` : ''}`
+              : 'Release record unavailable: this stack could not be captured as a self-contained model with all container images',
+          );
         }
       }
     } finally {

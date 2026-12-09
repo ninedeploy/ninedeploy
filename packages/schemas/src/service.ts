@@ -1326,6 +1326,21 @@ export const composePreviewRequest = z.object({
 });
 export type ComposePreviewRequestInput = z.input<typeof composePreviewRequest>;
 
+/**
+ * What a pasted Compose file says about the record of its next deploy, read from
+ * the file as written before anything runs (N14). A recorded release is the
+ * model and image IDs a rollback replays; some files cannot give one.
+ */
+export const composePreviewRelease = z.object({
+  /** False when something in the file keeps the deploy from leaving a restorable release record. */
+  recordable: z.boolean(),
+  /** What keeps it. Each names a service and a field, never a value. Empty when recordable. */
+  blockers: z.array(z.object({ service: z.string().nullable(), field: z.string(), message: z.string() })),
+  /** Variables the file passes through without a value (`- NAME`). The record is made only for those that have one at the deploy, an empty one included. */
+  dependsOn: z.array(z.string()),
+});
+export type ComposePreviewRelease = z.infer<typeof composePreviewRelease>;
+
 export const composePreviewResponse = z.object({
   /** False when `reasons` is non-empty — the stack cannot run here at all. */
   ok: z.boolean(),
@@ -1341,6 +1356,8 @@ export const composePreviewResponse = z.object({
   openPlaceholders: z.array(z.string()),
   /** `${VAR:-default}` references, offered as prefilled env rows. */
   configurableEnv: z.array(z.object({ key: z.string(), value: z.string() })),
+  /** Whether the next deploy leaves a restorable release record, and why not. Nothing to say (and false) when the file cannot run. */
+  release: composePreviewRelease,
 });
 export type ComposePreviewResponse = z.infer<typeof composePreviewResponse>;
 

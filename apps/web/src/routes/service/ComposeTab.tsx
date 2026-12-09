@@ -2,9 +2,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { RotateCw, Save } from 'lucide-react';
-import type { Service } from '@ninedeploy/sdk';
+import type { ComposePreviewRelease, Service } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
+import { ReleaseOutlook } from '../../components/ReleaseOutlook.js';
 import { fill, useT } from '../../lib/i18n.js';
 import { Button, Card, CardBody, Textarea } from '../../components/ui.js';
 
@@ -16,7 +17,8 @@ import { Button, Card, CardBody, Textarea } from '../../components/ui.js';
  * would overwrite anything typed here. Saving validates the file server-side
  * (the same preflight the create route runs) and rewrites the workspace copy;
  * the running containers only change on the next deploy, which is why "Save &
- * redeploy" exists next to plain Save.
+ * redeploy" exists next to plain Save. Under the editor the file says whether
+ * its next deploy leaves a restorable release record (N14).
  */
 export function ComposeTab({ service }: { service: Service }) {
   const t = useT();
@@ -25,6 +27,33 @@ export function ComposeTab({ service }: { service: Service }) {
   const { toast } = useToast();
   const stored = service.composeContent ?? '';
   const [draft, setDraft] = useState(stored);
+  // What the file says about its next deploy's record, read as the user types
+  // (the analysis the deploy's capture applies). An answer that arrives after
+  // the draft moved on is dropped.
+  const [release, setRelease] = useState<ComposePreviewRelease | null>(null);
+  const onNode = service.serverId != null;
+  useEffect(() => {
+    const content = draft.trim();
+    if (!content) {
+      setRelease(null);
+      return;
+    }
+    let current = true;
+    const timer = setTimeout(() => {
+      void api.services
+        .composePreview({ content })
+        .then((result) => {
+          if (current) setRelease(result.release);
+        })
+        .catch(() => {
+          if (current) setRelease(null);
+        });
+    }, 500);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [draft]);
 
   // Follow the server copy when it changes underneath (another session saved,
   // or the detail query refetched mid-deploy) — but never clobber an
@@ -106,6 +135,7 @@ export function ComposeTab({ service }: { service: Service }) {
             aria-label={t('Compose file editor')}
             className="font-mono text-xs leading-relaxed"
           />
+          <ReleaseOutlook release={release} onNode={onNode} />
         </CardBody>
       </Card>
     </div>

@@ -9,6 +9,7 @@ import { slugify, slugifyWithSuffix } from '../lib/slug.js';
 import { assertSlugVolumeNotRetained } from '../lib/retainedSlugVolume.js';
 import { config } from '../config.js';
 import { materialiseComposeFile } from '../lib/composeWorkspace.js';
+import { composeReleaseOutlook } from '../lib/composeRelease.js';
 import { getAcmeEmail } from '../engine/proxy.js';
 import {
   preflightCompose,
@@ -50,11 +51,15 @@ export async function stackPublicUrl(db: FastifyInstance['db'], slug: string): P
  * Every part of this is existing machinery: `preflightCompose` decides whether
  * the stack can run here at all, `pickMainService` names the routed service,
  * and the token scanners say which values the platform generates versus which
- * ones the user still has to supply.
+ * ones the user still has to supply. `release` says, from the file as written,
+ * whether the next deploy would leave a restorable release record (N14): the
+ * rules are the capture's own, so what is shown is what would refuse it.
  */
 export function analyseComposeContent(content: string, port?: number): ComposePreviewResponse {
   const pre = preflightCompose(content);
   interface ComposeDoc { services?: Record<string, unknown> }
+  // Nothing to say about a file that cannot run.
+  const noOutlook = { recordable: false, blockers: [], dependsOn: [] };
   let parsed: ComposeDoc | null = null;
   try {
     parsed = (yaml.load(content) ?? null) as ComposeDoc | null;
@@ -68,6 +73,7 @@ export function analyseComposeContent(content: string, port?: number): ComposePr
       magicTokens: [],
       openPlaceholders: [],
       configurableEnv: [],
+      release: noOutlook,
     };
   }
 
@@ -86,6 +92,7 @@ export function analyseComposeContent(content: string, port?: number): ComposePr
       magicTokens: [],
       openPlaceholders: [],
       configurableEnv: [],
+      release: noOutlook,
     };
   }
 
@@ -106,6 +113,7 @@ export function analyseComposeContent(content: string, port?: number): ComposePr
     magicTokens: scanMagicTokens(content),
     openPlaceholders: scanRequiredPlaceholders(content),
     configurableEnv: (extractConfigurableEnv(content) ?? []).map((e) => ({ key: e.key, value: e.value })),
+    release: composeReleaseOutlook((parsed ?? {}) as { services?: unknown }),
   };
 }
 

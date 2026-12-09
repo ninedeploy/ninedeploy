@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,7 +6,7 @@ import { ToastProvider } from '../src/components/Toast.js';
 
 const apiMock = vi.hoisted(() => ({
   api: {
-    services: { update: vi.fn() },
+    services: { update: vi.fn(), composePreview: vi.fn() },
     deploys: { trigger: vi.fn() },
   },
 }));
@@ -17,6 +17,22 @@ import { ComposeTab } from '../src/routes/service/ComposeTab.js';
 const STACK = 'services:\n  web:\n    image: nginx:alpine\n';
 /** A newer revision, as another session (or a redeploy refetch) would deliver it. */
 const NEXT_STACK = 'services:\n  web:\n    image: nginx:1.27\n';
+/** The preview of a file that leaves a restorable release record (N14). */
+const recordable = {
+  ok: true,
+  reasons: [],
+  warnings: [],
+  services: ['web'],
+  suggestedService: 'web',
+  magicTokens: [],
+  openPlaceholders: [],
+  configurableEnv: [],
+  release: { recordable: true, blockers: [], dependsOn: [] },
+};
+const blocked = {
+  ...recordable,
+  release: { recordable: false, blockers: [{ service: 'web', field: 'volumes', message: 'Service web mounts a bind or anonymous volume: a recorded release keeps named volumes only' }], dependsOn: [] },
+};
 
 // Only the fields the tab reads; the full Service shape is not the subject here.
 const service: any = {
@@ -64,7 +80,53 @@ describe('ComposeTab', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     apiMock.api.services.update.mockResolvedValue({ ...service });
+    apiMock.api.services.composePreview.mockResolvedValue(recordable);
     apiMock.api.deploys.trigger.mockResolvedValue({ deploymentId: 11 });
+  });
+
+  it('N14: says under the editor whether the next deploy leaves a restorable release record, and what keeps it', async () => {
+    apiMock.api.services.composePreview.mockResolvedValue(blocked);
+    renderTab();
+    // The editor asks about the draft after a pause of half a second: the wait outlasts a loaded machine.
+    expect(await screen.findByText('This stack gets no restorable release record', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getByText(blocked.release.blockers[0]!.message)).toBeInTheDocument();
+    // The editor asks about the file as written, without its trailing newline.
+    expect(apiMock.api.services.composePreview).toHaveBeenCalledWith({ content: STACK.trim() });
+  });
+
+  it('N14: names the variables the record depends on, and says a stack on a node gets none', async () => {
+    apiMock.api.services.composePreview.mockResolvedValue({ ...recordable, release: { recordable: true, blockers: [], dependsOn: ['PASS'] } });
+    const { update } = renderTab();
+    expect(await screen.findByText('Recorded as a restorable release when it deploys.', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getByText('PASS')).toBeInTheDocument();
+
+    update({ serverId: 3 });
+    expect(await screen.findByText(/Releases are recorded on the panel host only/)).toBeInTheDocument();
+    expect(screen.queryByText('Recorded as a restorable release when it deploys.')).toBeNull();
+  });
+
+  it('N14: drops an answer that arrives after the draft moved on, and says nothing when the preview fails', async () => {
+    let answerFirst: (value: unknown) => void = () => undefined;
+    apiMock.api.services.composePreview.mockImplementationOnce(() => new Promise((resolve) => { answerFirst = resolve; }));
+    renderTab();
+    const settled = { timeout: 4000 };
+    await waitFor(() => expect(apiMock.api.services.composePreview).toHaveBeenCalledTimes(1), settled);
+    fireEvent.change(editor(), { target: { value: NEXT_STACK } });
+    await waitFor(() => expect(apiMock.api.services.composePreview).toHaveBeenLastCalledWith({ content: NEXT_STACK.trim() }), settled);
+    expect(await screen.findByText('Recorded as a restorable release when it deploys.', {}, settled)).toBeInTheDocument();
+
+    // The first answer comes now, for a file that is no longer in the editor.
+    await act(async () => {
+      answerFirst(blocked);
+    });
+    expect(screen.queryByText('This stack gets no restorable release record')).toBeNull();
+
+    // A preview that fails says nothing: the save still validates the file on the server.
+    apiMock.api.services.composePreview.mockRejectedValueOnce(new Error('Operator access required'));
+    fireEvent.change(editor(), { target: { value: STACK } });
+    await waitFor(() => expect(apiMock.api.services.composePreview).toHaveBeenCalledTimes(3), settled);
+    await waitFor(() => expect(screen.queryByText('Recorded as a restorable release when it deploys.')).toBeNull(), settled);
+    expect(screen.queryByText('Operator access required')).toBeNull();
   });
 
   it('shows the stored YAML and where it runs', () => {

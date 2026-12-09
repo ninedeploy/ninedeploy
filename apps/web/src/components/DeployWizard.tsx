@@ -10,6 +10,7 @@ import { useExperienceMode } from '../lib/mode.js';
 import { registeredNodes } from '../lib/multiNode.js';
 import { openFirstRunWarning } from '../lib/openFirstRun.js';
 import { useToast } from './Toast.js';
+import { ReleaseOutlook } from './ReleaseOutlook.js';
 import { Button, Input, Select, Textarea, cn, useDialogFocus } from './ui.js';
 import { DeploymentSupport } from './DeploymentSupport.js';
 import { fill, msg, useT } from '../lib/i18n.js';
@@ -1246,6 +1247,10 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
                         {composePreview.warnings.map((w) => <li key={w}>{w}</li>)}
                       </ul>
                     </div>
+                  )}
+                  {/* N14: whether the next deploy leaves a restorable release record, said before anything runs. */}
+                  {(chosenNode || composePreview?.ok) && (
+                    <ReleaseOutlook release={composePreview?.ok ? composePreview.release : null} onNode={!!chosenNode} />
                   )}
                   {composePreview && composePreview.services.length > 0 && (
                     <L label={t('Main service (Traefik and healthchecks point here)')}>
