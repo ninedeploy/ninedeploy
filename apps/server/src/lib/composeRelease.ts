@@ -521,8 +521,17 @@ function mountOf(entry: unknown): { target: string | null; named: boolean } {
   return { target, named: typeof entry.source === 'string' && entry.source !== '' && !isHostPath(entry.source) };
 }
 
+/** The root of a drive, as Windows writes it: `C:\` or `C:/`. */
+const DRIVE = /^[A-Za-z]:[\\/]/;
+
 /** A path on the host, not a volume's name: relative, absolute, a home directory or a drive. */
-const isHostPath = (source: string): boolean => /^[.~/\\]/.test(source) || /^[A-Za-z]:[\\/]/.test(source) || source.includes('/') || source.includes('\\');
+const isHostPath = (source: string): boolean => /^[.~/\\]/.test(source) || DRIVE.test(source) || source.includes('/') || source.includes('\\');
+/**
+ * An absolute path on every platform: from the root, or from a drive's. `path.isAbsolute` follows the platform it
+ * runs on, and says no of a drive's path on Linux: measured on December 10, 2026, when the hosted unit job of the
+ * first commit of the Compose half's second part took `C:\certs\key.pem` for a file beside the Compose file.
+ */
+const isAbsoluteEverywhere = (file: string): boolean => path.isAbsolute(file) || DRIVE.test(file);
 
 /** The service and those it extends in the same file, the base first; null when a profile keeps it out of the resolved model. */
 function chainOf(services: Record<string, unknown>, name: string): Array<Record<string, unknown>> | null {
@@ -551,7 +560,7 @@ function inputVerdict(file: Record<string, unknown>, service: string, kind: File
   const none = { carried: false, beside: false, blocker: null };
   if (!object(def)) return none; // `docker compose config` refuses a secret that is not defined: nothing to say of the record
   if (typeof def.file === 'string' && def.file) {
-    if (path.isAbsolute(def.file)) return { carried: true, beside: false, blocker: null };
+    if (isAbsoluteEverywhere(def.file)) return { carried: true, beside: false, blocker: null };
     // A path written with a variable is not known before the deploy: the gate looks at the resolved path there.
     if (def.file.includes('$')) return none;
     return {

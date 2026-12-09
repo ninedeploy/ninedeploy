@@ -552,6 +552,11 @@ describe('the outlook of a Compose file before its deploy (N14)', () => {
     // On the host, or behind a variable: nothing to refuse here.
     expect(composeBesideFileReasons({ services: { web: { ...web, secrets: ['cert'] } }, secrets: { cert: { file: '/etc/stack/cert.pem' } } })).toEqual([]);
     expect(stacked('/etc/stack/cert.pem').blockers.map((b) => b.field)).toEqual(['configs']);
+    // A drive's path is absolute on every platform, a Linux runner as well as a Windows panel: from the drive's
+    // root it is carried, and a drive without its root is a file beside the Compose file.
+    expect(stacked('C:\\certs\\cert.pem').blockers.map((b) => b.field)).toEqual(['configs']);
+    expect(stacked('C:/certs/cert.pem').blockers.map((b) => b.field)).toEqual(['configs']);
+    expect(file({ web: { ...web, secrets: ['cert'] } }, { secrets: { cert: { file: 'C:certs\\cert.pem' } } }).blockers).toHaveLength(1);
     // A path written with a variable is not known before the deploy: neither carried nor refused.
     const variable = stacked(`\${CERT_FILE}`).blockers;
     expect(variable.map((b) => b.field)).toEqual(['configs']);
