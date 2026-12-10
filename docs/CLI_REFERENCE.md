@@ -1,6 +1,6 @@
 # CLI command reference
 
-Every command of the `ninedeploy` CLI at version **0.22.0**, generated from the CLI's own `--help` output by `scripts/generate-cli-reference.mjs`. Each entry gives the usage line, the description and the options exactly as the CLI prints them. For sign-in, configuration, examples and the SDK and MCP references, see [API, MCP, CLI and SDK](AI_MCP_CLI.md).
+Every command of the `ninedeploy` CLI at version **0.22.1**, generated from the CLI's own `--help` output by `scripts/generate-cli-reference.mjs`. Each entry gives the usage line, the description and the options exactly as the CLI prints them. For sign-in, configuration, examples and the SDK and MCP references, see [API, MCP, CLI and SDK](AI_MCP_CLI.md).
 
 The same text is available in a terminal with `ninedeploy <command> --help` or `ninedeploy <command> <subcommand> --help`.
 

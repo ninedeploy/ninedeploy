@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.22.1",
+    "date": "2026-12-10",
+    "title": "Recordable Compose releases that restore on any host, build settings, storage and secret references in the instance file",
+    "changes": [
+      "The instance file (GitOps) now carries a service's build settings, where it mounts its own data volume, the volumes mounted into it and the environment variables that are secret references: exported, compared and applied, each with its step in the plan.",
+      "Before a pasted Compose stack deploys, the panel says whether that deploy leaves a restorable release record, and what in the file keeps it from one; a deploy that gets no record says why in its log.",
+      "A recorded Compose release now carries the files its stack reads and the digests of its images, and restores on a host that lacks them: a missing image is pulled by its digest before anything is stopped. A missing secret or config file stops the deploy before the running stack is touched.",
+      "No action is needed. After the upgrade the instance file (GitOps) can carry a service's build settings, the volumes mounted into it and the variables that are secret references. The first drift check reports the volume attachments and the secret references the panel already holds as \"in the panel only\"; export the panel again to add them to the file.",
+      "A Compose stack whose secrets or configs are files gets a release record from now on, and a missing file stops its deploy before the running stack is touched. A record made before this release carries no image digests and restores, as it did, only on the host that still has its images; deploy the stack again to get a record that restores on any host.",
+      "A stack pasted in the panel with a file secret or config needs an absolute path, for the panel has no file next to its Compose file. The paste step and the Compose File tab say so, and whether the next deploy leaves a restorable record, while the file can still be changed."
+    ]
+  },
+  {
     "version": "0.22.0",
     "date": "2026-12-04",
     "title": "Preview copies of MongoDB and node databases, databases in the instance file with a plan of the apply, a MySQL readiness fix",

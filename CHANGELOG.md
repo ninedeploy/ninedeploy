@@ -9,13 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-10
+
 **Highlights**
 
 - The instance file (GitOps) now carries a service's build settings, where it mounts its own data volume, the volumes mounted into it and the environment variables that are secret references: exported, compared and applied, each with its step in the plan.
 - Before a pasted Compose stack deploys, the panel says whether that deploy leaves a restorable release record, and what in the file keeps it from one; a deploy that gets no record says why in its log.
 - A recorded Compose release now carries the files its stack reads and the digests of its images, and restores on a host that lacks them: a missing image is pulled by its digest before anything is stopped. A missing secret or config file stops the deploy before the running stack is touched.
 
-**Action needed:** No. The first check after the upgrade reports as "in the panel only" the volume attachments and the secret references the panel already holds; export the panel again to add them to the file. `POST /v1/services/compose/preview` answers a new field, `release` (with `carries`, the number of files the record would carry); nothing else moved. A record now carries the digests of the images it pulled, and `imageAvailability` of `GET /v1/services/:id/deploys/:depId/release` gains `pull`.
+**Action needed:** No. To carry the new fields, export the instance file (GitOps) again after the upgrade; until then its first drift check reports the volume attachments and the secret references the panel already holds as "in the panel only". `POST /v1/services/compose/preview` answers a new field, `release` (with `carries`, the number of files the record would carry); nothing else moved. A record now carries the digests of the images it pulled, and `imageAvailability` of `GET /v1/services/:id/deploys/:depId/release` gains `pull`.
 
 ### Added
 
