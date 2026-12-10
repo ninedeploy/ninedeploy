@@ -14,6 +14,12 @@ export interface ComposeRelease {
   model: Record<string, unknown>;
   /** The files the services read through `secrets` and `configs`, as they were at the deploy, by `<kind>/<name>`. */
   files?: Record<string, ComposeReleaseFile>;
+  /**
+   * The repository digests of the images the stack pulled from a registry, by the local image ID the model names
+   * (`<repository>@sha256:<digest>`). An image a service built, or kept without a pull, has no entry: it restores
+   * on its own host only.
+   */
+  images?: Record<string, string[]>;
 }
 
 /** A file a stack reads through `secrets` or `configs`, carried so that a restore needs nothing else of the host. */
@@ -34,6 +40,19 @@ export const MAX_COMPOSE_RELEASE_BYTES = 1024 * 1024;
 export const MAX_COMPOSE_RELEASE_FILE_BYTES = 64 * 1024;
 export const MAX_COMPOSE_RELEASE_FILES = 64;
 export const IMAGE_ID = /^sha256:[a-f0-9]{64}$/;
+const NAME = '[a-z0-9]+(?:[._-][a-z0-9]+)*';
+/**
+ * A registry's host as Docker's grammar tells it from a repository's first path component: a domain or `localhost`,
+ * with a port or without; another name only with one, and before a slash.
+ */
+const HOST = `(?:${NAME}\\.${NAME}|localhost)(?::[0-9]+)?|${NAME}:[0-9]+`;
+/**
+ * A repository digest as the daemon reports it in `RepoDigests`: `[host/]path@sha256:<digest>`, with no tag and
+ * no login. A port belongs to a host: `nginx:1@…` is a tag.
+ */
+export const REPO_DIGEST = new RegExp(`^(?:(?:${HOST})/)?${NAME}(?:/${NAME})*@sha256:[a-f0-9]{64}$`);
+/** Digests carried for one image: the first that pulls restores it. */
+export const MAX_COMPOSE_RELEASE_IMAGE_DIGESTS = 8;
 const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 /** Compose's own "declared": a mapping or a list with something in it. */
 const declared = (v: unknown): boolean => !!v && typeof v === 'object' && Object.keys(v as object).length > 0;
@@ -310,12 +329,40 @@ export async function carryComposeFiles(model: Record<string, unknown>, read: Co
 const ownerFits = (got: ComposeFileBytes): boolean =>
   Number.isInteger(got.mode) && got.mode >= 0 && got.mode <= 0o7777 && Number.isInteger(got.uid) && got.uid >= 0 && got.uid <= 0o7777777 && Number.isInteger(got.gid) && got.gid >= 0 && got.gid <= 0o7777777;
 
-/** Pin the images actually used by every container, never a mutable tag, and carry the files the services read. */
+/**
+ * The repository digests of images as the daemon reports them (`docker image inspect`'s `RepoDigests`), by local
+ * image ID.
+ */
+export type ComposeImageDigestReader = (ids: string[]) => Promise<Record<string, string[]>>;
+
+/** What `docker image inspect --format '{{.Id}} {{json .RepoDigests}}'` says, by image ID: an image with no repository digest is not in it, and neither is a line that is not one. */
+export function composeImageDigests(output: string): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const line of output.trim().split('\n')) {
+    const at = line.indexOf(' ');
+    const id = line.slice(0, at);
+    if (at < 1 || !IMAGE_ID.test(id)) continue;
+    try {
+      const reported: unknown = JSON.parse(line.slice(at + 1));
+      const kept = Array.isArray(reported) ? reported.filter((digest): digest is string => typeof digest === 'string' && REPO_DIGEST.test(digest)) : [];
+      if (kept.length > 0) out[id] = kept;
+    } catch {
+      /* a line that says nothing of digests */
+    }
+  }
+  return out;
+}
+
+/**
+ * Pin the images actually used by every container, never a mutable tag, and carry the files the services read and
+ * the digests of the images that came from a registry.
+ */
 export async function createComposeRelease(
-  identity: Omit<ComposeRelease, 'version' | 'model' | 'files'>,
+  identity: Omit<ComposeRelease, 'version' | 'model' | 'files' | 'images'>,
   resolvedJson: string,
   images: Record<string, string>,
   read: ComposeFileReader,
+  digests?: ComposeImageDigestReader,
 ): Promise<ComposeRelease> {
   if (Buffer.byteLength(resolvedJson) > MAX_COMPOSE_RELEASE_BYTES) throw new Error('Compose release exceeds 1 MiB');
   const model: unknown = JSON.parse(resolvedJson);
@@ -324,9 +371,18 @@ export async function createComposeRelease(
   if (!Object.hasOwn(definitions, identity.composeService)) {
     throw new ComposeReleaseRefused([{ service: null, field: 'services', message: 'Compose release routing service is absent' }]);
   }
+  const pulled = new Set<string>();
+  const own = new Set<string>();
   for (const [name, definition] of Object.entries(definitions)) {
     const image = images[name];
     if (!image || !IMAGE_ID.test(image)) throw new ComposeReleaseRefused([{ service: name, field: 'image', message: 'Compose release is missing a container image' }]);
+    // An image this deploy pulled from a registry can be had again on another host. One a service built, or kept
+    // without a pull, is this host's own: the daemon's `RepoDigests` cannot tell them apart (on the containerd
+    // image store an image built here has a digest of its own), the model can — measured on Compose 5.8.1, `pull`
+    // skips a service whose `pull_policy` is `never`. An image one service builds is the image of every service
+    // that names it, so it is asked for only when no service made it its own.
+    if (declared(definition.build) || definition.pull_policy === 'never' || definition.pull_policy === 'build') own.add(image);
+    else pulled.add(image);
     definition.image = image;
     definition.pull_policy = 'never';
     const deploy = definition.deploy;
@@ -335,7 +391,15 @@ export async function createComposeRelease(
     delete definition.build;
   }
   const files = await carryComposeFiles(model, read);
-  const record: ComposeRelease = { ...identity, version: 1, model, ...(files ? { files } : {}) };
+  const asked = [...pulled].filter((id) => !own.has(id)).sort();
+  const reported = digests && asked.length > 0 ? await digests(asked) : {};
+  const carried: Record<string, string[]> = {};
+  for (const id of asked) {
+    // The daemon's own writing of a repository digest, eight to an image.
+    const kept = Array.isArray(reported[id]) ? reported[id].filter((digest) => REPO_DIGEST.test(digest)).slice(0, MAX_COMPOSE_RELEASE_IMAGE_DIGESTS) : [];
+    if (kept.length > 0) carried[id] = kept;
+  }
+  const record: ComposeRelease = { ...identity, version: 1, model, ...(files ? { files } : {}), ...(Object.keys(carried).length ? { images: carried } : {}) };
   if (Buffer.byteLength(JSON.stringify(record)) > MAX_COMPOSE_RELEASE_BYTES) throw new Error('Compose release exceeds 1 MiB');
   return record;
 }
@@ -364,6 +428,16 @@ export function parseComposeRelease(json: string): ComposeRelease {
   for (const d of Object.values(definitions)) {
     if (typeof d.image !== 'string' || !IMAGE_ID.test(d.image) || d.build != null || d.pull_policy !== 'never') throw new Error('Compose release image is not pinned');
   }
+  // Only an image the model names is given digests, and only such as a repository answers to.
+  if (r.images !== undefined) {
+    if (!object(r.images)) throw invalidRecord();
+    const named = new Set(Object.values(definitions).map((d) => d.image));
+    const entries = Object.entries(r.images);
+    if (entries.length === 0 || entries.length > MAX_COMPOSE_RELEASE_FILES) throw invalidRecord();
+    for (const [id, digests] of entries) {
+      if (!IMAGE_ID.test(id) || !named.has(id) || !Array.isArray(digests) || digests.length === 0 || digests.length > MAX_COMPOSE_RELEASE_IMAGE_DIGESTS || digests.some((d) => typeof d !== 'string' || !REPO_DIGEST.test(d))) throw invalidRecord();
+    }
+  }
   // Every file the model reads is carried, and nothing else is: a record built by any other hand is not one.
   if (r.files !== undefined) {
     const expected = composeFileSources(r.model).map(({ kind, name }) => `${kind}/${name}`).sort();
@@ -387,6 +461,21 @@ export function parseComposeRelease(json: string): ComposeRelease {
  */
 export function renderComposeRelease(record: ComposeRelease): string {
   return JSON.stringify(record.files ? withoutHostFiles(record.model) : record.model);
+}
+
+/**
+ * The record as the daemon that pulled its images runs it: each image a pull gave in place of the one the record
+ * named, in the services and beside the digests. The same object when nothing moved.
+ */
+export function composeReleaseWithImages(record: ComposeRelease, local: ReadonlyMap<string, string>): ComposeRelease {
+  if (![...local].some(([from, to]) => from !== to)) return record;
+  const swap = (id: string): string => local.get(id) ?? id;
+  const services = Object.fromEntries(
+    Object.entries(record.model.services as Record<string, Record<string, unknown>>).map(([name, definition]) => [name, { ...definition, image: swap(definition.image as string) }]),
+  );
+  const images: Record<string, string[]> = {};
+  for (const id of Object.keys(record.images ?? {}).sort()) images[swap(id)] = record.images![id]!;
+  return { ...record, model: { ...record.model, services }, ...(record.images ? { images } : {}) };
 }
 
 /** The model with nothing read from the host: the services' `secrets` and `configs` are gone, and their definitions with them. */

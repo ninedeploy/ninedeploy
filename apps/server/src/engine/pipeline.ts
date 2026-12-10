@@ -18,8 +18,8 @@ import { githubAppCloneHint, resolveCloneCreds } from '../lib/sourceCreds.js';
 import { classifyCloneFailure, redactGitOutput } from '../lib/cloneFailure.js';
 import { detectDeployHints } from '../lib/deployHints.js';
 import { materialiseComposeFile } from '../lib/composeWorkspace.js';
-import { renderComposeRelease } from '../lib/composeRelease.js';
-import { assertReleaseTarget, readReleaseRecord, storeReleaseRecord } from '../lib/releaseRecords.js';
+import { renderComposeRelease, type ComposeRelease } from '../lib/composeRelease.js';
+import { assertReleaseTarget, readReleaseRecord, settleRestoreImages, storeReleaseRecord } from '../lib/releaseRecords.js';
 import { extractSourceUpload, isUploadSourced, listSourceUploads, UPLOAD_SOURCE_PANEL_BUILD } from '../lib/sourceUpload.js';
 import { getInlineDockerfile, INLINE_DOCKERFILE_PANEL_BUILD, inlineDockerfileSha, prepareEmptyContext, writeInlineDockerfile } from '../lib/inlineDockerfile.js';
 import { composeRouteEnv } from '../lib/composeRoutes.js';
@@ -1136,6 +1136,8 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
   // Its path in the checkout, once written (repository-root relative).
   let inlineDockerfilePath: string | null = null;
   let fanoutAttachments: Array<{ volumeName: string; containerPath: string; readOnly?: boolean | null }> = [];
+  // N14: a restore's record, as this daemon runs it once its images are settled in PREPARE.
+  let restored: ComposeRelease | null = restore;
   try {
     // Cancel checkpoint: the route may have flipped the row between claim and here.
     if (await isCancelled(db, deploymentId)) throw new DeploymentCancelled();
@@ -1169,6 +1171,16 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
       // so the workspace file is rewritten from it on EVERY deploy: a rollback,
       // a manually edited file or a wiped workspace all repair themselves here
       // instead of deploying something the panel never showed.
+      // N14: an image the record names and this daemon does not have is pulled by its digest here, before anything
+      // is stopped; a local image ID is not the same on every image store, so the file written below names the image
+      // the pull gave on this one.
+      if (restore) {
+        const settled = await settleRestoreImages(db, deploymentId, restore, log);
+        if (settled !== restore) {
+          restored = settled;
+          Object.assign(service, { composeContent: renderComposeRelease(settled) });
+        }
+      }
       materialiseComposeFile(service.id, service.composeContent);
       log(`Inline compose stack (${service.composeContent.length} bytes) written to the workspace`);
     } else if (service.image) {
@@ -1496,7 +1508,7 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
       } } : {}),
       ...(artifact ? { prebuiltImage: { tag: artifact.imageId, imageId: artifact.imageId, builtWithNixpacks: artifact.builtWithNixpacks, builtStatic: artifact.builtStatic } } : {}),
       ...(artifact && onSwarm ? { requireSwarmMembers: true } : {}),
-      ...(restore ? { restoreComposeRelease: restore } : {}),
+      ...(restored ? { restoreComposeRelease: restored } : {}),
       // G5.1: the compose gate, before `down` (the running stack keeps serving when it blocks).
       ...(composeScannableOnPanel(service) ? { scanComposeImages: async (found: Parameters<NonNullable<BuildContext['scanComposeImages']>>[0]) => {
         const gate = await scanComposeBeforeUp(db, { serviceId: service.id, deploymentId, found }, log);

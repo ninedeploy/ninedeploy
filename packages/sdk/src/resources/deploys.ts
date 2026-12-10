@@ -48,7 +48,7 @@ export interface DeploysApi {
     queue: (query?: string) => Promise<QueueResponse>;
     rollback: (serviceId: number, deploymentId: number) => Promise<{ deploymentId: number }>;
     /** Metadata only; resolved environment and encrypted payload are never returned. */
-    releaseInfo: (serviceId: number, deploymentId: number) => Promise<{ available: boolean; mode: 'recorded-compose' | 'recorded-docker' | 'legacy' | 'unavailable'; imageCount: number; reason: string; imageAvailability?: 'present' | 'missing' | 'unknown'; missingImageCount?: number | null }>;
+    releaseInfo: (serviceId: number, deploymentId: number) => Promise<{ available: boolean; mode: 'recorded-compose' | 'recorded-docker' | 'legacy' | 'unavailable'; imageCount: number; reason: string; imageAvailability?: 'present' | 'pull' | 'missing' | 'unknown'; missingImageCount?: number | null }>;
     /** Cancel a queued/in-flight deployment (checkpoints abort at step boundaries). */
     cancel: (serviceId: number, deploymentId: number) => Promise<{ ok: boolean; status: string }>;
     /**

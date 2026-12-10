@@ -89,6 +89,53 @@ describe('recorded Compose runtime', () => {
     expect(host.read).not.toHaveBeenCalled();
   });
 
+  it('N14: records, beside an image that came from a registry, the digests the daemon gives it, read where the images are', async () => {
+    const digest = `example@sha256:${'1'.repeat(64)}`;
+    const capture = captureOf({ services: { api: { image: 'example:latest' } } });
+    h.capture.mockImplementation(async (cmd, raw) => {
+      if ((raw as string[])[0] === 'image') return `${image} ${JSON.stringify([digest, 'not a digest'])}\n`;
+      return capture(cmd, raw);
+    });
+    const ctx = makeCtx({ service: inline() });
+    const runtime = await composeBuilder.buildAndRun(ctx as never);
+    expect(runtime.composeRelease!.images).toEqual({ [image]: [digest] });
+    expect(h.capture).toHaveBeenCalledWith('docker', ['image', 'inspect', image, '--format', '{{.Id}} {{json .RepoDigests}}'], expect.objectContaining({ timeoutMs: 30_000 }));
+    expect(linesOf(ctx)).toContain('Recorded the resolved Compose release, container image IDs and the registry digests of 1 image(s)');
+  });
+
+  it('N14: asks for no digest of an image a service built, and says of it that it restores on this host only', async () => {
+    const other = `sha256:${'b'.repeat(64)}`;
+    const digest = `example@sha256:${'2'.repeat(64)}`;
+    const capture = captureOf({ services: { api: { image: 'example:latest' }, job: { image: 'example:job', build: { context: '/repo' } } } });
+    h.capture.mockImplementation(async (cmd, raw) => {
+      const args = raw as string[];
+      if (args[0] === 'image') return `${image} ${JSON.stringify([digest])}\n`;
+      if (args[0] === 'inspect') return `api|${image}\njob|${other}`;
+      return capture(cmd, raw);
+    });
+    const ctx = makeCtx({ service: inline() });
+    const runtime = await composeBuilder.buildAndRun(ctx as never);
+    expect(runtime.composeRelease!.images).toEqual({ [image]: [digest] });
+    // The daemon is asked for the pulled image alone.
+    expect(h.capture.mock.calls.filter((call) => (call[1] as string[])[0] === 'image').map((call) => (call[1] as string[]).slice(2, 3))).toEqual([[image]]);
+    expect(linesOf(ctx)).toContain('Recorded the resolved Compose release, container image IDs and the registry digests of 1 image(s); 1 have no registry digest and restore on this host only');
+  });
+
+  it('N14: makes the record without digests, and says so, when the daemon cannot give them', async () => {
+    const capture = captureOf({ services: { api: { image: 'example:latest' } } });
+    h.capture.mockImplementation(async (cmd, raw) => {
+      if ((raw as string[])[0] === 'image') throw new Error('could not read the digests: private detail');
+      return capture(cmd, raw);
+    });
+    const ctx = makeCtx({ service: inline() });
+    const runtime = await composeBuilder.buildAndRun(ctx as never);
+    expect(runtime.composeRelease).not.toHaveProperty('images');
+    const lines = linesOf(ctx);
+    expect(lines).toContain("warning: the registry digests of this stack's images could not be read; its release record restores on this host only");
+    expect(lines).toContain('Recorded the resolved Compose release and container image IDs');
+    expect(lines.join('\n')).not.toContain('private detail');
+  });
+
   it('N14: says in the log what keeps the model from being a release, naming services and fields and nothing else of the model', async () => {
     h.capture.mockImplementation(captureOf({ services: { api: { image: 'example:latest', volumes: [{ type: 'bind', source: '/etc/private-path', target: '/etc' }], environment: { TOKEN: 'snapshot-secret' } } } }));
     const ctx = makeCtx({ service: inline() });

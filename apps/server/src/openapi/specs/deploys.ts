@@ -14,10 +14,10 @@ export const deploysSpecs: RouteSpecMap = {
   },
   'GET /v1/services/:id/deploys/:depId/release': {
     summary: 'Whether a deployment has a restorable release record',
-    description: 'Metadata only. Recorded inline Compose releases check local image availability on the original panel host: missing images or a failed Docker check disable restore. Queueing and the worker check again. Legacy redeploys use current settings; volume data is never restored.',
+    description: 'Metadata only. Recorded inline Compose releases check their images on the original panel host: one that is missing is pulled by its recorded registry digest before the stack is touched (imageAvailability "pull"); one that is missing with no digest to pull, or a failed Docker check, disables restore. Queueing and the worker check again. Legacy redeploys use current settings; volume data is never restored.',
     tag: 'deploys',
     floor: 'viewer',
-    responseType: "{ available: boolean; mode: 'recorded-compose' | 'recorded-docker' | 'legacy' | 'unavailable'; imageCount: number; reason: string; imageAvailability?: 'present' | 'missing' | 'unknown'; missingImageCount?: number | null }",
+    responseType: "{ available: boolean; mode: 'recorded-compose' | 'recorded-docker' | 'legacy' | 'unavailable'; imageCount: number; reason: string; imageAvailability?: 'present' | 'pull' | 'missing' | 'unknown'; missingImageCount?: number | null }",
   },
   'GET /v1/services/queue': {
     summary: 'Every in-flight deployment the caller can see',

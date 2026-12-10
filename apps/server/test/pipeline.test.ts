@@ -5068,6 +5068,51 @@ describe('recorded Compose restore pipeline', () => {
     expect(h.builder.stop).not.toHaveBeenCalled();
   });
 
+  it('N14: settles the images of a restore before the builder, naming in the model and in its record the image the pull gave here', async () => {
+    // A local image ID is not the same on every image store: the record's digest is pulled, and the ID this daemon gives is run.
+    const recorded = `sha256:${'a'.repeat(64)}`;
+    const pulled = `sha256:${'d'.repeat(64)}`;
+    const reference = `example@sha256:${'9'.repeat(64)}`;
+    const { db, updates } = makeDb();
+    baseSetup(db, { type: 'compose', composeContent: 'services: {}', composeService: 'app', port: 9999, healthPath: '/new', runtimeId: 'ndcmp-web-app-1', repoUrl: null, image: null });
+    db.query.deployments.findFirst.mockResolvedValue({ ...dep, restoredFromDeploymentId: 99 });
+    db.query.deploymentReleaseRecords.findFirst.mockResolvedValue({ payloadEncrypted: 'record' });
+    h.decrypt.mockImplementation((value: string) => (value === 'record' ? JSON.stringify({ ...savedRecord, images: { [recorded]: [reference] } }) : `dec:${value}`));
+    const originalCapture = execMock.capture.getMockImplementation()!;
+    execMock.capture.mockImplementation(async (cmd: string, raw: unknown) => {
+      const args = raw as string[];
+      if (args[0] === 'image' && args[1] === 'ls') return '\n';
+      if (args[0] === 'pull') return '\n';
+      if (args[0] === 'image' && args[1] === 'inspect') return `${pulled} ${JSON.stringify([reference])}\n`;
+      return originalCapture(cmd, raw);
+    });
+    const lines = collectLogs(1);
+    await runDeployment(db as never, 1);
+    const ctx = h.builder.buildAndRun.mock.calls.at(-1)![0];
+    expect(ctx.restoreComposeRelease).toMatchObject({ images: { [pulled]: [reference] }, model: { services: { app: { image: pulled, pull_policy: 'never' } } } });
+    expect(readFileSync(path.join(reposDir, '5', 'docker-compose.yml'), 'utf8')).toContain(pulled);
+    expect(readFileSync(path.join(reposDir, '5', 'docker-compose.yml'), 'utf8')).not.toContain(recorded);
+    expect(lines).toContain(`Pulling the recorded Compose image ${reference} of service app (can take minutes on slow links)`);
+    expect(lines.join('\n')).not.toContain('old-$$HOME-secret');
+    // The restore's own copy of the record names the image it will run here, sealed as every record is.
+    const stored = updates.find((u) => u.table === deploymentReleaseRecords);
+    expect(stored?.values.payloadEncrypted).toBe(`sealed:${JSON.stringify(ctx.restoreComposeRelease)}`);
+  });
+
+  it('N14: fails a restore before the builder when a recorded image is not here and has no digest to pull', async () => {
+    const { db } = makeDb();
+    baseSetup(db, { type: 'compose', composeContent: 'services: {}', composeService: 'app', port: 9999, healthPath: '/new', runtimeId: 'ndcmp-web-app-1', repoUrl: null, image: null });
+    db.query.deployments.findFirst.mockResolvedValue({ ...dep, restoredFromDeploymentId: 99 });
+    db.query.deploymentReleaseRecords.findFirst.mockResolvedValue({ payloadEncrypted: 'record' });
+    execMock.capture.mockResolvedValue('');
+    const lines = collectLogs(1);
+    await runDeployment(db as never, 1);
+    expect(lines).toContain('✗ Deployment failed: A recorded Compose image (service app) is not on this host and the record has no digest to pull: the stack built it here or kept it without a pull. The running stack was not changed.');
+    expect(h.builder.buildAndRun).not.toHaveBeenCalled();
+    expect(h.builder.stop).not.toHaveBeenCalled();
+    expect(execMock.run).not.toHaveBeenCalled();
+  });
+
   it('fails a missing record before the builder, without falling back to the current stack definition', async () => {
     const { db } = makeDb();
     baseSetup(db, { type: 'compose', composeContent: 'services: {}', repoUrl: null });

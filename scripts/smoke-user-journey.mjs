@@ -1570,9 +1570,9 @@ async function composeReleaseChecks(token) {
   if (environment.status !== 200 && environment.status !== 201) fail('recorded stack environment create failed');
   const envId = environment.json?.id;
   const inner = (...args) => docker(['exec', DIND, 'docker', '-H', `tcp://127.0.0.1:${DIND_PORT}`, ...args]);
-  const waitForDeploy = async (depId, expected = 'running') => {
+  const waitForDeployOn = async (of, depId, expected = 'running') => {
     for (let i = 0; i < 180; i++) {
-      const list = await api(`${base}/deploys`, { token });
+      const list = await api(`${of}/deploys`, { token });
       if (list.status !== 200) fail('recorded deploy history unavailable');
       const row = (Array.isArray(list.json) ? list.json : list.json?.items ?? []).find(d => d.id === depId);
       if (row && ['running', 'failed', 'cancelled', 'superseded'].includes(row.status)) {
@@ -1583,6 +1583,7 @@ async function composeReleaseChecks(token) {
     }
     fail(`recorded deploy #${depId} timed out`);
   };
+  const waitForDeploy = (depId, expected) => waitForDeployOn(base, depId, expected);
   const deploy = async () => {
     const r = await api(`${base}/deploys`, { method: 'POST', token, body: {} });
     if (r.status !== 200 && r.status !== 202) fail('recorded deploy enqueue failed');
@@ -1654,18 +1655,62 @@ async function composeReleaseChecks(token) {
   if (inner('image', 'ls', '-q', '--no-trunc').split('\n').includes(controlImage)) fail('automatic cleanup did not remove the unreferenced control image');
   step('manual dangling/system cleanup and automatic cleanup preserved recorded images while deleting the unreferenced control');
 
-  // An operator can still delete an image outside NineDeploy. Refuse BEFORE down/up.
+  // An operator can still delete an image outside NineDeploy. The record carries the digest the image was
+  // pulled by: the release says the image will be pulled, and the restore pulls it and runs it again (N14).
   inner('image', 'rm', '-f', secondImage);
   const readiness = await api(`${base}/deploys/${second}/release`, { token });
-  if (readiness.status !== 200 || readiness.json?.available !== false || readiness.json?.imageAvailability !== 'missing' || readiness.json?.missingImageCount !== 1) fail('release metadata did not report the externally deleted image');
-  const missing = await api(`${base}/deploys/${second}/rollback`, { method: 'POST', token });
-  if (missing.status !== 400 || missing.json?.deploymentId) fail('missing-image restore was not refused before queueing');
-  if (inner('inspect', runtimeId, '--format', '{{.State.Running}}|{{.Image}}') !== `true|${firstImage}`) fail('missing-image restore changed the running stack');
-  if (inner('exec', runtimeId, 'cat', '/state/rendered') !== `old/${oldSecret}`) fail('missing-image refusal changed the environment');
-  step('pruned image refused before teardown; the previous stack kept running');
+  if (readiness.status !== 200 || readiness.json?.available !== true || readiness.json?.imageAvailability !== 'pull' || readiness.json?.missingImageCount !== 1) fail('release metadata did not say the externally deleted image will be pulled by its digest');
+  const pulled = await api(`${base}/deploys/${second}/rollback`, { method: 'POST', token });
+  if (pulled.status !== 200 || !pulled.json?.deploymentId) fail('restore of an image deleted outside NineDeploy was refused');
+  await waitForDeploy(pulled.json.deploymentId);
+  if (inner('inspect', runtimeId, '--format', '{{.Image}}') !== secondImage || inner('exec', runtimeId, 'cat', '/state/rendered') !== `new/${newSecret}`) fail('restore by digest did not run the recorded image and environment');
+  step('an image deleted outside NineDeploy was pulled again by its recorded digest, and its release restored');
+
+  // An image the stack built on this host has no digest beside it (a `docker commit` stands in for the build).
+  // Once deleted, its release is refused BEFORE down/up, and the stack keeps running.
+  const ownTag = `smoke-built:${suffix}`;
+  const scratch = `nd-journey-built-${suffix}`;
+  inner('create', '--name', scratch, 'busybox:1.36', 'true');
+  inner('commit', '-c', 'CMD ["sh", "-c", "printf built > /state/built"]', scratch, ownTag);
+  inner('rm', scratch);
+  const ownContent = JSON.stringify({
+    services: {
+      web: {
+        image: 'busybox:1.36', restart: 'unless-stopped', volumes: ['state:/state'],
+        command: ['sh', '-c', 'printf own > /state/rendered; exec tail -f /dev/null'],
+      },
+      // Kept without a pull, and run once: its container exits, so its image can be deleted while the stack is up.
+      own: { image: ownTag, pull_policy: 'never', restart: 'no', volumes: ['state:/state'] },
+    }, volumes: { state: {} },
+  });
+  const ownCreated = await api('/v1/services', { method: 'POST', token, body: { name: `own-${suffix}`, type: 'compose', composeService: 'web', composeContent: ownContent } });
+  if (ownCreated.status !== 200 && ownCreated.status !== 201) fail(`own-image stack create failed (${ownCreated.status})`);
+  const ownBase = `/v1/services/${ownCreated.json?.id ?? ownCreated.json?.service?.id}`;
+  const ownDeploy = await api(`${ownBase}/deploys`, { method: 'POST', token, body: {} });
+  if (ownDeploy.status !== 200 && ownDeploy.status !== 202) fail('own-image deploy enqueue failed');
+  await waitForDeployOn(ownBase, ownDeploy.json.deploymentId);
+  const ownDetail = await api(ownBase, { token });
+  const ownRuntimeId = ownDetail.json?.runtimeId ?? ownDetail.json?.service?.runtimeId;
+  const ownRunning = inner('inspect', ownRuntimeId, '--format', '{{.Image}}');
+  const ownAtRest = await api(`${ownBase}/deploys/${ownDeploy.json.deploymentId}/release`, { token });
+  if (ownAtRest.status !== 200 || ownAtRest.json?.mode !== 'recorded-compose' || ownAtRest.json?.imageAvailability !== 'present' || !/1 recorded image\(s\) have no registry digest: this release restores on this host only\./.test(ownAtRest.json?.reason ?? '')) fail('a release with an image built on this host did not say that it restores on this host only');
+  const ownContainer = inner('ps', '-aq', '--filter', `label=com.docker.compose.project=ndcmp-own-${suffix}`, '--filter', 'label=com.docker.compose.service=own');
+  if (!ownContainer) fail('the service on the image built here has no container');
+  const builtImage = inner('inspect', ownContainer, '--format', '{{.Image}}');
+  if ([firstImage, secondImage, ownRunning].includes(builtImage)) fail('the image built here is not a distinct image');
+  inner('image', 'rm', '-f', builtImage);
+  const ownReadiness = await api(`${ownBase}/deploys/${ownDeploy.json.deploymentId}/release`, { token });
+  if (ownReadiness.status !== 200 || ownReadiness.json?.available !== false || ownReadiness.json?.imageAvailability !== 'missing' || ownReadiness.json?.missingImageCount !== 1) fail('release metadata did not report the image built here as missing with no digest to pull');
+  const ownMissing = await api(`${ownBase}/deploys/${ownDeploy.json.deploymentId}/rollback`, { method: 'POST', token });
+  if (ownMissing.status !== 400 || ownMissing.json?.deploymentId) fail('restore of a deleted image with no digest to pull was not refused before queueing');
+  if (inner('inspect', ownRuntimeId, '--format', '{{.State.Running}}|{{.Image}}') !== `true|${ownRunning}`) fail('the refusal changed the stack that runs beside the deleted image');
+  if (inner('exec', ownRuntimeId, 'cat', '/state/rendered') !== 'own') fail('the refusal changed the environment');
+  const ownDeleted = await api(ownBase, { method: 'DELETE', token });
+  if (ownDeleted.status !== 200 && ownDeleted.status !== 204) fail('own-image stack cleanup failed');
+  step('an image built on this host, once deleted, is refused before teardown: it has no digest to pull');
   const deleted = await api(base, { method: 'DELETE', token });
   if (deleted.status !== 200 && deleted.status !== 204) fail('recorded stack cleanup failed');
-  console.log('\n✓ Compose release smoke green: encrypted durable record → edited YAML/env/image → panel restart → copied restore → source pruning → exact image/env recovery → volume preservation → missing-image refusal');
+  console.log('\n✓ Compose release smoke green: encrypted durable record → edited YAML/env/image → panel restart → copied restore → source pruning → exact image/env recovery → volume preservation → restore by digest after an external delete → refusal of a deleted image that has no digest');
 }
 
 async function main() {

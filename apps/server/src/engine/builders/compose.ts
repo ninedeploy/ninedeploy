@@ -12,6 +12,7 @@ import {
   ComposeReleaseRefused,
   carriedFilesOf,
   composeFileSources,
+  composeImageDigests,
   createComposeRelease,
   IMAGE_ID,
   MAX_COMPOSE_RELEASE_FILE_BYTES,
@@ -439,7 +440,7 @@ export const composeBuilder: Builder = {
         const ids = [...new Set(Object.values(ctx.restoreComposeRelease.model.services as Record<string, { image: string }>).map(s => s.image))];
         const present = (await capture('docker', ['image', 'inspect', ...ids, '--format', '{{.Id}}'], { timeoutMs: 30_000 })).trim().split(/\s+/);
         if (ids.some(id => !present.includes(id))) throw new Error('A recorded Compose image is no longer present. The running stack was not changed.');
-        log('Restoring the recorded Compose model and local image IDs; no pull or rebuild');
+        log('Restoring the recorded Compose model and the local image IDs it names here; no rebuild');
       } else {
       try {
         await run('docker', [...stackArgs, 'pull', '--ignore-buildable', '--quiet'], { ...gateOpts, timeoutMs: 900_000, heartbeatLabel: `Pulling images for ${project} (can take minutes on slow links)` }, log);
@@ -592,8 +593,24 @@ export const composeBuilder: Builder = {
                 throw err;
               }
             },
+            // The digests of the images that came from a registry, read where the images are. A daemon that cannot
+            // say is no reason for no record: the release then restores on this host only.
+            async (ids) => {
+              try {
+                return composeImageDigests(await capture('docker', ['image', 'inspect', ...ids, '--format', '{{.Id}} {{json .RepoDigests}}'], { cwd: workDir, env: gateOpts.env, timeoutMs: 30_000 }));
+              } catch {
+                log("warning: the registry digests of this stack's images could not be read; its release record restores on this host only");
+                return {};
+              }
+            },
           );
-          log('Recorded the resolved Compose release and container image IDs');
+          const named = new Set(Object.values(images)).size;
+          const withDigests = Object.keys(composeRelease.images ?? {}).length;
+          log(
+            withDigests === 0
+              ? 'Recorded the resolved Compose release and container image IDs'
+              : `Recorded the resolved Compose release, container image IDs and the registry digests of ${withDigests} image(s)${withDigests < named ? `; ${named - withDigests} have no registry digest and restore on this host only` : ''}`,
+          );
         } catch (err) {
           // Never print the resolved model or command stderr: both can contain secrets.
           // What keeps the model from being a release names services and fields only, so it can be said.

@@ -6,17 +6,21 @@ import {
   ComposeReleaseRefused,
   composeBesideFileReasons,
   composeFileSources,
+  composeImageDigests,
   composeReleaseBlockers,
   composeReleaseOutlook,
+  composeReleaseWithImages,
   createComposeRelease,
   MAX_COMPOSE_RELEASE_BYTES,
   MAX_COMPOSE_RELEASE_FILE_BYTES,
+  MAX_COMPOSE_RELEASE_IMAGE_DIGESTS,
   parseComposeRelease,
   renderComposeRelease,
   tarOfCarriedFiles,
   type CarriedFileAt,
   type ComposeFileBytes,
   type ComposeFileReader,
+  type ComposeRelease,
 } from '../../src/lib/composeRelease.js';
 
 const image = `sha256:${'a'.repeat(64)}`;
@@ -412,6 +416,102 @@ describe('files a recorded release carries (N14)', () => {
     // What is not a mapping is not a model.
     await expect(make('[]')).rejects.toThrow('Invalid Compose model');
     await expect(make('null')).rejects.toThrow('Invalid Compose model');
+  });
+});
+
+describe('the registry digests a recorded release carries (N14)', () => {
+  const other = `sha256:${'b'.repeat(64)}`;
+  const third = `sha256:${'c'.repeat(64)}`;
+  const fourth = `sha256:${'d'.repeat(64)}`;
+  const fifth = `sha256:${'e'.repeat(64)}`;
+  /** A repository digest as a daemon writes it in `RepoDigests`. */
+  const digest = (repo: string, mark: string): string => `${repo}@sha256:${mark.repeat(64)}`;
+
+  it('carries the digests of the images that came from a registry, each asked for once, and asks for none of an image a service built or kept without a pull', async () => {
+    // The daemon cannot tell an image built here from one pulled (on the containerd image store the first has a
+    // digest of its own); the model can.
+    const input = { services: {
+      web: { image: 'example:latest', environment: { TOKEN: 'x' } },
+      api: { image: 'example:latest', pull_policy: 'always' },
+      built: { image: 'example:built', build: { context: '/repo' } },
+      kept: { image: 'example:kept', pull_policy: 'never' },
+      fromBuild: { image: 'example:from-build', pull_policy: 'build' },
+      // An image one service builds is what every service naming it runs.
+      runner: { image: 'example:built' },
+      fromRegistry: { image: 'example:base' },
+    } };
+    const table: Record<string, string[]> = { [image]: [digest('example', '1')], [other]: [digest('example', '2')], [third]: [digest('example', '3')], [fifth]: [digest('example', '5')] };
+    const asked: string[][] = [];
+    const record = await createComposeRelease(identity, JSON.stringify(input), { web: image, api: image, built: other, kept: third, fromBuild: fourth, runner: other, fromRegistry: fifth }, noFiles, async (ids) => {
+      asked.push(ids);
+      return table;
+    });
+    expect(asked).toEqual([[image, fifth].sort()]);
+    expect(record.images).toEqual({ [image]: [digest('example', '1')], [fifth]: [digest('example', '5')] });
+    expect(parseComposeRelease(JSON.stringify(record))).toEqual(record);
+
+    // No image came from a registry: the daemon is not asked, and the record keeps the shape it had before.
+    let times = 0;
+    const own = await createComposeRelease(identity, JSON.stringify(model()), images, noFiles, async () => {
+      times++;
+      return {};
+    });
+    expect(times).toBe(0);
+    expect(own).not.toHaveProperty('images');
+  });
+
+  it('keeps what the daemon writes of a repository digest, and eight to an image at most', async () => {
+    const ten = Array.from({ length: 10 }, (_, i) => digest('example', String(i % 10)));
+    const said = composeImageDigests(
+      [
+        `${image} ${JSON.stringify([...ten, `nginx:1@sha256:${'f'.repeat(64)}`, `Example@sha256:${'e'.repeat(64)}`, `user:pass@example@sha256:${'d'.repeat(64)}`, `example@sha512:${'c'.repeat(128)}`, 7])}`,
+        `${other} not json`,
+        `${third} []`,
+        '   ',
+        'sha256:short x',
+      ].join('\n'),
+    );
+    expect(said).toEqual({ [image]: ten });
+    const record = await createComposeRelease(identity, JSON.stringify({ services: { web: { image: 'example:latest' } } }), { web: image }, noFiles, async () => said);
+    expect(record.images).toEqual({ [image]: ten.slice(0, MAX_COMPOSE_RELEASE_IMAGE_DIGESTS) });
+    expect(MAX_COMPOSE_RELEASE_IMAGE_DIGESTS).toBe(8);
+  });
+
+  it('reads back only digests beside an image the model names, each one a repository answers to', async () => {
+    const record = await createComposeRelease(identity, JSON.stringify({ services: { web: { image: 'example:latest' } } }), { web: image }, noFiles, async () => ({ [image]: [digest('example', '1')] }));
+    const read = (images: unknown): unknown => {
+      try {
+        return parseComposeRelease(JSON.stringify({ ...record, images }));
+      } catch (err) {
+        return err;
+      }
+    };
+    expect(read({ [image]: [digest('docker.io/library/example', '1'), digest('registry.example.com:5000/team/app', '2'), digest('localhost:5000/x', '3'), digest('lan-host:5000/x', '4')] })).toMatchObject({ images: { [image]: expect.any(Array) } });
+    // Nothing; something other than a mapping; an image the model does not name; no digest, or too many.
+    for (const images of [{}, 'x', [digest('example', '1')], { [other]: [digest('example', '1')] }, { [image]: [] }, { [image]: Array.from({ length: 9 }, (_, i) => digest('example', String(i))) }]) {
+      expect(read(images), JSON.stringify(images)).toBeInstanceOf(Error);
+    }
+    // Not what a repository answers to: a tag, an uppercase name, a login, another algorithm, something else than a string.
+    for (const bad of [`example:1@sha256:${'a'.repeat(64)}`, `Example@sha256:${'a'.repeat(64)}`, `user:pass@example@sha256:${'a'.repeat(64)}`, `example@sha512:${'a'.repeat(128)}`, `example@sha256:${'a'.repeat(63)}`, 7]) {
+      expect(read({ [image]: [bad] }), String(bad)).toBeInstanceOf(Error);
+    }
+    // A record made before digests were carried reads as it did.
+    expect(read(undefined)).not.toHaveProperty('images');
+  });
+
+  it('names, for a daemon that pulled its images elsewhere, the image the pull gave there, in the services and beside the digests; and is the same record when nothing moved', async () => {
+    const input = { services: { web: { image: 'example:latest' }, api: { image: 'example:latest' }, db: { image: 'example:db' }, own: { image: 'example:own', build: { context: '/repo' } } } };
+    const record = await createComposeRelease(identity, JSON.stringify(input), { web: image, api: image, db: other, own: third }, noFiles, async () => ({ [image]: [digest('example', '1')], [other]: [digest('example', '2'), digest('mirror.example', '3')] }));
+    const imagesOf = (of: ComposeRelease) => Object.values(of.model.services as Record<string, { image: string }>).map((service) => service.image);
+    expect(composeReleaseWithImages(record, new Map([[image, image]]))).toBe(record);
+    const settled = composeReleaseWithImages(record, new Map([[image, fourth], [other, fifth]]));
+    expect(imagesOf(settled)).toEqual([fourth, fourth, fifth, third]);
+    expect(settled.images).toEqual({ [fourth]: [digest('example', '1')], [fifth]: [digest('example', '2'), digest('mirror.example', '3')] });
+    expect(settled).toMatchObject({ serviceId: identity.serviceId, runtimeId: identity.runtimeId, composeService: identity.composeService });
+    expect(parseComposeRelease(JSON.stringify(settled))).toEqual(settled);
+    // The record it came from is not touched.
+    expect(imagesOf(record)).toEqual([image, image, other, third]);
+    expect(record.images).toEqual({ [image]: [digest('example', '1')], [other]: [digest('example', '2'), digest('mirror.example', '3')] });
   });
 });
 

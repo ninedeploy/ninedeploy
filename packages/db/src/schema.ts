@@ -759,7 +759,9 @@ export const deployments = sqliteTable(
 );
 
 // Separate from deployments: list/detail/diff APIs must never serialize the
-// resolved Compose environment. Records are insert-only (except key rotation).
+// resolved Compose environment. Records are insert-only (except key rotation,
+// and a restore's own copy once its images are settled on its host:
+// `settleRestoreImages` names there the image the pull gave).
 export const deploymentReleaseRecords = sqliteTable(
   'deployment_release_records',
   {

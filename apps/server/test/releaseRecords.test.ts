@@ -5,7 +5,8 @@ import { eq, sql } from 'drizzle-orm';
 import { createClient } from '@ninedeploy/sdk';
 import { createDb, deploymentReleaseRecords, deployments, services, users, type DB } from '@ninedeploy/db';
 import { createComposeRelease } from '../src/lib/composeRelease.js';
-import { readReleaseRecord, storeReleaseRecord } from '../src/lib/releaseRecords.js';
+import { readReleaseRecord, settleRestoreImages, storeReleaseRecord } from '../src/lib/releaseRecords.js';
+import { retainedReleaseImageIds } from '../src/lib/releaseImageRetention.js';
 import { decrypt } from '../src/lib/crypto.js';
 import { deploysRoutes } from '../src/modules/deploys.js';
 import { buildTestApp } from './helpers.js';
@@ -21,6 +22,21 @@ let deploymentId: number;
 const image = `sha256:${'a'.repeat(64)}`;
 const secret = 'release-only-private-$HOME-token';
 const record = async () => createComposeRelease({ serviceId, slug: 'recorded-stack', composeService: 'web', runtimeId: 'ndcmp-recorded-stack-web-1', port: 80, healthPath: '/' }, JSON.stringify({ services: { web: { image: 'nginx:alpine', environment: { SECRET: secret } } } }), { web: image }, async () => null);
+
+const otherImage = `sha256:${'b'.repeat(64)}`;
+const pulledImage = `sha256:${'d'.repeat(64)}`;
+const reference = `docker.io/library/nginx@sha256:${'9'.repeat(64)}`;
+/** A record of this release: beside the local image ID, the digest the image was pulled by. */
+const withDigests = async () => createComposeRelease({ serviceId, slug: 'recorded-stack', composeService: 'web', runtimeId: 'ndcmp-recorded-stack-web-1', port: 80, healthPath: '/' }, JSON.stringify({ services: { web: { image: 'nginx:alpine', environment: { SECRET: secret } } } }), { web: image }, async () => null, async () => ({ [image]: [reference] }));
+/** A daemon without the image that pulls it, and gives it another local ID than the record's. */
+const pulling = () =>
+  docker.capture.mockImplementation(async (_cmd: string, raw: unknown): Promise<string> => {
+    const args = raw as string[];
+    if (args[0] === 'image' && args[1] === 'ls') return '\n';
+    if (args[0] === 'pull') return `docker.io/library/nginx@${reference.slice(reference.indexOf('@') + 1)}\n`;
+    if (args[0] === 'image' && args[1] === 'inspect') return `${pulledImage} ${JSON.stringify([reference])}\n`;
+    throw new Error(`the daemon was asked what nothing declared: ${args.join(' ')}`);
+  });
 
 beforeEach(async () => {
   docker.capture.mockReset().mockResolvedValue(`${image}\n`);
@@ -127,6 +143,85 @@ describe('encrypted release persistence and restore API', () => {
     expect((await db.query.deployments.findFirst({ where: eq(deployments.id, queued) }))!.restoredFromDeploymentId).toBe(deploymentId);
     await db.delete(deployments).where(eq(deployments.id, deploymentId));
     expect(await readReleaseRecord(db, queued)).toEqual((await record()));
+  });
+
+  it('N14: says of a missing image that its digest will be pulled, and lets the restore be queued', async () => {
+    const original = await withDigests();
+    await storeReleaseRecord(db, deploymentId, original);
+    docker.capture.mockResolvedValue('');
+    const server = await app();
+    const info = await server.inject({ url: url('release'), headers: headers() });
+    expect(info.json()).toMatchObject({ available: true, mode: 'recorded-compose', imageAvailability: 'pull', missingImageCount: 1 });
+    expect(info.json().reason).toBe('Restores the recorded Compose configuration, environment and images: 1 recorded image(s) are not on this host and will be pulled by their registry digest before the stack is touched. Volume data is not restored.');
+    expect(info.body).not.toContain(secret);
+    expect(info.body).not.toContain(reference);
+    const response = await server.inject({ method: 'POST', url: url('rollback'), headers: headers() });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(await readReleaseRecord(db, response.json().deploymentId as number)).toEqual(original);
+  });
+
+  it('N14: refuses when a missing image has no digest to pull, counting every image that is missing', async () => {
+    const original = await withDigests();
+    // A second image of the stack, built where it was deployed: no digest beside it.
+    original.model.services = { web: { image, pull_policy: 'never' }, job: { image: otherImage, pull_policy: 'never' } };
+    await storeReleaseRecord(db, deploymentId, original);
+    const server = await app();
+    docker.capture.mockResolvedValue('');
+    const info = await server.inject({ url: url('release'), headers: headers() });
+    expect(info.json()).toMatchObject({ available: false, imageAvailability: 'missing', missingImageCount: 2 });
+    expect(info.json().reason).toBe('1 recorded image(s) are missing from this host with no registry digest to pull: their stack built them here or kept them without a pull. The running stack was not changed.');
+    const response = await server.inject({ method: 'POST', url: url('rollback'), headers: headers() });
+    expect(response.statusCode).toBe(400);
+    expect(await db.query.deployments.findMany()).toHaveLength(1);
+    // Both here: the release can be restored, and is said to stay on this host.
+    docker.capture.mockResolvedValue(`${image}\n${otherImage}\n`);
+    const atRest = await server.inject({ url: url('release'), headers: headers() });
+    expect(atRest.json()).toMatchObject({ available: true, imageAvailability: 'present', missingImageCount: 0 });
+    expect(atRest.json().reason).toBe('Restores the recorded Compose configuration, environment and local image IDs. 1 recorded image(s) have no registry digest: this release restores on this host only. Volume data is not restored.');
+  });
+
+  it('N14: names, in the copy a restore runs, the image the pull gave on this daemon, so cleanup keeps it from then on', async () => {
+    const original = await withDigests();
+    const [copy] = (await db.insert(deployments).values({ serviceId, status: 'building' }).returning({ id: deployments.id })).map((r) => r.id);
+    await storeReleaseRecord(db, deploymentId, original);
+    await storeReleaseRecord(db, copy!, original);
+    pulling();
+    const settled = await settleRestoreImages(db, copy!, original, vi.fn());
+    expect(settled).not.toBe(original);
+    expect(settled.images).toEqual({ [pulledImage]: [reference] });
+    expect(settled.model.services).toEqual({ web: { image: pulledImage, pull_policy: 'never', restart: 'unless-stopped', environment: { SECRET: secret } } });
+    expect(await readReleaseRecord(db, copy!)).toEqual(settled);
+    // The record it was copied from is not touched; cleanup keeps both images.
+    expect(await readReleaseRecord(db, deploymentId)).toEqual(original);
+    expect(await retainedReleaseImageIds(db)).toEqual(new Set([image, pulledImage]));
+    // The stored value is sealed as every record is.
+    expect((await db.query.deploymentReleaseRecords.findFirst({ where: eq(deploymentReleaseRecords.deploymentId, copy!) }))!.payloadEncrypted).not.toContain(secret);
+  });
+
+  it('N14: goes on with the images it pulled when the copy cannot be updated, and says they are unprotected', async () => {
+    const original = await withDigests();
+    await storeReleaseRecord(db, deploymentId, original);
+    pulling();
+    await db.run(sql.raw('create trigger reject_update before update on deployment_release_records begin select raise(abort, \'storage proof\'); end'));
+    const log = vi.fn();
+    const settled = await settleRestoreImages(db, deploymentId, original, log);
+    expect(settled.images).toEqual({ [pulledImage]: [reference] });
+    expect(log.mock.calls.map((call) => call[0])).toEqual([
+      `Pulling the recorded Compose image ${reference} of service web (can take minutes on slow links)`,
+      'warning: the record of this restore could not name the images it pulled; cleanup does not protect them while nothing uses them',
+    ]);
+    // The copy says what it said before.
+    expect(await readReleaseRecord(db, deploymentId)).toEqual(original);
+    // When the pull gives the ID the record already names, there is nothing to update.
+    log.mockClear();
+    docker.capture.mockImplementation(async (_cmd: string, raw: unknown): Promise<string> => {
+      const args = raw as string[];
+      if (args[0] === 'image' && args[1] === 'ls') return '\n';
+      if (args[0] === 'pull') return '\n';
+      return `${image} ${JSON.stringify([reference])}\n`;
+    });
+    expect(await settleRestoreImages(db, deploymentId, original, log)).toBe(original);
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining('warning'));
   });
 
   it('refuses old inline history, unserved records and changed hosts without enqueuing', async () => {

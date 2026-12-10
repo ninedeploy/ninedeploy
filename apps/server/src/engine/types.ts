@@ -12,7 +12,10 @@ export interface BuildContext {
   requireSwarmMembers?: boolean;
   /** Pipeline-owned journal; the builder submits only its native, revision-fenced operation. */
   prepareSwarmTransition?: (stack: StackSpec, runtime: DeployRuntime, registryAuth?: { username: string; password: string; server?: string }) => Promise<{ submit(): Promise<void> }>;
-  /** Trusted encrypted release input, restored without pulling or rebuilding. */
+  /**
+   * Trusted encrypted release input, restored without rebuilding. Its images are settled on this host before the
+   * builder runs (`settleRestoreImages`); the builder checks once more that each is here.
+   */
   restoreComposeRelease?: ComposeRelease;
   /**
    * G5.1: scan a compose stack's images after pull/build and before the
