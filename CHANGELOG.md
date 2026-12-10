@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- A pull a registry refused for a moment is tried again, up to three attempts, and the log says what the daemon answered.
+
+**Action needed:** No.
+
+### Fixed
+
+- **A pull the registry refused for a moment is tried again.** A pull that a registry refused was the end of the attempt, whatever it said, and the daemon's words were never logged: the error names only the exit code. Measured on December 10, 2026 in CI's integration job: `docker pull redis:8.8` exited 1 in 90 ms, twice, on an image the same file had pulled a minute before, and took two standby tests with it. `pullDockerImage` now retries the refusals a second attempt can get past — a rate limit, a 5xx, a dropped connection, a name that does not resolve — up to three attempts with a two- and then a four-second pause, and the log says what the daemon answered; auth, a missing tag, a full disk and a snapshot race still fail at once. Found and not changed: a database start pulls its image even when the host has it, which is where that refused pull came from (1.2 to 4.7 s on this machine per start); the 0.15.0 argv fixture records that pull, so it waits for a slice of its own.
+
 ## [0.22.1] - 2026-12-10
 
 **Highlights**

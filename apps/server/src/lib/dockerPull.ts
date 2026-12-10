@@ -31,10 +31,23 @@ const CRANE_RELEASES = {
 const imagePreparations = new Map<string, Promise<void>>();
 let cranePreparation: Promise<string> | undefined;
 
+/** A registry that is away for a moment is not a broken image: Docker Hub's rate
+ * limit, a bad gateway, a dropped connection or a name that does not resolve.
+ * The same pull a few seconds later is the way through. Auth, a missing tag, a
+ * full disk and a snapshot race are not in it. */
+const TRANSIENT_REGISTRY_FAILURE =
+  /toomanyrequests|429 Too Many Requests|unexpected EOF|\bEOF\b|connection reset|connection refused|i\/o timeout|TLS handshake timeout|no such host|temporary failure in name resolution|network is unreachable|failed to resolve reference|dial tcp|502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|Client\.Timeout exceeded|request canceled/i;
+
 /** Docker/containerd snapshot errors known to be transient on Docker 29+. */
 export function isTransientSnapshotFailure(lines: readonly string[]): boolean {
   const output = lines.join('\n');
   return SNAPSHOT_FAILURE.test(output) && !PERSISTENT_STORAGE_FAILURE.test(output);
+}
+
+/** Failures a second pull can get past: the registry answered for now, not for good. */
+export function isTransientRegistryFailure(lines: readonly string[]): boolean {
+  const output = lines.join('\n');
+  return TRANSIENT_REGISTRY_FAILURE.test(output) && !PERSISTENT_STORAGE_FAILURE.test(output);
 }
 
 type Descriptor = {
@@ -398,7 +411,16 @@ export async function pullDockerImage(
       );
       return;
     } catch (err) {
-      if (!isTransientSnapshotFailure(lines)) throw err;
+      if (!isTransientSnapshotFailure(lines)) {
+        // A registry that refused for a minute is not a broken image, and the
+        // retry is what the operator would do. Auth, a missing tag and a full
+        // disk are refused at once, as they were.
+        if (!isTransientRegistryFailure(lines) || attempt === maxAttempts) throw err;
+        const detail = lines.find((line) => TRANSIENT_REGISTRY_FAILURE.test(line))?.trim() ?? String(err);
+        log(`Pulling ${image} was refused for now (${detail}); retrying (${attempt + 1}/${maxAttempts})…`);
+        await sleep(attempt * 2000);
+        continue;
+      }
       snapshotError = err;
       snapshotLines = lines;
       // An existing target with the same immutable chain ID is persistent

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   containerdCliArgs,
   ensureDockerImage,
+  isTransientRegistryFailure,
   isTransientSnapshotFailure,
   normalizeContainerdImageRef,
   pullDockerImage,
@@ -47,6 +48,17 @@ describe('pullDockerImage', () => {
     expect(isTransientSnapshotFailure(['target snapshot "sha256:abc" already exists'])).toBe(true);
     expect(isTransientSnapshotFailure(['parent snapshot sha256:abc does not exist'])).toBe(true);
     expect(isTransientSnapshotFailure(['unauthorized: authentication required'])).toBe(false);
+  });
+
+  it('knows which pull failures a second attempt can get past', () => {
+    expect(isTransientRegistryFailure(['received unexpected HTTP status: 503 Service Unavailable'])).toBe(true);
+    expect(isTransientRegistryFailure(['Error response from daemon: Get "https://registry-1.docker.io/v2/": EOF'])).toBe(true);
+    expect(isTransientRegistryFailure(['toomanyrequests: You have reached your unauthenticated pull rate limit.'])).toBe(true);
+    expect(isTransientRegistryFailure(['dial tcp: lookup registry-1.docker.io: no such host'])).toBe(true);
+    // Nothing a retry can fix.
+    expect(isTransientRegistryFailure(['unauthorized: authentication required'])).toBe(false);
+    expect(isTransientRegistryFailure(['manifest unknown'])).toBe(false);
+    expect(isTransientRegistryFailure(['failed to prepare extraction snapshot "k": no space left on device'])).toBe(false);
   });
 
   it('normalizes Docker Hub references without corrupting private registry ports', () => {
@@ -103,7 +115,7 @@ describe('pullDockerImage', () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining('retrying (2/3)'));
   });
 
-  it('does not retry unrelated pull failures', async () => {
+  it('does not retry a refusal no attempt can get past', async () => {
     h.run.mockImplementationOnce(async (_cmd, _args, _opts, sink) => {
       sink('unauthorized: authentication required');
       throw new Error('docker pull exited 1');
@@ -112,6 +124,35 @@ describe('pullDockerImage', () => {
     await expect(pullDockerImage('private/image', vi.fn())).rejects.toThrow('docker pull exited 1');
     expect(h.run).toHaveBeenCalledTimes(1);
     expect(h.sleep).not.toHaveBeenCalled();
+  });
+
+  it('retries a pull the registry refused for a moment, naming what it said', async () => {
+    h.run
+      .mockImplementationOnce(async (_cmd, _args, _opts, sink) => {
+        sink('received unexpected HTTP status: 503 Service Unavailable');
+        throw new Error('`docker pull redis:8.8` exited with code 1');
+      })
+      .mockResolvedValueOnce(undefined);
+    const log = vi.fn();
+
+    await pullDockerImage('redis:8.8', log);
+
+    expect(h.run).toHaveBeenCalledTimes(2);
+    expect(h.sleep).toHaveBeenCalledWith(2000);
+    expect(log).toHaveBeenCalledWith(
+      'Pulling redis:8.8 was refused for now (received unexpected HTTP status: 503 Service Unavailable); retrying (2/3)…',
+    );
+  });
+
+  it('gives up after the bounded attempts and keeps the pull\u2019s own error', async () => {
+    h.run.mockImplementation(async (_cmd, _args, _opts, sink) => {
+      sink('toomanyrequests: You have reached your unauthenticated pull rate limit.');
+      throw new Error('`docker pull redis:8.8` exited with code 1');
+    });
+
+    await expect(pullDockerImage('redis:8.8', vi.fn())).rejects.toThrow('exited with code 1');
+    expect(h.run).toHaveBeenCalledTimes(3);
+    expect(h.sleep).toHaveBeenCalledTimes(2);
   });
 
   it('stops after the bounded attempt count', async () => {

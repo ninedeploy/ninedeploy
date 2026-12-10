@@ -564,7 +564,10 @@ export async function startDatabase(
 
   // Never let `docker run` perform an implicit pull. Docker 29/containerd can
   // fail that hidden pull with code 125 when overlayfs snapshot metadata is
-  // stale; the shared pull helper detects and safely recovers that condition.
+  // stale; the shared pull helper detects and safely recovers that condition,
+  // and a registry that refused for a moment is given its second attempt there
+  // (on December 10, 2026 such a refusal of a re-pull, on an image this host
+  // already had, took two integration tests with it in 90 ms).
   const image = cfg.image(d.version ?? undefined);
   log(`Pulling database image ${image} …`);
   await pullDockerImage(image, log);
