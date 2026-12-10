@@ -95,8 +95,9 @@ describe.skipIf(!ENABLED || !COMPOSE_OK)('a recorded Compose release carries the
     const carried = record.files!['secrets/cert']!;
     expect(Buffer.from(carried.content, 'base64').toString()).toBe(content);
     expect(carried).toMatchObject({ path: cert, mode: expect.any(Number), uid: expect.any(Number), gid: expect.any(Number) });
-    // The deploy read the file through the daemon: the helper ran and went away.
-    expect(lines).toContain('Recorded the resolved Compose release and container image IDs');
+    // The deploy read the file through the daemon: the helper ran and went away. Its one image came from a registry,
+    // so the record carries that image's digest beside its ID.
+    expect(lines).toContain('Recorded the resolved Compose release, container image IDs and the registry digests of 1 image(s)');
     expect((await capture('docker', ['ps', '-aq', '--filter', 'ancestor=alpine:3.21'])).trim()).toBe('');
 
     // ── 2. The file gone: an ordinary deploy is refused, the stack is not ──

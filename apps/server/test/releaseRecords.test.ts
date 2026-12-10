@@ -180,6 +180,35 @@ describe('encrypted release persistence and restore API', () => {
     expect(atRest.json().reason).toBe('Restores the recorded Compose configuration, environment and local image IDs. 1 recorded image(s) have no registry digest: this release restores on this host only. Volume data is not restored.');
   });
 
+  it('N14: says of a release with one image to pull and another that restores on its host only, both things', async () => {
+    const original = await withDigests();
+    // A second image of the stack, built where it was deployed: no digest beside it.
+    original.model.services = { web: { image, pull_policy: 'never' }, job: { image: otherImage, pull_policy: 'never' } };
+    await storeReleaseRecord(db, deploymentId, original);
+    const server = await app();
+    // The built image is here; the pulled one is not.
+    docker.capture.mockResolvedValue(`${otherImage}\n`);
+    const info = await server.inject({ url: url('release'), headers: headers() });
+    expect(info.json()).toMatchObject({ available: true, imageAvailability: 'pull', missingImageCount: 1 });
+    expect(info.json().reason).toBe('Restores the recorded Compose configuration, environment and images: 1 recorded image(s) are not on this host and will be pulled by their registry digest before the stack is touched. 1 recorded image(s) have no registry digest and restore on this host only. Volume data is not restored.');
+    expect(info.body).not.toContain(secret);
+    expect(info.body).not.toContain(reference);
+  });
+
+  it('N14: says of a release whose images all have their digests and are here only what it restores', async () => {
+    const original = await withDigests();
+    await storeReleaseRecord(db, deploymentId, original);
+    const server = await app();
+    docker.capture.mockResolvedValue(`${image}\n`);
+    const info = await server.inject({ url: url('release'), headers: headers() });
+    expect(info.json()).toMatchObject({ available: true, imageAvailability: 'present', missingImageCount: 0 });
+    expect(info.json().reason).toBe('Restores the recorded Compose configuration, environment and local image IDs. Volume data is not restored.');
+    expect(info.body).not.toContain(secret);
+    expect(info.body).not.toContain(reference);
+    const response = await server.inject({ method: 'POST', url: url('rollback'), headers: headers() });
+    expect(response.statusCode, response.body).toBe(200);
+  });
+
   it('N14: names, in the copy a restore runs, the image the pull gave on this daemon, so cleanup keeps it from then on', async () => {
     const original = await withDigests();
     const [copy] = (await db.insert(deployments).values({ serviceId, status: 'building' }).returning({ id: deployments.id })).map((r) => r.id);

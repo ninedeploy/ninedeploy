@@ -144,6 +144,44 @@ describe('the images of a recorded Compose release on the daemon that restores i
     await expect(pullRecordedImages(saved, log)).rejects.toThrow('Recorded Compose images could not be listed on this host. The running stack was not changed.');
   });
 
+  // The pull itself succeeds every time here; what the daemon then says of the image is read strictly, and it is
+  // no image of the record unless it is an image ID that carries the digest that was asked for.
+  it.each([
+    ['an ID that is not an image ID', `team/app@sha256:1111 ${JSON.stringify([first])}`],
+    ['digests that are not a list', `${here} "sha256:1111"`],
+    ['a list without the digest asked for', `${here} ${JSON.stringify(['mirror.example/team/app@sha256:4444444444444444444444444444444444444444444444444444444444444444'])}`],
+    ['an empty list', `${here} []`],
+  ])('reads a pull as no image of the record when the daemon says %s', async (_name, answer) => {
+    const saved = await record();
+    docker.capture.mockImplementation(async (_cmd: string, raw: unknown): Promise<string> => {
+      const args = raw as string[];
+      if (args[0] === 'image' && args[1] === 'ls') return `${other}\n${own}\n`;
+      if (args[0] === 'pull') return '';
+      if (args[0] === 'image' && args[1] === 'inspect') return `${answer}\n`;
+      throw new Error(`the daemon was asked what nothing declared: ${args.join(' ')}`);
+    });
+    await expect(pullRecordedImages(saved, vi.fn())).rejects.toThrow('A recorded Compose image (service api, web) could not be pulled by its digest: its registry may be unreachable, it may need a login this host does not have, or it may no longer be there. The running stack was not changed.');
+    // Both digests were pulled, and each pull's image read, before the restore was refused.
+    expect(docker.capture.mock.calls.filter((call) => (call[1] as string[])[0] === 'pull').map((call) => (call[1] as string[])[2])).toEqual([first, second]);
+    expect(docker.capture.mock.calls.filter((call) => (call[1] as string[])[1] === 'inspect').map((call) => (call[1] as string[])[2])).toEqual([first, second]);
+  });
+
+  it('passes over a digest whose pull gives another image, to the next digest of the same image', async () => {
+    const saved = await record();
+    // The first digest pulls an image that carries something else; the second gives the recorded one, under another local ID.
+    docker.capture.mockImplementation(async (_cmd: string, raw: unknown): Promise<string> => {
+      const args = raw as string[];
+      if (args[0] === 'image' && args[1] === 'ls') return `${other}\n${own}\n`;
+      if (args[0] === 'pull') return '';
+      if (args[0] === 'image' && args[1] === 'inspect') return args[2] === first ? `${here} ${JSON.stringify(['mirror.example/team/app@sha256:4444444444444444444444444444444444444444444444444444444444444444'])}\n` : `${elsewhere} ${JSON.stringify([second])}\n`;
+      throw new Error(`the daemon was asked what nothing declared: ${args.join(' ')}`);
+    });
+    const settled = await pullRecordedImages(saved, vi.fn());
+    expect([imageOf(settled, 'web'), imageOf(settled, 'api')]).toEqual([elsewhere, elsewhere]);
+    expect(settled.images).toEqual({ [elsewhere]: [first, second], [other]: [database] });
+    expect(parseComposeRelease(JSON.stringify(settled))).toEqual(settled);
+  });
+
   it('leaves the record as it is when the pull gives the ID the record already names', async () => {
     const saved = await record();
     docker.capture.mockImplementation(daemon([image, own], { [database]: other }));
