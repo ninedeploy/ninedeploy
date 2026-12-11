@@ -108,6 +108,17 @@ export async function panelHostOnlyRefusal(
 /**
  * For the proxy render, in one read: services in maintenance, services with
  * custom error pages, and (G2.1) compose domains routed to another service.
+ *
+ * S5 (December 11, 2026): these stay settings rows, measured before any move.
+ * One key-range query costs 1.27 ms of a render whose two entity selects cost
+ * 17.8 ms on 300 services and 600 domains, and the owning entity's delete
+ * already removes every one of the three prefixes (lib/ownedSettings.ts; the
+ * hourly sweep catches a miss), so no cascade needs a column. The cost that
+ * does grow with data is the error pages' HTML, which the render reads but
+ * only needs the status list of: at 100 services with three 32 KiB pages the
+ * read is 9.3 ms. Splitting that payload off the render's read is the trigger
+ * for a later slice; until then the HTML and its statuses stay one row, one
+ * source of truth.
  */
 export async function routingOverrides(db: DB): Promise<{
   maintenance: Map<number, StoredMaintenance>;
