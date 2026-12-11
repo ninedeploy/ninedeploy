@@ -4,7 +4,6 @@ import {
   ciPipeline,
   composeRoute,
   errorPagesInput,
-  forwardAuthConfig,
   gitPollConfig,
   githubRunnerConfig,
   imageScanResult,
@@ -68,7 +67,6 @@ export const OWNED_SETTING_SCHEMAS: Readonly<Record<string, ZodType>> = {
   'service_move:': z.object({ state: z.string() }).passthrough(),
   'proxy_apply_service:': proxySettingJournal,
   // Domains
-  'forward_auth:': forwardAuthConfig,
   'compose_route:': composeRoute,
   'proxy_apply_domain:': proxySettingJournal,
   // Databases

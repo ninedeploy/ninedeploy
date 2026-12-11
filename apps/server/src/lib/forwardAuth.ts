@@ -1,9 +1,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { domains, settings, type DB, type Domain } from '@ninedeploy/db';
+import { domains, type DB, type Domain } from '@ninedeploy/db';
 import { forwardAuthConfig, type ForwardAuthConfig } from '@ninedeploy/schemas';
 import { config } from '../config.js';
-import { settingRowsWithPrefix } from './settingRows.js';
 
 /**
  * G2.3 forward auth: put any app behind panel sign-in, per domain.
@@ -11,8 +10,8 @@ import { settingRowsWithPrefix } from './settingRows.js';
  * S5 (0135): the least role a visitor needs is `domains.forward_auth`, so the
  * proxy render reads it from the domain rows it already selects and deleting
  * the domain removes it. The `forward_auth:<domainId>` settings row it was
- * stored in is still read as a fallback for one release; `setForwardAuth`
- * writes the column and removes the row.
+ * stored in was read as a fallback for one release; migration 0136 deletes
+ * those rows, so the column is the only store and no path reads the row.
  *
  * The flow, all on the domain's own origin except the sign-in itself:
  *  1. Traefik's `forwardAuth` asks `/_nd/fa/verify/<domainId>` about every
@@ -28,10 +27,6 @@ import { settingRowsWithPrefix } from './settingRows.js';
  * Every request re-checks the user, their token version (sign-out everywhere
  * ends it) and their role on the service (cached for 30 s).
  */
-
-export const FORWARD_AUTH_PREFIX = 'forward_auth:';
-const PREFIX = FORWARD_AUTH_PREFIX;
-const key = (domainId: number) => `${PREFIX}${domainId}`;
 
 export const FA_PREFIX = '/_nd/fa';
 export const CALLBACK_SEGMENT = '/_nd/fa/callback';
@@ -59,39 +54,21 @@ export function forwardAuthStateFrom(raw: unknown): ForwardAuthConfig | 'off' | 
   return parsed.success ? parsed.data : 'invalid';
 }
 
-/** The legacy `forward_auth:<id>` row's value, or null. Not `getSettingJson`: that reads an unparsable value as absent. */
-async function legacyValue(db: DB, domainId: number): Promise<unknown> {
-  const row = await db.query.settings.findFirst({ where: eq(settings.key, key(domainId)) });
-  return row?.value ?? null;
-}
-
-/** The state for a domain row that is already loaded: the column first, the legacy row only when it is empty. */
-export async function forwardAuthStateOf(db: DB, domain: Pick<Domain, 'id' | 'forwardAuth'>): Promise<ForwardAuthConfig | 'off' | 'invalid'> {
-  const column = forwardAuthStateFrom(domain.forwardAuth);
-  if (column !== 'off') return column;
-  return forwardAuthStateFrom(await legacyValue(db, domain.id));
-}
-
 /** `off` when the domain has no protection; `invalid` when a stored value does not parse (the verify endpoint denies then). */
 export async function forwardAuthState(db: DB, domainId: number): Promise<ForwardAuthConfig | 'off' | 'invalid'> {
   const row = await db.query.domains.findFirst({ where: eq(domains.id, domainId), columns: { id: true, forwardAuth: true } });
-  if (!row) return forwardAuthStateFrom(await legacyValue(db, domainId));
-  return forwardAuthStateOf(db, row);
+  return row ? forwardAuthStateFrom(row.forwardAuth) : 'off';
 }
 
-/** What is stored now: the column, else the legacy row, else null. Raw, so a rollback can put an unreadable value back. */
+/** What is stored now: the column, or null. Raw, so a rollback can put an unreadable value back. */
 export async function storedForwardAuth(db: DB, domainId: number): Promise<unknown> {
   const row = await db.query.domains.findFirst({ where: eq(domains.id, domainId), columns: { forwardAuth: true } });
-  if (!row) return null;
-  if (row.forwardAuth != null) return row.forwardAuth;
-  return legacyValue(db, domainId);
+  return row?.forwardAuth ?? null;
 }
 
 /** Write the column without validating, for a rollback that must restore exactly what was there. */
 export async function setForwardAuthStored(db: DB, domainId: number, raw: unknown): Promise<void> {
   await db.update(domains).set({ forwardAuth: raw as Domain['forwardAuth'] }).where(eq(domains.id, domainId));
-  // S5: the row is only a fallback; once the column holds the value the row must not outlive it.
-  await db.delete(settings).where(eq(settings.key, key(domainId)));
 }
 
 export async function setForwardAuth(db: DB, domainId: number, value: ForwardAuthConfig | null): Promise<void> {
@@ -104,24 +81,12 @@ export function domainsBehindSignIn(rows: ReadonlyArray<Pick<Domain, 'id' | 'for
 }
 
 /**
- * Ids protected only by a legacy `forward_auth:<id>` row. A read error
- * propagates: the render must not drop the protection.
- */
-export async function legacyForwardAuthDomains(db: DB): Promise<Set<number>> {
-  const rows = await settingRowsWithPrefix(db, PREFIX);
-  return new Set(rows.filter((r) => r.key.startsWith(PREFIX)).map((r) => Number(r.key.slice(PREFIX.length))).filter((n) => Number.isInteger(n) && n > 0));
-}
-
-/**
- * For the proxy render: the protected domain ids. `known` is the render's own
- * `domains` select; without it the column is read here. Either way the legacy
- * rows are added, so a row written the old way still keeps the domain closed.
+ * For the proxy render: the protected domain ids from the column. `known` is
+ * the render's own `domains` select; without it the column is read here.
  */
 export async function forwardAuthDomains(db: DB, known?: ReadonlyArray<Pick<Domain, 'id' | 'forwardAuth'>>): Promise<Set<number>> {
   const rows = known ?? await db.select({ id: domains.id, forwardAuth: domains.forwardAuth }).from(domains);
-  const ids = domainsBehindSignIn(rows);
-  for (const id of await legacyForwardAuthDomains(db)) ids.add(id);
-  return ids;
+  return domainsBehindSignIn(rows);
 }
 
 /** The callback path of a domain: under its own path, so a path-routed domain's router still matches it. */

@@ -42,7 +42,6 @@ describe('unfinished proxy writes', () => {
   it('restores interrupted changes at actual plugin boot and on a healthy watchdog tick', async () => {
     const seed = async () => {
       await setSettingJson(db, 'proxy_apply_domain:11:forward_auth', { serverId: null, previous: { present: false, value: null } });
-      await setSettingJson(db, 'forward_auth:11', { minRole: 'viewer' });
     };
     await seed();
     const a = await app();
@@ -82,11 +81,9 @@ describe('unfinished proxy writes', () => {
   it('restores an interrupted write from its durable journal, retaining malformed fail-closed protection', async () => {
     // The previous value is deliberately unreadable: rollback must not treat it as off.
     await setSettingJson(db, 'proxy_apply_domain:11:forward_auth', { serverId: null, previous: { present: true, value: 'unreadable protection' } });
-    await setSettingJson(db, 'forward_auth:11', { minRole: 'viewer' });
     await recoverProxySettings(db);
     // S5: the value is restored onto the domain row, unreadable as it was.
     expect((await db.query.domains.findFirst({ where: eq(domains.id, 11) }))?.forwardAuth).toBe('unreadable protection');
-    expect(await db.query.settings.findFirst({ where: eq(settings.key, 'forward_auth:11') })).toBeUndefined();
     expect(active).toContain('mw_shop_11_fa');
     expect(writeDynamicConfig).toHaveBeenLastCalledWith(db, { confirmLocalRouting: true });
     await recoverProxySettings(db); // Idempotent.

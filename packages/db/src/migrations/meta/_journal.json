@@ -946,6 +946,13 @@
       "when": 1796974876093,
       "tag": "0135_domain_forward_auth",
       "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "6",
+      "when": 1797014763173,
+      "tag": "0136_drop_forward_auth_rows",
+      "breakpoints": true
     }
   ]
 }

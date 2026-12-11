@@ -43,7 +43,6 @@ const WRITTEN: Record<string, unknown> = {
   },
   'service_move:': { state: 'done', from: null, to: 2, step: null, error: null, startedAt: NOW, finishedAt: NOW, deploymentId: 4 },
   'proxy_apply_service:': { serverId: null, previous: { present: false, value: null } },
-  'forward_auth:': { minRole: 'viewer' },
   'proxy_apply_domain:': { serverId: null, previous: { present: true, value: { minRole: 'admin' } } },
   'compose_route:': { service: 'web', port: 80 },
   'backup_replicas:': { replicas: [], copies: {} },

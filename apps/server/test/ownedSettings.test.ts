@@ -86,15 +86,15 @@ describe('against a migrated database', () => {
 
   it('deleting a service through its route removes its rows and its domains’ rows, not a sibling’s', async () => {
     await put(db,
-      'restart_limit:5', 'registry_hook:5', 'error_ingest:5', 'sticky_session:5:enabled', 'inline_dockerfile:5', 'maintenance:5', 'error_pages:5', 'error_page_html:5:502', 'forward_auth:11', 'compose_route:11',
-      'restart_limit:6', 'registry_hook:6', 'sticky_session:6:enabled', 'forward_auth:12', 'restart_limit:50', 'image_scan_policy');
+      'restart_limit:5', 'registry_hook:5', 'error_ingest:5', 'sticky_session:5:enabled', 'inline_dockerfile:5', 'maintenance:5', 'error_pages:5', 'error_page_html:5:502', 'compose_route:11',
+      'restart_limit:6', 'registry_hook:6', 'sticky_session:6:enabled', 'restart_limit:50', 'image_scan_policy');
     const app = await buildTestApp({ db });
     await app.register(servicesRoutes, { prefix: '/services' });
     const res = await app.inject({ method: 'DELETE', url: '/services/5', headers: asUser() });
     await app.close();
     expect(res.statusCode, res.body).toBe(204);
     expect(await db.query.services.findFirst({ where: eq(services.id, 5) })).toBeUndefined();
-    expect(await keys(db)).toEqual(['forward_auth:12', 'image_scan_policy', 'registry_hook:6', 'restart_limit:50', 'restart_limit:6', 'sticky_session:6:enabled']);
+    expect(await keys(db)).toEqual(['image_scan_policy', 'registry_hook:6', 'restart_limit:50', 'restart_limit:6', 'sticky_session:6:enabled']);
   });
 
   it('a refused delete keeps the rows', async () => {
@@ -110,12 +110,12 @@ describe('against a migrated database', () => {
   it('the sweep removes rows of deleted entities, keeps live ones, unparseable and exempt keys', async () => {
     await db.insert(workspaces).values([{ id: 7, name: 'Live', slug: 'live', ownerId: 1 }] as never);
     await put(db,
-      'restart_limit:5', 'restart_limit:99', 'forward_auth:12', 'forward_auth:404',
+      'restart_limit:5', 'restart_limit:99',
       'workspace_2fa:7', 'workspace_2fa:8', 'scim.suspended.ws8', 'access_grants.idp_suspended.ws7',
       `saml_identity:3:${'b'.repeat(64)}`, 'restart_limit:abc', 'cloud_server:77', 'oauth_client:x');
     const removed = await sweepOrphanedSettings(db);
-    expect(removed).toEqual({ 'restart_limit:': 1, 'forward_auth:': 1, 'workspace_2fa:': 1, 'scim.suspended.ws': 1, 'saml_identity:': 1 });
-    expect(await keys(db)).toEqual(['access_grants.idp_suspended.ws7', 'cloud_server:77', 'forward_auth:12', 'oauth_client:x', 'restart_limit:5', 'restart_limit:abc', 'workspace_2fa:7']);
+    expect(removed).toEqual({ 'restart_limit:': 1, 'workspace_2fa:': 1, 'scim.suspended.ws': 1, 'saml_identity:': 1 });
+    expect(await keys(db)).toEqual(['access_grants.idp_suspended.ws7', 'cloud_server:77', 'oauth_client:x', 'restart_limit:5', 'restart_limit:abc', 'workspace_2fa:7']);
   });
 
   it('the sweep never removes the row of an entity created while it runs', async () => {

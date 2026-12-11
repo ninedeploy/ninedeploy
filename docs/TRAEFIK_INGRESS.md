@@ -165,7 +165,7 @@ Any domain of a service on the panel host can require panel sign-in. Turn it on 
 - A node's proxy never routes a protected domain.
 - A settings row that cannot be read makes the verify endpoint answer 403.
 - A failed read of the protected domains stops the config render, so the last config stays.
-- Since S5 (migration `0135_domain_forward_auth`) it is `domains.forward_auth`; the `forward_auth:<domainId>` settings row is read as a fallback for one release and removed on the next write.
+- Since S5 it is `domains.forward_auth`; migration `0136_drop_forward_auth_rows` deletes the `forward_auth:<domainId>` rows, so the column is the only store and a leftover row protects nothing.
 
 ## 🚇 4. Cloudflare Tunnels Integration
 

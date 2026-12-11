@@ -200,12 +200,13 @@ describe('writeDynamicConfig', () => {
     expect(yaml).toContain('svc_web_1:');
     expect(yaml).toContain('svc_web_2:');
     expect(yaml).toContain('url: "http://web-1:3000"');
-    // (G2.2) maintenance / error-page settings, (G2.3) forward-auth domains,
-    // domains + services + (0.14) uploaded certificates to render, then
-    // `servers` to decide whether any node proxy needs the same refresh. A
-    // single-host install pays that select over an empty table and fans out
-    // to nobody.
-    expect(db.select).toHaveBeenCalledTimes(6);
+    // (G2.2) maintenance / error-page settings, domains + services + (0.14)
+    // uploaded certificates to render, then `servers` to decide whether any
+    // node proxy needs the same refresh. A single-host install pays that select
+    // over an empty table and fans out to nobody. Panel sign-in (G2.3) needs no
+    // select of its own since 0136: it reads the `forwardAuth` column of the
+    // domain rows above.
+    expect(db.select).toHaveBeenCalledTimes(5);
   });
 
   it('load-balances a docker service with replicas and health-checks each server', async () => {
@@ -1737,7 +1738,8 @@ describe('golden dynamic config is valid Traefik v3 (r638)', () => {
           { id: 5, serviceId: 3, hostname: 'sleepy.example.org', path: '/', ssl: false, status: 'active' },
           // G2.2: maintenance (addPrefix + a ClientIP bypass router) and custom error pages (errors).
           { id: 6, serviceId: 4, hostname: 'shop.example.org', path: '/', ssl: true, status: 'active' },
-          { id: 7, serviceId: 5, hostname: 'docs.example.org', path: '/', ssl: true, status: 'active' },
+          // G2.3: panel sign-in in front of a domain (forwardAuth), on its own row (S5).
+          { id: 7, serviceId: 5, hostname: 'docs.example.org', path: '/', ssl: true, status: 'active', forwardAuth: { minRole: 'viewer' } },
         ],
         [
           { ...svc(1, 'web'), replicas: 3, runtimeReplicas: 3, healthPath: '/healthz' },
@@ -1751,8 +1753,6 @@ describe('golden dynamic config is valid Traefik v3 (r638)', () => {
         [
           { key: 'maintenance:4', value: { title: 'Back soon', message: '', retryAfterSeconds: 300, bypass: ['203.0.113.7', '2001:db8::/32'], since: '2026-10-28T00:00:00.000Z' } },
           { key: 'error_pages:5', value: { pages: { '502': '<h1>Oops</h1>', '504': '<h1>Slow</h1>' } } },
-          // G2.3: panel sign-in in front of a domain (forwardAuth).
-          { key: 'forward_auth:7', value: { minRole: 'viewer' } },
         ],
       );
       const yaml = await renderDynamicConfig(db as never, { serverId: null });
