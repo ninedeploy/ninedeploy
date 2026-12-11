@@ -41,6 +41,7 @@ import { pruneLogDrainCursors } from '../engine/logShipper.js';
 import { pruneNodeLifecycleHistory } from '../lib/nodeLifecycleIntent.js';
 import { pruneNodeServingTrafficReceipts } from '../lib/nodeServingTrafficReceipt.js';
 import { sweepOrphanedSettings } from '../lib/ownedSettings.js';
+import { splitErrorPagePayloads } from '../lib/maintenance.js';
 
 const INTERVAL_MS = 60 * 60 * 1000; // hourly
 /** Export artifacts (secret-bearing archives + scratch files) older than this
@@ -567,6 +568,11 @@ export default fp(
         await step('owned-settings', async () => {
           const removed = await sweepOrphanedSettings(fastify.db);
           if (Object.keys(removed).length) fastify.log.info({ component: 'housekeeping', removed }, 'removed settings rows of deleted entities');
+        });
+        // S5: page HTML out of the row the proxy render reads. One-time per row.
+        await step('error-page-payloads', async () => {
+          const split = await splitErrorPagePayloads(fastify.db);
+          if (split) fastify.log.info({ component: 'housekeeping', split }, 'moved error page HTML into its own rows');
         });
 
         await step('disk-auto-prune', async () => {

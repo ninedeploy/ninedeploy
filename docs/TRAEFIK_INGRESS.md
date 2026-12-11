@@ -116,7 +116,7 @@ Both live under **Service → Settings → Maintenance mode**, or in the API as 
 - Saving panel sign-in, maintenance mode or custom error pages succeeds only after the proxy acknowledges its configuration. An apply failure restores the previous setting and routing and returns `502 proxy_setting_unapplied`. If restoration cannot be confirmed, reads and writes report `503 proxy_setting_unconfirmed` and the UI shows an unconfirmed routing state. Retry once the proxy is available. A durable rollback record survives a panel crash; boot and the five-minute proxy watchdog retry restoration. A successful save does not mean future proxy availability is guaranteed.
 - The panel serves a page only when the request's Host header is one of the service's active domains, and never on the panel's own domain. Custom HTML never runs on another origin.
 - On the panel host, both need Traefik to reach the panel, the same check scale-to-zero uses.
-- No migration is needed: they are settings rows, `maintenance:<id>` and `error_pages:<id>`.
+- No migration is needed: they are settings rows, `maintenance:<id>`, `error_pages:<id>` (which pages exist) and `error_page_html:<id>:<status>` (each page's HTML). The proxy render reads the first two and never the HTML; the hourly sweep moves an older row's HTML into its own rows.
 
 **On a node (P2)**
 - A node's proxy cannot reach the panel, so the node serves the pages itself. The agent runs a small page server, `ninedeploy-pages`, from its own image, on the node proxy's network. It runs read-only, as nobody, without a published port.

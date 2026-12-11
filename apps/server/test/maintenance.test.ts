@@ -50,6 +50,8 @@ beforeEach(async () => {
 });
 afterEach(() => closeMigratedDb(db));
 
+const getSettingKeys = async () => (await db.select({ key: settings.key }).from(settings)).map((r) => r.key).sort();
+
 async function app() {
   const a = await buildTestApp({ db });
   await a.register(serviceMaintenanceRoutes, { prefix: '/services' });
@@ -158,6 +160,45 @@ describe('moving to a node', () => {
     expect(await panelHostOnlyRefusal(db, 6)).toContain('panel sign-in');
     await setForwardAuth(db, 3, null);
     expect(await panelHostOnlyRefusal(db, 6)).toBeNull();
+  });
+});
+
+describe('page HTML lives on its own rows', () => {
+  it('stores each page as its own row and only the status list in the render\'s row', async () => {
+    const { getErrorPages, setErrorPages, splitErrorPagePayloads, routingOverrides } = await import('../src/lib/maintenance.js');
+    const html = `<p>${'x'.repeat(32 * 1024)}</p>`;
+    // A row written before the split still holds the pages and is read as before.
+    await db.insert(settings).values({ key: 'error_pages:5', value: { pages: { '502': html, '504': html } }, updatedAt: new Date() });
+    expect((await getErrorPages(db, 5)).pages).toEqual({ '502': html, '504': html });
+    expect((await routingOverrides(db)).errorPages.get(5)).toEqual(['502', '504']);
+    // The one-time split moves the HTML out; the metadata row no longer holds it.
+    expect(await splitErrorPagePayloads(db)).toBe(1);
+    expect(await splitErrorPagePayloads(db)).toBe(0);
+    const meta = await db.query.settings.findFirst({ where: (await import('drizzle-orm')).eq(settings.key, 'error_pages:5') });
+    expect(JSON.stringify(meta?.value)).not.toContain('xxxx');
+    expect(JSON.stringify(meta?.value)).toBe('{"statuses":["502","504"]}');
+    expect((await getErrorPages(db, 5)).pages).toEqual({ '502': html, '504': html });
+    // Writing removes a page's row and the statuses that are gone.
+    await setErrorPages(db, 5, { '503': '<h1>Busy</h1>' });
+    expect((await getErrorPages(db, 5)).pages).toEqual({ '503': '<h1>Busy</h1>' });
+    expect((await getSettingKeys()).filter((k) => k.startsWith('error_page'))).toEqual(['error_page_html:5:503', 'error_pages:5']);
+    await setErrorPages(db, 5, {});
+    expect((await getSettingKeys()).filter((k) => k.startsWith('error_page'))).toEqual([]);
+  });
+
+  it('returns each service\'s statuses and never its page bodies, even at 32 KiB a page', async () => {
+    const { routingOverrides } = await import('../src/lib/maintenance.js');
+    const html = `<p>${'x'.repeat(32 * 1024)}</p>`;
+    await db.insert(settings).values({ key: 'error_pages:5', value: { pages: { '502': html, '504': html, '505': 'not a status' } }, updatedAt: new Date() });
+    const overrides = await routingOverrides(db);
+    expect(overrides.errorPages.get(5)).toEqual(['502', '504']);
+    expect(JSON.stringify([...overrides.errorPages])).not.toContain('x'.repeat(100));
+    // A row whose value is not JSON contributes no statuses and hides nothing else.
+    await db.$client.execute({ sql: 'insert into settings (key, value) values (?, ?)', args: ['error_pages:6', 'not json'] });
+    await db.$client.execute({ sql: 'insert into settings (key, value) values (?, ?)', args: ['maintenance:5', JSON.stringify({ title: 'Down', message: '', retryAfterSeconds: 60, bypass: [] })] });
+    const after = await routingOverrides(db);
+    expect(after.errorPages.get(5)).toEqual(['502', '504']);
+    expect(after.maintenance.get(5)).toMatchObject({ title: 'Down' });
   });
 });
 

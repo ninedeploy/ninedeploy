@@ -65,6 +65,9 @@ export const OWNED_SETTINGS: readonly OwnedSettingDef[] = [
   { prefix: 'git_poll:', owner: 'service', shape: 'id', secret: false, portability: 'copy' },
   { prefix: 'maintenance:', owner: 'service', shape: 'id', secret: false, portability: 'copy' },
   { prefix: 'error_pages:', owner: 'service', shape: 'id', secret: false, portability: 'copy' },
+  // The HTML of each custom error page: storage that travels through
+  // `error_pages:` in an export, so it is dropped and rewritten with it.
+  { prefix: 'error_page_html:', owner: 'service', shape: 'idColon', secret: false, portability: 'drop' },
   { prefix: 'inline_dockerfile:', owner: 'service', shape: 'id', secret: false, portability: 'copy' },
   { prefix: 'commit_status:', owner: 'service', shape: 'id', secret: false, portability: 'copy' },
   { prefix: 'ci_pipeline:', owner: 'service', shape: 'id', secret: false, portability: 'copy' },

@@ -86,7 +86,7 @@ describe('against a migrated database', () => {
 
   it('deleting a service through its route removes its rows and its domains’ rows, not a sibling’s', async () => {
     await put(db,
-      'restart_limit:5', 'registry_hook:5', 'error_ingest:5', 'sticky_session:5:enabled', 'inline_dockerfile:5', 'maintenance:5', 'error_pages:5', 'forward_auth:11', 'compose_route:11',
+      'restart_limit:5', 'registry_hook:5', 'error_ingest:5', 'sticky_session:5:enabled', 'inline_dockerfile:5', 'maintenance:5', 'error_pages:5', 'error_page_html:5:502', 'forward_auth:11', 'compose_route:11',
       'restart_limit:6', 'registry_hook:6', 'sticky_session:6:enabled', 'forward_auth:12', 'restart_limit:50', 'image_scan_policy');
     const app = await buildTestApp({ db });
     await app.register(servicesRoutes, { prefix: '/services' });

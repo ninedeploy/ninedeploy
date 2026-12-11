@@ -4,6 +4,7 @@ import { writeDynamicConfig } from '../engine/proxy.js';
 import { HttpError } from './errors.js';
 import { proxySettingJournal } from './proxySettingState.js';
 import { setForwardAuthStored, storedForwardAuth } from './forwardAuth.js';
+import { getErrorPages, setErrorPages } from './maintenance.js';
 import { setSettingJson } from './settings.js';
 import { settingRowsWithPrefixes } from './settingRows.js';
 import { clearNodePagesOutcome, nodePagesFailure } from './nodePagesSync.js';
@@ -14,19 +15,38 @@ const journalOf = (s: ProxySetting) => `proxy_apply_${s.owner}:${s.id}:${s.featu
 /** S5: forward auth lives on the domain row now; the settings row is only its one-release fallback. */
 const onColumn = (s: ProxySetting) => s.owner === 'domain' && s.feature === 'forward_auth';
 
-/** What a failed apply must put back: the column's raw value for forward auth, the row for the rest. */
+/**
+ * What a failed apply must put back: the column's raw value for forward auth,
+ * every page (each lives on its own row now) for error pages, the row for the
+ * rest.
+ */
 async function previousValue(db: DB, s: ProxySetting): Promise<{ present: boolean; value: unknown }> {
   if (onColumn(s)) {
     const value = await storedForwardAuth(db, s.id);
     return { present: value != null, value };
   }
+  if (s.feature === 'error_pages') {
+    const pages = (await getErrorPages(db, s.id)).pages;
+    return { present: Object.keys(pages).length > 0, value: pages };
+  }
   const row = await db.query.settings.findFirst({ where: eq(settings.key, keyOf(s)) });
   return { present: !!row, value: row?.value ?? null };
+}
+
+/** A journal written before pages moved to their own rows holds `{ pages: { … } }`. */
+function pagesOf(value: unknown): Record<string, string> {
+  const raw = value && typeof value === 'object' ? value as { pages?: unknown } : null;
+  const pages = raw?.pages && typeof raw.pages === 'object' ? raw.pages as Record<string, unknown> : (value as Record<string, unknown> | null) ?? {};
+  return Object.fromEntries(Object.entries(pages).filter(([, html]) => typeof html === 'string')) as Record<string, string>;
 }
 
 async function restoreValue(db: DB, s: ProxySetting, previous: { present: boolean; value: unknown }): Promise<void> {
   if (onColumn(s)) {
     await setForwardAuthStored(db, s.id, previous.present ? previous.value : null);
+    return;
+  }
+  if (s.feature === 'error_pages') {
+    await setErrorPages(db, s.id, previous.present ? pagesOf(previous.value) : {});
     return;
   }
   if (previous.present) await setSettingJson(db, keyOf(s), previous.value);
@@ -58,6 +78,7 @@ async function rollback(db: DB, s: ProxySetting): Promise<void> {
     : await db.query.services.findFirst({ where: eq(services.id, s.id) });
   // A deleted owner must not be resurrected by a delayed rollback.
   if (owner) await restoreValue(db, s, saved.previous);
+  else if (s.feature === 'error_pages') await setErrorPages(db, s.id, {});
   else if (!onColumn(s)) await db.delete(settings).where(eq(settings.key, keyOf(s)));
   if (saved.serverId != null) clearNodePagesOutcome(saved.serverId);
   await writeDynamicConfig(db, saved.serverId == null ? { confirmLocalRouting: true } : { requireNode: saved.serverId, confirmNodeRouting: true });

@@ -54,7 +54,9 @@ export const OWNED_SETTING_SCHEMAS: Readonly<Record<string, ZodType>> = {
   'restart_limit:': restartLimitConfig.extend({ trippedAt: z.string().nullable().optional() }),
   'git_poll:': gitPollStored,
   'maintenance:': maintenanceConfig.extend({ since: z.string().nullable().optional() }),
-  'error_pages:': errorPagesInput,
+  // Current rows list the statuses; rows written before the split hold the pages.
+  'error_pages:': z.union([z.object({ statuses: z.array(z.string()) }).strict(), errorPagesInput]),
+  'error_page_html:': z.string(),
   'inline_dockerfile:': z.string(),
   'commit_status:': z.object({ enabled: z.boolean() }).passthrough(),
   'ci_pipeline:': ciPipeline.nullable(),
