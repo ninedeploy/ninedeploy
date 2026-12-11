@@ -76,6 +76,9 @@ export const OWNED_SETTINGS: readonly OwnedSettingDef[] = [
   { prefix: 'service_move:', owner: 'service', shape: 'id', secret: false, portability: 'drop' },
   { prefix: 'proxy_apply_service:', owner: 'service', shape: 'idColon', secret: false, portability: 'drop' },
   // Domains
+  // S5 (0135): forward auth is `domains.forward_auth` now. The prefix stays declared
+  // because rows written before 0135 are still read as the fallback for one release
+  // and must be swept and validated like any owned row.
   { prefix: 'forward_auth:', owner: 'domain', shape: 'id', secret: false, portability: 'copy' },
   { prefix: 'compose_route:', owner: 'domain', shape: 'id', secret: false, portability: 'copy' },
   { prefix: 'proxy_apply_domain:', owner: 'domain', shape: 'idColon', secret: false, portability: 'drop' },

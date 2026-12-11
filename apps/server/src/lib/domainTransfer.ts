@@ -239,9 +239,11 @@ export async function acceptTransfer(db: DB, input: AcceptTransferInput): Promis
     // could collide if the target service already has the
     // same host:path; let drizzle raise the error and the
     // route translates it to a 409.
+    // S5: panel sign-in is on the domain row, so it is cleared with the move
+    // (the legacy settings row below is only its one-release fallback).
     await tx
       .update(domains)
-      .set({ serviceId: input.targetServiceId, updatedAt: new Date() })
+      .set({ serviceId: input.targetServiceId, forwardAuth: null, updatedAt: new Date() })
       .where(eq(domains.id, row.domainId));
     // The domain's G2.1 route and G2.3 panel sign-in describe how the OLD
     // service was served: a route names one of its compose services, which in

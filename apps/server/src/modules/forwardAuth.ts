@@ -7,7 +7,7 @@ import { badRequest, forbidden, notFound, parseId } from '../lib/errors.js';
 import { assertServiceCapability } from '../lib/serviceCapabilities.js';
 import {
   FA_PREFIX,
-  forwardAuthState,
+  forwardAuthStateOf,
   SESSION_TTL_S,
   STATE_COOKIE_TTL_S,
   cachedDecision,
@@ -121,7 +121,8 @@ export const forwardAuthVerifyRoutes: FastifyPluginAsync = async (app) => {
   const handler = async (req: FastifyRequest, reply: FastifyReply) => {
     const domainId = Number((req.params as { domainId: string }).domainId);
     const d = Number.isSafeInteger(domainId) && domainId > 0 ? await loadDomain(app.db, domainId) : undefined;
-    const protection = d ? await forwardAuthState(app.db, d.id) : 'invalid';
+    // S5: the domain row is already loaded, so the column answers without a second read.
+    const protection = d ? await forwardAuthStateOf(app.db, d) : 'invalid';
     // Turned off a moment ago (no row; the routes follow): let the request through.
     if (d && protection === 'off') return reply.code(200).send();
     // A row that does not parse denies: an unreadable protection is not an open door.

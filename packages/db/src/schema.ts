@@ -780,6 +780,16 @@ export interface DomainRedirectRule {
   permanent: boolean;
 }
 
+/**
+ * `domains.forward_auth` (S5, 0135): the least role a visitor needs, validated by
+ * `forwardAuthConfig` in @ninedeploy/schemas. Null = the domain is not behind
+ * panel sign-in. The `forward_auth:<domainId>` settings row it replaced is read
+ * as a fallback for one release.
+ */
+export interface DomainForwardAuth {
+  minRole?: 'viewer' | 'member' | 'admin' | 'owner';
+}
+
 /** `services.autoscale` (0.16.10); validated by `autoscaleConfig` in @ninedeploy/schemas. */
 export interface ServiceAutoscaleConfig {
   minReplicas: number;
@@ -934,6 +944,11 @@ export const domains = sqliteTable(
     // 0.16.1: redirect rules (JSON [{regex, replacement, permanent}]) rendered
     // as Traefik redirectRegex middlewares on this domain's router. Null = none.
     redirects: text('redirects', { mode: 'json' }).$type<DomainRedirectRule[]>(),
+    // S5 (0135): panel sign-in settings for this domain. A real column, so the
+    // proxy render reads it from the rows it already selects and deleting the
+    // domain removes it. The `forward_auth:<domainId>` settings row it replaced
+    // stays readable for one release (lib/forwardAuth.ts).
+    forwardAuth: text('forward_auth', { mode: 'json' }).$type<DomainForwardAuth>(),
     status: text('status', { enum: domainStatus }).notNull().default('pending'),
     // H-2 layer 2: proof that the claimant controls the DNS zone. A hostname
     // outside this instance's own zone stays `pending` — and unrouted — until

@@ -1223,7 +1223,7 @@ export async function renderDynamicConfig(
   // error aborts the render (the last config stays). The panel's proxy puts
   // forwardAuth in front of them; a node's proxy does not route them at all,
   // so a protected domain is never served without the check.
-  const forwardAuthIds = await forwardAuthDomains(db);
+  const forwardAuthIds = await forwardAuthDomains(db, all);
   const now = new Date();
   /** Hosts this proxy routes — a node inlines only certificates covering them. */
   const routedHosts = new Set<string>();

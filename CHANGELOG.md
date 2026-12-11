@@ -13,8 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A pull a registry refused for a moment is tried again, up to three attempts, and the log says what the daemon answered.
 - A promoted artifact runs on a host whose image store gives the same image another ID: the deploy uses the ID the pull gave there.
+- Panel sign-in for a domain is kept on the domain itself: it goes when the domain goes, and a protected request no longer reads a second row.
 
 **Action needed:** No.
+
+### Changed
+
+- **Panel sign-in is kept on the domain row (S5).** It was a `forward_auth:<domainId>` settings row: no foreign key, so it left an orphan until the hourly sweep, and the verify endpoint read it after the domain row it had already loaded. Measured on December 11, 2026 on a populated database (300 services, 600 domains, 2,500 settings rows): the verify endpoint's second read was 0.135 ms of the 0.408 ms it takes per protected request, and the render's prefix read was 0.59 ms. It is now `domains.forward_auth` (migration `0135_domain_forward_auth`, which carries every existing row onto the domain it names); the verification reads the column on the row it already has, and the render takes the protected ids from its own `domains` select. The settings row is still read as the fallback for one release, so a row written the old way keeps its domain closed and an unreadable value still denies, and `setForwardAuth` removes the row once it writes the column. Nothing else moves: the route, the grant, the rollback journal (a failed change restores the column's raw value, unreadable included), the export and import, and the fail-closed rules on a node proxy.
 
 ### Fixed
 

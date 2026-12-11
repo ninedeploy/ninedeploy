@@ -84,7 +84,9 @@ describe('unfinished proxy writes', () => {
     await setSettingJson(db, 'proxy_apply_domain:11:forward_auth', { serverId: null, previous: { present: true, value: 'unreadable protection' } });
     await setSettingJson(db, 'forward_auth:11', { minRole: 'viewer' });
     await recoverProxySettings(db);
-    expect((await db.query.settings.findFirst({ where: eq(settings.key, 'forward_auth:11') }))?.value).toBe('unreadable protection');
+    // S5: the value is restored onto the domain row, unreadable as it was.
+    expect((await db.query.domains.findFirst({ where: eq(domains.id, 11) }))?.forwardAuth).toBe('unreadable protection');
+    expect(await db.query.settings.findFirst({ where: eq(settings.key, 'forward_auth:11') })).toBeUndefined();
     expect(active).toContain('mw_shop_11_fa');
     expect(writeDynamicConfig).toHaveBeenLastCalledWith(db, { confirmLocalRouting: true });
     await recoverProxySettings(db); // Idempotent.

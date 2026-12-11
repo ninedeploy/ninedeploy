@@ -3,6 +3,7 @@ import { domains, services, settings, type DB } from '@ninedeploy/db';
 import { writeDynamicConfig } from '../engine/proxy.js';
 import { HttpError } from './errors.js';
 import { proxySettingJournal } from './proxySettingState.js';
+import { setForwardAuthStored, storedForwardAuth } from './forwardAuth.js';
 import { setSettingJson } from './settings.js';
 import { settingRowsWithPrefixes } from './settingRows.js';
 import { clearNodePagesOutcome, nodePagesFailure } from './nodePagesSync.js';
@@ -10,6 +11,27 @@ import { clearNodePagesOutcome, nodePagesFailure } from './nodePagesSync.js';
 export type ProxySetting = { owner: 'domain'; id: number; feature: 'forward_auth' } | { owner: 'service'; id: number; feature: 'maintenance' | 'error_pages' };
 const keyOf = (s: ProxySetting) => `${s.feature}:${s.id}`;
 const journalOf = (s: ProxySetting) => `proxy_apply_${s.owner}:${s.id}:${s.feature}`;
+/** S5: forward auth lives on the domain row now; the settings row is only its one-release fallback. */
+const onColumn = (s: ProxySetting) => s.owner === 'domain' && s.feature === 'forward_auth';
+
+/** What a failed apply must put back: the column's raw value for forward auth, the row for the rest. */
+async function previousValue(db: DB, s: ProxySetting): Promise<{ present: boolean; value: unknown }> {
+  if (onColumn(s)) {
+    const value = await storedForwardAuth(db, s.id);
+    return { present: value != null, value };
+  }
+  const row = await db.query.settings.findFirst({ where: eq(settings.key, keyOf(s)) });
+  return { present: !!row, value: row?.value ?? null };
+}
+
+async function restoreValue(db: DB, s: ProxySetting, previous: { present: boolean; value: unknown }): Promise<void> {
+  if (onColumn(s)) {
+    await setForwardAuthStored(db, s.id, previous.present ? previous.value : null);
+    return;
+  }
+  if (previous.present) await setSettingJson(db, keyOf(s), previous.value);
+  else await db.delete(settings).where(eq(settings.key, keyOf(s)));
+}
 const tails = new WeakMap<DB, Promise<unknown>>();
 
 /** Serialize reads and writes too: a second request cannot adopt or undo an in-flight setting. */
@@ -35,8 +57,8 @@ async function rollback(db: DB, s: ProxySetting): Promise<void> {
     ? await db.query.domains.findFirst({ where: eq(domains.id, s.id) })
     : await db.query.services.findFirst({ where: eq(services.id, s.id) });
   // A deleted owner must not be resurrected by a delayed rollback.
-  if (owner && saved.previous.present) await setSettingJson(db, keyOf(s), saved.previous.value);
-  else await db.delete(settings).where(eq(settings.key, keyOf(s)));
+  if (owner) await restoreValue(db, s, saved.previous);
+  else if (!onColumn(s)) await db.delete(settings).where(eq(settings.key, keyOf(s)));
   if (saved.serverId != null) clearNodePagesOutcome(saved.serverId);
   await writeDynamicConfig(db, saved.serverId == null ? { confirmLocalRouting: true } : { requireNode: saved.serverId, confirmNodeRouting: true });
   if (saved.serverId != null && s.owner === 'service' && await nodePagesFailure(db, saved.serverId, s.id) !== null) throw unconfirmed();
@@ -58,8 +80,8 @@ export function applyProxySetting<T>(
 ): Promise<T> {
   return exclusive(db, async () => {
     try { await rollback(db, s); } catch (err) { log(err); throw unconfirmed(); }
-    const previous = await db.query.settings.findFirst({ where: eq(settings.key, keyOf(s)) });
-    await setSettingJson(db, journalOf(s), { serverId, previous: { present: !!previous, value: previous?.value ?? null } });
+    const previous = await previousValue(db, s);
+    await setSettingJson(db, journalOf(s), { serverId, previous });
     try {
       await save();
       await writeDynamicConfig(db, serverId == null ? { confirmLocalRouting: true } : { requireNode: serverId, confirmNodeRouting: true });
