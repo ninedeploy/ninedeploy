@@ -410,19 +410,20 @@ describe('registry push / pull (opt-in, design §6.3)', () => {
     expect(h.ops.map((o) => o.op)).toEqual(['agent.ping']);
   });
 
-  it('a target pulls by digest and must end up with the build image id, else it is removed and the row failed', async () => {
+  it('a target pulls by digest and reports the id its own image store gave the image', async () => {
     const svc = await service();
     const id = await registrySource(['ghcr.io']);
     const target = (await resolvePushTarget(db, { pushRegistrySourceId: id, pushRepository: 'acme/web' }))!;
     const digest = `sha256:${'c'.repeat(64)}`;
     h.reply = (_s, op) => (op === 'docker.imageInspect' ? { exitCode: 0, lines: [`${IMG}|1000`] } : undefined);
     const spec = { deploymentId: null, serviceId: svc.id, source: builder, target: node, imageId: IMG, repository: target.repository, digest };
-    await expect(pullImageByDigest(db, spec, target, () => undefined)).resolves.toMatchObject({ method: 'registry', ref: `ghcr.io/acme/web@${digest}` });
+    await expect(pullImageByDigest(db, spec, target, () => undefined)).resolves.toMatchObject({ method: 'registry', ref: `ghcr.io/acme/web@${digest}`, imageId: IMG });
     expect(h.ops.find((o) => o.op === 'docker.pull')!.params).toEqual({ image: `ghcr.io/acme/web@${digest}` });
+    // Another image store: the digest is the content address, so the host's own id runs.
     h.reply = (_s, op) => (op === 'docker.imageInspect' ? { exitCode: 0, lines: [`${OTHER}|1000`] } : undefined);
-    await expect(pullImageByDigest(db, spec, target, () => undefined)).rejects.toThrow(/not sha256:a+; it was removed/);
-    expect(h.ops.some((o) => o.op === 'docker.imageRm')).toBe(true);
-    expect((await transferRows()).map((r) => r.status)).toEqual(['completed', 'failed']);
+    await expect(pullImageByDigest(db, spec, target, () => undefined)).resolves.toMatchObject({ imageId: OTHER });
+    expect(h.ops.some((o) => o.op === 'docker.imageRm')).toBe(false);
+    expect((await transferRows()).map((r) => r.status)).toEqual(['completed', 'completed']);
   });
 });
 

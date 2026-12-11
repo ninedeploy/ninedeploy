@@ -62,6 +62,13 @@ export interface TransferResult {
   method: 'stream' | 'registry';
   /** What the target runs: the tag (stream) or `<repo>@<digest>` (registry). */
   ref: string;
+  /**
+   * The id the target's own Docker gives this image. It is the build's
+   * `imageId` after a stream relay (checked byte for byte), but a pull by
+   * digest on another image store names the same content with its own id:
+   * what the target can run is therefore this id, never the recorded one.
+   */
+  imageId: string;
   bytes: number;
   sha256: string | null;
   durationMs: number;
@@ -331,7 +338,7 @@ export async function shipImageByStream(
       const durationMs = Date.now() - started;
       await finishTransferRow(db, row, { status: 'completed', bytes, sha256, durationMs });
       log(`✓ ${hostLabel(spec.target)} has ${spec.tag}: ${bytes} bytes, sha256 ${sha256.slice(0, 16)}…, ${Math.round(durationMs / 100) / 10}s`);
-      return { method: 'stream', ref: spec.tag, bytes, sha256, durationMs };
+      return { method: 'stream', ref: spec.tag, imageId: spec.imageId, bytes, sha256, durationMs };
     } catch (err) {
       lastError = err;
       if (attempt === 1 && !isRefusal(err)) {
@@ -500,14 +507,17 @@ export async function pullImageByDigest(
     } else {
       id = (await panelImageInfo(ref)).id;
     }
+    // `<repo>@<digest>` is the content address; a host with another image
+    // store (a classic builder, a different storage driver) names the same
+    // image with its own local id. Report that id: it is what the host can
+    // run. Only an inspect that cannot read the id leaves the recorded id.
+    const localId = id ?? spec.imageId;
     if (id !== null && id !== spec.imageId) {
-      if (agent) await agent('docker.imageRm', { image: ref }, () => undefined).catch(() => undefined);
-      else await run('docker', ['image', 'rm', ref], {}, () => undefined).catch(() => undefined);
-      throw new Error(`${hostLabel(target)} pulled image ${id} for ${ref}, not ${spec.imageId}; it was removed`);
+      log(`${hostLabel(target)} restored ${ref} as ${id.slice(0, 19)}; the recorded ${spec.imageId.slice(0, 19)} is the same content in another image store`);
     }
     const durationMs = Date.now() - started;
     await finishTransferRow(db, row, { status: 'completed', bytes: 0, sha256: spec.digest.replace(/^sha256:/, ''), durationMs });
-    return { method: 'registry', ref, bytes: 0, sha256: spec.digest, durationMs };
+    return { method: 'registry', ref, imageId: localId, bytes: 0, sha256: spec.digest, durationMs };
   } catch (err) {
     await finishTransferRow(db, row, { status: 'failed', error: msg(err).slice(0, 1000), durationMs: Date.now() - started });
     throw err;

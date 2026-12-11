@@ -94,8 +94,13 @@ export async function archiveDockerArtifact(db: DB, artifact: DeploymentArtifact
   return parseDockerArtifact({ ...artifact, registry: { sourceId: service.pushRegistrySourceId, repository: target.repository, digest: result.digest } });
 }
 
-/** Restore/ship a pinned image before starting a candidate. Never rebuild or pull a tag. */
-export async function prepareArtifactImage(db: DB, artifact: DeploymentArtifact, service: Service, deploymentId: number, log: (line: string) => void): Promise<void> {
+/**
+ * Restore/ship a pinned image before starting a candidate. Never rebuild or
+ * pull a tag. Returns the image id the target host handed the image: the
+ * recorded id after a relay, or the target's own id when a pull by digest
+ * landed in another image store.
+ */
+export async function prepareArtifactImage(db: DB, artifact: DeploymentArtifact, service: Service, deploymentId: number, log: (line: string) => void): Promise<{ imageId: string }> {
   parseDockerArtifact(artifact);
   const target = service.serverId ?? null;
   if (target != null) {
@@ -107,24 +112,26 @@ export async function prepareArtifactImage(db: DB, artifact: DeploymentArtifact,
       cap: artifact.registry ? 'image.manage' : ['stream', 'image.manage'], feature: 'receive an immutable deployment artifact', sealedRequired: true, persist: { db, serverId: target },
     });
     if (refusal) throw new Error(refusal.message);
+    let imageId = artifact.imageId;
     if (artifact.registry) {
       const credentials = await archiveTarget(db, artifact);
-      await pullImageByDigest(db, { deploymentId, serviceId: service.id, source: null, target, imageId: artifact.imageId, ...artifact.registry }, credentials, log);
+      imageId = (await pullImageByDigest(db, { deploymentId, serviceId: service.id, source: null, target, imageId: artifact.imageId, ...artifact.registry }, credentials, log)).imageId;
     } else {
       await assertArtifactImage(artifact);
       await shipImageByStream(db, { deploymentId, serviceId: service.id, source: null, target, imageId: artifact.imageId, tag: buildTag(service.slug, artifact.commitSha, deploymentId) }, log);
     }
     // Older agents must not turn an unverifiable pull into success.
-    if ((await nodeImageInfo(agent, artifact.imageId, `#${target}`)).id !== artifact.imageId) throw new Error('Artifact image identity on target node does not match');
-    return;
+    if ((await nodeImageInfo(agent, imageId, `#${target}`)).id !== imageId) throw new Error('Artifact image identity on target node does not match');
+    return { imageId };
   }
-  try { await assertArtifactImage(artifact); }
+  try { await assertArtifactImage(artifact); return { imageId: artifact.imageId }; }
   catch (err) {
     if (!artifact.registry) throw err;
     const credentials = await archiveTarget(db, artifact);
     const { pullImageByDigest } = await import('./imageTransfer.js');
-    await pullImageByDigest(db, { deploymentId, serviceId: service.id, source: null, target: null, imageId: artifact.imageId, ...artifact.registry }, credentials, log);
-    await assertArtifactImage(artifact);
+    const pulled = await pullImageByDigest(db, { deploymentId, serviceId: service.id, source: null, target: null, imageId: artifact.imageId, ...artifact.registry }, credentials, log);
+    await assertArtifactImage({ ...artifact, imageId: pulled.imageId });
+    return { imageId: pulled.imageId };
   }
 }
 

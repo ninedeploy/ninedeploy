@@ -80,7 +80,7 @@ describe('immutable artifact registry archive', () => {
   });
   it('restores the panel image by manifest digest and verifies its image ID', async () => {
     h.capture.mockRejectedValueOnce(new Error('missing')).mockResolvedValueOnce(`${IMAGE}|123`).mockResolvedValueOnce(IMAGE);
-    await prepareArtifactImage(db, ARCHIVED, service, 1, () => undefined);
+    await expect(prepareArtifactImage(db, ARCHIVED, service, 1, () => undefined)).resolves.toEqual({ imageId: IMAGE });
     expect(h.run.mock.calls.filter(call => call[1][0] === 'pull').map(call => call[1])).toEqual([['pull', `registry.example.test/team/app@${DIGEST}`]]);
     expect(await db.query.imageTransfers.findFirst()).toMatchObject({ status: 'completed', method: 'registry', imageId: IMAGE });
   });
@@ -90,10 +90,13 @@ describe('immutable artifact registry archive', () => {
     await expect(prepareArtifactImage(db, ARCHIVED, service, 1, () => undefined)).rejects.toThrow(/binding changed|exactly one/);
     expect(h.run).not.toHaveBeenCalled();
   });
-  it('fails a mismatched registry image before it can run and records the failed transfer', async () => {
-    h.capture.mockRejectedValueOnce(new Error('missing')).mockResolvedValueOnce(`sha256:${'d'.repeat(64)}|123`);
-    await expect(prepareArtifactImage(db, ARCHIVED, service, 1, () => undefined)).rejects.toThrow('not ' + IMAGE);
-    expect(await db.query.imageTransfers.findFirst()).toMatchObject({ status: 'failed' });
+  it('runs the local id another image store gave the recorded artifact, and keeps the image', async () => {
+    const local = `sha256:${'d'.repeat(64)}`;
+    h.capture.mockRejectedValueOnce(new Error('missing')).mockResolvedValueOnce(`${local}|123`).mockResolvedValueOnce(local);
+    await expect(prepareArtifactImage(db, ARCHIVED, service, 1, () => undefined)).resolves.toEqual({ imageId: local });
+    expect(h.run.mock.calls.filter(call => call[1][0] === 'pull').map(call => call[1])).toEqual([['pull', `registry.example.test/team/app@${DIGEST}`]]);
+    expect(h.run.mock.calls.some(call => call[1][0] === 'image' && call[1][1] === 'rm')).toBe(false);
+    expect(await db.query.imageTransfers.findFirst()).toMatchObject({ status: 'completed', imageId: IMAGE });
     expect(h.run.mock.calls.some(call => call[1][0] === 'build')).toBe(false);
     expect(h.run.mock.calls.some(call => call[1][0] === 'logout')).toBe(true);
   });

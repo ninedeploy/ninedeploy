@@ -285,7 +285,8 @@ export async function shipPlacedBuild(
       build.registry.target,
       log,
     );
-    return { tag: res.ref, imageId: build.imageId };
+    // A digest pull in another image store hands the target its own id.
+    return { tag: res.ref, imageId: res.imageId };
   }
   await shipImageByStream(
     db,

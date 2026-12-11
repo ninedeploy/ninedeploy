@@ -1476,6 +1476,10 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
     }
 
     let swarmArtifactRecorded = false;
+    // The id the host that runs the candidate can use. It starts as the
+    // recorded artifact id; a pull by digest in another image store (the
+    // target's own id for the same content) replaces it before the runtime.
+    let artifactImageId = artifact?.imageId ?? null;
     const recordBuiltArtifact = async (image: { imageId: string; builtWithNixpacks: boolean; builtStatic: boolean }) => {
       const originServerId = placed ? placed.buildHost : service.serverId;
       let captured = parseDockerArtifact({ version: 1, imageId: image.imageId, repoUrl: service.repoUrl,
@@ -1506,7 +1510,7 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
         swarmArtifactRecorded = true;
         if (await isCancelled(db, deploymentId)) throw new DeploymentCancelled();
       } } : {}),
-      ...(artifact ? { prebuiltImage: { tag: artifact.imageId, imageId: artifact.imageId, builtWithNixpacks: artifact.builtWithNixpacks, builtStatic: artifact.builtStatic } } : {}),
+      ...(artifact ? { prebuiltImage: { tag: artifactImageId!, imageId: artifactImageId!, builtWithNixpacks: artifact.builtWithNixpacks, builtStatic: artifact.builtStatic } } : {}),
       ...(artifact && onSwarm ? { requireSwarmMembers: true } : {}),
       ...(restored ? { restoreComposeRelease: restored } : {}),
       // G5.1: the compose gate, before `down` (the running stack keeps serving when it blocks).
@@ -1575,7 +1579,13 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
 
     fanoutAttachments = ctx.volumeAttachments ?? [];
     if (artifact) {
-      await withReleaseImageLock(() => prepareArtifactImage(db, artifact, service, deploymentId, log));
+      const prepared = await withReleaseImageLock(() => prepareArtifactImage(db, artifact, service, deploymentId, log));
+      artifactImageId = prepared.imageId;
+      if (prepared.imageId !== artifact.imageId) {
+        log(`Running ${prepared.imageId.slice(0, 19)} — this host's own id for the recorded artifact ${artifact.imageId.slice(0, 19)}`);
+      }
+      // The builder runs what this host has, not the other store's name for it.
+      if (ctx.prebuiltImage) ctx.prebuiltImage = { ...ctx.prebuiltImage, tag: prepared.imageId, imageId: prepared.imageId };
       if (service.serverId != null && remoteBuilderFor) builder = remoteBuilderFor(ctx.prebuiltImage);
     } else if (supportsDockerArtifact(service) && (service.pushRegistrySourceId != null || service.pushRepository)) {
       await assertNoSecretsInPushedImage(ctx);
@@ -1651,7 +1661,7 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
     }
     runtime = await builder.buildAndRun(ctx, previous);
     if (!runtime.nodeDeploymentOwner) orderedDatabaseCheck = undefined;
-    if (artifact && runtime.imageDigest !== artifact.imageId) throw new Error('Runtime image identity does not match the recorded artifact');
+    if (artifact && runtime.imageDigest !== artifactImageId) throw new Error('Runtime image identity does not match the recorded artifact');
     if (ctx.recordDockerArtifact && (service.pushRegistrySourceId != null || service.pushRepository) && (!runtime.artifactBuild || !runtime.imageDigest)) {
       throw new Error('Registry archival is required but the source image could not be recorded; the candidate will not receive traffic');
     }
@@ -2283,8 +2293,8 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
     // Use the retained panel copy or the record's bound registry digest, even
     // when the current service's build placement or repository contents changed.
     prebuilt = { ship: async (target, l) => {
-      await withReleaseImageLock(() => prepareArtifactImage(db, artifact, { ...service, serverId: target.serverId }, deploymentId, l));
-      return { tag: artifact.imageId, imageId: artifact.imageId };
+      const prepared = await withReleaseImageLock(() => prepareArtifactImage(db, artifact, { ...service, serverId: target.serverId }, deploymentId, l));
+      return { tag: prepared.imageId, imageId: prepared.imageId };
     } };
     if (artifact.builtWithNixpacks && fanoutEnv.PORT === undefined && runtime!.port != null) {
       fanoutEnv = { ...fanoutEnv, PORT: String(runtime!.port) };

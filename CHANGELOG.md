@@ -12,10 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Highlights**
 
 - A pull a registry refused for a moment is tried again, up to three attempts, and the log says what the daemon answered.
+- A promoted artifact runs on a host whose image store gives the same image another ID: the deploy uses the ID the pull gave there.
 
 **Action needed:** No.
 
 ### Fixed
+
+- **A promoted artifact runs on a host whose image store gives it another ID.** An artifact promotion that used the registry archive pulled the recorded digest on the target and then required the build host's image ID; on a host with another image store the pull gives the same content another local ID, so the deploy deleted the image and failed, although `docker run` with the recorded ID is refused there and the pulled one runs. Measured on December 10, 2026 on this machine: one digest of `alpine` is `sha256:d9e853e8…` in this host's containerd store and `sha256:bf8527eb…` in a classic-store daemon, which refuses the first ID and runs the second. `pullImageByDigest` now keeps that image and returns the ID the target's own Docker gave it, and `prepareArtifactImage` hands that ID to the deployment: the local builder runs it, a fan-out target gets its own, and the runtime identity check compares against it. The log names both IDs. A stream relay still requires the exact recorded ID, and the record keeps the build host's ID as the artifact's identity.
 
 - **A pull the registry refused for a moment is tried again.** A pull that a registry refused was the end of the attempt, whatever it said, and the daemon's words were never logged: the error names only the exit code. Measured on December 10, 2026 in CI's integration job: `docker pull redis:8.8` exited 1 in 90 ms, twice, on an image the same file had pulled a minute before, and took two standby tests with it. `pullDockerImage` now retries the refusals a second attempt can get past — a rate limit, a 5xx, a dropped connection, a name that does not resolve — up to three attempts with a two- and then a four-second pause, and the log says what the daemon answered; auth, a missing tag, a full disk and a snapshot race still fail at once. Found and not changed: a database start pulls its image even when the host has it, which is where that refused pull came from (1.2 to 4.7 s on this machine per start); the 0.15.0 argv fixture records that pull, so it waits for a slice of its own.
 

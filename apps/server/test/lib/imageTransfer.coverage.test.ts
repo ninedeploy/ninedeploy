@@ -461,21 +461,24 @@ describe('registry push and pull', () => {
     expect(byOp['docker.logout']).toEqual({});
   });
 
-  it('the panel pulls by digest, confirms the id, and removes a wrong image', async () => {
+  it('the panel pulls by digest and reports the id its own image store gave the image', async () => {
     const runs: string[][] = [];
     h.run = async (_cmd, args) => void runs.push(args);
     let id = IMG;
     h.capture = async () => `${id}|5`;
     const s = { deploymentId: null, serviceId, source: builder, target: null, imageId: IMG, repository: ghcr.repository, digest: DIGEST };
-    expect(await transfer.pullImageByDigest(db, s, ghcr, () => undefined)).toMatchObject({ method: 'registry', ref: `ghcr.io/acme/web@${DIGEST}`, bytes: 0, sha256: DIGEST });
+    expect(await transfer.pullImageByDigest(db, s, ghcr, () => undefined)).toMatchObject({ method: 'registry', ref: `ghcr.io/acme/web@${DIGEST}`, imageId: IMG, bytes: 0, sha256: DIGEST });
     expect(runs).toContainEqual(['pull', `ghcr.io/acme/web@${DIGEST}`]);
+    // Another image store names the same content with its own id: keep it.
     id = OTHER;
     runs.length = 0;
-    await expect(transfer.pullImageByDigest(db, s, ghcr, () => undefined)).rejects.toThrow(`the panel host pulled image ${OTHER} for ghcr.io/acme/web@${DIGEST}, not ${IMG}; it was removed`);
-    expect(runs).toContainEqual(['image', 'rm', `ghcr.io/acme/web@${DIGEST}`]);
+    const lines: string[] = [];
+    expect(await transfer.pullImageByDigest(db, s, ghcr, (l) => lines.push(l))).toMatchObject({ method: 'registry', imageId: OTHER });
+    expect(runs).not.toContainEqual(['image', 'rm', `ghcr.io/acme/web@${DIGEST}`]);
+    expect(lines.join('\n')).toContain(`restored ghcr.io/acme/web@${DIGEST} as ${OTHER.slice(0, 19)}`);
     const r = await rows();
-    expect(r.map((x) => x.status)).toEqual(['completed', 'failed']);
-    expect(r[0]).toMatchObject({ method: 'registry', sha256: 'c'.repeat(64), targetServerId: null });
+    expect(r.map((x) => x.status)).toEqual(['completed', 'completed']);
+    expect(r[0]).toMatchObject({ method: 'registry', sha256: 'c'.repeat(64), targetServerId: null, imageId: IMG });
   });
 
   it('a node whose inspect fails is trusted on the digest alone', async () => {

@@ -714,6 +714,33 @@ describe('artifact promotion pipeline', () => {
     }), undefined);
     expect(updates.some(u => u.table === deployments && u.values.status === 'running')).toBe(true);
   });
+  it('runs the id this host restored from the recorded digest when its image store names the image differently', async () => {
+    const local = `sha256:${'d'.repeat(64)}`;
+    const archived = { ...artifact, registry: { sourceId: 7, repository: 'ghcr.io/acme/web', digest: `sha256:${'b'.repeat(64)}` } };
+    const { db, updates } = setup({ port: null });
+    db.query.deployments.findFirst.mockResolvedValue({ ...dep, commitSha: sha, artifact: archived, promotionSourceDeploymentId: 99 });
+    db.query.sources.findFirst.mockResolvedValue({ id: 7, type: 'registry', name: 'ghcr', registryUsername: 'ci', tokenEncrypted: 'tok' });
+    db.query.settings.findFirst.mockResolvedValue({ key: 'registry_source_hosts', value: { '7': ['ghcr.io'] } });
+    // Only the local id exists on this host; the recorded id belongs to another image store.
+    const originalCapture = execMock.capture.getMockImplementation()!;
+    execMock.capture.mockImplementation(async (_cmd: string, args: string[]) => {
+      // `docker image inspect --format '{{.Id}}|{{.Size}}' <ref>` after the pull.
+      if (args.some((a) => a.includes('.Size'))) return `${local}|1000`;
+      if (args.includes(local)) return local;
+      throw new Error('No such image');
+    });
+    h.builder.buildAndRun.mockResolvedValueOnce({ runtimeId: 'candidate', port: 3000, healthPath: '/', imageDigest: local } as never);
+    try {
+      await runDeployment(db as never, 1);
+    } finally {
+      execMock.capture.mockImplementation(originalCapture);
+    }
+    // The local id of the digest is what the builder runs, never the other store's name for it.
+    expect(h.builder.buildAndRun).toHaveBeenCalledWith(expect.objectContaining({
+      prebuiltImage: { tag: local, imageId: local, builtWithNixpacks: true, builtStatic: false },
+    }), undefined);
+    expect(updates.some(u => u.table === deployments && u.values.status === 'running')).toBe(true);
+  });
   it('fails before changing a runtime when the image disappears while queued', async () => {
     const { db, updates } = setup();
     execMock.capture.mockRejectedValueOnce(new Error('missing'));
