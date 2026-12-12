@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
-import { SHARD_GIB, chunkFiles, directoryRows, durationsDocument, fileDuration, keysFromRoot, lineSplitter, mergeReports, parseDurations, parseFileList, passedFiles, percentages, readThresholds, shardCount, summaryDocument, unmetThresholds } from '../../../scripts/lib/server-test-shards.mjs';
+import { MAX_SHARDS, SHARD_GIB, chunkFiles, directoryRows, durationsDocument, fileDuration, keysFromRoot, lineSplitter, mergeReports, parseDurations, parseFileList, passedFiles, percentages, readThresholds, shardCount, summaryDocument, unmetThresholds } from '../../../scripts/lib/server-test-shards.mjs';
 
 // The server unit suite runs in several processes at once (scripts/test-server-sharded.mjs).
 // These hold what that relies on: the floors are read from the one place they are written, a
@@ -32,13 +32,16 @@ function report(hits: [number, number], name = '/repo/apps/server/src/lib/a.ts')
 const covered = { statements: 100, branches: 100, functions: 100, lines: 100 };
 
 describe('the server suite in shards', () => {
-  it('runs twice the cores, kept between 1 and 12, and only as many as the memory holds, unless the count is set', () => {
+  it('runs twice the cores, kept between 1 and 4, and only as many as the memory holds, unless the count is set', () => {
     expect(shardCount(undefined, 2)).toBe(4);
-    expect(shardCount(undefined, 16)).toBe(12);
+    // Twelve processes on this 32-core machine broke 8 of 47 chunks on December 12, 2026, and 8
+    // broke one; 4 passed the suite. The automatic count stops at 4.
+    expect(shardCount(undefined, 16)).toBe(MAX_SHARDS);
+    expect(shardCount(undefined, 32)).toBe(MAX_SHARDS);
     expect(shardCount(undefined, 1)).toBe(2);
     // Eight shards in a 7.8 GiB container were killed for want of memory on November 25, 2026,
     // and three shards together held 5.8 GiB at their most.
-    expect(shardCount(undefined, 4, 16)).toBe(Math.min(8, Math.floor((16 - 2) / SHARD_GIB)));
+    expect(shardCount(undefined, 4, 16)).toBe(Math.min(MAX_SHARDS, Math.floor((16 - 2) / SHARD_GIB)));
     expect(shardCount(undefined, 4, 7.8)).toBe(Math.floor((7.8 - 2) / SHARD_GIB));
     expect(shardCount(undefined, 32, 4)).toBe(1);
     expect(shardCount('3', 4, 4)).toBe(3);

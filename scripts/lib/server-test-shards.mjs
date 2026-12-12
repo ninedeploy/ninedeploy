@@ -10,9 +10,18 @@ const TYPES = ['statements', 'branches', 'functions', 'lines'];
 export const SHARD_GIB = 2;
 
 /**
- * How many processes to run at once: twice the cores, never more than 12, and never more than
- * the memory holds (two GiB stay for everything else) — unless the count is set. Eight shards in
- * a 7.8 GiB container were killed for want of memory on November 25, 2026.
+ * The most processes the automatic count picks. On a 32-core, 125.7 GiB machine on December 12,
+ * 2026, 12 processes left 8 of 47 chunks dead from timeouts, worker crashes and a lost window of
+ * commit headroom; 8 processes still lost a chunk to a test's own 15-second deadline; 4 passed
+ * the whole suite. So the automatic count stops at 4, and a run that needs more sets
+ * SERVER_TEST_SHARDS.
+ */
+export const MAX_SHARDS = 4;
+
+/**
+ * How many processes to run at once: twice the cores, never more than MAX_SHARDS, and never more
+ * than the memory holds (two GiB stay for everything else) — unless the count is set. Eight
+ * shards in a 7.8 GiB container were killed for want of memory on November 25, 2026.
  */
 export function shardCount(value, parallelism, totalGiB = Number.POSITIVE_INFINITY) {
   if (value !== undefined && value !== '') {
@@ -21,7 +30,7 @@ export function shardCount(value, parallelism, totalGiB = Number.POSITIVE_INFINI
     return set;
   }
   if (!Number.isInteger(parallelism) || parallelism < 1) throw new Error(`availableParallelism() gave ${parallelism}`);
-  return Math.max(1, Math.min(12, parallelism * 2, Math.floor((totalGiB - 2) / SHARD_GIB)));
+  return Math.max(1, Math.min(MAX_SHARDS, parallelism * 2, Math.floor((totalGiB - 2) / SHARD_GIB)));
 }
 
 /** What `vitest list --filesOnly` printed: one path a line, under `test/`. */
