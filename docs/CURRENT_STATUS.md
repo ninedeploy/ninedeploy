@@ -1,6 +1,6 @@
 # Current implementation and acceptance status
 
-Snapshot: **December 13, 2026**. The published base is **0.22.1**, tagged at `7c0f41d618880dc9114600766f0c2256df0f6e1a` and published on December 10, 2026. `main` is `6b5599ca81c08bd0b114956b127896d08d0b1e63`, and nine commits follow the tag: [the commits after 0.22.1](#the-commits-after-0221). No tag or release carries them. The stable channel offers **0.22.0**. Work that exists only in an uncommitted working tree is not described here.
+Snapshot: **December 13, 2026**. The published base is **0.22.1**, tagged at `7c0f41d618880dc9114600766f0c2256df0f6e1a` and published on December 10, 2026. `main` was `6b5599ca81c08bd0b114956b127896d08d0b1e63` when these facts were read, and nine commits follow the tag: [the commits after 0.22.1](#the-commits-after-0221). No tag or release carries them. The stable channel offers **0.22.0**. Work that exists only in an uncommitted working tree is not described here.
 
 This is the current status summary. [SUPPORT_MATRIX.md](SUPPORT_MATRIX.md) is generated from the same evaluators and guards used by service settings, database APIs, preview creation and build admission. Older roadmap and acceptance documents retain their dated evidence; their open-item lists and numerical inventories describe their original checkpoint.
 
