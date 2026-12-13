@@ -1027,8 +1027,11 @@ process; `release:check` now runs it through `pnpm test:server`.
   cache), and the runner packs the chunks by it, the heaviest first, so
   that the processes end together. The chunks' coverage is merged, then
   the four floors are checked once (`scripts/test-server-sharded.mjs`).
-  On GitHub's runner (4 cores, 15.6 GiB) that is 6 processes over 24
-  chunks. On November 25, 2026 the suite took 11.6 minutes where, in one
+  The automatic count stops at four processes, and the memory holds that
+  many on GitHub's runner (4 cores, 15.6 GiB): 4 processes over 16
+  chunks. Twelve processes on a 32-core machine broke 8 of 47 chunks on
+  December 12, 2026.
+  On November 25, 2026 the suite took 11.6 minutes where, in one
   process, it took 38.9.
 - **Integration tests** (`apps/server/test/integration/`, 16 files) use
   testcontainers with real PostgreSQL, MySQL, Redis and MongoDB and real
