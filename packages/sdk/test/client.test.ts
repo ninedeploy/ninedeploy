@@ -1992,6 +1992,20 @@ describe('createClient', () => {
   });
 
   describe('workspaces', () => {
+    it('reads a workspace’s limits, and sets them with PATCH and only the fields given', async () => {
+      const { fetchMock, calls } = makeFetch(() => ok({}));
+      const client = createClient({ baseUrl: 'http://api.test', fetch: fetchMock });
+
+      await client.workspaces.limits.get(7);
+      expect(last(calls)).toMatchObject({ url: '/v1/workspaces/7/limits', init: { method: 'GET' } });
+
+      await client.workspaces.limits.set(7, { maxServices: 0, maxConcurrentDeploys: 2 });
+      expect(last(calls)).toMatchObject({
+        url: '/v1/workspaces/7/limits',
+        init: { method: 'PATCH', body: JSON.stringify({ maxServices: 0, maxConcurrentDeploys: 2 }) },
+      });
+    });
+
     it('exercises list, get, create, update, delete, addMember, updateMemberRole, and removeMember', async () => {
       const { fetchMock, calls } = makeFetch(() => ok({}));
       const client = createClient({ baseUrl: 'http://api.test', fetch: fetchMock });

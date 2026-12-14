@@ -77,6 +77,7 @@ import {
   workspaceRoleEnum,
   workspaceCreate,
   workspaceUpdate,
+  workspaceLimitsPatch,
   workspaceMemberAdd,
   workspaceMemberRoleUpdate,
   workspaceInvitationCreate,
@@ -1260,6 +1261,19 @@ describe('service', () => {
       ok(workspaceUpdate, { description: null });
       ok(workspaceUpdate, { description: 'Updated' });
       bad(workspaceUpdate, {});
+    });
+
+    it('workspaceLimitsPatch sets each limit on its own, 0 for none, and refuses an empty body', () => {
+      expect(ok(workspaceLimitsPatch, { maxServices: 25 })).toEqual({ maxServices: 25 });
+      expect(ok(workspaceLimitsPatch, { maxDatabases: 0 })).toEqual({ maxDatabases: 0 });
+      ok(workspaceLimitsPatch, { maxServices: 1_000_000, maxDatabases: 3, maxConcurrentDeploys: 64 });
+      bad(workspaceLimitsPatch, { maxServices: -1 });
+      bad(workspaceLimitsPatch, { maxDatabases: 2.5 });
+      bad(workspaceLimitsPatch, { maxServices: 1_000_001 });
+      bad(workspaceLimitsPatch, { maxConcurrentDeploys: 65 });
+      bad(workspaceLimitsPatch, { maxServices: 5, other: 1 });
+      const empty = workspaceLimitsPatch.safeParse({});
+      expect(empty.success ? 'parsed' : empty.error.issues[0]?.message).toBe('nothing to update');
     });
 
     it('workspaceMemberAdd and workspaceMemberRoleUpdate parse valid inputs', () => {
