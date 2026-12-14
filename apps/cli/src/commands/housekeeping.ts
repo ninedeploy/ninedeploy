@@ -72,6 +72,17 @@ export function positiveIntOption(max: number): (value: string) => number {
   };
 }
 
+/** The same parser for `0..max`: a limit, where 0 means none. */
+export function nonNegativeIntOption(max: number): (value: string) => number {
+  return (value: string) => {
+    const n = Number(value);
+    if (!/^\d+$/.test(value.trim()) || n > max) {
+      throw new InvalidArgumentError(`Expected a whole number between 0 and ${max} (got "${value}").`);
+    }
+    return n;
+  };
+}
+
 export async function imagesPrune(
   client: NineDeployClient,
   opts: {

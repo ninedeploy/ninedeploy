@@ -31,6 +31,7 @@ import { useToast } from '../components/Toast.js';
 import { AccessGrantsCard } from '../components/access/AccessGrantsCard.js';
 import { EmailTemplatesCard } from './workspaces/EmailTemplatesCard.js';
 import { TwoFactorPolicyCard } from './workspaces/TwoFactorPolicyCard.js';
+import { WorkspaceLimitsCard } from './workspaces/WorkspaceLimitsCard.js';
 import type {
   WorkspaceInvitationEntry,
   WorkspaceMemberAddInput,
@@ -315,6 +316,9 @@ export function Workspaces() {
           </div>
         </Card>
       )}
+
+      {/* N17: limits and usage — read by everyone, edited by operators. */}
+      {workspaceId !== undefined && <WorkspaceLimitsCard workspaceId={workspaceId} />}
 
       {/* Team Members Management */}
       <Card className="p-6">

@@ -107,7 +107,7 @@ ninedeploy/                         pnpm 11.23 workspace + Turborepo
 │   ├── schemas/     Zod v4 DTOs shared by server, web, CLI, SDK and MCP (65 files)
 │   ├── sdk/         typed API client: 19 resource namespaces, terminal, manifest
 │   │                and import helpers
-│   ├── mcp/         `ninedeploy-mcp` server package (64 tools)
+│   ├── mcp/         `ninedeploy-mcp` server package (65 tools)
 │   └── plugin-sdk/  definePlugin + scopedConfig helpers for kernel plugins
 ├── desktop/         Electron 44 desktop client (outside the pnpm workspace, own lockfile)
 ├── e2e/             Playwright 1.64 browser journeys (own lockfile)
@@ -154,8 +154,8 @@ Five clients consume the same REST API (`/v1`):
   templates and system tooling — see [docs/AI_MCP_CLI.md](docs/AI_MCP_CLI.md)
 - **MCP** (`packages/mcp`) — Model Context Protocol server over stdio and
   over Streamable HTTP served by the panel itself (`/v1/mcp`, with OAuth 2.1
-  authorization and an operator policy). 64 tools: 42 hand-written ones that
-  map onto the typed SDK, and 22 read-only ones generated from the OpenAPI
+  authorization and an operator policy). 65 tools: 42 hand-written ones that
+  map onto the typed SDK, and 23 read-only ones generated from the OpenAPI
   route specs (`mcpSpecToolsDrift.test.ts` fails on drift). Read-only
   inspection, guarded actions (deploy, restart, cancel, rollback, prune) and
   configuration writes are all present; `NINEDEPLOY_MCP_READONLY=1` exposes
@@ -913,6 +913,25 @@ All list endpoints share one visibility rule — `visibleServiceIdSet` in
 caller belongs to ∪ services an access grant covers, unrestricted for instance
 operators.
 
+**Workspace limits (N17, `lib/workspaceLimits.ts`).** An instance operator
+gives a workspace three limits (`PATCH /v1/workspaces/:id/limits`, migration
+`0137`): the services it holds, the databases in its projects, and how many
+of its deploys run at once. `0` is no limit and the default. They hold for
+every caller, operators included. What is counted is what the workspace can
+see — its tagged services, its projects' databases, its services'
+`building` / `deploying` deploys — and an ephemeral PR preview, with the
+database copies made for it, is neither counted nor refused. Each rule is
+written twice: `assertServiceWorkspaceRoom` / `databaseRoom` answer before a
+row is made and name the workspace (409 `workspace_limit_reached`), and the
+same rule is part of the statement that takes the resource — `replaceServiceTags`
+(the one writer of `service_workspaces`), the four inserts that make a
+counted database (a preview copy is none) — so two requests racing for the
+last slot cannot both land. The worker asks `deployHold` at claim time and
+repeats `serviceHasDeployRoom` inside its claim UPDATE: a deploy over the
+limit waits in the queue, oldest first, and its log says why once. Not
+covered: CPU and memory, storage and backup budgets, a resource outside
+every workspace, workspaces created later, and the usage export (§16).
+
 ## 11. Web UI
 
 - **Stack**: React 19.2, react-router 8, Vite 8, Tailwind CSS 4 (CSS-first
@@ -1297,7 +1316,10 @@ Work that is planned but not implemented, tracked as packages in the
   recorded Compose releases refuse external inputs — N14
 - No application log history across deploys, source maps or traces — N15
 - No rotation an operator does from the credential inventory (one is withdrawn there, never re-issued by an operator), and no guidance for a credential issued outside the panel — N16
-- No workspace quotas — N17
+- Workspace limits cover the counts of services and databases and the deploys
+  running at once, set per workspace by an operator. No CPU or memory quotas,
+  storage or backup budgets, a default for new workspaces, a limit on a
+  resource outside every workspace, or a usage export for billing — N17
 - Desktop installers are unsigned and Keychain sign-in is unverified on a
   real Mac; cloud provisioning is not accepted on live provider accounts — N18
 - 60 singleton settings keys are read through `lib/settings.ts` with no

@@ -3,6 +3,7 @@ import {
   passwordReset,
   userCreate,
   workspaceCreate,
+  workspaceLimitsPatch,
   workspaceInvitationCreate,
   workspaceMemberAdd,
   workspaceMemberRoleUpdate,
@@ -43,6 +44,29 @@ export const workspacesSpecs: RouteSpecMap = {
     floor: 'admin',
     body: workspaceUpdate,
     responseType: 'WorkspaceEntry',
+    validation: 'zod',
+  },
+  'GET /v1/workspaces/:id/limits': {
+    summary: "The workspace's limits and what it holds now",
+    tag: 'workspaces',
+    description:
+      'N17. Each limit is 0 = none. `services` counts the services tagged into the workspace and `databases` those in its projects — ephemeral PR previews and their database copies are not counted — and `deploys` the building or deploying deploys of its services right now.',
+    floor: 'viewer',
+    responseType: 'WorkspaceLimits',
+    mcp: {
+      name: 'get_workspace_limits',
+      description: 'Workspace limits (services, databases, deploys at once; 0 = none) and what the workspace holds now. Read-only: an operator sets them from the panel or the CLI.',
+      readOnly: true,
+    },
+  },
+  'PATCH /v1/workspaces/:id/limits': {
+    summary: "Set a workspace's limits",
+    tag: 'workspaces',
+    description:
+      'N17. A field left out keeps its value; 0 removes the limit. The limits hold for every caller, operators included: a service joins the workspace, a database is filed in one of its projects and a deploy of its services starts only while the workspace is under them (409 `workspace_limit_reached`). A limit may be set below what the workspace holds; nothing new is admitted there until it is under the limit again. Audited workspace.limits.set.',
+    floor: 'operator',
+    body: workspaceLimitsPatch,
+    responseType: 'WorkspaceLimits',
     validation: 'zod',
   },
   'GET /v1/workspaces/:id/two-factor': {

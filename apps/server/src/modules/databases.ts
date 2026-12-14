@@ -42,6 +42,7 @@ import {
 import { studioCookieEpoch, studioCookieName, studioCookieSetHeader, studioProxyPathFor } from './studioProxy.js';
 import { badRequest, conflict, forbidden, HttpError, notFound, parseId as num, unauthorized, unprocessable } from '../lib/errors.js';
 import { aliasFor } from '../lib/databaseAlias.js';
+import { databaseRoom, isDatabaseLimitRefusal, racedLimit, withinDatabaseLimit } from '../lib/workspaceLimits.js';
 import { slugify } from '../lib/slug.js';
 import { authCredentialOf } from '../lib/authCredential.js';
 // ── 0.16 T6 node databases ──
@@ -60,6 +61,12 @@ import { assertNoStandbyPromotion, discardStandby, liveStandby, releaseSynchrono
 /** Docker volume names only: prevents `existingVolume` from becoming a bind
  *  mount operand (`/etc`, `/:/x`) in `docker run -v <name>:<path>`. */
 const DOCKER_VOLUME_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+
+/** N17: the INSERT's own limit check lost the race to another create in the same workspace (the caller's check names the workspace). */
+function refuseRacedDatabaseLimit(err: unknown): never {
+  if (isDatabaseLimitRefusal(err)) throw racedLimit('database');
+  throw err;
+}
 
 /**
  * Per-volume creation lock. The volume-clash check and the row insert are
@@ -303,13 +310,17 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
             `Volume ${nodeVolume} already exists on node "${node.name}"; a database on a node never adopts a retained volume. Remove it on the node, or pick another name.`,
           );
         }
+        // N17: the project's workspace must have room for one more database.
+        // Asked before the row exists; where the workspace has a limit, the
+        // INSERT repeats the rule.
+        const guarded = await databaseRoom(app.db, input.projectId ?? null);
         const [created] = await app.db
           .insert(databases)
           .values({
             projectId: input.projectId ?? null,
             ownerUserId: req.user!.id,
             name: input.name,
-            slug,
+            slug: guarded ? withinDatabaseLimit(input.projectId ?? null, slug) : slug,
             engine: input.engine,
             version,
             status: 'creating',
@@ -324,7 +335,8 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
             extensions: input.extensions ?? [],
             webGuiEnabled: false,
           })
-          .returning();
+          .returning()
+          .catch(refuseRacedDatabaseLimit);
         if (!created) throw badRequest('Could not create database');
         row = created;
       }
@@ -434,6 +446,11 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
         );
       }
 
+      // N17: the project's workspace must have room for one more database.
+      // Asked before the row exists; where the workspace has a limit, the
+      // INSERT repeats the rule and its NULL makes the NOT NULL constraint
+      // refuse a loser of a race.
+      const guarded = await databaseRoom(app.db, input.projectId ?? null);
       const [created] = await app.db
         .insert(databases)
         .values({
@@ -441,7 +458,7 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
           // Stamped so the creator keeps access even for a project-less database.
           ownerUserId: req.user!.id,
           name: input.name,
-          slug,
+          slug: guarded ? withinDatabaseLimit(input.projectId ?? null, slug) : slug,
           engine: input.engine,
           version,
           status: 'creating',
@@ -453,7 +470,8 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
           extensions: input.extensions ?? [],
           webGuiEnabled: input.webGuiEnabled ?? false,
         })
-        .returning();
+        .returning()
+        .catch(refuseRacedDatabaseLimit);
       if (!created) throw badRequest('Could not create database');
       return { kind: 'created' as const, created };
     });

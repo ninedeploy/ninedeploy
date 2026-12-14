@@ -1736,6 +1736,20 @@ ninedeploy workspaces delete [options] <id>
 
 Delete a workspace
 
+### `workspaces limits`
+
+```
+ninedeploy workspaces limits [options] <id>
+```
+
+Show a workspace's limits and what it holds now (services, databases, deploys at once)
+
+| Option | Description |
+|---|---|
+| `--services <n>` | Set the service limit (0 = no limit) |
+| `--databases <n>` | Set the database limit (0 = no limit) |
+| `--concurrent-deploys <n>` | Set how many of its deploys may run at once (0 = no limit) |
+
 ## `images`
 
 ```

@@ -94,7 +94,8 @@ whose spec entry opts in become read-only MCP tools, generated into
 checked-in file differs from a fresh run). Each one is a plain `GET` through
 `client.api.get`; the generator refuses non-GET, sensitive and WebSocket routes,
 so there is no generated write tool and no "call any endpoint" tool. At 0.19.0
-this table has 22 tools; with the 42 hand-written ones the server lists 64.
+this table had 22 tools; `get_workspace_limits` (workspace limits, N17)
+made it 23, so with the 42 hand-written ones the server lists 65.
 
 | Tool | Route | Who |
 |---|---|---|
@@ -107,6 +108,7 @@ this table has 22 tools; with the 42 hand-written ones the server lists 64.
 | `list_terminal_sessions` | `GET /v1/terminals` | operator, coarse token only. Session metadata only (no transcript exists), but it **includes each session's client IP** |
 | `list_access_grants` | `GET /v1/workspaces/:wid/access-grants` | workspace admin or operator, coarse token only |
 | `my_access` | `GET /v1/access/me` | the caller (their own grants and guest workspaces), coarse token only |
+| `get_workspace_limits` | `GET /v1/workspaces/:id/limits` | any seat in the workspace or an operator, coarse token only: the limits (services, databases, deploys at once) and what the workspace holds. Setting them has no MCP tool — the panel or `ninedeploy workspaces limits <id> --services <n>` |
 | `get_service_placement`, `list_image_transfers`, `get_service_swarm` | `GET /v1/services/:id/placement`, `…/image-transfers`, `…/swarm` | seat on the service (`read/services`) |
 | `get_swarm_status` | `GET /v1/swarm` | operator, coarse token only. Never a join token |
 
@@ -117,7 +119,7 @@ API-token scope. It lists operations; it never calls them.
 
 Terminals, access grants and the traffic settings have no MCP tools: opening a
 shell, granting access and recreating Traefik stay with the panel, the CLI and
-the SDK. The same goes for every multi-node change (placement, server roles,
+the SDK. The same goes for changing a workspace's limits (an agent reads them with `get_workspace_limits` and cannot raise one). The same goes for every multi-node change (placement, server roles,
 Swarm init/join/leave, node volumes): the MCP server only reads them.
 
 ---

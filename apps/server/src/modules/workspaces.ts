@@ -16,6 +16,7 @@ import {
 import type { FastifyPluginAsync } from 'fastify';
 import {
   workspaceCreate,
+  workspaceLimitsPatch,
   workspaceMemberAdd,
   workspaceMemberRoleUpdate,
   workspaceUpdate,
@@ -32,6 +33,7 @@ import { slugify, slugifyWithSuffix } from '../lib/slug.js';
 import { createOrRefreshInvitation, buildAcceptUrl, renderInviteEmail } from './invitations.js';
 import { sendSystemEmail } from '../lib/notifier.js';
 import { purgeProjectEnvVars } from './projects.js';
+import { readWorkspaceLimits } from '../lib/workspaceLimits.js';
 
 function serializeMember(m: WorkspaceMember, u: Pick<User, 'email' | 'name'>): WorkspaceMemberEntry {
   return {
@@ -309,6 +311,48 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
     const members = await app.db.select({ id: workspaceMembers.id }).from(workspaceMembers).where(eq(workspaceMembers.workspaceId, id));
     const wsProjects = await app.db.select({ id: projects.id }).from(projects).where(eq(projects.workspaceId, id));
     return serializeWorkspace(updated, myRole, { members: members.length, projects: wsProjects.length });
+  });
+
+  // ── N17: limits ──
+  // What a workspace may hold — services, databases, deploys running at once
+  // (0 = no limit) — and what it holds now. Whoever may read the workspace may
+  // read these; only an instance operator changes them, since a limit is the
+  // instance's allocation and not something a workspace lifts for itself.
+  // The rules are enforced where the rows are made (lib/workspaceLimits.ts).
+  app.get('/:id/limits', async (req) => {
+    const id = parseId((req.params as { id: string }).id);
+    const limits = await readWorkspaceLimits(app.db, id);
+    if (!limits) throw notFound('Workspace not found');
+    // The same 404 a missing row gets — no id oracle (as GET /:id).
+    const membership = await app.db.query.workspaceMembers.findFirst({
+      where: and(eq(workspaceMembers.workspaceId, id), eq(workspaceMembers.userId, req.user!.id)),
+    });
+    if (!membership && !req.user!.isOperator) throw notFound('Workspace not found');
+    return limits;
+  });
+
+  app.patch('/:id/limits', { preHandler: app.requireOperator }, async (req) => {
+    const id = parseId((req.params as { id: string }).id);
+    const input = workspaceLimitsPatch.parse(req.body);
+    const before = await readWorkspaceLimits(app.db, id);
+    if (!before) throw notFound('Workspace not found');
+    // A limit may be set below what the workspace holds: nothing new is
+    // admitted there until it is under the limit again.
+    const [updated] = await app.db
+      .update(workspaces)
+      .set({
+        ...(input.maxServices !== undefined && { maxServices: input.maxServices }),
+        ...(input.maxDatabases !== undefined && { maxDatabases: input.maxDatabases }),
+        ...(input.maxConcurrentDeploys !== undefined && { maxConcurrentDeploys: input.maxConcurrentDeploys }),
+      })
+      .where(eq(workspaces.id, id))
+      .returning({ name: workspaces.name });
+    if (!updated) throw badRequest('Could not update workspace');
+    void audit(app.db, req.user!.id, 'workspace.limits.set', updated.name, {
+      before: { maxServices: before.maxServices, maxDatabases: before.maxDatabases, maxConcurrentDeploys: before.maxConcurrentDeploys },
+      after: input,
+    });
+    return readWorkspaceLimits(app.db, id);
   });
 
   // Delete workspace

@@ -39,6 +39,8 @@ import type {
   AccessMe,
   ProjectAccessEntry,
   TwoFactorRequirementView,
+  WorkspaceLimits,
+  WorkspaceLimitsPatchInput,
   WorkspaceTwoFactorInput,
   WorkspaceTwoFactorView,
 } from '@ninedeploy/schemas';
@@ -149,6 +151,11 @@ export interface AuthApi {
     twoFactor: {
       get: (id: number) => Promise<WorkspaceTwoFactorView>;
       set: (id: number, input: WorkspaceTwoFactorInput) => Promise<WorkspaceTwoFactorView>;
+    };
+    /** N17: the workspace's limits (0 = none) and what it holds now. Only an instance operator may set them. */
+    limits: {
+      get: (id: number) => Promise<WorkspaceLimits>;
+      set: (id: number, input: WorkspaceLimitsPatchInput) => Promise<WorkspaceLimits>;
     };
     /**
      * Add a member by email. r604: only an instance operator gets a direct
@@ -327,6 +334,10 @@ export function authApi(t: Transport): AuthApi {
       twoFactor: {
         get: (id) => get<WorkspaceTwoFactorView>(`/v1/workspaces/${id}/two-factor`),
         set: (id, input) => send<WorkspaceTwoFactorView>('PUT', `/v1/workspaces/${id}/two-factor`, input),
+      },
+      limits: {
+        get: (id) => get<WorkspaceLimits>(`/v1/workspaces/${id}/limits`),
+        set: (id, input) => send<WorkspaceLimits>('PATCH', `/v1/workspaces/${id}/limits`, input),
       },
       delete: (id) => send<{ ok: boolean }>('DELETE', `/v1/workspaces/${id}`),
       addMember: (id, input) =>

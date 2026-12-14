@@ -13,6 +13,7 @@ import { holdForRunnerCiIfNeeded, settleRunnerCiGates } from '../lib/ciDeployGat
 import { anyDeployFreeze, freezeHolding, freezeLogLine } from '../lib/deployFreeze.js';
 import { AGENT_LONG_OP_TIMEOUT_MS } from '../lib/agentClient.js';
 import { createBuildSlots } from '../engine/buildSlots.js';
+import { deployHold, deployHoldLine, limitedWorkspaces, serviceHasDeployRoom, workspaceSeats } from '../lib/workspaceLimits.js';
 
 /**
  * The `IBuildCache` the deploy pipeline should use, per the operator's
@@ -101,6 +102,8 @@ declare module 'fastify' {
  *   • The claim query skips services with a `building` deployment (or, r272,
  *     a pipeline still running here after its row was cancelled), so the
  *     same service is never deployed concurrently.
+ *   • N17: a workspace with a concurrent-deploy limit holds a queued deploy
+ *     while that many of its deploys run; it is claimed when one finishes.
  *   • A slot does not wait for the run it launched (r238): the per-server
  *     partition counts, not the loop count, bound how many builds run.
  */
@@ -414,6 +417,8 @@ export default fp(
      * build on a remote server never starves local deployments. */
     /** `<deploymentId>:<freezeId>` already told in the deploy log. */
     const freezeNoted = new Set<string>();
+    /** N17: `<deploymentId>:<workspaceId>` whose deploy limit was already told in the deploy log. */
+    const limitNoted = new Set<string>();
     const nextClaimable = async (): Promise<{ id: number; serviceId: number } | undefined> => {
       const buildingServices = fastify.db
         .select({ serviceId: deployments.serviceId })
@@ -454,6 +459,12 @@ export default fp(
         )`))
         .orderBy(asc(deployments.createdAt));
       const frozen = queued.length > 0 && (await anyDeployFreeze(fastify.db));
+      // N17: a workspace may cap how many of its deploys run at once. A deploy
+      // over the cap waits here, oldest first, like one under a freeze — and
+      // takes its turn as soon as one of the workspace's deploys finishes.
+      // Nothing beyond this one query is read where no workspace has a limit.
+      const limited = queued.length > 0 ? await limitedWorkspaces(fastify.db) : new Map();
+      const seats = limited.size > 0 ? await workspaceSeats(fastify.db, [...limited.keys()]) : new Map<number, number[]>();
       for (const row of queued) {
         if (inFlightServices.has(row.serviceId)) continue; // r272
         // G5.5: a deploy under a freeze stays queued (every trigger path) and
@@ -520,6 +531,19 @@ export default fp(
           });
           continue;
         }
+        // N17: every limited workspace the service is tagged into must have a
+        // free deploy slot (lib/workspaceLimits.ts); the claim below repeats
+        // the rule inside its UPDATE.
+        const hold = deployHold(limited, seats.get(row.serviceId) ?? []);
+        if (hold) {
+          const noted = `${row.id}:${hold.workspaceId}`;
+          if (!limitNoted.has(noted)) {
+            if (limitNoted.size > 10_000) limitNoted.clear();
+            limitNoted.add(noted);
+            logBus.publish(row.id, deployHoldLine(hold));
+          }
+          continue;
+        }
         const key = String(row.serverId ?? 0);
         if ((perPartition.get(key) ?? 0) < config.deployConcurrency) return { id: row.id, serviceId: row.serviceId };
       }
@@ -577,6 +601,9 @@ export default fp(
                 WHERE newer.service_id = ${deployments.serviceId} AND newer.id > ${deployments.id}
                   AND (newer.started_at IS NOT NULL OR newer.status IN ('building', 'deploying', 'running', 'superseded'))
               ))`,
+              // N17: rechecked under the atomic claim too — the workspace's
+              // deploys running now are counted by the database itself.
+              serviceHasDeployRoom(sql`deployments.service_id`),
             ))) as
             | { rowsAffected?: number }
             | undefined;
@@ -600,7 +627,10 @@ export default fp(
             }
             return queued;
           }
-          fastify.log.info({ deploymentId: queued.id }, 'deployment already claimed, skipping');
+          // N17: a row still queued lost the claim to the limit re-check in
+          // the UPDATE, not to another slot.
+          const after = await fastify.db.query.deployments.findFirst({ where: eq(deployments.id, queued.id), columns: { status: true } });
+          fastify.log.info({ deploymentId: queued.id, status: after?.status }, after?.status === 'queued' ? 'deployment held: a workspace is at its deploy limit' : 'deployment already claimed, skipping');
           return undefined;
         });
         if (picked) {

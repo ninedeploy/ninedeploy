@@ -88,7 +88,8 @@ import { deleteLog } from '../engine/logs.js';
 import { writeDynamicConfig } from '../engine/proxy.js';
 import { removeServiceBridgeIfEmpty, serviceBridgeName } from '../lib/serviceBridge.js';
 import { removeSwarmStack, restartSwarmService, scaleSwarmService, swarmRuntimeOf } from '../lib/swarm.js';
-import { applyDefaultTags, replaceServiceTags } from './serviceTags.js';
+import { applyDefaultTags, defaultWorkspaceIdsForUser, replaceServiceTags } from './serviceTags.js';
+import { assertServiceWorkspaceRoom } from '../lib/workspaceLimits.js';
 import { analyseComposeContent, stackEnvSeeds, stackPublicUrl } from './composeStacks.js';
 import { materialiseComposeFile } from '../lib/composeWorkspace.js';
 import { reconcileEnvironment } from './templates.js';
@@ -540,6 +541,13 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
       }
       throw badRequest(`A service with slug '${slug}' already exists`, 'slug_taken');
     }
+    // N17: a workspace at its service limit takes no new service. Answered
+    // here, before the row exists (r692: a refused request leaves nothing
+    // behind); `replaceServiceTags` repeats the rule when the seat is written.
+    const seatWorkspaceIds = explicitTags ? input.tagWorkspaceIds ?? [] : await defaultWorkspaceIdsForUser(app.db, req.user!);
+    await assertServiceWorkspaceRoom(app.db, seatWorkspaceIds, {
+      hint: explicitTags ? undefined : 'To create it elsewhere, name the workspaces it belongs to (tagWorkspaceIds).',
+    });
     // r351: no live row holds the slug — but a deleted service's
     // `nd-svc-<slug>-data` may still be on the host, and the new row would
     // mount it on its first deploy (another tenant's data, read-write).
@@ -1909,6 +1917,11 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
     await assertSlugVolumeNotRetained(newSlug, svc.type);
     // F841: and, like create (r648), not a name another service attaches.
     if (svc.volumeMount) await assertPrimaryVolumeNotAttachedElsewhere(app.db, newSlug, null);
+    // N17: the clone joins the source's workspaces (below), so each needs room.
+    await assertServiceWorkspaceRoom(
+      app.db,
+      (await tagIdsOf(app.db, svc.id)).workspaceIds,
+    );
 
     const [created] = await app.db
       .insert(services)

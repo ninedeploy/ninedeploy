@@ -1,0 +1,248 @@
+/**
+ * N17 — workspace limits through the routes, on a real migrated SQLite: who
+ * reads and sets them, and the three refusals a caller meets — a service
+ * joining a full workspace, a database filed in one, a service created into
+ * one by default — each answered before any row is made.
+ */
+import { fileURLToPath } from 'node:url';
+import { eq } from 'drizzle-orm';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createDb,
+  databases as databasesTable,
+  type DB,
+  projects,
+  runMigrations,
+  serviceWorkspaces,
+  services as servicesTable,
+  users,
+  workspaceMembers,
+  workspaces as workspacesTable,
+} from '@ninedeploy/db';
+import { databasesRoutes } from '../src/modules/databases.js';
+import { servicesRoutes } from '../src/modules/services.js';
+import { serviceTagRoutes } from '../src/modules/serviceTags.js';
+import { workspaceRoutes } from '../src/modules/workspaces.js';
+import { asUser, buildTestApp, createFakeDb, svcRow } from './helpers.js';
+
+const auditMocks = vi.hoisted(() => ({ audit: vi.fn(async () => undefined) }));
+vi.mock('../src/lib/audit.js', () => auditMocks);
+
+// The database routes reach Docker only through these; none may run here.
+const engineMocks = vi.hoisted(() => ({
+  startDatabase: vi.fn(async (_d: unknown, log: (l: string) => void) => { log('starting'); }),
+  stopDatabase: vi.fn(async (_d: unknown, log: (l: string) => void) => { log('stopping'); }),
+  restartDatabase: vi.fn(async (_d: unknown, log: (l: string) => void) => { log('restarting'); }),
+  databaseLogs: vi.fn(async () => []),
+  connectionString: vi.fn(() => 'postgres://conn'),
+  defaultPort: vi.fn((_engine: string) => 5432),
+  startDatabaseStudio: vi.fn(async () => undefined),
+  stopDatabaseStudio: vi.fn(async () => undefined),
+  adoptRetainedVolume: vi.fn(async () => ({ action: 'fresh' as const })),
+  volumeExists: vi.fn(async (_name: string) => false),
+}));
+vi.mock('../src/engine/database.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/engine/database.js')>()),
+  ...engineMocks,
+}));
+
+const execMocks = vi.hoisted(() => ({
+  capture: vi.fn(async () => 'line1\nline2'),
+  run: vi.fn(async () => undefined),
+}));
+vi.mock('../src/lib/exec.js', () => execMocks);
+vi.mock('../src/engine/proxy.js', () => ({
+  writeDynamicConfig: vi.fn(async () => undefined),
+  getAcmeEmail: vi.fn(async () => null),
+  getStickyEnabledForService: vi.fn(async () => false),
+  NETWORK: 'ninedeploy',
+  TRAEFIK_CONTAINER: 'ninedeploy-traefik',
+  TRAEFIK_IMAGE: 'traefik:3',
+}));
+vi.mock('../src/lib/composeWorkspace.js', () => ({
+  materialiseComposeFile: vi.fn(() => '/tmp/docker-compose.yml'),
+  INLINE_COMPOSE_FILE: 'docker-compose.yml',
+  stackWorkspace: vi.fn((id: number) => `/tmp/${id}`),
+}));
+vi.mock('../src/engine/logs.js', () => ({ deleteLog: vi.fn(() => true) }));
+vi.mock('../src/config.js', () => ({
+  config: {
+    wildcardDomain: '',
+    isProd: false,
+    publicUrl: 'http://localhost:3000',
+    paths: { dataDir: '/tmp', masterKeyFile: '/tmp/master.key' },
+    jwt: { secret: 'x', accessTtl: '15m', refreshTtl: '7d' },
+  },
+}));
+
+const MIGRATIONS = fileURLToPath(new URL('../../../packages/db/src/migrations', import.meta.url));
+const OPERATOR = asUser({ id: 1, isOperator: true });
+const OWNER = asUser({ id: 2, isOperator: false });
+const VIEWER = asUser({ id: 3, isOperator: false });
+const OUTSIDER = asUser({ id: 4, isOperator: false });
+
+let db: DB;
+let client: { close: () => void } | undefined;
+
+/** A workspace (its owner and a viewer seated), one service in it, and its limit set to `limits`. */
+async function seed(limits: { maxServices?: number; maxDatabases?: number } = { maxServices: 1 }) {
+  ({ db, client } = createDb({ url: ':memory:' }));
+  await runMigrations(db, MIGRATIONS);
+  await db.insert(users).values([
+    { id: 1, email: 'op@example.com', passwordHash: 'x' },
+    { id: 2, email: 'owner@example.com', passwordHash: 'x' },
+    { id: 3, email: 'viewer@example.com', passwordHash: 'x' },
+    { id: 4, email: 'outsider@example.com', passwordHash: 'x' },
+  ]);
+  await db.insert(workspacesTable).values([
+    { id: 1, name: 'Acme', slug: 'acme', ownerId: 2, ...limits },
+    { id: 2, name: 'Free', slug: 'free', ownerId: 2 },
+  ]);
+  await db.insert(workspaceMembers).values([
+    { workspaceId: 1, userId: 2, role: 'owner' },
+    { workspaceId: 1, userId: 3, role: 'viewer' },
+    { workspaceId: 2, userId: 2, role: 'owner' },
+  ]);
+  await db.insert(servicesTable).values([
+    { id: 5, name: 'web', slug: 'web', type: 'docker', ownerUserId: 2 },
+    { id: 6, name: 'api', slug: 'api', type: 'docker', ownerUserId: 2 },
+  ] as never);
+  await db.insert(serviceWorkspaces).values({ serviceId: 5, workspaceId: 1 });
+  await db.insert(projects).values([
+    { id: 1, name: 'acme-app', slug: 'acme-app', workspaceId: 1 },
+    { id: 2, name: 'free-app', slug: 'free-app', workspaceId: 2 },
+  ]);
+}
+
+afterEach(async () => {
+  vi.clearAllMocks();
+  client?.close();
+  client = undefined;
+});
+
+describe('workspace limits routes', () => {
+  describe('GET and PATCH /workspaces/:id/limits', () => {
+    it('any seat reads the limits and what the workspace holds; a stranger gets the same 404 as a missing row', async () => {
+      await seed();
+      const app = await buildTestApp({ db });
+      await app.register(workspaceRoutes, { prefix: '/workspaces' });
+      const expected = { workspaceId: 1, maxServices: 1, maxDatabases: 0, maxConcurrentDeploys: 0, services: 1, databases: 0, deploys: 0 };
+      for (const who of [OWNER, VIEWER, OPERATOR]) {
+        const res = await app.inject({ method: 'GET', url: '/workspaces/1/limits', headers: who });
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toEqual(expected);
+      }
+      for (const who of [OUTSIDER, OWNER]) {
+        const res = await app.inject({ method: 'GET', url: who === OWNER ? '/workspaces/99/limits' : '/workspaces/1/limits', headers: who });
+        expect(res.statusCode).toBe(404);
+      }
+    });
+
+    it('only an operator sets limits; the audit names the workspace and what changed', async () => {
+      await seed();
+      const app = await buildTestApp({ db });
+      await app.register(workspaceRoutes, { prefix: '/workspaces' });
+      for (const who of [OWNER, VIEWER, OUTSIDER]) {
+        const res = await app.inject({ method: 'PATCH', url: '/workspaces/1/limits', headers: who, payload: { maxServices: 9 } });
+        expect(res.statusCode).toBe(403);
+      }
+      // A field left out keeps its value; the answer is the same shape as the GET's.
+      const res = await app.inject({ method: 'PATCH', url: '/workspaces/1/limits', headers: OPERATOR, payload: { maxDatabases: 3, maxConcurrentDeploys: 2 } });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ maxServices: 1, maxDatabases: 3, maxConcurrentDeploys: 2, services: 1 });
+      expect(auditMocks.audit).toHaveBeenCalledWith(db, 1, 'workspace.limits.set', 'Acme', {
+        before: { maxServices: 1, maxDatabases: 0, maxConcurrentDeploys: 0 },
+        after: { maxDatabases: 3, maxConcurrentDeploys: 2 },
+      });
+      // 0 removes a limit, and one may be set under what the workspace holds.
+      const lowered = await app.inject({ method: 'PATCH', url: '/workspaces/2/limits', headers: OPERATOR, payload: { maxDatabases: 0, maxServices: 0 } });
+      expect(lowered.statusCode).toBe(200);
+      expect(lowered.json()).toMatchObject({ workspaceId: 2, maxServices: 0, maxDatabases: 0 });
+      const unknown = await app.inject({ method: 'PATCH', url: '/workspaces/99/limits', headers: OPERATOR, payload: { maxServices: 1 } });
+      expect(unknown.statusCode).toBe(404);
+      expect(auditMocks.audit).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses an empty patch, an unknown field and a value out of range', async () => {
+      await seed();
+      const app = await buildTestApp({ db });
+      await app.register(workspaceRoutes, { prefix: '/workspaces' });
+      for (const payload of [{}, { maxServices: -1 }, { maxServices: 1.5 }, { maxDatabases: 1_000_001 }, { maxConcurrentDeploys: 65 }, { services: 5 }, { maxServices: '5' }]) {
+        const res = await app.inject({ method: 'PATCH', url: '/workspaces/1/limits', headers: OPERATOR, payload });
+        expect(res.statusCode).toBe(400);
+      }
+      expect(auditMocks.audit).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the refusals', () => {
+    it('PUT /services/:id/tags does not add a service to a full workspace, and writes nothing', async () => {
+      await seed();
+      const app = await buildTestApp({ db });
+      await app.register(serviceTagRoutes, { prefix: '/services' });
+      const res = await app.inject({ method: 'PUT', url: '/services/6/tags', headers: OWNER, payload: { workspaceIds: [1], projectIds: [], labelIds: [] } });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error).toMatchObject({ code: 'workspace_limit_reached' });
+      expect(res.json().error.message).toBe('Workspace "Acme" is at its service limit (1 of 1). Remove a service from it, or ask an operator to raise the limit.');
+      expect(await db.select().from(serviceWorkspaces).where(eq(serviceWorkspaces.serviceId, 6))).toHaveLength(0);
+      // The same service goes into the workspace that has room — and into Acme once its seat is free.
+      const free = await app.inject({ method: 'PUT', url: '/services/6/tags', headers: OWNER, payload: { workspaceIds: [2], projectIds: [], labelIds: [] } });
+      expect(free.statusCode).toBe(200);
+      await db.delete(serviceWorkspaces).where(eq(serviceWorkspaces.serviceId, 5));
+      const after = await app.inject({ method: 'PUT', url: '/services/6/tags', headers: OWNER, payload: { workspaceIds: [1, 2], projectIds: [], labelIds: [] } });
+      expect(after.statusCode).toBe(200);
+      expect(after.json().workspaces.map((w: { id: number }) => w.id).sort()).toEqual([1, 2]);
+    });
+
+    it('POST /databases does not file a database in a full workspace: no row, nothing started', async () => {
+      await seed({ maxDatabases: 1 });
+      await db.insert(databasesTable).values({ name: 'first', slug: 'first', engine: 'postgres', passwordEncrypted: 'x', projectId: 1, status: 'running' });
+      const app = await buildTestApp({ db });
+      await app.register(databasesRoutes, { prefix: '/databases' });
+      const res = await app.inject({ method: 'POST', url: '/databases', headers: OWNER, payload: { name: 'second', engine: 'postgres', projectId: 1 } });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error).toMatchObject({ code: 'workspace_limit_reached' });
+      expect(res.json().error.message).toBe('Workspace "Acme" is at its database limit (1 of 1). Remove a database from it, or ask an operator to raise the limit.');
+      expect(await db.select().from(databasesTable)).toHaveLength(1);
+      expect(engineMocks.startDatabase).not.toHaveBeenCalled();
+
+      // A project of the other workspace, and a database with no project, are not Acme's to refuse.
+      const elsewhere = await app.inject({ method: 'POST', url: '/databases', headers: OWNER, payload: { name: 'elsewhere', engine: 'postgres', projectId: 2 } });
+      expect(elsewhere.statusCode).toBe(200);
+      const loose = await app.inject({ method: 'POST', url: '/databases', headers: OWNER, payload: { name: 'loose', engine: 'postgres' } });
+      expect(loose.statusCode).toBe(200);
+      expect(engineMocks.startDatabase).toHaveBeenCalledTimes(2);
+      expect(await db.select().from(databasesTable)).toHaveLength(3);
+    });
+
+    it('POST /services refuses a default-tagged create before its row exists, and says how to create elsewhere', async () => {
+      const db = createFakeDb({
+        findMany: { workspace_members: [{ id: 1, workspaceId: 1, userId: 1, role: 'owner', createdAt: new Date(0), updatedAt: new Date(0) }] },
+        select: { workspaces: [{ workspaceId: 1, workspace: 'Acme', limit: 2, count: 2 }] },
+        insert: { services: [svcRow({ id: 4, name: 'My App', slug: 'my-app' })] },
+      });
+      const insert = vi.spyOn(db, 'insert');
+      const app = await buildTestApp({ db });
+      await app.register(servicesRoutes, { prefix: '/services' });
+      const validCreate = {
+        name: 'My App',
+        type: 'docker',
+        repoUrl: 'https://github.com/acme/app.git',
+        branch: 'main',
+        port: 8080,
+        build: { buildPack: 'auto', baseDir: '/' },
+      };
+      const res = await app.inject({ method: 'POST', url: '/services', headers: OPERATOR, payload: validCreate });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error).toMatchObject({ code: 'workspace_limit_reached' });
+      expect(res.json().error.message).toBe(
+        'Workspace "Acme" is at its service limit (2 of 2). Remove a service from it, or ask an operator to raise the limit. To create it elsewhere, name the workspaces it belongs to (tagWorkspaceIds).',
+      );
+      expect(insert).not.toHaveBeenCalled();
+      // Naming no workspace is the way out the message offers: the service is created, in no workspace.
+      const elsewhere = await app.inject({ method: 'POST', url: '/services', headers: OPERATOR, payload: { ...validCreate, tagWorkspaceIds: [] } });
+      expect(elsewhere.statusCode).toBe(200);
+      expect(insert).toHaveBeenCalled();
+    });
+  });
+});

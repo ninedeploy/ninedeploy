@@ -363,6 +363,7 @@ GET /v1/volumes/:name/files/content operator nd://scope/read/volumes
 GET /v1/workspaces authed -
 GET /v1/workspaces/:id viewer -
 GET /v1/workspaces/:id/invitations admin -
+GET /v1/workspaces/:id/limits viewer -
 GET /v1/workspaces/:id/two-factor viewer -
 GET /v1/workspaces/:wid/email-templates member -
 PATCH /scim/v2/Users/:id scim -
@@ -398,6 +399,7 @@ PATCH /v1/status-pages/:id operator -
 PATCH /v1/users/:id/operator operator nd://scope/write/users
 PATCH /v1/users/:id/password operator nd://scope/write/users
 PATCH /v1/workspaces/:id admin -
+PATCH /v1/workspaces/:id/limits operator -
 PATCH /v1/workspaces/:id/members/:memberId admin -
 POST /api/:serviceId/envelope/ public -
 POST /api/:serviceId/store/ public -

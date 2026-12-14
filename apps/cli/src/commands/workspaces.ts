@@ -61,3 +61,37 @@ export async function workspacesDelete(client: NineDeployClient, id: string): Pr
   await spinner('Deleting workspace', () => client.workspaces.delete(wsId));
   console.log(`  ✓ Workspace #${wsId} deleted.`);
 }
+
+/** What `ninedeploy workspaces limits` prints for each limit. */
+const limit = (held: number, max: number): string => `${held} held, limit ${max > 0 ? max : 'none'}`;
+
+/**
+ * N17: a workspace's limits and what it holds now. With a `--services`,
+ * `--databases` or `--concurrent-deploys` flag the limits are set first — an
+ * instance operator's call; a flag left out keeps its value and 0 removes the
+ * limit — and what is printed is the result.
+ */
+export async function workspacesLimits(
+  client: NineDeployClient,
+  id: string,
+  opts: { services?: number; databases?: number; concurrentDeploys?: number } = {},
+): Promise<void> {
+  const wsId = Number.parseInt(id, 10);
+  if (Number.isNaN(wsId)) {
+    throw new Error('Workspace ID must be an integer');
+  }
+  const setting = opts.services !== undefined || opts.databases !== undefined || opts.concurrentDeploys !== undefined;
+  const limits = await spinner(setting ? 'Setting workspace limits' : 'Fetching workspace limits', () =>
+    setting
+      ? client.workspaces.limits.set(wsId, {
+          ...(opts.services !== undefined && { maxServices: opts.services }),
+          ...(opts.databases !== undefined && { maxDatabases: opts.databases }),
+          ...(opts.concurrentDeploys !== undefined && { maxConcurrentDeploys: opts.concurrentDeploys }),
+        })
+      : client.workspaces.limits.get(wsId),
+  );
+  console.log(`\n  Workspace #${limits.workspaceId} — limits`);
+  console.log(`  Services:          ${limit(limits.services, limits.maxServices)}`);
+  console.log(`  Databases:         ${limit(limits.databases, limits.maxDatabases)}`);
+  console.log(`  Deploys at once:   ${limits.deploys} running, limit ${limits.maxConcurrentDeploys > 0 ? limits.maxConcurrentDeploys : 'none'}`);
+}

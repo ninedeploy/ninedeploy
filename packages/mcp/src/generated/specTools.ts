@@ -78,6 +78,17 @@ export const SPEC_TOOLS: ToolDef[] = [
     handler: (c) => c.api.get('/v1/swarm'),
   },
   {
+    name: 'get_workspace_limits',
+    description: 'Workspace limits (services, databases, deploys at once; 0 = none) and what the workspace holds now. Read-only: an operator sets them from the panel or the CLI.',
+    input: z.object({ id: z.number().int().positive() }),
+    // GET /v1/workspaces/:id/limits
+    coarseTokenOnly: true,
+    handler: (c, input) => {
+      const i = input as { id: number };
+      return c.api.get(`/v1/workspaces/${i.id}/limits`);
+    },
+  },
+  {
     name: 'instance_traffic_summary',
     description: 'Instance-wide request counts, status classes, bytes and latency percentiles over a range (operator).',
     input: z.object({ range: z.enum(['1h', '24h', '7d', '30d']).optional(), top: z.number().int().optional() }),
@@ -236,6 +247,7 @@ export const SPEC_READ_ONLY_TOOL_NAMES: readonly string[] = [
   'get_service_placement',
   'get_service_swarm',
   'get_swarm_status',
+  'get_workspace_limits',
   'instance_traffic_summary',
   'list_access_grants',
   'list_backups',

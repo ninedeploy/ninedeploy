@@ -68,6 +68,7 @@ scoped to a workspace:
 - managing users, SSO/OIDC providers and instance settings
 - system export/import, the self-updater, host firewall rules
 - the container file browser, `docker exec`, volume deletion
+- setting a workspace's limits (§2.4); every member reads them
 - **host-privileged deploys**: PM2 services, Compose stacks, deploy lifecycle
   hooks and Docker-socket templates all execute code on the host itself
 
@@ -191,6 +192,39 @@ and a grant is suspended while either exists.
 **Rolling back to 0.14** ignores the `access_grants` table, so every effect is
 a loss of access: guests lose everything and elevated roles fall back to the
 seat role. Tell guests before you roll back. See [ROLLBACK.md](./ROLLBACK.md).
+
+### 2.4 Workspace limits
+
+An instance operator may give a workspace three limits (**Workspaces →
+Workspace limits** on the page, or `ninedeploy workspaces limits <id>`): the
+**services** it holds, the **databases** in its projects, and how many of its
+**deploys** run at once. A limit of `0` — the default — means none, so an
+upgrade changes nothing until an operator sets one.
+
+- The limits hold for everyone, operators included. A workspace never holds
+  more than its limit, unless an operator lowers a limit under what it already
+  holds: then nothing new is admitted there until it is under the limit again.
+- What is counted is what the workspace can see: the services tagged into it,
+  the databases in its projects, and the `building` and `deploying` deploys of
+  its services. An ephemeral pull-request preview, and the database copies
+  made for one, are copies of resources already counted: they are neither
+  counted nor refused.
+- A service joining a full workspace, or a database filed in one of its
+  projects, is refused with 409 `workspace_limit_reached` before anything is
+  written. The rule is enforced where the row is written
+  (`apps/server/src/lib/workspaceLimits.ts`), so the panel, the CLI, the API
+  and the MCP server answer the same.
+- A deploy over the limit is not refused: it waits in the queue, oldest first,
+  its log says why, and it starts when one of the workspace's deploys finishes.
+- Only an operator changes a limit (`PATCH /v1/workspaces/:id/limits`); every
+  member reads the limits and what the workspace holds
+  (`GET /v1/workspaces/:id/limits`). Each change is audited as
+  `workspace.limits.set`.
+
+Not covered: a service tagged into no workspace, a database with no project, a
+workspace created later, CPU and memory, storage and backups. These are the
+next slices of N17 in
+[the November work plan](plans/PROJECT_REVIEW_2026-11-16.md).
 
 ---
 

@@ -139,8 +139,10 @@ const h = vi.hoisted(() => {
   workspacesGet: vi.fn(),
   workspacesCreate: vi.fn(),
   workspacesDelete: vi.fn(),
+  workspacesLimits: vi.fn(),
   housekeepingPrune: vi.fn(),
   positiveIntOption: vi.fn((_max: number) => (v: string) => Number(v)),
+  nonNegativeIntOption: vi.fn((_max: number) => (v: string) => Number(v)),
   serverStartAction: vi.fn(),
   serverStopAction: vi.fn(),
   serverStatusAction: vi.fn(),
@@ -222,6 +224,7 @@ vi.mock('../src/commands/workspaces.js', () => ({
   workspacesGet: h.workspacesGet,
   workspacesCreate: h.workspacesCreate,
   workspacesDelete: h.workspacesDelete,
+  workspacesLimits: h.workspacesLimits,
 }));
 // 0.16.8: uptime.ts loads the @ninedeploy/schemas runtime (zod); transforming it
 // here pushed this registration test past its timeout. Exercised by test/uptime.test.ts.
@@ -252,6 +255,7 @@ vi.mock('../src/commands/approvals.js', () => ({ approvalsDecide: vi.fn(), appro
 vi.mock('../src/commands/housekeeping.js', () => ({
   housekeepingPrune: h.housekeepingPrune,
   positiveIntOption: h.positiveIntOption,
+  nonNegativeIntOption: h.nonNegativeIntOption,
 }));
 vi.mock('../src/commands/services.js', () => ({
   servicesCreate: h.servicesCreate,
@@ -437,7 +441,7 @@ describe('program registration', () => {
     expect(findCommand('token').children).toHaveLength(2);
     // 0.12: + `panel-backup` (status / set / now / list / decrypt).
     expect(findCommand('system').children).toHaveLength(8);
-    expect(findCommand('workspaces').children).toHaveLength(4);
+    expect(findCommand('workspaces').children).toHaveLength(5);
     expect(findCommand('env').children).toHaveLength(3);
     expect(findCommand('domains').children).toHaveLength(9);
     // Inventory/create/remove and five explicit-host file commands.
@@ -481,7 +485,8 @@ describe('program registration', () => {
     // O2: `databases upgrade` with status, start, rollback and finalize.
     // N12: `databases version` with show and set; `databases standby` with status, create, auto-failover, sync, waits, remove, promote, finalize and rewind.
     // N16: `credentials` with `list` and `revoke`.
-    expect(h.FakeCommand.instances).toHaveLength(374);
+    // N17: `workspaces limits`.
+    expect(h.FakeCommand.instances).toHaveLength(375);
     expect(findCommand('credentials').children.map((c) => c.cmdName)).toEqual(['list', 'revoke <kind> <id>']);
     expect(findCommand('ci').children.map((c) => c.cmdName)).toEqual([
       'runners', 'pipeline <service>', 'set <service> <file>', 'jobs <service>', 'run <service>', 'log <service> <job>', 'approve <service> <job>', 'cancel <service> <job>',
@@ -760,6 +765,15 @@ describe('images prune flag wiring', () => {
     await loadIndex();
     expect(h.positiveIntOption).toHaveBeenCalledWith(1000);
     expect(h.positiveIntOption).toHaveBeenCalledWith(8760);
+  });
+});
+
+// N17: a limit flag accepts 0 (no limit) and goes through the same kind of parser.
+describe('workspace limits flag wiring', () => {
+  it('registers the three limit flags with the bounded integer parser', async () => {
+    await loadIndex();
+    expect(h.nonNegativeIntOption).toHaveBeenCalledWith(1_000_000);
+    expect(h.nonNegativeIntOption).toHaveBeenCalledWith(64);
   });
 });
 
@@ -1082,6 +1096,9 @@ describe('delegating actions', () => {
     expect(h.workspacesCreate).toHaveBeenCalledWith(client, 'Team Beta', { description: 'Desc' });
     await workspaces.children.find((c) => c.cmdName === 'delete <id>')!.actionFn!('1');
     expect(h.workspacesDelete).toHaveBeenCalledWith(client, '1');
+    // N17: the flags are optional and each sets one limit.
+    await workspaces.children.find((c) => c.cmdName === 'limits <id>')!.actionFn!('7', { services: 10, concurrentDeploys: 0 });
+    expect(h.workspacesLimits).toHaveBeenCalledWith(client, '7', { services: 10, concurrentDeploys: 0 });
 
     await findCommand('system').children.find((c) => c.cmdName === 'prune')!.actionFn!();
     expect(h.housekeepingPrune).toHaveBeenCalledWith(client);

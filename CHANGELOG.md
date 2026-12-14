@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- An operator gives a workspace limits — the services it holds, the databases in its projects, and how many of its deploys run at once — and every member sees the limits and the usage: **Workspaces → Workspace limits**, `ninedeploy workspaces limits <id>`.
+
+**Action needed:** No. Migration `0137_workspace_limits` adds three columns to `workspaces`, each `0` (no limit) by default, so nothing is enforced until an operator sets a limit. A panel older than this release ignores the columns, so limits are not enforced after a rollback.
+
+### Added
+
+- **Workspace limits (N17).** A workspace had no ceiling: any member could keep adding services and databases, and the only bound on deploys running at once was the instance's own concurrency. An instance operator can now give a workspace three limits — the services it holds, the databases in its projects, and how many of its deploys run at once (`PATCH /v1/workspaces/:id/limits`; `0` is no limit and the default) — and they hold for every caller, operators included. What is counted is what the workspace can see: the services tagged into it, the databases in its projects, and the `building` and `deploying` deploys of its services. An ephemeral pull-request preview, and the database copies made for one, are copies of resources already counted: they are neither counted nor refused. A service joining a full workspace, or a database filed in one, is refused with 409 `workspace_limit_reached` before anything is written, and the message names the workspace and its figures. The rule sits where the row is written rather than in each caller — `replaceServiceTags` for every service, the four inserts that make a counted database — and the count is repeated inside the INSERT, so of three requests racing for one last slot exactly one lands (the tests run on the migrated database). The panel, the CLI, the API, the SDK and the MCP server therefore meet the same refusal. A deploy over its workspace's limit is not refused: it waits in the queue oldest first, its log says why once, and it is claimed when one of the workspace's deploys finishes; the worker's claim repeats the rule inside its UPDATE. Every member reads the limits and what the workspace holds (`GET /v1/workspaces/:id/limits`, the card on the Workspaces page, `ninedeploy workspaces limits <id>`, the read-only MCP tool `get_workspace_limits`); only an operator changes them, audited as `workspace.limits.set`. A limit may be set below what the workspace holds: nothing new is admitted there until it is under the limit again. Not in this slice: CPU and memory, storage and backup budgets, a resource outside every workspace (an untagged service, a database with no project), limits for workspaces created later, and the usage export for billing.
+
 ## [0.23.0] - 2026-12-14
 
 **Highlights**

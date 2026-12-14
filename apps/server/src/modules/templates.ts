@@ -27,6 +27,7 @@ import { slugify } from '../lib/slug.js';
 import { assertPrimaryVolumeNotAttachedElsewhere, assertSlugVolumeNotRetained } from '../lib/retainedSlugVolume.js';
 import { visibleProjectIds } from './projects.js';
 import { applyDefaultTags, defaultWorkspaceIdsForUser, replaceServiceTags } from './serviceTags.js';
+import { assertServiceWorkspaceRoom } from '../lib/workspaceLimits.js';
 import { prepareComposeStack } from './composeStacks.js';
 
 const summary = (t: Template) => ({
@@ -218,6 +219,9 @@ async function prepareTemplateService(
     await assertSlugVolumeNotRetained(slug, 'docker', { db: app.db, serverId: input.serverId ?? null });
     // F552 (r648): nor one another service already attaches as an extra volume.
     if (template.volumeMount) await assertPrimaryVolumeNotAttachedElsewhere(app.db, slug, null);
+    // N17: the service joins the caller's workspaces below, so each needs
+    // room — answered before the row exists, as a create's is.
+    await assertServiceWorkspaceRoom(app.db, await defaultWorkspaceIdsForUser(app.db, user));
     const [created] = await app.db.insert(services).values({
       ownerUserId,
       name,

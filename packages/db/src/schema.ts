@@ -203,6 +203,14 @@ export const workspaces = sqliteTable('workspaces', {
   ownerId: integer('owner_id')
     .notNull()
     .references(() => users.id, { onDelete: 'cascade' }),
+  // ── N17: the workspace's limits, set by an instance operator (0 = no
+  // limit, the default, so an upgrade changes nothing). Enforced by
+  // lib/workspaceLimits.ts at the one place a service joins a workspace and
+  // at every database insert; the deploy worker holds a queued deploy while
+  // the workspace runs its limit of deploys.
+  maxServices: integer('max_services').notNull().default(0),
+  maxDatabases: integer('max_databases').notNull().default(0),
+  maxConcurrentDeploys: integer('max_concurrent_deploys').notNull().default(0),
   createdAt: ts('created_at'),
   updatedAt: tsUpdatable('updated_at'),
 });

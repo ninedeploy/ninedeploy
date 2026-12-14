@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { and, desc, eq, gte, inArray } from 'drizzle-orm';
 import { databaseUpgrades, databases, pitrRecoveries, type Database, type DB } from '@ninedeploy/db';
 import { encrypt, randomToken } from './crypto.js';
+import { databaseRoom, isDatabaseLimitRefusal, racedLimit, withinDatabaseLimit } from './workspaceLimits.js';
 import { conflict, HttpError, unprocessable } from './errors.js';
 import { slugify } from './slug.js';
 import { audit } from './audit.js';
@@ -372,13 +373,16 @@ export async function startPitrRecovery(
   try {
     if (await db.query.databases.findFirst({ where: eq(databases.slug, slug) })) throw conflict('A database already uses this name');
     if (await deps.volumeExists(volumeName)) throw conflict(`A retained volume ${volumeName} already exists; pick another name.`);
+    // N17: the recovered database is a new one in the source's workspace;
+    // where that workspace has a limit, the INSERT carries the rule.
+    const guarded = await databaseRoom(db, source.projectId);
     const [row] = await db
       .insert(databases)
       .values({
         projectId: source.projectId,
         ownerUserId: actor,
         name: input.name,
-        slug,
+        slug: guarded ? withinDatabaseLimit(source.projectId, slug) : slug,
         engine: 'postgres',
         version: source.version,
         status: 'creating',
@@ -392,7 +396,11 @@ export async function startPitrRecovery(
         cpuLimitMilli: source.cpuLimitMilli,
         memLimitMb: source.memLimitMb,
       })
-      .returning();
+      .returning()
+      .catch((err: unknown) => {
+        if (isDatabaseLimitRefusal(err)) throw racedLimit('database');
+        throw err;
+      });
     target = row!;
     const [recovery] = await db
       .insert(pitrRecoveries)

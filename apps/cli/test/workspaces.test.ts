@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NineDeployClient } from '@ninedeploy/sdk';
 import {
-  workspacesList, workspacesGet, workspacesCreate, workspacesDelete,
+  workspacesList, workspacesGet, workspacesCreate, workspacesDelete, workspacesLimits,
 } from '../src/commands/workspaces.js';
 
 describe('CLI workspaces commands', () => {
@@ -13,12 +13,48 @@ describe('CLI workspaces commands', () => {
       get: vi.fn(),
       create: vi.fn(),
       delete: vi.fn(),
+      limits: { get: vi.fn(), set: vi.fn() },
     },
   } as unknown as NineDeployClient;
 
   beforeEach(() => {
     vi.clearAllMocks();
     logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  describe('limits', () => {
+    const view = {
+      workspaceId: 7,
+      maxServices: 10,
+      maxDatabases: 0,
+      maxConcurrentDeploys: 2,
+      services: 8,
+      databases: 1,
+      deploys: 2,
+    };
+
+    it('reads the limits and what the workspace holds, and says "none" for a limit of 0', async () => {
+      vi.mocked(fakeClient.workspaces.limits.get).mockResolvedValueOnce(view);
+      await workspacesLimits(fakeClient, '7');
+      expect(fakeClient.workspaces.limits.get).toHaveBeenCalledWith(7);
+      expect(fakeClient.workspaces.limits.set).not.toHaveBeenCalled();
+      expect(logSpy).toHaveBeenCalledWith('  Services:          8 held, limit 10');
+      expect(logSpy).toHaveBeenCalledWith('  Databases:         1 held, limit none');
+      expect(logSpy).toHaveBeenCalledWith('  Deploys at once:   2 running, limit 2');
+    });
+
+    it('sets only the limits whose flag was given, and prints the result', async () => {
+      vi.mocked(fakeClient.workspaces.limits.set).mockResolvedValueOnce({ ...view, maxServices: 12, maxDatabases: 3 });
+      await workspacesLimits(fakeClient, '7', { services: 12, databases: 3 });
+      expect(fakeClient.workspaces.limits.set).toHaveBeenCalledWith(7, { maxServices: 12, maxDatabases: 3 });
+      expect(logSpy).toHaveBeenCalledWith('  Services:          8 held, limit 12');
+      expect(logSpy).toHaveBeenCalledWith('  Databases:         1 held, limit 3');
+    });
+
+    it('rejects an invalid workspace id before any request', async () => {
+      await expect(workspacesLimits(fakeClient, 'abc', { services: 1 })).rejects.toThrow('Workspace ID must be an integer');
+      expect(fakeClient.workspaces.limits.set).not.toHaveBeenCalled();
+    });
   });
 
   it('lists workspaces when empty', async () => {

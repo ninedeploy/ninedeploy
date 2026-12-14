@@ -770,6 +770,9 @@ export const MATRIX: Record<string, Rule> = {
   'PATCH /v1/workspaces/:id': R('admin', { body: () => ({ description: 'renamed' }) }),
   'GET /v1/workspaces/:id/two-factor': R('viewer'),
   'PUT /v1/workspaces/:id/two-factor': R('admin', { body: () => ({ required: false }) }),
+  // N17: any seat reads the limits; only an operator sets them.
+  'GET /v1/workspaces/:id/limits': R('viewer'),
+  'PATCH /v1/workspaces/:id/limits': R('operator', { body: () => ({ maxServices: 25 }) }),
   'DELETE /v1/workspaces/:id': R('owner', {
     note: "its services lose their tags and become their creators' personal services; its projects' databases likewise",
   }),

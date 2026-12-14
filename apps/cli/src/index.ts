@@ -87,9 +87,9 @@ import {
 } from './commands/configCenter.js';
 import { demoSeed } from './commands/demo.js';
 import {
-  workspacesList, workspacesGet, workspacesCreate, workspacesDelete,
+  workspacesList, workspacesGet, workspacesCreate, workspacesDelete, workspacesLimits,
 } from './commands/workspaces.js';
-import { housekeepingPrune, imagesList, imagesPrune, positiveIntOption } from './commands/housekeeping.js';
+import { housekeepingPrune, imagesList, imagesPrune, nonNegativeIntOption, positiveIntOption } from './commands/housekeeping.js';
 import {
   serverStartAction, serverStopAction, serverStatusAction, serverLogsAction,
 } from './commands/server.js';
@@ -994,6 +994,12 @@ workspaces.command('create <name>').description('Create a new workspace')
   .option('-d, --desc <description>', 'Workspace description')
   .action((name: string, opts: { desc?: string }) => workspacesCreate(getClient(), name, { description: opts.desc }));
 workspaces.command('delete <id>').description('Delete a workspace').action((id: string) => workspacesDelete(getClient(), id));
+// N17: read with no flag; each flag sets that limit (0 = none). Setting is an instance operator's call.
+workspaces.command('limits <id>').description('Show a workspace\'s limits and what it holds now (services, databases, deploys at once)')
+  .option('--services <n>', 'Set the service limit (0 = no limit)', nonNegativeIntOption(1_000_000))
+  .option('--databases <n>', 'Set the database limit (0 = no limit)', nonNegativeIntOption(1_000_000))
+  .option('--concurrent-deploys <n>', 'Set how many of its deploys may run at once (0 = no limit)', nonNegativeIntOption(64))
+  .action((id: string, opts: { services?: number; databases?: number; concurrentDeploys?: number }) => workspacesLimits(getClient(), id, opts));
 
 // ── Housekeeping ────────────────────────────────────────────────────────────
 system.command('prune').description('Run system housekeeping prune (images, containers, build artifacts)').action(() => housekeepingPrune(getClient()));

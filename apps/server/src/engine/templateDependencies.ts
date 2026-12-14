@@ -10,6 +10,7 @@ import {
 import { eq } from 'drizzle-orm';
 import { isOperator } from '../lib/resourceAccess.js';
 import { encrypt, randomToken } from '../lib/crypto.js';
+import { databaseRoom, isDatabaseLimitRefusal, racedLimit, withinDatabaseLimit } from '../lib/workspaceLimits.js';
 import { findCatalogTemplate } from '../templates/catalog.js';
 import { databaseRuntime } from '../lib/databaseRuntime.js';
 import { nodeVolumeExists } from '../lib/nodeVolumes.js';
@@ -185,21 +186,31 @@ export async function reconcileTemplateDependencies(
           ? { containerName: null, volumeName: null, serverId: service.serverId, nodeContainerName: `nd-db-${dbSlug}`, nodeVolumeName: `nd-db-${dbSlug}-data` }
           : { containerName: `nd-db-${dbSlug}`, volumeName: `nd-db-${dbSlug}-data` };
       // ── end 0.16 T6 ──
-      const [created] = await db.insert(databases).values({
-        projectId: serviceProjectId,
-        ownerUserId: service.ownerUserId,
-        name: `${service.name} DB`,
-        slug: dbSlug,
-        engine: template.dbEngine,
-        version: defaultVersionTag(template.dbEngine),
-        status: 'creating',
-        ...placement,
-        username: cfg.username() ?? null,
-        passwordEncrypted: encrypt(randomToken(18)),
-        dbName: cfg.dbName() ?? null,
-        extensions: [],
-        webGuiEnabled: false,
-      }).returning();
+      // N17: the template's database is a new one in the service's workspace;
+      // where that workspace has a limit, the INSERT carries the rule.
+      const guarded = await databaseRoom(db, serviceProjectId);
+      const [created] = await db
+        .insert(databases)
+        .values({
+          projectId: serviceProjectId,
+          ownerUserId: service.ownerUserId,
+          name: `${service.name} DB`,
+          slug: guarded ? withinDatabaseLimit(serviceProjectId, dbSlug) : dbSlug,
+          engine: template.dbEngine,
+          version: defaultVersionTag(template.dbEngine),
+          status: 'creating',
+          ...placement,
+          username: cfg.username() ?? null,
+          passwordEncrypted: encrypt(randomToken(18)),
+          dbName: cfg.dbName() ?? null,
+          extensions: [],
+          webGuiEnabled: false,
+        })
+        .returning()
+        .catch((err: unknown) => {
+          if (isDatabaseLimitRefusal(err)) throw racedLimit('database');
+          throw err;
+        });
       if (!created) throw new Error('Could not create template database');
       database = created;
     }

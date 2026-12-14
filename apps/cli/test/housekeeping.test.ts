@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NineDeployClient } from '@ninedeploy/sdk';
 import { InvalidArgumentError } from 'commander';
-import { housekeepingPrune, imagesList, positiveIntOption } from '../src/commands/housekeeping.js';
+import { housekeepingPrune, imagesList, nonNegativeIntOption, positiveIntOption } from '../src/commands/housekeeping.js';
 
 describe('CLI housekeeping command', () => {
   let logSpy: ReturnType<typeof vi.spyOn>;
@@ -76,5 +76,21 @@ describe('positiveIntOption (images prune flags)', () => {
   it.each(['1.5', 'abc', '', '0', '-3', '1e3', '0x10', '1001'])('rejects %j with a clear message', (v) => {
     expect(() => parse(v)).toThrow(InvalidArgumentError);
     expect(() => parse(v)).toThrow(/whole number between 1 and 1000/);
+  });
+});
+
+// N17: a limit flag (`workspaces limits --services <n>`): 0 is "no limit", so it is the one value this parser adds.
+describe('nonNegativeIntOption (workspace limit flags)', () => {
+  const parse = nonNegativeIntOption(64);
+
+  it('accepts 0 and whole numbers in range', () => {
+    expect(parse('0')).toBe(0);
+    expect(parse(' 8 ')).toBe(8);
+    expect(parse('64')).toBe(64);
+  });
+
+  it.each(['1.5', 'abc', '', '-3', '-0', '1e3', '0x10', '65'])('rejects %j with a clear message', (v) => {
+    expect(() => parse(v)).toThrow(InvalidArgumentError);
+    expect(() => parse(v)).toThrow(/whole number between 0 and 64/);
   });
 });

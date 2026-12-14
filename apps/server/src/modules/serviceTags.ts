@@ -1,4 +1,4 @@
-import { and, eq, notInArray } from 'drizzle-orm';
+import { and, eq, gt, inArray, notInArray, sql } from 'drizzle-orm';
 import {
   labels,
   projects,
@@ -13,6 +13,12 @@ import { setServiceTags, type ServiceTags, type WorkspaceRole } from '@ninedeplo
 import { audit } from '../lib/audit.js';
 import { assertServiceRole, loadServiceForUser, roleAtLeast } from '../lib/resourceAccess.js';
 import { forbidden, parseId } from '../lib/errors.js';
+import {
+  assertServiceWorkspaceRoom,
+  isServiceSeatLimitRefusal,
+  racedLimit,
+  serviceFitsWorkspace,
+} from '../lib/workspaceLimits.js';
 import { visibleLabelIds } from './labels.js';
 import { visibleProjectIds } from './projects.js';
 import { visibleWorkspaceIds } from './workspaces.js';
@@ -56,6 +62,11 @@ export const serviceTagRoutes: FastifyPluginAsync = async (app) => {
 
     // Validate every target id is one the caller is allowed to assign.
     // Operators skip these checks.
+    const current = await getServiceTags(app.db, id);
+    // N17: every workspace the service is newly tagged into needs room for it.
+    // Answered before anything is written; `replaceServiceTags` repeats the
+    // rule when the seats are written.
+    await assertServiceWorkspaceRoom(app.db, input.workspaceIds.filter((w) => !current.workspaces.some((seat) => seat.id === w)));
     let workspaceIds = input.workspaceIds;
     let projectIds = input.projectIds;
     let labelIds = input.labelIds;
@@ -65,7 +76,6 @@ export const serviceTagRoutes: FastifyPluginAsync = async (app) => {
       // whole team by PUTting [A]. Such links now survive every PUT, and
       // resending them unchanged is not an "add" that needs visibility —
       // which also stops the UI's full-set round-trip from 403ing.
-      const current = await getServiceTags(app.db, id);
       const currentWs = current.workspaces.map((w) => w.id);
       const adminWs = new Set(
         (await app.db.query.workspaceMembers.findMany({ where: (m, { eq: eqOp }) => eqOp(m.userId, user.id) }))
@@ -185,10 +195,34 @@ export async function replaceServiceTags(
       and(eq(serviceWorkspaces.serviceId, serviceId), notInArray(serviceWorkspaces.workspaceId, workspaceIds)),
     );
     if (workspaceIds.length > 0) {
+      // N17: a workspace at its service limit takes no new member. Only the
+      // target workspaces that have a limit are read — after the DELETE
+      // above, so this transaction holds the database's write lock — and the
+      // rule is then part of the INSERT: `service_id` is NULL when the
+      // workspace is full, its NOT NULL constraint refuses the statement, and
+      // the transaction with it. Two services joining one last slot cannot
+      // both pass. (The filter is repeated in JavaScript: a test double
+      // answers a SELECT without its WHERE clause.)
+      const withLimit = await tx
+        .select({ id: workspaces.id, maxServices: workspaces.maxServices })
+        .from(workspaces)
+        .where(and(inArray(workspaces.id, workspaceIds), gt(workspaces.maxServices, 0)));
+      const limited = new Set(withLimit.filter((w) => w.maxServices > 0).map((w) => w.id));
       await tx
         .insert(serviceWorkspaces)
-        .values(workspaceIds.map((workspaceId) => ({ serviceId, workspaceId })))
-        .onConflictDoNothing();
+        .values(
+          workspaceIds.map((workspaceId) => ({
+            serviceId: limited.has(workspaceId)
+              ? sql`case when ${serviceFitsWorkspace(serviceId, workspaceId)} then ${serviceId} else null end`
+              : serviceId,
+            workspaceId,
+          })),
+        )
+        .onConflictDoNothing()
+        .catch((err: unknown) => {
+          if (isServiceSeatLimitRefusal(err)) throw racedLimit('service');
+          throw err;
+        });
     }
 
     // Labels

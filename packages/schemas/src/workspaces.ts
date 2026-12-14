@@ -29,6 +29,40 @@ export const workspaceUpdate = z
 export type WorkspaceUpdate = z.infer<typeof workspaceUpdate>;
 export type WorkspaceUpdateInput = WorkspaceUpdate;
 
+// ─── Workspace limits (N17) ─────────────────────────────────────────────────
+const resourceLimit = z.number().int().min(0).max(1_000_000);
+
+/**
+ * PATCH /v1/workspaces/:id/limits — instance operators only. A field left
+ * out keeps its value; `0` removes the limit (the default). A limit may be
+ * set below what the workspace already holds: nothing new is admitted there
+ * until the workspace is under it again.
+ */
+export const workspaceLimitsPatch = z
+  .object({
+    maxServices: resourceLimit.optional(),
+    maxDatabases: resourceLimit.optional(),
+    maxConcurrentDeploys: z.number().int().min(0).max(64).optional(),
+  })
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, { message: 'nothing to update' });
+export type WorkspaceLimitsPatch = z.infer<typeof workspaceLimitsPatch>;
+export type WorkspaceLimitsPatchInput = z.input<typeof workspaceLimitsPatch>;
+
+/** GET /v1/workspaces/:id/limits — the limits (0 = none) and what the workspace holds now. */
+export interface WorkspaceLimits {
+  workspaceId: number;
+  maxServices: number;
+  maxDatabases: number;
+  maxConcurrentDeploys: number;
+  /** Services tagged into the workspace. Ephemeral PR previews are not counted. */
+  services: number;
+  /** Databases in the workspace's projects. Preview copies are not counted. */
+  databases: number;
+  /** Deploys of the workspace's services that are running now. */
+  deploys: number;
+}
+
 export const workspaceMemberAdd = z.object({
   email: z.string().email(),
   role: assignableWorkspaceRoleEnum.default('member'),
