@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
-import { auditLog, configEntries, metricRollups, metrics, services } from '@ninedeploy/db';
+import { auditLog, configEntries, metricRollups, metrics, services, users } from '@ninedeploy/db';
 import { observabilityPatch, metricQuery } from '@ninedeploy/schemas';
 import { observabilityDb } from './fixtures/observability.js';
 import { persistServiceMetrics, pruneServiceMetrics, readMetricPoints } from '../src/lib/serviceMetricHistory.js';
@@ -141,6 +141,40 @@ describe('operator monitoring API', () => {
     const f = await setup(); const app = await buildTestApp({ db: f.db }); await app.register(statsRoutes);
     expect((await app.inject({ url })).statusCode).toBe(401);
     expect((await app.inject({ url, headers: asUser({ id: 2, isOperator: false }) })).statusCode).toBe(403);
+    await app.close();
+  });
+  // N16: a scoped token reaches a route narrowed (plugins/auth.ts drops the
+  // operator flag), so the header pins it to what the plugin would leave.
+  const metricsToken = (id = 1) => ({ 'x-test-user': String(id), 'x-test-operator': 'false', 'x-test-token-scopes': 'nd://scope/read/metrics' });
+  const scoped = (id: number, scope: string) => ({ 'x-test-user': String(id), 'x-test-operator': 'false', 'x-test-token-scopes': scope });
+  it('N16: a metrics token of an operator scrapes the export, and only the export', async () => {
+    const f = await setup(); const app = await buildTestApp({ db: f.db }); await app.register(statsRoutes);
+    await f.configure({ prometheusEnabled: true });
+    // The fixture seeds no operator flag: this is what makes the owner one.
+    await f.db.update(users).set({ isInstanceOperator: true }).where(eq(users.id, 1));
+    const scraped = await app.inject({ url: '/prometheus', headers: metricsToken() });
+    expect(scraped.statusCode).toBe(200); expect(scraped.headers['content-type']).toContain('version=0.0.4');
+    // The monitoring settings and the collector test stay the operator's.
+    for (const [method, url] of [['GET', '/observability'], ['PATCH', '/observability'], ['POST', '/observability/test']] as const) {
+      expect((await app.inject({ method, url, headers: metricsToken(), ...(method === 'PATCH' ? { payload: { prometheusEnabled: false } } : {}) })).statusCode, `${method} ${url}`).toBe(403);
+    }
+    // It is an operator's token while its owner is one, and stops with the owner.
+    await f.db.update(users).set({ isInstanceOperator: false }).where(eq(users.id, 1));
+    expect((await app.inject({ url: '/prometheus', headers: metricsToken() })).statusCode).toBe(403);
+    await app.close();
+  });
+  it('N16: no other scoped token scrapes the export', async () => {
+    const f = await setup(); const app = await buildTestApp({ db: f.db }); await app.register(statsRoutes);
+    await f.configure({ prometheusEnabled: true });
+    // A member's metrics token: the route refuses to issue one, and refuses it here too.
+    expect((await app.inject({ url: '/prometheus', headers: metricsToken(2) })).statusCode).toBe(403);
+    // A coarse read-only token of an operator gets past the scope check (read
+    // covers every fine-grained read) and was never enough for the export.
+    expect((await app.inject({ url: '/prometheus', headers: scoped(1, 'read') })).statusCode).toBe(403);
+    // Another fine-grained scope of an operator.
+    expect((await app.inject({ url: '/prometheus', headers: scoped(1, 'nd://scope/read/services') })).statusCode).toBe(403);
+    // A write form of the scope reaches nothing: only the read form is the token.
+    expect((await app.inject({ url: '/prometheus', headers: scoped(1, 'nd://scope/write/metrics') })).statusCode).toBe(403);
     await app.close();
   });
   it('requires opt-in for Prometheus and exposes only fresh samples with explicit units', async () => {

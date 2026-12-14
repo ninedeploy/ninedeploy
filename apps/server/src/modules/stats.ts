@@ -4,8 +4,9 @@ import { metricQuery, observabilityPatch, statsSnapshotQuery } from '@ninedeploy
 import { OBSERVABILITY_CONFIG_KEY, publicObservabilitySettings, readObservabilitySettings } from '../lib/observabilitySettings.js';
 import { prometheusMetrics, resourceMetrics } from '../lib/metricExport.js';
 import { audit } from '../lib/audit.js';
-import type { FastifyPluginAsync } from 'fastify';
-import { parseId as num, notFound, unprocessable } from '../lib/errors.js';
+import { isInstanceOperator } from '../lib/auth.js';
+import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
+import { forbidden, notFound, parseId as num, unprocessable, unauthorized } from '../lib/errors.js';
 import { loadDatabaseForUser, loadServiceForUser, visibleDatabaseIds, visibleServiceIdSet } from '../lib/resourceAccess.js';
 import { swarmRuntimeOf } from '../lib/swarm.js';
 import { NODE_METRIC_MAX_AGE_MS, nodeServiceStat } from '../lib/nodeMetrics.js';
@@ -37,7 +38,23 @@ export const statsRoutes: FastifyPluginAsync = async (app) => {
     await audit(app.db, req.user!.id, 'observability.export_tested', 'Tested metrics collector', { ok: result.ok, status: result.status, samples: result.samples });
     return result;
   });
-  app.get('/prometheus', { preHandler: [app.requireOperator] }, async (_req, reply) => {
+  /**
+   * N16. The Prometheus export names every workload on the instance, so an
+   * operator reads it, or a token whose scopes include
+   * `nd://scope/read/metrics` while its owner is an operator. That token is
+   * issued by operators only (`modules/auth.ts`). A coarse `read` token gets
+   * past the scope check too, since `read` covers every fine-grained read, and
+   * is refused here.
+   */
+  const requireMetricsReader = async (req: FastifyRequest) => {
+    const user = req.user;
+    if (!user) throw unauthorized();
+    if (user.isOperator) return;
+    if (!user.tokenScopes?.includes('nd://scope/read/metrics') || !(await isInstanceOperator(app.db, user.id))) {
+      throw forbidden('Operator access or a metrics token required');
+    }
+  };
+  app.get('/prometheus', { preHandler: [requireMetricsReader] }, async (_req, reply) => {
     if (!(await readObservabilitySettings(app.db)).prometheusEnabled) throw notFound('Prometheus export is not enabled');
     reply.header('Cache-Control', 'no-store');
     return reply.type('text/plain; version=0.0.4; charset=utf-8').send(prometheusMetrics(await resourceMetrics(app.db)));

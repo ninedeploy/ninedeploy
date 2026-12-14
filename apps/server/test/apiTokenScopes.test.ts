@@ -185,4 +185,48 @@ describe('API token scopes', () => {
     expect(sha256(RAW)).toHaveLength(64);
     await app.close();
   });
+
+  /**
+   * N16: `nd://scope/read/metrics` is the one fine-grained scope that reaches
+   * the Prometheus export. At this layer it lets the token past on that path
+   * alone, narrowed like any scoped token; the route itself then asks that the
+   * owner is an operator (test/observability.test.ts).
+   */
+  const EXPORT = '/v1/stats/prometheus';
+  const ELSEWHERE = ['/v1/stats/observability', '/v1/stats', '/v1/services', '/v1/services/7/env'];
+  async function buildScopedPathsApp(scopes: string[]) {
+    const app = Fastify({ logger: false });
+    app.decorate('db', makeDb(scopes, true) as never);
+    await app.register(authPlugin);
+    for (const url of [EXPORT, ...ELSEWHERE]) {
+      app.get(url, { preHandler: [app.authenticate] }, async (req) => ({ user: req.user }));
+      app.post(url, { preHandler: [app.authenticate] }, async () => ({ ok: true }));
+    }
+    return app;
+  }
+  const status = (app: FastifyInstance, method: 'GET' | 'POST', url: string) =>
+    app.inject({ method, url, headers: auth }).then((r) => r.statusCode);
+
+  it('N16: a metrics token passes on the Prometheus export and nowhere else', async () => {
+    const app = await buildScopedPathsApp(['nd://scope/read/metrics']);
+    const res = await app.inject({ method: 'GET', url: EXPORT, headers: auth });
+    expect(res.statusCode).toBe(200);
+    // Narrowed like every scoped token: no route may take it for an operator.
+    expect(res.json().user).toMatchObject({ id: 4, isOperator: false, tokenScopes: ['nd://scope/read/metrics'] });
+    // Nothing is written through the export.
+    expect(await status(app, 'POST', EXPORT)).toBe(403);
+    for (const url of ELSEWHERE) {
+      expect(await status(app, 'GET', url), `GET ${url}`).toBe(403);
+      expect(await status(app, 'POST', url), `POST ${url}`).toBe(403);
+    }
+    await app.close();
+  });
+
+  it('N16: no other fine-grained scope reaches the export', async () => {
+    for (const scopes of [['nd://scope/read/services'], ['nd://scope/read/health'], ['nd://scope/read/settings']]) {
+      const app = await buildScopedPathsApp(scopes);
+      expect(await status(app, 'GET', EXPORT), scopes.join()).toBe(403);
+      await app.close();
+    }
+  });
 });

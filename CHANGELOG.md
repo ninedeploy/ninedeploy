@@ -11,11 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Highlights**
 
+- A token for a Prometheus scraper reads the export and nothing else: it cannot deploy, change a setting or read a secret. Only an operator can issue it, and it answers while its owner is an operator.
 - A pull a registry refused for a moment is tried again, up to three attempts, and the log says what the daemon answered.
 - A promoted artifact runs on a host whose image store gives the same image another ID: the deploy uses the ID the pull gave there.
-- Panel sign-in for a domain is kept on the domain itself: it goes when the domain goes, and a protected request no longer reads a second row.
 
 **Action needed:** No.
+
+### Added
+
+- **A metrics-only API token (N16).** `GET /v1/stats/prometheus` asked for an operator, so a Prometheus scraper held a credential that could also deploy and change settings. A token whose scope is `nd://scope/read/metrics` reads the export and reaches nothing else. Settings → Security → API tokens offers **Metrics only** (to an operator), and the API and the CLI take the scope (`ninedeploy token create`). Only an instance operator can issue it, since the export names every workload on the instance; the token is narrowed like any scoped token, and the export asks on every scrape that its owner is still an operator. It expires and is revoked like any API token. A `read` token does not reach the export, as before, and the `write` and `admin` forms of the scope are refused at issue, since nothing is written through the export.
 
 ### Changed
 

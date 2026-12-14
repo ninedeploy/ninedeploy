@@ -608,6 +608,19 @@ describe('auth plugin — fine-grained URI scopes narrow centrally', () => {
     expect(requiredFineGrainedScope('/v1/menus', 'GET')).toBeNull();
   });
 
+  it('N16: the Prometheus export is classified on its own, for reads only', async () => {
+    const { requiredFineGrainedScope } = await import('../../src/plugins/auth.js');
+    expect(requiredFineGrainedScope('/v1/stats/prometheus', 'GET')).toBe('nd://scope/read/metrics');
+    expect(requiredFineGrainedScope('/v1/stats/prometheus', 'HEAD')).toBe('nd://scope/read/metrics');
+    // Nothing is written through the export: a request that is not a read is
+    // unclassified there, so it fails closed.
+    expect(requiredFineGrainedScope('/v1/stats/prometheus', 'POST')).toBeNull();
+    // The rest of /v1/stats stays out of reach of a fine-grained token.
+    expect(requiredFineGrainedScope('/v1/stats', 'GET')).toBeNull();
+    expect(requiredFineGrainedScope('/v1/stats/observability', 'GET')).toBeNull();
+    expect(requiredFineGrainedScope('/v1/stats/prometheusx', 'GET')).toBeNull();
+  });
+
   it('r150: percent-encoded sub-resource paths are classified as the router decodes them', async () => {
     const { requiredFineGrainedScope } = await import('../../src/plugins/auth.js');
     expect(requiredFineGrainedScope('/v1/services/7/%65nv', 'PUT')).toBe('nd://scope/write/env');

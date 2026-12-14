@@ -3122,6 +3122,9 @@ export const TR: Readonly<Record<string, string>> = {
   'Full access': 'Tam erişim',
   'Everything your account can do, operator rights included.':
     'Hesabınızın yapabildiği her şey, operatör yetkileri dahil.',
+  'Metrics only': 'Yalnızca metrikler',
+  'Only the Prometheus export. The token cannot deploy, change a setting or read a secret, and works while its owner is an operator.':
+    'Yalnızca Prometheus dışa aktarımı. Bu token dağıtamaz, ayar değiştiremez, sır okuyamaz; sahibi operatör olduğu sürece çalışır.',
   '1 year': '1 yıl',
   '10 years': '10 yıl',
   'Could not create the token': 'Token oluşturulamadı',

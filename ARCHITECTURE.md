@@ -667,9 +667,14 @@ no client address, path or header. See
   `last_used_at`, and **enforced scopes** applied centrally in
   `plugins/auth.ts`: the coarse scopes `read` (safe methods only), `write`
   (mutating, always as a non-operator) and `operator`, plus fine-grained URI
-  scopes of the form `nd://scope/<read|write|admin>/…` issued for remote MCP.
-  A scope can only narrow the owner's authority; an empty list is a pre-0.3.5
-  token and stays unrestricted (§16.5)
+  scopes of the form `nd://scope/<read|write|admin>/…`, issued for remote MCP,
+  the CLI and scripts. A scope can only narrow the owner's authority; an empty
+  list is a pre-0.3.5 token and stays unrestricted (§16.5). One scope is
+  read-only, and its write forms are refused at issue:
+  `nd://scope/read/metrics` is a Prometheus scraper's token. It reaches
+  `GET /v1/stats/prometheus` and nothing else; only an operator can issue it,
+  and the export asks on every scrape that its owner is still an operator
+  (`lib/auth.ts`, `isInstanceOperator`)
 - **2FA**: dependency-free RFC 6238 TOTP (30-second period, ±1 step), the
   secret encrypted at rest and codes **consumed**, so a replay inside the
   drift window fails; one-time recovery codes; a per-workspace policy that
@@ -1278,13 +1283,13 @@ Work that is planned but not implemented, tracked as packages in the
 - GitOps covers projects, services, domains and grants and never deletes;
   recorded Compose releases refuse external inputs — N14
 - No application log history across deploys, source maps or traces — N15
-- No metrics-only scrape token and no guided credential rotation — N16
+- No inventory of the credentials the panel issued, with guided rotation — N16
 - No workspace quotas — N17
 - Desktop installers are unsigned and Keychain sign-in is unverified on a
   real Mac; cloud provisioning is not accepted on live provider accounts — N18
-- About 54 singleton settings keys are read without a schema — N20
-- Deploy by polling Git does not exist; 172 bundled template ids still carry
-  the `coolify-` prefix
+- 60 singleton settings keys are read through `lib/settings.ts` with no
+  declared schema, 18 of them as a bare cast of the row (counted December 14,
+  2026) — N20
 
 Acceptance that is still open for published code: public DNS and ACME
 issuance in a controlled environment, and the remote PostgreSQL archive drill

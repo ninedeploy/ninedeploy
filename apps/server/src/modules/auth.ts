@@ -796,6 +796,15 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     if (input.scopes.includes('operator') && !req.user!.isOperator) {
       throw forbidden('Only an instance operator can issue an operator-scoped token');
     }
+    // N16: a metrics token reads the Prometheus export, which names every
+    // workload on the instance. It is an operator's to give, like `operator`,
+    // and it is read-only: its scope has one form.
+    const metrics = input.scopes.filter((s) => /^nd:\/\/scope\/[a-z]+\/metrics$/.test(s));
+    if (metrics.length > 0 && !req.user!.isOperator) {
+      throw forbidden('Only an instance operator can issue a metrics token');
+    }
+    const otherForm = metrics.find((s) => s !== 'nd://scope/read/metrics');
+    if (otherForm) throw badRequest(`Metrics can only be read: ask for nd://scope/read/metrics, not ${otherForm}`);
     const raw = randomToken(32);
     const expiresAt = input.expiresInDays
       ? new Date(Date.now() + input.expiresInDays * 24 * 60 * 60 * 1000)

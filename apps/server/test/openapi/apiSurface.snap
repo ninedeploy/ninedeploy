@@ -320,7 +320,7 @@ GET /v1/sso/:name/login authed nd://scope/read/sso
 GET /v1/sso/providers operator nd://scope/read/sso
 GET /v1/stats authed -
 GET /v1/stats/observability operator -
-GET /v1/stats/prometheus operator -
+GET /v1/stats/prometheus operator nd://scope/read/metrics
 GET /v1/status-pages operator -
 GET /v1/status-pages/:id operator -
 GET /v1/status/:slug public -

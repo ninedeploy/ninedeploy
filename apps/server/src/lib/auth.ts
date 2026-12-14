@@ -138,6 +138,19 @@ async function sessionIsLive(db: DB, jti: string, userId: number): Promise<boole
   return row.expiresAt.getTime() > Date.now();
 }
 
+/**
+ * Whether `userId` is an instance operator now, and not deactivated.
+ *
+ * N16: a metrics token (`nd://scope/read/metrics`) is narrowed like any
+ * scoped token, so `AuthUser.isOperator` is false for it although the one
+ * route it may reach is an operator's. That route asks this about its owner
+ * on every request: the token stops working when the owner stops being an
+ * operator, as an `operator`-scoped token does.
+ */
+export async function isInstanceOperator(db: DB, userId: number): Promise<boolean> {
+  return (await loadBaseUser(db, userId))?.isInstanceOperator === true;
+}
+
 async function loadBaseUser(db: DB, userId: number): Promise<LoadedUser | null> {
   const user = await db.query.users.findFirst({ where: eq(users.id, userId) });
   // r151: a deactivated account's outstanding API tokens and access JWTs stop

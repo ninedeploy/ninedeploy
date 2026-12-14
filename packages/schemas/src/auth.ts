@@ -160,6 +160,8 @@ export const KNOWN_SCOPE_RESOURCES = [
   'egress',
   'orchestrators',
   'housekeeping',
+  // N16: read only. The one scope that reaches `GET /v1/stats/prometheus`.
+  'metrics',
 ] as const;
 export type ScopeResource = (typeof KNOWN_SCOPE_RESOURCES)[number];
 

@@ -81,7 +81,20 @@ describe('ApiTokensCard', () => {
     renderWithProviders(<ApiTokensCard />);
     const access = await screen.findByLabelText('Access');
     expect(within(access).queryByRole('option', { name: 'Full access' })).not.toBeInTheDocument();
+    expect(within(access).queryByRole('option', { name: 'Metrics only' })).not.toBeInTheDocument();
     expect(within(access).getByRole('option', { name: 'Read & write' })).toBeInTheDocument();
+  });
+
+  it('N16: offers metrics only to an operator and creates the token with its one scope', async () => {
+    mockOf(api.auth.tokens.create).mockResolvedValue({ id: 10, name: 'prometheus', token: 'nd_metrics_value', scopes: ['nd://scope/read/metrics'], expiresAt: null, createdAt: '2026-12-14T00:00:00Z' } as never);
+    renderWithProviders(<ApiTokensCard />);
+    const access = await screen.findByLabelText('Access');
+    fireEvent.change(access, { target: { value: 'nd://scope/read/metrics' } });
+    expect(screen.getByText(/cannot deploy, change a setting or read a secret/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'prometheus' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create token' }));
+    await waitFor(() => expect(api.auth.tokens.create).toHaveBeenCalledWith({ name: 'prometheus', scopes: ['nd://scope/read/metrics'], expiresInDays: 365 }));
+    expect(await screen.findByText('nd_metrics_value')).toBeInTheDocument();
   });
 
   it('revokes a token only after confirming', async () => {

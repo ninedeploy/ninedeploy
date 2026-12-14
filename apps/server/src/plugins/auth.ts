@@ -95,8 +95,11 @@ const PREFIX_SCOPES: Record<string, readonly [string, string]> = {
  * override, was judged as plain `services`, and still reached the env
  * handler for service 1. `parseId` is strict now too; matching any segment
  * here keeps the classifier from depending on that.
+ *
+ * A pair's second element is `null` where a path has no write form: a
+ * request that is not a read stays unclassified there, so it fails closed.
  */
-const ROUTE_SCOPE_OVERRIDES: Array<[RegExp, readonly [string, string]]> = [
+const ROUTE_SCOPE_OVERRIDES: Array<[RegExp, readonly [string, string | null]]> = [
   [/^projects\/[^/]+\/env\b/, ['nd://scope/read/env', 'nd://scope/write/env']],
   [/^services\/[^/]+\/env\b/, ['nd://scope/read/env', 'nd://scope/write/env']],
   [/^services\/[^/]+\/webhooks\b/, ['nd://scope/read/webhooks', 'nd://scope/write/webhooks']],
@@ -104,6 +107,11 @@ const ROUTE_SCOPE_OVERRIDES: Array<[RegExp, readonly [string, string]]> = [
   [/^services\/[^/]+\/volumes\b/, ['nd://scope/read/volumes', 'nd://scope/write/volumes']],
   [/^services\/[^/]+\/insights\b/, ['nd://scope/read/manifests', 'nd://scope/write/manifests']],
   [/^services\/[^/]+\/domains\b/, ['nd://scope/read/domains', 'nd://scope/write/domains']],
+  // N16: the Prometheus export is the one route under `/v1/stats` a
+  // fine-grained token may reach, and only with its own scope. It shows every
+  // workload on the instance, so the route also asks that the token's owner is
+  // an operator, and only an operator can issue the scope (modules/auth.ts).
+  [/^stats\/prometheus\b/, ['nd://scope/read/metrics', null]],
 ];
 
 /**
@@ -132,7 +140,7 @@ export function requiredFineGrainedScope(url: string, method: string): string | 
   if (rest.length === 0) return null;
   const isRead = SAFE_METHODS.has(method);
   for (const [pattern, pair] of ROUTE_SCOPE_OVERRIDES) {
-    if (pattern.test(rest)) return isRead ? pair[0] : pair[1];
+    if (pattern.test(rest)) return isRead ? pair[0] : (pair[1] ?? null);
   }
   const firstSlash = rest.indexOf('/');
   const top = firstSlash === -1 ? rest : rest.slice(0, firstSlash);

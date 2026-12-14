@@ -640,6 +640,43 @@ describe('auth routes', () => {
     expect(res.json().expiresAt).toEqual(expect.any(String));
   });
 
+  it('N16: refuses to mint a metrics token for a non-operator, and offers one form of its scope', async () => {
+    // The export names every workload on the instance: the scope is an
+    // operator's to give, exactly like `operator`.
+    const app = await buildTestApp({ db: createFakeDb() });
+    await app.register(authRoutes);
+    const refused = await app.inject({
+      method: 'POST',
+      url: '/tokens',
+      headers: asUser({ id: 7, isOperator: false }),
+      payload: { name: 'sneaky', scopes: ['nd://scope/read/metrics'] },
+    });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json()).toMatchObject({ error: { message: /metrics token/ } });
+    // Nothing is written through the export, so `write` and `admin` are not forms of it.
+    for (const scope of ['nd://scope/write/metrics', 'nd://scope/admin/metrics']) {
+      const res = await app.inject({ method: 'POST', url: '/tokens', headers: asUser(), payload: { name: 'prometheus', scopes: [scope] } });
+      expect(res.statusCode, scope).toBe(400);
+      expect(res.json()).toMatchObject({ error: { message: /nd:\/\/scope\/read\/metrics/ } });
+    }
+  });
+
+  it('N16: mints a metrics token for an operator', async () => {
+    const app = await buildTestApp({
+      db: createFakeDb({ insert: { api_tokens: [tokenRow({ id: 9, name: 'prometheus' })] } }),
+    });
+    await app.register(authRoutes);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/tokens',
+      headers: asUser(),
+      payload: { name: 'prometheus', scopes: ['nd://scope/read/metrics'], expiresInDays: 30 },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ name: 'prometheus', scopes: ['nd://scope/read/metrics'] });
+    expect(res.json().expiresAt).toEqual(expect.any(String));
+  });
+
   it('creates an API token with the default name when none is given', async () => {
     const app = await buildTestApp({
       db: createFakeDb({ insert: { api_tokens: [tokenRow({ id: 5, name: 'cli' })] } }),

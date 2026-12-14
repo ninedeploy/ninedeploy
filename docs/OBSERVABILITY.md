@@ -86,11 +86,18 @@ Enable **Prometheus scraping**, or:
 ninedeploy metrics configure --prometheus on
 ```
 
-Scrape **GET /v1/stats/prometheus** using an operator bearer credential. Disabled
-export returns 404; unauthenticated or non-operator callers cannot read it.
-Use HTTPS and store the credential in the scraper's secret store/file, rather
-than embedding it in a shared configuration. A dedicated read-only scrape token
-is not provided by this increment; the credential must have operator API access.
+Scrape **GET /v1/stats/prometheus** with a **metrics token**: an API token whose
+only scope is `nd://scope/read/metrics`. It reads the export and reaches
+nothing else, so it cannot deploy, change a setting or read a secret. Create
+one under **Settings → Security → API tokens** with access **Metrics only**,
+or through the API (`POST /v1/auth/tokens` with `scopes:
+["nd://scope/read/metrics"]`) or the CLI (`ninedeploy token create`). Only an
+instance operator can issue one, because the export names every workload on
+the instance, and it answers only while its owner is an operator. It expires
+and is revoked like any API token. An operator's own credential reads the
+export too. A disabled export returns 404; other callers get 401 or 403, a
+`read` token among them. Use HTTPS and store the credential in the scraper's
+secret store/file, rather than embedding it in a shared configuration.
 
 Example Prometheus configuration:
 
@@ -102,7 +109,7 @@ scrape_configs:
     static_configs:
       - targets: ["panel.example.com"]
     authorization:
-      credentials_file: /run/secrets/ninedeploy_operator_token
+      credentials_file: /run/secrets/ninedeploy_metrics_token
 ```
 
 Text exposition uses these gauges:
@@ -331,7 +338,7 @@ operator. Queue responses contain counts and timestamps, never queued log payloa
 | GET /v1/stats/observability | stats.observability.get() |
 | PATCH /v1/stats/observability | stats.observability.update(patch) |
 | POST /v1/stats/observability/test | stats.observability.test() |
-| GET /v1/stats/prometheus | Authenticated text scrape |
+| GET /v1/stats/prometheus | Text scrape; an operator, or a token with the scope `nd://scope/read/metrics` |
 | GET /v1/log-drains/:id/queue | logDrains.queue(id) |
 | POST /v1/log-drains/:id/queue/retry | logDrains.retryQueue(id) |
 | DELETE /v1/log-drains/:id/queue | logDrains.discardQueue(id) |

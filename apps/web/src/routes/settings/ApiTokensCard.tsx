@@ -9,12 +9,21 @@ import { useToast } from '../../components/Toast.js';
 import { Badge, Button, Card, CardBody, ConfirmDialog, Field, Input, Select, Skeleton } from '../../components/ui.js';
 import { fill, msg, useT } from '../../lib/i18n.js';
 
-/** The access a new token gets: the server's coarse scopes (fine-grained `nd://scope/...` ones stay API/CLI-only). */
+/**
+ * The access a new token gets: the server's coarse scopes, and the one
+ * fine-grained scope the panel issues itself (N16: a Prometheus scraper's
+ * token, `nd://scope/read/metrics`, which reaches the export and nothing
+ * else). The other fine-grained `nd://scope/...` scopes stay API/CLI-only.
+ * `OPERATOR_ONLY` levels are offered to an operator only: the server refuses
+ * to issue them to anyone else.
+ */
 const LEVELS = [
   { scope: 'read', label: msg('Read only'), hint: msg('GET requests only: dashboards, monitoring, an MCP client that only looks.') },
   { scope: 'write', label: msg('Read & write'), hint: msg('Deploys and changes, always as a non-operator even if you are one.') },
   { scope: 'operator', label: msg('Full access'), hint: msg('Everything your account can do, operator rights included.') },
+  { scope: 'nd://scope/read/metrics', label: msg('Metrics only'), hint: msg('Only the Prometheus export. The token cannot deploy, change a setting or read a secret, and works while its owner is an operator.') },
 ] as const;
+const OPERATOR_ONLY: ReadonlySet<string> = new Set(['operator', 'nd://scope/read/metrics']);
 type Level = (typeof LEVELS)[number]['scope'];
 
 const LIFETIMES = [
@@ -65,7 +74,7 @@ export function ApiTokensCard() {
     e.preventDefault();
     create.mutate();
   };
-  const levels = LEVELS.filter((l) => l.scope !== 'operator' || isOperator);
+  const levels = LEVELS.filter((l) => !OPERATOR_ONLY.has(l.scope) || isOperator);
   const now = Date.now();
   const levelHint = levels.find((l) => l.scope === level)?.hint;
 
