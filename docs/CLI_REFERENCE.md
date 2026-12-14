@@ -3213,3 +3213,16 @@ List every credential with its owner, age, last use and state; no value is ever 
 | `--state <state>` | One state: active, expired, revoked, pending |
 | `--json` | Print raw JSON |
 
+### `credentials revoke`
+
+```
+ninedeploy credentials revoke [options] <kind> <id>
+```
+
+Withdraw a credential, whoever it belongs to; the panel does not re-issue it. <id> is the id the list shows (the service’s id for its secrets)
+
+| Option | Description |
+|---|---|
+| `-y, --yes` | Withdraw without typing the word |
+| `--json` | Print raw JSON |
+

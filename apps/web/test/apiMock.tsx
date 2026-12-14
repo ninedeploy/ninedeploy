@@ -28,6 +28,9 @@ const NO_CREDENTIALS = {
   },
 };
 
+/** N16: what revoking one answers. */
+const REVOKED = { kind: 'api_token', id: 0, name: '', state: 'revoked', revokedAt: '2026-12-14T12:00:00.000Z' };
+
 export function createFakeApiModule() {
   const api = {
     auth: {
@@ -443,7 +446,7 @@ export function createFakeApiModule() {
     cloud: { digitalocean: { status: vi.fn(), setToken: vi.fn(), deleteToken: vi.fn(), options: vi.fn(), servers: vi.fn().mockResolvedValue([]), createServer: vi.fn(), deleteServer: vi.fn() }, hetzner: { status: vi.fn(), setToken: vi.fn(), deleteToken: vi.fn(), options: vi.fn(), servers: vi.fn().mockResolvedValue([]), createServer: vi.fn(), deleteServer: vi.fn() }, vultr: { status: vi.fn(), setToken: vi.fn(), deleteToken: vi.fn(), options: vi.fn(), servers: vi.fn().mockResolvedValue([]), createServer: vi.fn(), deleteServer: vi.fn() } },
     deployFreezes: { list: vi.fn().mockResolvedValue([]), create: vi.fn(), lift: vi.fn() },
     // N16: every secret the panel issued, in one list (Settings → Security).
-    credentials: { list: vi.fn().mockResolvedValue(NO_CREDENTIALS) },
+    credentials: { list: vi.fn().mockResolvedValue(NO_CREDENTIALS), revoke: vi.fn().mockResolvedValue(REVOKED) },
     // R5: CI runners (Settings) and a service's pipeline and jobs (Service → CI).
     ci: {
       runners: { list: vi.fn().mockResolvedValue([]), create: vi.fn(), revoke: vi.fn() },

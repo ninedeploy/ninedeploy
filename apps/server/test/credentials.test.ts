@@ -1,17 +1,20 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { apiTokens, ciRunners, createDb, runMigrations, scimTokens, servers, services, settings, users, workspaces, type DB } from '@ninedeploy/db';
-import { credentialInventory } from '@ninedeploy/schemas';
+import { eq } from 'drizzle-orm';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { apiTokens, auditLog, ciRunners, createDb, runMigrations, scimTokens, servers, services, settings, users, workspaces, type DB } from '@ninedeploy/db';
+import { credentialInventory, credentialRevoked } from '@ninedeploy/schemas';
 import { encrypt } from '../src/lib/crypto.js';
 import { listCredentials } from '../src/lib/credentialInventory.js';
+import { revokeCredential } from '../src/lib/credentialRevoke.js';
+import { getEnrolmentToken } from '../src/lib/enrolment.js';
 import { credentialRoutes } from '../src/modules/credentials.js';
 import { requiredFineGrainedScope } from '../src/plugins/auth.js';
 import { asUser, buildTestApp } from './helpers.js';
 
 /**
- * N16: the inventory of every secret the panel issued, read from a real
- * database (joins, JSON columns and timestamps). Nothing here may ever show
- * a value or a hash: every test that reads the inventory also checks that
- * the secrets it seeded are absent from the answer.
+ * N16: the inventory of every secret the panel issued, and withdrawing one,
+ * read from a real database (joins, JSON columns and timestamps). Nothing
+ * here may ever show a value or a hash: every test that reads the inventory
+ * also checks that the secrets it seeded are absent from the answer.
  */
 
 const DAY = 86400000;
@@ -125,62 +128,62 @@ const SEEDED = [
   {
     kind: 'api_token', id: 1, name: 'prometheus', owner: member, subject: null, scopes: ['nd://scope/read/metrics'],
     createdAt: ago(40, 1).toISOString(), lastUsedAt: ago(0, 1).toISOString(), expiresAt: new Date(NOW.getTime() + 10 * DAY).toISOString(),
-    revokedAt: null, ageDays: 40, state: 'active', rotation: 'owner',
+    revokedAt: null, ageDays: 40, state: 'active', rotation: 'owner', revocable: true,
   },
   {
     kind: 'api_token', id: 2, name: 'old-ci', owner: member, subject: null, scopes: ['read'],
     createdAt: ago(400, 1).toISOString(), lastUsedAt: null, expiresAt: ago(0, 2).toISOString(),
-    revokedAt: null, ageDays: 400, state: 'expired', rotation: 'owner',
+    revokedAt: null, ageDays: 400, state: 'expired', rotation: 'owner', revocable: true,
   },
   {
     kind: 'scim_token', id: 1, name: 'Okta', owner: null, subject: { id: 1, name: 'Acme', kind: 'workspace' },
     createdAt: ago(100).toISOString(), lastUsedAt: ago(0, 3).toISOString(), expiresAt: null, revokedAt: null,
-    ageDays: 100, state: 'active', rotation: 'operator',
+    ageDays: 100, state: 'active', rotation: 'operator', revocable: true,
   },
   {
     kind: 'scim_token', id: 2, name: 'Entra', owner: null, subject: { id: 1, name: 'Acme', kind: 'workspace' },
     createdAt: ago(200).toISOString(), lastUsedAt: null, expiresAt: null, revokedAt: ago(10).toISOString(),
-    ageDays: 200, state: 'revoked', rotation: 'operator',
+    ageDays: 200, state: 'revoked', rotation: 'operator', revocable: false,
   },
   {
     kind: 'ci_runner', id: 1, name: 'linux-1', owner: operator, subject: null,
     createdAt: ago(30).toISOString(), lastUsedAt: ago(0, 0.5).toISOString(), expiresAt: null, revokedAt: null,
-    ageDays: 30, state: 'active', rotation: 'operator',
+    ageDays: 30, state: 'active', rotation: 'operator', revocable: true,
   },
   {
     kind: 'node_agent', id: 2, name: 'node-b', owner: null, subject: null,
     createdAt: ago(1).toISOString(), lastUsedAt: null, expiresAt: null, revokedAt: null,
-    ageDays: 1, state: 'pending', rotation: 'operator',
+    ageDays: 1, state: 'pending', rotation: 'operator', revocable: false,
   },
   {
     kind: 'node_agent', id: 1, name: 'node-a', owner: null, subject: null,
     createdAt: ago(5).toISOString(), lastUsedAt: ago(0, 1).toISOString(), expiresAt: null, revokedAt: null,
-    ageDays: 5, state: 'active', rotation: 'operator',
+    ageDays: 5, state: 'active', rotation: 'operator', revocable: false,
   },
   {
     kind: 'registry_hook', id: 1, name: 'api', owner: member, subject: { id: 1, name: 'api', kind: 'service' },
     createdAt: ago(20).toISOString(), lastUsedAt: ago(0, 2).toISOString(), expiresAt: null, revokedAt: null,
-    ageDays: 20, state: 'active', rotation: 'member',
+    ageDays: 20, state: 'active', rotation: 'member', revocable: true,
   },
   {
     kind: 'error_ingest', id: 1, name: 'api', owner: null, subject: { id: 1, name: 'api', kind: 'service' },
     createdAt: ago(15).toISOString(), lastUsedAt: null, expiresAt: null, revokedAt: null,
-    ageDays: 15, state: 'active', rotation: 'member',
+    ageDays: 15, state: 'active', rotation: 'member', revocable: true,
   },
   {
     kind: 'deploy_hook', id: 1, name: 'api', owner: member, subject: { id: 1, name: 'api', kind: 'service' },
     createdAt: null, lastUsedAt: null, expiresAt: null, revokedAt: null,
-    ageDays: null, state: 'active', rotation: 'member',
+    ageDays: null, state: 'active', rotation: 'member', revocable: true,
   },
   {
     kind: 'status_badge', id: 1, name: 'api', owner: null, subject: { id: 1, name: 'api', kind: 'service' },
     createdAt: null, lastUsedAt: null, expiresAt: null, revokedAt: null,
-    ageDays: null, state: 'active', rotation: 'member',
+    ageDays: null, state: 'active', rotation: 'member', revocable: true,
   },
   {
     kind: 'agent_enrolment', id: 0, name: 'Node enrolment', owner: null, subject: null,
     createdAt: ago(3).toISOString(), lastUsedAt: null, expiresAt: null, revokedAt: null,
-    ageDays: 3, state: 'active', rotation: 'operator',
+    ageDays: 3, state: 'active', rotation: 'operator', revocable: true,
   },
 ];
 
@@ -283,11 +286,11 @@ describe('credential inventory', () => {
     expect(credentials).toEqual([
       {
         kind: 'registry_hook', id: 2, name: 'web', owner: null, subject: { id: 2, name: 'web', kind: 'service' },
-        createdAt: null, lastUsedAt: null, expiresAt: null, revokedAt: null, ageDays: null, state: 'active', rotation: 'member',
+        createdAt: null, lastUsedAt: null, expiresAt: null, revokedAt: null, ageDays: null, state: 'active', rotation: 'member', revocable: true,
       },
       {
         kind: 'error_ingest', id: 2, name: 'web', owner: null, subject: { id: 2, name: 'web', kind: 'service' },
-        createdAt: ago(2).toISOString(), lastUsedAt: null, expiresAt: null, revokedAt: null, ageDays: 2, state: 'active', rotation: 'member',
+        createdAt: ago(2).toISOString(), lastUsedAt: null, expiresAt: null, revokedAt: null, ageDays: 2, state: 'active', rotation: 'member', revocable: true,
       },
     ]);
   });
@@ -305,22 +308,178 @@ describe('credential inventory', () => {
     });
   });
 
-  it('is not classified for a fine-grained token, which therefore cannot ask for it', () => {
+  it('is not classified for a fine-grained token, which therefore can neither list nor withdraw', () => {
     expect(requiredFineGrainedScope('/v1/credentials', 'GET')).toBeNull();
     expect(requiredFineGrainedScope('/v1/credentials?kind=api_token', 'GET')).toBeNull();
+    expect(requiredFineGrainedScope('/v1/credentials/api_token/1', 'DELETE')).toBeNull();
   });
 });
 
-describe('GET /v1/credentials', () => {
-  async function app() {
+describe('withdrawing a credential', () => {
+  it('withdraws the API token of another member: the row is gone and the answer names it', async () => {
+    const { db } = await realDb();
+    await seed(db);
+    expect(await revokeCredential(db, 'api_token', 1, NOW)).toEqual({ kind: 'api_token', id: 1, name: 'prometheus', ownerId: 2, subjectId: null });
+    expect((await db.select().from(apiTokens)).map((t) => t.name)).toEqual(['old-ci']);
+    // An expired one goes the same way: there is nothing left to keep.
+    expect(await revokeCredential(db, 'api_token', 2, NOW)).toMatchObject({ name: 'old-ci' });
+    expect(await db.select().from(apiTokens)).toEqual([]);
+  });
+
+  it('marks a SCIM token revoked, and refuses a second withdrawal', async () => {
+    const { db } = await realDb();
+    await seed(db);
+    expect(await revokeCredential(db, 'scim_token', 1, NOW)).toMatchObject({ name: 'Okta', ownerId: null, subjectId: 1 });
+    const { credentials } = expectSafe(await listCredentials(db, { kind: 'scim_token' }, NOW));
+    // Newest first, as the inventory always answers.
+    expect(credentials.map((c) => [c.id, c.state, c.revocable])).toEqual([
+      [1, 'revoked', false],
+      [2, 'revoked', false],
+    ]);
+    expect(credentials[0].revokedAt).toBe(NOW.toISOString());
+    await expect(revokeCredential(db, 'scim_token', 1, NOW)).rejects.toMatchObject({ statusCode: 409, code: 'credential_already_revoked' });
+  });
+
+  it('revokes a CI runner as its own page does', async () => {
+    const { db } = await realDb();
+    await seed(db);
+    await revokeCredential(db, 'ci_runner', 1, NOW);
+    const [row] = await db.select().from(ciRunners);
+    expect(row.revokedAt?.toISOString()).toBe(NOW.toISOString());
+    await expect(revokeCredential(db, 'ci_runner', 1, NOW)).rejects.toMatchObject({ statusCode: 409, code: 'credential_already_revoked' });
+  });
+
+  it("removes a service's webhook and ingest key and turns its hook and badge off, without touching the service", async () => {
+    const { db } = await realDb();
+    await seed(db);
+    for (const kind of ['registry_hook', 'error_ingest', 'deploy_hook', 'status_badge'] as const) {
+      expect(await revokeCredential(db, kind, 1, NOW)).toMatchObject({ kind, id: 1, name: 'api', subjectId: 1 });
+    }
+    // The service is its member's as before; the deploy hook keeps neither a token nor the identity it had.
+    const [svc] = await db.select().from(services).where(eq(services.id, 1));
+    expect(svc).toMatchObject({ name: 'api', ownerUserId: 2, deployHookToken: null, deployHookUserId: null, deployHookOperator: false, badgeToken: null });
+    expect((await db.select().from(settings)).map((s) => s.key)).toEqual(['agent_enrolment_token']);
+    const after = expectSafe(await listCredentials(db, {}, NOW));
+    expect(after.credentials.map((c) => c.kind)).toEqual([
+      'api_token', 'api_token', 'scim_token', 'scim_token', 'ci_runner', 'node_agent', 'node_agent', 'agent_enrolment',
+    ]);
+  });
+
+  it('clears the node enrolment secret, so no node can announce itself until an operator makes one', async () => {
+    const { db } = await realDb();
+    await seed(db);
+    expect(await revokeCredential(db, 'agent_enrolment', 0, NOW)).toEqual({
+      kind: 'agent_enrolment', id: 0, name: 'Node enrolment', ownerId: null, subjectId: null,
+    });
+    expect(await getEnrolmentToken(db)).toBeNull();
+    // With nothing configured there is no credential left to withdraw.
+    await expect(revokeCredential(db, 'agent_enrolment', 0, NOW)).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it.each([1, 2])("does not withdraw node %i's secret: it leaves with its node", async (id) => {
+    const { db } = await realDb();
+    await seed(db);
+    await expect(revokeCredential(db, 'node_agent', id, NOW)).rejects.toMatchObject({ statusCode: 409, code: 'credential_not_revocable' });
+    expect((await db.select().from(servers)).map((s) => s.id)).toEqual([1, 2]);
+  });
+
+  it('answers not found for what the inventory does not list, and leaves the row as it found it', async () => {
+    const { db } = await realDb();
+    await seed(db);
+    const unknown = [
+      ['api_token', 999], ['scim_token', 999], ['ci_runner', 999],
+      ['registry_hook', 2], ['registry_hook', 999], ['error_ingest', 999], ['deploy_hook', 2], ['status_badge', 2],
+    ] as const;
+    for (const [kind, id] of unknown) {
+      await expect(revokeCredential(db, kind, id, NOW), `${kind} ${id}`).rejects.toMatchObject({ statusCode: 404 });
+    }
+    // A webhook row outside its shape is no working credential: it is neither listed nor withdrawn.
+    await db.insert(settings).values({ key: 'registry_hook:2', value: { tokenSha256: 'not-a-hash', userId: 2 } });
+    await expect(revokeCredential(db, 'registry_hook', 2, NOW)).rejects.toMatchObject({ statusCode: 404 });
+    // Nor is a row keyed by no id, or one whose value is only text: they too stay as they were found.
+    await db.insert(settings).values([
+      { key: 'registry_hook:0', value: { tokenSha256: hex('a'), userId: 1, operator: false, lastPushAt: null } },
+      { key: 'error_ingest:2', value: 'not json' },
+    ]);
+    for (const [kind, id] of [['registry_hook', 0], ['error_ingest', 2]] as const) {
+      expect(expectSafe(await listCredentials(db, { kind }, NOW)).credentials.map((c) => c.id), `${kind} ${id}`).not.toContain(id);
+      await expect(revokeCredential(db, kind, id, NOW), `${kind} ${id}`).rejects.toMatchObject({ statusCode: 404 });
+    }
+    expect((await db.select().from(settings)).map((s) => s.key).sort()).toEqual([
+      'agent_enrolment_token', 'error_ingest:1', 'error_ingest:2', 'registry_hook:0', 'registry_hook:1', 'registry_hook:2',
+    ]);
+    expect(await db.select().from(apiTokens)).toHaveLength(2);
+  });
+});
+
+describe('DELETE /v1/credentials/:kind/:id', () => {
+  it('withdraws for an operator and answers the fact and the time, never a value', async () => {
+    const server = await app();
+    const res = await server.inject({ method: 'DELETE', url: '/v1/credentials/api_token/1', headers: asUser(1) });
+    expect(res.statusCode).toBe(200);
+    const answer = credentialRevoked.parse(res.json());
+    expect(answer).toMatchObject({ kind: 'api_token', id: 1, name: 'prometheus', state: 'revoked' });
+    expect(JSON.stringify(answer)).not.toContain(SECRET.apiHash);
+    const after = await server.inject({ url: '/v1/credentials?kind=api_token', headers: asUser(1) });
+    expect(expectSafe(after.json()).credentials.map((c) => c.name)).toEqual(['old-ci']);
+  });
+
+  it('writes an audit entry that names the credential and its owner, and no value', async () => {
     const handle = await realDb();
     await seed(handle.db, new Date());
     const server = await buildTestApp({ db: handle.db });
-    // api.ts mounts every module under /v1.
     await server.register(credentialRoutes, { prefix: '/v1/credentials' });
-    return server;
-  }
+    expect((await server.inject({ method: 'DELETE', url: '/v1/credentials/registry_hook/1', headers: asUser(1) })).statusCode).toBe(200);
+    await vi.waitFor(async () => expect(await handle.db.select().from(auditLog)).toHaveLength(1));
+    const [entry] = await handle.db.select().from(auditLog);
+    expect(entry).toMatchObject({ userId: 1, action: 'credential.revoked', entity: 'api', meta: { kind: 'registry_hook', id: 1, ownerId: 2, subjectId: 1 } });
+    for (const value of LEAKS) expect(JSON.stringify(entry), `the audit entry carries ${value.slice(0, 12)}…`).not.toContain(value);
+  });
 
+  it('refuses a member, a signed-out caller and a token that is not an operator', async () => {
+    const server = await app();
+    const url = '/v1/credentials/api_token/1';
+    expect((await server.inject({ method: 'DELETE', url })).statusCode).toBe(401);
+    expect((await server.inject({ method: 'DELETE', url, headers: asUser({ id: 2, isOperator: false }) })).statusCode).toBe(403);
+    const scoped = { 'x-test-user': '1', 'x-test-operator': 'false', 'x-test-token-scopes': 'operator' };
+    expect((await server.inject({ method: 'DELETE', url, headers: scoped })).statusCode).toBe(403);
+    // Nothing was withdrawn behind a refusal.
+    expect(expectSafe((await server.inject({ url: '/v1/credentials?kind=api_token', headers: asUser(1) })).json()).credentials).toHaveLength(2);
+  });
+
+  it('refuses a kind or an id it does not know', async () => {
+    const server = await app();
+    for (const tail of ['nope/1', 'api_token/abc', 'api_token/-1', 'api_token/1.5', 'api_token/']) {
+      const res = await server.inject({ method: 'DELETE', url: `/v1/credentials/${tail}`, headers: asUser(1) });
+      expect(res.statusCode, tail).toBe(400);
+      expect(res.json().error.code, tail).toBe('validation_error');
+    }
+  });
+
+  it('answers not found for what is not listed, and a conflict for what cannot be withdrawn or already is', async () => {
+    const server = await app();
+    const node = await server.inject({ method: 'DELETE', url: '/v1/credentials/node_agent/1', headers: asUser(1) });
+    expect(node.statusCode).toBe(409);
+    expect(node.json().error.code).toBe('credential_not_revocable');
+    const unknown = await server.inject({ method: 'DELETE', url: '/v1/credentials/api_token/999', headers: asUser(1) });
+    expect(unknown.statusCode).toBe(404);
+    const gone = await server.inject({ method: 'DELETE', url: '/v1/credentials/scim_token/2', headers: asUser(1) });
+    expect(gone.statusCode).toBe(409);
+    expect(gone.json().error.code).toBe('credential_already_revoked');
+  });
+});
+
+/** An app with the seeded inventory; the routes read the clock, so this seed is relative to now. */
+async function app() {
+  const handle = await realDb();
+  await seed(handle.db, new Date());
+  const server = await buildTestApp({ db: handle.db });
+  // api.ts mounts every module under /v1.
+  await server.register(credentialRoutes, { prefix: '/v1/credentials' });
+  return server;
+}
+
+describe('GET /v1/credentials', () => {
   it('answers an operator the inventory, and matches what the library answers', async () => {
     const server = await app();
     const res = await server.inject({ url: '/v1/credentials', headers: asUser(1) });

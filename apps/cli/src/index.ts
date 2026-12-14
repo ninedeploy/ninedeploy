@@ -164,7 +164,7 @@ import { approvalsDecide, approvalsList, lanesList, lanesSwitch } from './comman
 import { ciDecide, ciJobsList, ciLog, ciPipelineSet, ciPipelineShow, ciRun, ciRunnersAdd, ciRunnersList, ciRunnersRevoke } from './commands/ci.js';
 import { logsAnalyze } from './commands/aiLogs.js';
 import { deploysDiagnose } from './commands/aiDiagnose.js';
-import { credentialsList } from './commands/credentials.js';
+import { credentialsList, credentialsRevoke } from './commands/credentials.js';
 
 const program = new Command();
 
@@ -1731,6 +1731,12 @@ credentials
   .option('--state <state>', `One state: ${credentialStates.options.join(', ')}`)
   .option('--json', 'Print raw JSON')
   .action((opts: { kind?: string; state?: string; json?: boolean }) => credentialsList(getClient(), opts));
+credentials
+  .command('revoke <kind> <id>')
+  .description('Withdraw a credential, whoever it belongs to; the panel does not re-issue it. <id> is the id the list shows (the service’s id for its secrets)')
+  .option('-y, --yes', 'Withdraw without typing the word')
+  .option('--json', 'Print raw JSON')
+  .action((kind: string, id: string, opts: { yes?: boolean; json?: boolean }) => credentialsRevoke(getClient(), kind, id, opts));
 /* v8 ignore stop */
 
 // ── Banner on bare `ninedeploy` ───────────────────────────────────────────

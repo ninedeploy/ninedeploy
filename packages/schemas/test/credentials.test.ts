@@ -3,6 +3,8 @@ import {
   credentialInventory,
   credentialKinds,
   credentialListQuery,
+  credentialRefParams,
+  credentialRevoked,
   credentialRotation,
   credentialStates,
   credentialSummary,
@@ -25,6 +27,7 @@ const view = {
   ageDays: 40,
   state: 'active',
   rotation: 'owner',
+  revocable: true,
 };
 const counts = { api_token: 1, scim_token: 0, ci_runner: 0, node_agent: 0, registry_hook: 0, error_ingest: 0, deploy_hook: 0, status_badge: 0, agent_enrolment: 0 };
 const summary = { total: 1, active: 1, expired: 0, revoked: 0, pending: 0, byKind: counts };
@@ -39,7 +42,7 @@ describe('credential inventory contracts', () => {
   });
 
   it('accepts a view without an owner, a subject, scopes or a recorded time', () => {
-    const bare = { kind: 'status_badge', id: 1, name: 'api', owner: null, subject: { id: 1, name: 'api', kind: 'service' }, createdAt: null, lastUsedAt: null, expiresAt: null, revokedAt: null, ageDays: null, state: 'active', rotation: 'member' };
+    const bare = { kind: 'status_badge', id: 1, name: 'api', owner: null, subject: { id: 1, name: 'api', kind: 'service' }, createdAt: null, lastUsedAt: null, expiresAt: null, revokedAt: null, ageDays: null, state: 'active', rotation: 'member', revocable: true };
     expect(credentialView.parse(bare)).toEqual(bare);
     expect(credentialView.parse(view)).toEqual(view);
     const workspace = { ...bare, kind: 'scim_token', subject: { id: 1, name: 'Acme', kind: 'workspace' }, rotation: 'operator' };
@@ -84,6 +87,37 @@ describe('credential inventory contracts', () => {
     expect(credentialListQuery.parse({ kind: 'api_token' })).toEqual({ kind: 'api_token' });
     for (const bad of [{ kind: 'nope' }, { state: 'gone' }, { kind: '' }, { kind: ['api_token', 'scim_token'] }]) {
       expect(credentialListQuery.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it('says of each view whether an operator can withdraw it, and never without the word', () => {
+    expect(credentialView.parse({ ...view, revocable: false }).revocable).toBe(false);
+    for (const bad of [{ ...view, revocable: undefined }, { ...view, revocable: 'yes' }, { ...view, revocable: 1 }]) {
+      expect(credentialView.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it('names a credential in a path by its kind and an id of digits only', () => {
+    expect(credentialRefParams.parse({ kind: 'api_token', id: '7' })).toEqual({ kind: 'api_token', id: 7 });
+    expect(credentialRefParams.parse({ kind: 'agent_enrolment', id: '0' })).toEqual({ kind: 'agent_enrolment', id: 0 });
+    for (const bad of [
+      { kind: 'api_token', id: 'abc' },
+      { kind: 'api_token', id: '-1' },
+      { kind: 'api_token', id: '1.5' },
+      { kind: 'api_token', id: '' },
+      { kind: 'api_token', id: '1234567890' },
+      { kind: 'nope', id: '7' },
+      { kind: 'api_token' },
+    ]) {
+      expect(credentialRefParams.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it('answers a withdrawal with the fact and the time, and nothing else', () => {
+    const revoked = { kind: 'api_token', id: 7, name: 'cli', state: 'revoked', revokedAt: at };
+    expect(credentialRevoked.parse(revoked)).toEqual(revoked);
+    for (const bad of [{ ...revoked, state: 'active' }, { ...revoked, revokedAt: null }, { ...revoked, revokedAt: 'now' }, { ...revoked, id: -1 }, { ...revoked, kind: 'password' }]) {
+      expect(credentialRevoked.safeParse(bad).success).toBe(false);
     }
   });
 

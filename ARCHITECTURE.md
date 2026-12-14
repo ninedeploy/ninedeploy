@@ -443,7 +443,7 @@ host-privileged routes, `assertServiceRole` / `assertDatabaseRole` /
 | `/mcp`, `/mcp/policy`, `/oauth` | mcpHttp, mcpOAuth | the remote MCP endpoint, its operator policy, OAuth authorization, token and consent |
 | `/gitops` | instanceGitops | the instance as a file in a repository |
 | `/settings`, `/settings/secret-providers`, `/settings/panel-access` | settings, secretProviders, panelAccess | registration, ACME and DNS, vault, update channel; secret managers; the panel IP allow-list |
-| `/credentials` | credentials | the inventory of every secret the panel issued, for an operator (metadata only) |
+| `/credentials` | credentials | the inventory of every secret the panel issued, for an operator (metadata only), and withdrawing one |
 | `/sso`, `/scim` | sso, scim | the list of configured SSO providers for the sign-in page; SCIM token management (the IdP endpoint itself is at `/scim/v2`) |
 | `/firewall`, `/egress`, `/deploy-freezes`, `/image-scanning` | firewall, egress, deployFreezes, imageScans | UFW rules, per-project egress IPs, deploy freezes, the image-scanning policy |
 | `/config`, `/config-presets`, `/plugins`, `/menus` | configCenter, configPresets, plugins, menus | Config Center, named config bundles, plugin and marketplace management, plugin menus |
@@ -682,7 +682,11 @@ no client address, path or header. See
   hooks, status badges and the node enrolment secret — read from their
   tables (`lib/credentialInventory.ts`): owner, age, last use, expiry and
   state, never a value or a hash. Each row names who replaces it, since
-  the panel has no operator route that rotates a member's credential
+  the panel has no operator route that rotates a member's credential.
+  `DELETE /v1/credentials/:kind/:id` withdraws one by the write its own
+  page makes (`lib/credentialRevoke.ts`): nothing is re-issued, the audit
+  log records the name and the kind, never a value, and a node agent's
+  secret is left alone, since it leaves with its node
 - **2FA**: dependency-free RFC 6238 TOTP (30-second period, ±1 step), the
   secret encrypted at rest and codes **consumed**, so a replay inside the
   drift window fails; one-time recovery codes; a per-workspace policy that
@@ -1286,12 +1290,13 @@ Work that is planned but not implemented, tracked as packages in the
 
 - Panel sign-in (forward auth) on nodes — N11; the design record is `docs/plans/node-forward-auth.md` and the implementation is open
 - Database high availability — N12. Done: major upgrades on nodes and for MongoDB (`lib/nodeDatabaseUpgrade.ts` over `agentOps/databaseUpgrade.ts`, statements by name from `lib/databaseUpgradeSql.ts`), and a standby replica of a PostgreSQL database, on the panel host or on a node (`lib/nodeDatabaseStandby.ts` over `agentOps/databaseStandby.ts`, statements by name from `lib/databaseStandbyNames.ts`), with a manual promotion and an automatic failover (`lib/databaseStandby.ts`: built from the WAL archive, streaming from the primary where the host can — one line in the primary's `pg_hba.conf` from the catalogue's script, `primary_conninfo` in the standby's command and the database's own password as `PGPASSWORD` in its env file, the database's row saying whether it streamed at the last measure; promoted by hand, or by the panel once an admin arms the standby and its primary is gone for two minutes; an armed standby is built again after it takes over; and the volume a promotion left brought back as the standby by `pg_rewind`, with no copy of the data directory). A standby of a Redis or Valkey database is a replica where its database is, on the panel host or on its node, built with nothing copied, promoted by hand or by the automatic failover (`engine/redisStandby.ts`, the journal `lib/cacheStandby.ts` over the engine-neutral `lib/standbyJournal.ts`, whose watch of an armed standby's primary the PostgreSQL journal shares; on a node the hands of `lib/nodeCacheStandby.ts` through the agent's `db.standby` `command`, the catalogue's commands by name, the password in the docker client's environment). Synchronous replication is opt-in per standby of every engine (`lib/standbyJournal.ts` `SyncHands` and `keepSynchronous`: the pass asks the database what it holds and tells it only when it differs from the row and the link; a PostgreSQL primary by `ALTER SYSTEM`, a Redis or Valkey database by `CONFIG SET`, told again after a restart that forgot it). Open: a standby on another host than its database.
-- Preview database copies only for PostgreSQL and the Redis family on the
-  panel host — N13
+- No masking in a preview database copy, and no rule yet for who may copy
+  real data; the copies exist for PostgreSQL, the Redis family, MySQL,
+  MariaDB and MongoDB, on the panel host and on a node — N13
 - GitOps covers projects, services, domains and grants and never deletes;
   recorded Compose releases refuse external inputs — N14
 - No application log history across deploys, source maps or traces — N15
-- No rotation or revocation an operator does from the credential inventory, and no guidance for a credential issued outside the panel — N16
+- No rotation an operator does from the credential inventory (one is withdrawn there, never re-issued by an operator), and no guidance for a credential issued outside the panel — N16
 - No workspace quotas — N17
 - Desktop installers are unsigned and Keychain sign-in is unverified on a
   real Mac; cloud provisioning is not accepted on live provider accounts — N18

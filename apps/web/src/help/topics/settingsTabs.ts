@@ -78,6 +78,7 @@ export const SETTINGS_TAB_TOPICS: Record<string, HelpTopic> = {
           'One list of every token, key and secret the panel issued, for every member and service: API tokens, SCIM tokens, CI runners, node agents, registry webhooks, error-ingest keys, deploy hooks, status badges and the node enrolment secret.',
           'Each row shows who made it, how old it is, when it was last used and whether it still works. A value is never shown.',
           'The last column says who can replace it and links to the page where that is done: the member it acts as, any member of its service, or an operator.',
+          'Revoke ends a credential at once, whoever it belongs to. Tell its owner first: the panel does not re-issue it, and the last column says where another is made. A node’s secret is not revoked here; it leaves with its node.',
         ],
         tip: 'Start with the oldest and with the ones never used: a credential nobody remembers is the one to replace first.',
       },

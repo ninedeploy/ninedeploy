@@ -1,8 +1,12 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import type { CredentialInventory, CredentialView } from '@ninedeploy/schemas';
-import { credentialsList } from '../src/commands/credentials.js';
+import { credentialsList, credentialsRevoke } from '../src/commands/credentials.js';
+import { prompt } from '../src/prompts.js';
 
-/** N16: `ninedeploy credentials list`, the inventory of every secret the panel issued. */
+/** N16: `ninedeploy credentials list` and `revoke`: every secret the panel issued, and withdrawing one. */
+
+const prompts = vi.hoisted(() => ({ answer: '' }));
+vi.mock('../src/prompts.js', () => ({ prompt: vi.fn(async () => prompts.answer) }));
 
 const ESC = String.fromCharCode(27);
 const strip = (s: string) => s.replace(new RegExp(`${ESC}\\[[0-9;]*m`, 'g'), '');
@@ -13,7 +17,7 @@ const out = () => strip(logSpy.mock.calls.map((c) => String(c[0])).join('\n'));
 const err = () => strip(errorSpy.mock.calls.map((c) => String(c[0])).join('\n'));
 
 function makeClient() {
-  return { credentials: { list: vi.fn() } };
+  return { credentials: { list: vi.fn(), revoke: vi.fn() } };
 }
 type Client = ReturnType<typeof makeClient>;
 const asClient = (c: Client) => c as never;
@@ -44,6 +48,7 @@ const view = (over: Partial<CredentialView> = {}): CredentialView => ({
   ageDays: 40,
   state: 'active',
   rotation: 'owner',
+  revocable: true,
   ...over,
 });
 
@@ -123,6 +128,92 @@ describe('ninedeploy credentials list', () => {
     await credentialsList(asClient(client));
     // The formatter frames each refusal with "✗"; both reasons reach the console.
     expect(err().match(/Operator access required/g)).toHaveLength(2);
+    expect(process.exitCode).toBe(1);
+  });
+});
+
+describe('ninedeploy credentials revoke', () => {
+  const withdrawn = { kind: 'api_token', id: 3, name: 'cli', state: 'revoked', revokedAt: '2026-12-14T12:00:00.000Z' };
+
+  it('names the credential before the word, and withdraws it once the word is typed', async () => {
+    const client = makeClient();
+    client.credentials.list.mockResolvedValue(inventory([view()]));
+    client.credentials.revoke.mockResolvedValue(withdrawn);
+    prompts.answer = 'revoke';
+    await credentialsRevoke(asClient(client), 'api_token', '3');
+    expect(client.credentials.list).toHaveBeenCalledWith({ kind: 'api_token' });
+    expect(prompt).toHaveBeenCalledWith('Type "revoke" to withdraw "cli" (api_token 3). Anything using it stops working at once.', '');
+    expect(client.credentials.revoke).toHaveBeenCalledWith('api_token', 3);
+    const text = out();
+    expect(text).toContain('"cli" withdrawn');
+    expect(text).toContain('Its owner makes another under Settings → Security → API tokens.');
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('stops when another word is typed', async () => {
+    const client = makeClient();
+    client.credentials.list.mockResolvedValue(inventory([view()]));
+    prompts.answer = 'revok';
+    await credentialsRevoke(asClient(client), 'api_token', '3');
+    expect(client.credentials.revoke).not.toHaveBeenCalled();
+    expect(out()).toContain('Aborted.');
+  });
+
+  it('withdraws without the word with --yes, and says where a service’s secret is made again', async () => {
+    const client = makeClient();
+    client.credentials.list.mockResolvedValue(
+      inventory([view({ kind: 'deploy_hook', id: 4, name: 'api', owner: null, subject: { id: 4, name: 'api', kind: 'service' }, rotation: 'member', ageDays: null, createdAt: null })]),
+    );
+    client.credentials.revoke.mockResolvedValue({ ...withdrawn, kind: 'deploy_hook', id: 4, name: 'api' });
+    await credentialsRevoke(asClient(client), 'deploy_hook', '4', { yes: true });
+    expect(prompt).not.toHaveBeenCalled();
+    expect(client.credentials.revoke).toHaveBeenCalledWith('deploy_hook', 4);
+    expect(out()).toContain('A member of the service makes another on the service’s page.');
+  });
+
+  it('prints the answer as JSON with --json, and nothing else', async () => {
+    const client = makeClient();
+    client.credentials.list.mockResolvedValue(inventory([view()]));
+    client.credentials.revoke.mockResolvedValue(withdrawn);
+    await credentialsRevoke(asClient(client), 'api_token', '3', { yes: true, json: true });
+    expect(logSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(out())).toEqual(withdrawn);
+  });
+
+  it('refuses a kind or an id it does not know before asking the panel', async () => {
+    const client = makeClient();
+    await credentialsRevoke(asClient(client), 'password', '3');
+    await credentialsRevoke(asClient(client), 'api_token', 'abc');
+    expect(client.credentials.list).not.toHaveBeenCalled();
+    expect(err()).toContain('kind must be one of: api_token, scim_token, ci_runner, node_agent, registry_hook, error_ingest, deploy_hook, status_badge, agent_enrolment');
+    expect(err()).toContain('Usage: ninedeploy credentials revoke <kind> <id> [--yes] [--json]');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('says when the panel lists no such credential, and withdraws nothing', async () => {
+    const client = makeClient();
+    client.credentials.list.mockResolvedValue(inventory([]));
+    await credentialsRevoke(asClient(client), 'api_token', '9', { yes: true });
+    expect(client.credentials.revoke).not.toHaveBeenCalled();
+    expect(err()).toContain('No api_token with id 9 on this panel.');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('says what the panel refuses before asking for the word, and asks the panel for nothing', async () => {
+    // A node's secret leaves with its node, and one already revoked is not withdrawn twice.
+    const client = makeClient();
+    client.credentials.list.mockResolvedValue(
+      inventory([
+        view({ kind: 'node_agent', id: 7, name: 'node-a', owner: null, revocable: false, rotation: 'operator' }),
+        view({ kind: 'scim_token', id: 1, name: 'Okta', owner: null, state: 'revoked', revokedAt: '2026-11-01T00:00:00.000Z', revocable: false, rotation: 'operator' }),
+      ]),
+    );
+    await credentialsRevoke(asClient(client), 'node_agent', '7');
+    await credentialsRevoke(asClient(client), 'scim_token', '1');
+    expect(prompt).not.toHaveBeenCalled();
+    expect(client.credentials.revoke).not.toHaveBeenCalled();
+    expect(err()).toContain('A node\'s secret leaves with its node: remove the node under Servers and enrol it again');
+    expect(err()).toContain('This credential is already revoked.');
     expect(process.exitCode).toBe(1);
   });
 });

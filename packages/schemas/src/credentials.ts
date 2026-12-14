@@ -43,10 +43,10 @@ export const credentialStates = z.enum([
 export type CredentialState = z.infer<typeof credentialStates>;
 
 /**
- * Who replaces or withdraws a credential. The panel has no operator route
- * that does it for a member's credential, and the existing service routes
- * make the caller the identity a hook deploys as, so the inventory says
- * where a rotation starts instead of doing it.
+ * Who replaces a credential. The service routes make the caller the
+ * identity a hook deploys as, so replacing a member's credential stays with
+ * the member or with a member of its service; the inventory says where that
+ * starts. Withdrawing one is an operator's (`revocable`).
  */
 export const credentialRotation = z.enum([
   /** Only the member it acts as, from their own API tokens page. */
@@ -89,8 +89,34 @@ export const credentialView = z.object({
   ageDays: z.number().int().nonnegative().nullable(),
   state: credentialStates,
   rotation: credentialRotation,
+  /**
+   * An operator can withdraw it from the inventory. False for a node's
+   * secret, which leaves with its node, and for a credential already
+   * withdrawn or not in use yet.
+   */
+  revocable: z.boolean(),
 });
 export type CredentialView = z.infer<typeof credentialView>;
+
+/** A credential named in a path: its kind, and its id as the inventory lists it. */
+export const credentialRefParams = z.object({
+  kind: credentialKinds,
+  id: z
+    .string()
+    .regex(/^\d{1,9}$/, 'Invalid id parameter')
+    .transform(Number),
+});
+export type CredentialRefParams = z.infer<typeof credentialRefParams>;
+
+/** What withdrawing a credential answers: the fact and when, never a value. */
+export const credentialRevoked = z.object({
+  kind: credentialKinds,
+  id: z.number().int().nonnegative(),
+  name: z.string(),
+  state: z.literal('revoked'),
+  revokedAt: iso,
+});
+export type CredentialRevoked = z.infer<typeof credentialRevoked>;
 
 /** Counted over the whole inventory, whatever the filter asked for. */
 export const credentialSummary = z.object({

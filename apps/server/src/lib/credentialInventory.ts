@@ -26,6 +26,9 @@ import { REGISTRY_HOOK_PREFIX } from './registryHooks.js';
 
 const DAY_MS = 86_400_000;
 
+/** A view before `revocable` is decided, which is the same rule for every kind. */
+type Stored = Omit<CredentialView, 'revocable'>;
+
 /** An ISO string, or null for a missing or unreadable time. */
 const iso = (value: unknown): string | null => {
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString();
@@ -57,7 +60,7 @@ const emptySummary = (): CredentialSummary => ({
   },
 });
 
-async function apiTokenViews(db: DB, now: number): Promise<CredentialView[]> {
+async function apiTokenViews(db: DB, now: number): Promise<Stored[]> {
   const rows = await db
     .select({
       id: apiTokens.id,
@@ -93,7 +96,7 @@ async function apiTokenViews(db: DB, now: number): Promise<CredentialView[]> {
   });
 }
 
-async function scimTokenViews(db: DB, now: number): Promise<CredentialView[]> {
+async function scimTokenViews(db: DB, now: number): Promise<Stored[]> {
   const rows = await db
     .select({
       id: scimTokens.id,
@@ -127,7 +130,7 @@ async function scimTokenViews(db: DB, now: number): Promise<CredentialView[]> {
   });
 }
 
-async function runnerViews(db: DB, now: number): Promise<CredentialView[]> {
+async function runnerViews(db: DB, now: number): Promise<Stored[]> {
   const rows = await db
     .select({
       id: ciRunners.id,
@@ -160,7 +163,7 @@ async function runnerViews(db: DB, now: number): Promise<CredentialView[]> {
   });
 }
 
-async function nodeViews(db: DB, now: number): Promise<CredentialView[]> {
+async function nodeViews(db: DB, now: number): Promise<Stored[]> {
   // A node that waits for approval is never contacted, so its secret is not
   // in use until an operator approves it.
   const rows = await db.select({ id: servers.id, name: servers.name, status: servers.status, createdAt: servers.createdAt, lastSeenAt: servers.lastSeenAt }).from(servers);
@@ -184,7 +187,7 @@ async function nodeViews(db: DB, now: number): Promise<CredentialView[]> {
 }
 
 /** The two secrets that are columns of a service: neither records when it was made. */
-async function serviceColumnViews(db: DB): Promise<CredentialView[]> {
+async function serviceColumnViews(db: DB): Promise<Stored[]> {
   const rows = await db
     .select({
       id: services.id,
@@ -198,7 +201,7 @@ async function serviceColumnViews(db: DB): Promise<CredentialView[]> {
     .leftJoin(users, eq(services.deployHookUserId, users.id))
     .where(or(isNotNull(services.deployHookToken), isNotNull(services.badgeToken)));
   return rows.flatMap((r) => {
-    const out: CredentialView[] = [];
+    const out: Stored[] = [];
     const base = {
       id: r.id,
       name: r.name,
@@ -252,7 +255,7 @@ function idAfter(prefix: string, key: string): number {
 }
 
 /** Registry webhooks and error-ingest keys (settings rows), and the one enrolment secret. */
-async function settingViews(db: DB, now: number): Promise<CredentialView[]> {
+async function settingViews(db: DB, now: number): Promise<Stored[]> {
   const rows = await db
     .select({ key: settings.key, value: settings.value, updatedAt: settings.updatedAt })
     .from(settings)
@@ -263,7 +266,7 @@ async function settingViews(db: DB, now: number): Promise<CredentialView[]> {
         eq(settings.key, ENROLMENT_SETTING_KEY),
       ),
     );
-  const out: CredentialView[] = [];
+  const out: Stored[] = [];
   const hooks: Array<{ serviceId: number; stored: Record<string, unknown> }> = [];
   const ingests: Array<{ serviceId: number; stored: Record<string, unknown> }> = [];
   for (const row of rows) {
@@ -371,8 +374,10 @@ export async function listCredentials(db: DB, query: CredentialListQuery = {}, n
     serviceColumnViews(db),
     settingViews(db, at),
   ]);
+  // A node's secret leaves with its node, and a credential already withdrawn
+  // or not in use yet has nothing left to withdraw.
+  const all: CredentialView[] = groups.flat().map((c) => ({ ...c, revocable: c.kind !== 'node_agent' && c.state !== 'revoked' && c.state !== 'pending' }));
   const summary = emptySummary();
-  const all = groups.flat();
   for (const c of all) {
     summary.total++;
     summary[c.state]++;

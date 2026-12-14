@@ -5,11 +5,16 @@ import { CredentialsCard } from '../src/routes/settings/CredentialsCard.js';
 import { api } from '../src/lib/api.js';
 import { mockOf, renderWithProviders } from './helpers.js';
 
-/** N16: Settings → Security → Credentials, the inventory of every secret the panel issued. */
+/** N16: Settings → Security → Credentials, the inventory of every secret the panel issued, and revoking one. */
 
 vi.mock('../src/lib/api.js', async () => {
   const { createFakeApiModule } = await import('./apiMock.js');
   return createFakeApiModule();
+});
+const toastSpy = vi.hoisted(() => ({ toast: vi.fn() }));
+vi.mock('../src/components/Toast.js', async () => {
+  const actual = await vi.importActual<typeof import('../src/components/Toast.js')>('../src/components/Toast.js');
+  return { ...actual, useToast: () => toastSpy };
 });
 
 const DAY = 86400000;
@@ -19,7 +24,7 @@ const operator = { id: 1, email: 'operator@example.test' };
 const acme = { id: 1, name: 'Acme', kind: 'workspace' as const };
 const view = (over: Partial<CredentialView> = {}): CredentialView => ({
   kind: 'api_token', id: 3, name: 'cli', owner: member, subject: null, scopes: ['read'],
-  createdAt: ago(40), lastUsedAt: ago(1), expiresAt: null, revokedAt: null, ageDays: 40, state: 'active', rotation: 'owner',
+  createdAt: ago(40), lastUsedAt: ago(1), expiresAt: null, revokedAt: null, ageDays: 40, state: 'active', rotation: 'owner', revocable: true,
   ...over,
 });
 const service = (name: string) => ({ id: 4, name, kind: 'service' as const });
@@ -28,9 +33,9 @@ const ROWS: CredentialView[] = [
   view({ id: 1, name: 'prometheus', scopes: ['nd://scope/read/metrics'] }),
   view({ id: 2, name: 'old-ci', state: 'expired', expiresAt: ago(3), lastUsedAt: null }),
   view({ kind: 'scim_token', id: 1, name: 'Okta', owner: null, subject: acme, rotation: 'operator', ...none }),
-  view({ kind: 'scim_token', id: 2, name: 'Entra', owner: null, subject: acme, state: 'revoked', revokedAt: ago(10), rotation: 'operator', ...none }),
+  view({ kind: 'scim_token', id: 2, name: 'Entra', owner: null, subject: acme, state: 'revoked', revokedAt: ago(10), rotation: 'operator', revocable: false, ...none }),
   view({ kind: 'ci_runner', id: 1, name: 'linux-1', owner: operator, rotation: 'operator', ...none }),
-  view({ kind: 'node_agent', id: 2, name: 'node-b', owner: null, state: 'pending', lastUsedAt: null, rotation: 'operator', ...none }),
+  view({ kind: 'node_agent', id: 2, name: 'node-b', owner: null, state: 'pending', lastUsedAt: null, rotation: 'operator', revocable: false, ...none }),
   view({ kind: 'registry_hook', id: 4, name: 'web', owner: member, subject: service('web'), rotation: 'member', ...none }),
   view({ kind: 'error_ingest', id: 4, name: 'web', owner: null, subject: service('web'), lastUsedAt: null, rotation: 'member', ...none }),
   view({ kind: 'deploy_hook', id: 4, name: 'web', owner: member, subject: service('web'), createdAt: null, ageDays: null, lastUsedAt: null, rotation: 'member', ...none }),
@@ -52,16 +57,19 @@ const NONE: CredentialInventory = {
   },
 };
 
-/** The guidance in a row's last cell, as one string. */
+/** The guidance in a row's last text column, as one string; the cell after it holds Revoke. */
 const howToReplace = (table: HTMLElement, name: string) => {
   const row = within(table).getAllByRole('row').find((r) => r.textContent?.includes(name));
   if (!row) throw new Error(`no row for ${name}`);
-  return within(row).getAllByRole('cell').at(-1)?.textContent ?? '';
+  return within(row).getAllByRole('cell').at(-2)?.textContent ?? '';
 };
+
+const REVOKED = { kind: 'api_token', id: 1, name: 'prometheus', state: 'revoked', revokedAt: '2026-12-14T12:00:00.000Z' };
 
 beforeEach(() => {
   vi.clearAllMocks();
   mockOf(api.credentials.list).mockResolvedValue(INVENTORY);
+  mockOf(api.credentials.revoke).mockResolvedValue(REVOKED);
 });
 
 describe('CredentialsCard', () => {
@@ -70,7 +78,7 @@ describe('CredentialsCard', () => {
     const table = await screen.findByRole('table');
     expect(within(table).getAllByRole('row')).toHaveLength(12);
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
-      'Credential', 'Of', 'Owner', 'Age', 'Last used', 'Expires', 'State', 'How to replace it',
+      'Credential', 'Of', 'Owner', 'Age', 'Last used', 'Expires', 'State', 'How to replace it', 'Revoke',
     ]);
     expect(within(table).getByText('prometheus').nextSibling?.textContent).toBe('API token');
     expect(within(table).getByText('linux-1').nextSibling?.textContent).toBe('CI runner');
@@ -167,5 +175,56 @@ describe('CredentialsCard', () => {
     renderWithProviders(<CredentialsCard />);
     expect(screen.queryByRole('table')).toBeNull();
     expect(screen.queryByText('The panel has issued no credential.')).toBeNull();
+  });
+
+  it('offers Revoke on every credential an operator can revoke, and on no other', async () => {
+    renderWithProviders(<CredentialsCard />);
+    const table = await screen.findByRole('table');
+    // An expired token goes too; a credential already revoked and a node's secret, which leaves with its node, do not.
+    expect(within(table).getAllByRole('button', { name: /^Revoke / }).map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Revoke prometheus', 'Revoke old-ci', 'Revoke Okta', 'Revoke linux-1', 'Revoke web', 'Revoke web', 'Revoke web', 'Revoke web', 'Revoke Node enrolment',
+    ]);
+    expect(within(table).queryByRole('button', { name: 'Revoke Entra' })).toBeNull();
+    expect(within(table).queryByRole('button', { name: 'Revoke node-b' })).toBeNull();
+  });
+
+  it('revokes only after confirming, says what it means, and reads the list again', async () => {
+    renderWithProviders(<CredentialsCard />);
+    const table = await screen.findByRole('table');
+    fireEvent.click(within(table).getByRole('button', { name: 'Revoke prometheus' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('Revoke this credential?');
+    expect(dialog).toHaveTextContent('Anything using it stops working at once.');
+    expect(dialog).toHaveTextContent('The panel does not re-issue it; the last column says where another is made.');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(api.credentials.revoke).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    fireEvent.click(within(table).getByRole('button', { name: 'Revoke prometheus' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Revoke' }));
+    await waitFor(() => expect(api.credentials.revoke).toHaveBeenCalledWith('api_token', 1));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('“prometheus” is revoked.', 'success'));
+    await waitFor(() => expect(api.credentials.list).toHaveBeenCalledTimes(2));
+  });
+
+  it('says what revoking a service’s secret means, and shows the panel’s refusal', async () => {
+    mockOf(api.credentials.revoke).mockRejectedValue(new Error('This credential is already revoked'));
+    renderWithProviders(<CredentialsCard />);
+    const table = await screen.findByRole('table');
+    // Four rows are named "web"; the registry webhook's is the first.
+    fireEvent.click(within(table).getAllByRole('button', { name: 'Revoke web' })[0]!);
+    expect(screen.getByRole('dialog')).toHaveTextContent('Pushes no longer redeploy the service.');
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Revoke' }));
+    await waitFor(() => expect(api.credentials.revoke).toHaveBeenCalledWith('registry_hook', 4));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('This credential is already revoked', 'error'));
+  });
+
+  it('falls back to its own words when the refusal carries none', async () => {
+    mockOf(api.credentials.revoke).mockRejectedValue(new Error(''));
+    renderWithProviders(<CredentialsCard />);
+    const table = await screen.findByRole('table');
+    fireEvent.click(within(table).getByRole('button', { name: 'Revoke linux-1' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Revoke' }));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not revoke the credential', 'error'));
   });
 });

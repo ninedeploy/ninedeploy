@@ -62,6 +62,8 @@ it('routes deployment management, identity and instance operations with their in
     [() => api.credentials.list({ kind: 'api_token' }), 'GET', '/v1/credentials?kind=api_token'],
     [() => api.credentials.list({ state: 'revoked' }), 'GET', '/v1/credentials?state=revoked'],
     [() => api.credentials.list({ kind: 'api_token', state: 'active' }), 'GET', '/v1/credentials?kind=api_token&state=active'],
+    [() => api.credentials.revoke('api_token', 7), 'DELETE', '/v1/credentials/api_token/7'],
+    [() => api.credentials.revoke('agent_enrolment', 0), 'DELETE', '/v1/credentials/agent_enrolment/0'],
   ];
   for (const [invoke, method, path, body] of cases) {
     await expect(invoke()).resolves.toEqual({ ok: true });

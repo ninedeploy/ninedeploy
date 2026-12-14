@@ -3,6 +3,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { desc, eq } from 'drizzle-orm';
 import { deployments, services } from '@ninedeploy/db';
 import { audit } from '../lib/audit.js';
+import { disableBadge } from '../lib/credentialRevoke.js';
 import { parseId } from '../lib/errors.js';
 import { panelOrigin } from '../lib/panelOrigin.js';
 import { assertServiceRole } from '../lib/resourceAccess.js';
@@ -102,7 +103,7 @@ export const serviceBadgeRoutes: FastifyPluginAsync = async (app) => {
   app.delete('/:id/badge', async (req) => {
     const svc = await loadServiceForUser(app.db, parseId((req.params as { id: string }).id), req.user!);
     await assertServiceRole(app.db, svc, req.user!, 'member');
-    await app.db.update(services).set({ badgeToken: null }).where(eq(services.id, svc.id));
+    await disableBadge(app.db, svc.id);
     void audit(app.db, req.user!.id, 'service.badge.disable', svc.name, { serviceId: svc.id });
     return view(null);
   });

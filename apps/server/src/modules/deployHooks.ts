@@ -3,6 +3,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { deployments, services, users } from '@ninedeploy/db';
 import { audit } from '../lib/audit.js';
+import { disableDeployHook } from '../lib/credentialRevoke.js';
 import { enqueueUserDeploy } from '../lib/deployQueue.js';
 import { notFound, parseId } from '../lib/errors.js';
 import { assertMayDeployStoredService } from '../lib/hostPrivilege.js';
@@ -65,7 +66,7 @@ export const serviceDeployHookRoutes: FastifyPluginAsync = async (app) => {
   app.delete('/:id/deploy-hook', async (req) => {
     const svc = await loadServiceForUser(app.db, parseId((req.params as { id: string }).id), req.user!);
     await assertServiceRole(app.db, svc, req.user!, 'member');
-    await app.db.update(services).set({ deployHookToken: null, deployHookUserId: null, deployHookOperator: false }).where(eq(services.id, svc.id));
+    await disableDeployHook(app.db, svc.id);
     void audit(app.db, req.user!.id, 'service.deploy_hook.disable', svc.name, { serviceId: svc.id });
     return view(null, false);
   });

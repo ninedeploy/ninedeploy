@@ -571,6 +571,9 @@ function paramValue(url: string, param: string, r: Res): string {
     // 0.16.3 file mounts: no file is seeded (the write route makes its own).
     case 'fileId':
       return '999999';
+    // N16: a kind of the inventory; the id after it is unknown (no credential 999999 is seeded).
+    case 'kind':
+      return 'api_token';
     case '*':
       return '';
     case 'id': {
@@ -1162,8 +1165,9 @@ export const MATRIX: Record<string, Rule> = {
   'GET /v1/scim/tokens': R('operator', { note: 'SCIM tokens carry a workspace, but managing them is operator-only' }),
   'POST /v1/scim/tokens': R('operator', { note: 'SCIM tokens carry a workspace, but managing them is operator-only' }),
   'DELETE /v1/scim/tokens/:id': R('operator', { note: 'SCIM tokens carry a workspace, but managing them is operator-only' }),
-  // N16: metadata of every credential on the instance, so operator-only.
+  // N16: metadata of every credential on the instance, so operator-only; withdrawing one is too.
   'GET /v1/credentials': OP,
+  'DELETE /v1/credentials/:kind/:id': R('operator', { allow404: 'no credential 999999 is seeded; the writes are covered by test/credentials.test.ts' }),
   'GET /v1/servers': OP,
   'POST /v1/servers': OP,
   'DELETE /v1/servers/:id': OP,

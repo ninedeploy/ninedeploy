@@ -24,6 +24,7 @@ DELETE /v1/cloud/vultr/token operator -
 DELETE /v1/config-presets/:id operator nd://scope/write/config
 DELETE /v1/config/:key operator nd://scope/write/config
 DELETE /v1/containers/:container/files operator -
+DELETE /v1/credentials/:kind/:id operator -
 DELETE /v1/databases/:id admin nd://scope/write/databases
 DELETE /v1/databases/:id/imports/:importId admin nd://scope/write/databases
 DELETE /v1/databases/:id/public-access operator nd://scope/write/databases

@@ -480,9 +480,9 @@ describe('program registration', () => {
     // A1: `import` with `plan <source>`.
     // O2: `databases upgrade` with status, start, rollback and finalize.
     // N12: `databases version` with show and set; `databases standby` with status, create, auto-failover, sync, waits, remove, promote, finalize and rewind.
-    // N16: `credentials` with `list`.
-    expect(h.FakeCommand.instances).toHaveLength(373);
-    expect(findCommand('credentials').children.map((c) => c.cmdName)).toEqual(['list']);
+    // N16: `credentials` with `list` and `revoke`.
+    expect(h.FakeCommand.instances).toHaveLength(374);
+    expect(findCommand('credentials').children.map((c) => c.cmdName)).toEqual(['list', 'revoke <kind> <id>']);
     expect(findCommand('ci').children.map((c) => c.cmdName)).toEqual([
       'runners', 'pipeline <service>', 'set <service> <file>', 'jobs <service>', 'run <service>', 'log <service> <job>', 'approve <service> <job>', 'cancel <service> <job>',
     ]);

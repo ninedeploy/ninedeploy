@@ -98,10 +98,10 @@ async function touchRunner(db: DB, runner: Runner, version?: string): Promise<vo
 }
 
 /** Revoke a runner: its token stops working and its running attempts are lost (and requeued) at once. */
-export async function revokeRunner(db: DB, runnerId: number): Promise<boolean> {
+export async function revokeRunner(db: DB, runnerId: number, now = new Date()): Promise<boolean> {
   const done = await db
     .update(ciRunners)
-    .set({ revokedAt: new Date() })
+    .set({ revokedAt: now })
     .where(and(eq(ciRunners.id, runnerId), sql`${ciRunners.revokedAt} IS NULL`));
   if (affected(done) !== 1) return false;
   const running = await db.query.ciAttempts.findMany({
