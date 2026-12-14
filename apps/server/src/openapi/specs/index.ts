@@ -21,6 +21,7 @@ import { terminalSpecs } from './terminals.js';
 import { trafficSpecs } from './traffic.js';
 import { multiNodeSpecs } from './multiNode.js';
 import { uptimeSpecs } from './uptime.js';
+import { credentialsSpecs } from './credentials.js';
 
 /**
  * `ROUTE_SPECS`: every route's OpenAPI description, aggregated from one
@@ -73,6 +74,8 @@ export const SPEC_FRAGMENTS: Record<string, RouteSpecMap> = {
   multiNode: multiNodeSpecs,
   // 0.16.8 uptime monitors and status pages.
   uptime: uptimeSpecs,
+  // N16: the inventory of every secret the panel issued.
+  credentials: credentialsSpecs,
 };
 
 export const ROUTE_SPECS: RouteSpecMap = mergeSpecFragments(SPEC_FRAGMENTS);

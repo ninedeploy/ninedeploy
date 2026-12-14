@@ -58,6 +58,10 @@ it('routes deployment management, identity and instance operations with their in
     [() => api.gitops.plan(), 'POST', '/v1/gitops/plan'],
     [() => api.gitops.apply(), 'POST', '/v1/gitops/apply'],
     [() => api.gitops.export(), 'GET', '/v1/gitops/export?format=json'],
+    [() => api.credentials.list(), 'GET', '/v1/credentials'],
+    [() => api.credentials.list({ kind: 'api_token' }), 'GET', '/v1/credentials?kind=api_token'],
+    [() => api.credentials.list({ state: 'revoked' }), 'GET', '/v1/credentials?state=revoked'],
+    [() => api.credentials.list({ kind: 'api_token', state: 'active' }), 'GET', '/v1/credentials?kind=api_token&state=active'],
   ];
   for (const [invoke, method, path, body] of cases) {
     await expect(invoke()).resolves.toEqual({ ok: true });

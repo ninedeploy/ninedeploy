@@ -16,7 +16,8 @@ import { readOwnedSettingJson } from './ownedSettingSchemas.js';
  * The key is stored hashed in the settings row `error_ingest:<serviceId>`.
  */
 
-const keyName = (serviceId: number) => `error_ingest:${serviceId}`;
+export const ERROR_INGEST_PREFIX = 'error_ingest:';
+const keyName = (serviceId: number) => `${ERROR_INGEST_PREFIX}${serviceId}`;
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 interface StoredKey {

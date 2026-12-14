@@ -11,6 +11,7 @@ import { AutoUrlCard } from './AutoUrlCard.js';
 import { HostIpsCard } from './HostIpsCard.js';
 import { EgressIpCard } from './EgressIpCard.js';
 import { ApiTokensCard } from './ApiTokensCard.js';
+import { CredentialsCard } from './CredentialsCard.js';
 import { McpRemoteCard } from './McpRemoteCard.js';
 import { PanelAccessCard } from './PanelAccessCard.js';
 
@@ -93,6 +94,8 @@ export function SecuritySection() {
     <>
       {/* 0.16.3: every user's own tokens; the docs have pointed here since 0.10. */}
       <ApiTokensCard />
+      {/* N16: every secret the panel issued, across every member and service. */}
+      {isOperator && <CredentialsCard />}
       {/* R4: remote MCP over HTTP, with the tokens above. */}
       {isOperator && <McpRemoteCard />}
       {/* O4: who may sign in to the panel at all. */}

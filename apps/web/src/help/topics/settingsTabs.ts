@@ -73,6 +73,15 @@ export const SETTINGS_TAB_TOPICS: Record<string, HelpTopic> = {
         tip: 'See a session you cannot place? Revoke it and change your password — then check the Activity ledger for what that session did.',
       },
       {
+        heading: 'Credentials (operators)',
+        bullets: [
+          'One list of every token, key and secret the panel issued, for every member and service: API tokens, SCIM tokens, CI runners, node agents, registry webhooks, error-ingest keys, deploy hooks, status badges and the node enrolment secret.',
+          'Each row shows who made it, how old it is, when it was last used and whether it still works. A value is never shown.',
+          'The last column says who can replace it and links to the page where that is done: the member it acts as, any member of its service, or an operator.',
+        ],
+        tip: 'Start with the oldest and with the ones never used: a credential nobody remembers is the one to replace first.',
+      },
+      {
         heading: 'Terminals (operators)',
         bullets: [
           'Host shells are off by default. Turning them on asks for your password, and so does every host shell session.',

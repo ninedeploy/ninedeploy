@@ -1,6 +1,6 @@
 # Current implementation and acceptance status
 
-Snapshot: **December 14, 2026**. The published base is **0.22.1**, tagged at `7c0f41d618880dc9114600766f0c2256df0f6e1a` and published on December 10, 2026. `main` was `d91aef26eb470492e021319de915202532930784` when these facts were read, and eleven commits follow the tag: [the commits after 0.22.1](#the-commits-after-0221). No tag or release carries them. The stable channel offers **0.22.0**. Work that exists only in an uncommitted working tree is not described here.
+Snapshot: **December 14, 2026**. The published base is **0.22.1**, tagged at `7c0f41d618880dc9114600766f0c2256df0f6e1a` and published on December 10, 2026. `main` was `d91aef26eb470492e021319de915202532930784` when these facts were read; fourteen commits follow the tag, the three after it included: [the commits after 0.22.1](#the-commits-after-0221). No tag or release carries them. The stable channel offers **0.22.0**. Work that exists only in an uncommitted working tree is not described here.
 
 This is the current status summary. [SUPPORT_MATRIX.md](SUPPORT_MATRIX.md) is generated from the same evaluators and guards used by service settings, database APIs, preview creation and build admission. Older roadmap and acceptance documents retain their dated evidence; their open-item lists and numerical inventories describe their original checkpoint.
 
@@ -43,7 +43,7 @@ Reconciled on December 13, 2026. This is the one list. The plans keep the eviden
 | S5 | Hot or relational settings state, moved into columns or tables. Done on December 11, 2026 (unreleased): panel sign-in is `domains.forward_auth`, carried from its `forward_auth:<domainId>` row by migration `0135_domain_forward_auth`, so it goes with the domain and the verify endpoint reads it from the row it already loads; migration `0136_drop_forward_auth_rows` deletes the old rows (`c6e4e906`), so the column is the only store and no path reads a fallback. Measured before: 0.135 ms of the 0.408 ms a protected request's reads took, and 0.59 ms of a render's prefix read (300 services, 600 domains, 2,500 settings rows); after the delete, the render's prefix read is 0.90 ms against 1.80 ms. Maintenance, error pages and compose routes stay as declared rows: their one key-range read costs 1.27 ms of a render whose two entity selects cost 17.8 ms, and an owner's delete removes all three prefixes. The error pages' HTML left that read for `error_page_html:<id>:<status>` (`44056966`): 8.1 ms became 1.2 ms of a render at 100 services with three 32 KiB pages. |
 | N20 | Declared shapes for the about 54 singleton settings keys. |
 | N15 | Deployment-linked logs, source maps for error ingest, then OTLP tracing. |
-| N16, O5 | A metrics-only token; a credential inventory with guided rotation. The token is done on December 14, 2026 (unreleased): the scope `nd://scope/read/metrics` reads `GET /v1/stats/prometheus` and reaches nothing else; only an instance operator can issue it, and the export answers it while its owner is an operator. Settings → Security → API tokens offers it as **Metrics only**, and the API and the CLI take the scope. Before it the guide asked for an operator's credential in the scraper. Left: the credential inventory with guided rotation. |
+| N16, O5 | A metrics-only token; a credential inventory with guided rotation. The token is done on December 14, 2026 (unreleased): the scope `nd://scope/read/metrics` reads `GET /v1/stats/prometheus` and reaches nothing else; only an instance operator can issue it, and the export answers it while its owner is an operator. Settings → Security → API tokens offers it as **Metrics only**, and the API and the CLI take the scope. Before it the guide asked for an operator's credential in the scraper. The inventory is done the same day (unreleased): `GET /v1/credentials` answers an operator every API token, SCIM token, CI runner, node agent, registry webhook, error-ingest key, deploy hook, status badge and the node enrolment secret with its owner, age, last use and state, and with `rotation`, which says who replaces it. Settings → Security → **Credentials** shows the list with filters and a link to where each one is replaced; the SDK reads it as `credentials.list()` and the CLI as `ninedeploy credentials list`. No value and no hash is ever answered. Left: rotation and revocation an operator does from the inventory, and guidance for a credential issued outside the panel. |
 | N17 | Workspace quotas and a billing export, for agencies. |
 | X4 | Network policy per project and environment. |
 | O3 | What keeps serving while the panel is down, written as a set. A standby is undecided. |
@@ -373,7 +373,7 @@ The Release workflow's smokes run in thirteen cohorts, each holding one theme, a
 
 ## The commits after 0.22.1
 
-Eleven commits follow `v0.22.1` on `main` (`d91aef26`), and no tag or release carries them. The hosted runs of `6b5599ca` are above; the last two only change this document. The sections for 0.22.2 and 0.23.0 do not exist yet.
+Fourteen commits follow `v0.22.1` on `main`, and no tag or release carries them; the last row is the commit that carries this paragraph. The hosted runs of `6b5599ca` and of `6828898c` are in the table. `bd022115`, `d91aef26` and `7cf084d8` only change this document. The sections for 0.22.2 and 0.23.0 do not exist yet.
 
 | Commit | Date | What it changed | Evidence |
 |---|---|---|---|
@@ -388,6 +388,9 @@ Eleven commits follow `v0.22.1` on `main` (`d91aef26`), and no tag or release ca
 | `6b5599ca` | December 13 | The architecture names four server test processes, and the CI run of the cap change logs 4 processes over 16 chunks. | CI [49098447340](https://github.com/ninedeploy/ninedeploy/actions/runs/49098447340). |
 | `bd022115` | December 14 | This document named the nine commits after 0.22.1. | Its own diff. |
 | `d91aef26` | December 14 | This document read `main` at the commit it described. | Its own diff. |
+| `7cf084d8` | December 14 | This document recorded what the releases showed. | Its own diff. |
+| `6828898c` | December 14 | N16's first slice: a token whose scope is `nd://scope/read/metrics` reads the Prometheus export and nothing else, and only an operator issues it. | CI [49256886894](https://github.com/ninedeploy/ninedeploy/actions/runs/49256886894), green. |
+| this commit | December 14 | N16's second slice: `GET /v1/credentials` lists every secret the panel issued for an operator, with the Settings card, the SDK method and the CLI command. | `test/credentials.test.ts` on a real database; the N16 row above. |
 
 ## The stable channel
 

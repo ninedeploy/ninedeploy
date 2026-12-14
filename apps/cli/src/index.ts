@@ -2,6 +2,7 @@
 import { volumeFilesList, volumeFileRead, volumeFileWrite, volumeFileMkdir, volumeFileDelete, type VolumeFileOptions } from './commands/volumeFiles.js';
 import { createRequire } from 'node:module';
 import { Command } from 'commander';
+import { credentialKinds, credentialStates } from '@ninedeploy/schemas';
 import { getClient } from './client.js';
 import { loadConfig, saveConfig } from './config.js';
 import { banner, error } from './lib/format.js';
@@ -163,6 +164,7 @@ import { approvalsDecide, approvalsList, lanesList, lanesSwitch } from './comman
 import { ciDecide, ciJobsList, ciLog, ciPipelineSet, ciPipelineShow, ciRun, ciRunnersAdd, ciRunnersList, ciRunnersRevoke } from './commands/ci.js';
 import { logsAnalyze } from './commands/aiLogs.js';
 import { deploysDiagnose } from './commands/aiDiagnose.js';
+import { credentialsList } from './commands/credentials.js';
 
 const program = new Command();
 
@@ -1718,6 +1720,18 @@ templates
       write: Boolean(opts.write),
     }),
   );
+
+// ── N16: the inventory of every secret the panel issued ──────────────────
+/* v8 ignore start -- exercised by test/credentials.test.ts. */
+const credentials = program.command('credentials').description('Every token, key and secret the panel issued (operator)');
+credentials
+  .command('list')
+  .description('List every credential with its owner, age, last use and state; no value is ever printed')
+  .option('--kind <kind>', `One kind: ${credentialKinds.options.join(', ')}`)
+  .option('--state <state>', `One state: ${credentialStates.options.join(', ')}`)
+  .option('--json', 'Print raw JSON')
+  .action((opts: { kind?: string; state?: string; json?: boolean }) => credentialsList(getClient(), opts));
+/* v8 ignore stop */
 
 // ── Banner on bare `ninedeploy` ───────────────────────────────────────────
 if (process.argv.length <= 2) {

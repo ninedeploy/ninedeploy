@@ -420,6 +420,8 @@ describe('program registration', () => {
       'ci',
       'doctor',
       'sources', 'github-app', 'deploy', 'webhooks', 'firewall', 'manifest',
+      // N16: the inventory of every secret the panel issued.
+      'credentials',
     ]);
     expect(findCommand('server').children).toHaveLength(4);
     // 0.13: + `services github <id>`.
@@ -478,7 +480,9 @@ describe('program registration', () => {
     // A1: `import` with `plan <source>`.
     // O2: `databases upgrade` with status, start, rollback and finalize.
     // N12: `databases version` with show and set; `databases standby` with status, create, auto-failover, sync, waits, remove, promote, finalize and rewind.
-    expect(h.FakeCommand.instances).toHaveLength(371);
+    // N16: `credentials` with `list`.
+    expect(h.FakeCommand.instances).toHaveLength(373);
+    expect(findCommand('credentials').children.map((c) => c.cmdName)).toEqual(['list']);
     expect(findCommand('ci').children.map((c) => c.cmdName)).toEqual([
       'runners', 'pipeline <service>', 'set <service> <file>', 'jobs <service>', 'run <service>', 'log <service> <job>', 'approve <service> <job>', 'cancel <service> <job>',
     ]);

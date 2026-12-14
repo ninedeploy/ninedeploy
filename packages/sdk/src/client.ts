@@ -21,6 +21,7 @@ import { logsApi, type LogsApi } from './resources/logs.js';
 import { terminalsApi, type TerminalsApi } from './resources/terminals.js';
 import { uptimeApi, type UptimeApi } from './resources/uptime.js';
 import { ciApi, type CiApi } from './resources/ci.js';
+import { credentialsApi, type CredentialsApi } from './resources/credentials.js';
 
 export interface NineDeployClient
   extends AuthApi,
@@ -41,7 +42,8 @@ export interface NineDeployClient
     LogsApi,
     TerminalsApi,
     UptimeApi,
-    CiApi {}
+    CiApi,
+    CredentialsApi {}
 
 /**
  * Create a typed NineDeploy API client. Used by both the web dashboard and the CLI.
@@ -72,5 +74,6 @@ export function createClient(opts: NineDeployClientOptions): NineDeployClient {
     ...terminalsApi(t),
     ...uptimeApi(t),
     ...ciApi(t),
+    ...credentialsApi(t),
   };
 }

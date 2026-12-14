@@ -443,6 +443,7 @@ host-privileged routes, `assertServiceRole` / `assertDatabaseRole` /
 | `/mcp`, `/mcp/policy`, `/oauth` | mcpHttp, mcpOAuth | the remote MCP endpoint, its operator policy, OAuth authorization, token and consent |
 | `/gitops` | instanceGitops | the instance as a file in a repository |
 | `/settings`, `/settings/secret-providers`, `/settings/panel-access` | settings, secretProviders, panelAccess | registration, ACME and DNS, vault, update channel; secret managers; the panel IP allow-list |
+| `/credentials` | credentials | the inventory of every secret the panel issued, for an operator (metadata only) |
 | `/sso`, `/scim` | sso, scim | the list of configured SSO providers for the sign-in page; SCIM token management (the IdP endpoint itself is at `/scim/v2`) |
 | `/firewall`, `/egress`, `/deploy-freezes`, `/image-scanning` | firewall, egress, deployFreezes, imageScans | UFW rules, per-project egress IPs, deploy freezes, the image-scanning policy |
 | `/config`, `/config-presets`, `/plugins`, `/menus` | configCenter, configPresets, plugins, menus | Config Center, named config bundles, plugin and marketplace management, plugin menus |
@@ -675,6 +676,13 @@ no client address, path or header. See
   `GET /v1/stats/prometheus` and nothing else; only an operator can issue it,
   and the export asks on every scrape that its owner is still an operator
   (`lib/auth.ts`, `isInstanceOperator`)
+- **The credential inventory**: `GET /v1/credentials` answers an operator
+  the metadata of every secret the panel issued — API tokens, SCIM tokens,
+  CI runners, node agents, registry webhooks, error-ingest keys, deploy
+  hooks, status badges and the node enrolment secret — read from their
+  tables (`lib/credentialInventory.ts`): owner, age, last use, expiry and
+  state, never a value or a hash. Each row names who replaces it, since
+  the panel has no operator route that rotates a member's credential
 - **2FA**: dependency-free RFC 6238 TOTP (30-second period, ±1 step), the
   secret encrypted at rest and codes **consumed**, so a replay inside the
   drift window fails; one-time recovery codes; a per-workspace policy that
@@ -1283,7 +1291,7 @@ Work that is planned but not implemented, tracked as packages in the
 - GitOps covers projects, services, domains and grants and never deletes;
   recorded Compose releases refuse external inputs — N14
 - No application log history across deploys, source maps or traces — N15
-- No inventory of the credentials the panel issued, with guided rotation — N16
+- No rotation or revocation an operator does from the credential inventory, and no guidance for a credential issued outside the panel — N16
 - No workspace quotas — N17
 - Desktop installers are unsigned and Keychain sign-in is unverified on a
   real Mac; cloud provisioning is not accepted on live provider accounts — N18

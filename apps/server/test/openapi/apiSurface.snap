@@ -144,6 +144,7 @@ GET /v1/containers/:container/compose operator -
 GET /v1/containers/:container/files operator -
 GET /v1/containers/:container/files/content operator -
 GET /v1/containers/:container/inspect operator -
+GET /v1/credentials operator -
 GET /v1/dashboard authed -
 GET /v1/databases authed nd://scope/read/databases
 GET /v1/databases/:id viewer nd://scope/read/databases

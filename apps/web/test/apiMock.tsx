@@ -19,6 +19,15 @@ import type { ReactNode } from 'react';
  * The auth / theme / workspace module mocks live here for the same reason.
  */
 
+/** N16: an instance that issued no credential. */
+const NO_CREDENTIALS = {
+  credentials: [],
+  summary: {
+    total: 0, active: 0, expired: 0, revoked: 0, pending: 0,
+    byKind: { api_token: 0, scim_token: 0, ci_runner: 0, node_agent: 0, registry_hook: 0, error_ingest: 0, deploy_hook: 0, status_badge: 0, agent_enrolment: 0 },
+  },
+};
+
 export function createFakeApiModule() {
   const api = {
     auth: {
@@ -433,6 +442,8 @@ export function createFakeApiModule() {
     osUpdates: { get: vi.fn(), setAuto: vi.fn() },
     cloud: { digitalocean: { status: vi.fn(), setToken: vi.fn(), deleteToken: vi.fn(), options: vi.fn(), servers: vi.fn().mockResolvedValue([]), createServer: vi.fn(), deleteServer: vi.fn() }, hetzner: { status: vi.fn(), setToken: vi.fn(), deleteToken: vi.fn(), options: vi.fn(), servers: vi.fn().mockResolvedValue([]), createServer: vi.fn(), deleteServer: vi.fn() }, vultr: { status: vi.fn(), setToken: vi.fn(), deleteToken: vi.fn(), options: vi.fn(), servers: vi.fn().mockResolvedValue([]), createServer: vi.fn(), deleteServer: vi.fn() } },
     deployFreezes: { list: vi.fn().mockResolvedValue([]), create: vi.fn(), lift: vi.fn() },
+    // N16: every secret the panel issued, in one list (Settings → Security).
+    credentials: { list: vi.fn().mockResolvedValue(NO_CREDENTIALS) },
     // R5: CI runners (Settings) and a service's pipeline and jobs (Service → CI).
     ci: {
       runners: { list: vi.fn().mockResolvedValue([]), create: vi.fn(), revoke: vi.fn() },

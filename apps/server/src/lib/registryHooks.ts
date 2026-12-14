@@ -15,8 +15,8 @@ import { readOwnedSettingJson } from './ownedSettingSchemas.js';
  * deploys as and whether they had operator authority when they made it.
  */
 
-const PREFIX = 'registry_hook:';
-const key = (serviceId: number) => `${PREFIX}${serviceId}`;
+export const REGISTRY_HOOK_PREFIX = 'registry_hook:';
+const key = (serviceId: number) => `${REGISTRY_HOOK_PREFIX}${serviceId}`;
 
 export interface StoredRegistryHook {
   tokenSha256: string;

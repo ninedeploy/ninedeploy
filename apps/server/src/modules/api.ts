@@ -51,6 +51,7 @@ import { nodeOsUpdateRoutes, osUpdateRoutes } from './osUpdates.js';
 import { cloudRoutes } from './cloud.js';
 import { deployFreezeRoutes } from './deployFreezes.js';
 import { panelAccessRoutes } from './panelAccess.js';
+import { credentialRoutes } from './credentials.js';
 import { usageRoutes } from './usage.js';
 import { imageScanPolicyRoutes, serviceImageScanRoutes } from './imageScans.js';
 import { databaseTunnelRoutes } from './databaseTunnel.js';
@@ -263,6 +264,8 @@ export const apiRoutes: FastifyPluginAsync = async (app) => {
   await app.register(secretProviderRoutes, { prefix: '/settings/secret-providers' });
   // O4: the panel IP allow-list (enforced by plugins/panelAccess.ts).
   await app.register(panelAccessRoutes, { prefix: '/settings/panel-access' });
+  // N16: every secret the panel issued, in one list for an operator.
+  await app.register(credentialRoutes, { prefix: '/credentials' });
   await app.register(firewallRoutes, { prefix: '/firewall' });
   await app.register(configCenterRoutes, { prefix: '/config' });
   await app.register(buildCacheRoutes, { prefix: '/build-cache' });

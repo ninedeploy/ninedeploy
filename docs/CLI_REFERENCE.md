@@ -72,6 +72,7 @@ The same text is available in a terminal with `ninedeploy <command> --help` or `
 | [`webhooks`](#webhooks) | Manage auto-deploy webhooks |
 | [`firewall`](#firewall) | Manage host firewall (UFW) and open ports |
 | [`manifest`](#manifest) | Manage the .ninedeploy file in this repo |
+| [`credentials`](#credentials) | Every token, key and secret the panel issued (operator) |
 
 ## `init`
 
@@ -3189,4 +3190,26 @@ ninedeploy manifest apply [options] <serviceId>
 ```
 
 Apply the .ninedeploy manifest to a service (requires admin role)
+
+## `credentials`
+
+```
+ninedeploy credentials [options] [command]
+```
+
+Every token, key and secret the panel issued (operator)
+
+### `credentials list`
+
+```
+ninedeploy credentials list [options]
+```
+
+List every credential with its owner, age, last use and state; no value is ever printed
+
+| Option | Description |
+|---|---|
+| `--kind <kind>` | One kind: api_token, scim_token, ci_runner, node_agent, registry_hook, error_ingest, deploy_hook, status_badge, agent_enrolment |
+| `--state <state>` | One state: active, expired, revoked, pending |
+| `--json` | Print raw JSON |
 

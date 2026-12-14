@@ -67,3 +67,4 @@ export * from './errorIngest.js';
 export * from './ci.js';
 export * from './serviceSleep.js';
 export * from './gitPoll.js';
+export * from './credentials.js';

@@ -1162,6 +1162,8 @@ export const MATRIX: Record<string, Rule> = {
   'GET /v1/scim/tokens': R('operator', { note: 'SCIM tokens carry a workspace, but managing them is operator-only' }),
   'POST /v1/scim/tokens': R('operator', { note: 'SCIM tokens carry a workspace, but managing them is operator-only' }),
   'DELETE /v1/scim/tokens/:id': R('operator', { note: 'SCIM tokens carry a workspace, but managing them is operator-only' }),
+  // N16: metadata of every credential on the instance, so operator-only.
+  'GET /v1/credentials': OP,
   'GET /v1/servers': OP,
   'POST /v1/servers': OP,
   'DELETE /v1/servers/:id': OP,
