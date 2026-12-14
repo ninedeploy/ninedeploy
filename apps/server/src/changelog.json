@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.23.0",
+    "date": "2026-12-14",
+    "title": "Every credential the panel issued in one list, each revocable from it, a metrics-only token for Prometheus, and a faster proxy render",
+    "changes": [
+      "Every secret the panel issued is in one list with its owner, age, last use and state, an operator revokes one from it, and a Prometheus scraper gets a token that reads the export and nothing else: Settings → Security → **Credentials**, `/v1/credentials`, `ninedeploy credentials`.",
+      "A pull a registry refused for a moment is tried again, up to three attempts, and the log says what the daemon answered.",
+      "A promoted artifact runs on a host whose image store gives the same image another ID: the deploy uses the ID the pull gave there.",
+      "Settings → Security → Credentials is for an operator: every API token, SCIM token, CI runner, node agent, registry webhook, error-ingest key, deploy hook and status badge with its owner, age, last use and state, each linked to where it is replaced (`GET /v1/credentials`, `ninedeploy credentials list`). **Revoke** withdraws any of them, whoever it belongs to, after a confirmation that says what stops working; nothing is re-issued, and the list answers no value (`DELETE /v1/credentials/:kind/:id`, `ninedeploy credentials revoke`). A token for a Prometheus scraper is made by an operator under API tokens as **Metrics only**, or with `ninedeploy token create`: it reads the export and reaches nothing else.",
+      "No action is needed for panel sign-in. The upgrade moves each domain's sign-in setting onto the domain row and removes the old setting rows; a value the panel cannot read keeps its domain closed. Do not run a panel older than this release on the upgraded database: it reads the old rows, which are no longer there, and would serve a protected domain without sign-in.",
+      "The proxy render no longer reads error page HTML. Each page lives in its own row, so a render with three 32 KiB pages on each of 100 services takes 1.2 ms instead of 8.1; the hourly housekeeping pass moves the pages of an older row into their own rows once."
+    ]
+  },
+  {
     "version": "0.22.1",
     "date": "2026-12-10",
     "title": "Recordable Compose releases that restore on any host, build settings, storage and secret references in the instance file",
