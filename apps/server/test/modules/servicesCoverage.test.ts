@@ -755,12 +755,15 @@ describe('services CREATE — template validation + tag attachment', () => {
     expect(capturedRow).toEqual({ serviceId: 4, projectId: 99 });
   });
 
-  it('passes workspaceIds and labelIds to replaceServiceTags (the ?? [] fallbacks)', async () => {
-    // When the payload only carries tagProjectIds, the
-    // `tagWorkspaceIds ?? []` and `tagLabelIds ?? []`
-    // fallbacks fire — the route hands empty arrays to
-    // `replaceServiceTags` so it can clear the unspecified
-    // dimensions deterministically.
+  it('names the caller’s workspaces when only projects are tagged (tagWorkspaceIds left out)', async () => {
+    // When the payload carries tagProjectIds and leaves tagWorkspaceIds
+    // out, the service is filed in the caller's own seats — the
+    // documented default, the same one a payload with no tags gets
+    // (N17: before, a project named alone put the service in no
+    // workspace, outside every workspace limit). The fake DB gives
+    // user 1 one owner seat, in workspace 1.
+    // `tagLabelIds ?? []` still falls back, so replaceServiceTags
+    // gets a clean shape for the dimension that was not named.
     let capturedArgs: unknown[] | undefined;
     const serviceTags = await import('../../src/modules/serviceTags.js');
     const replaceSpy = vi.spyOn(serviceTags, 'replaceServiceTags').mockImplementationOnce(
@@ -781,6 +784,36 @@ describe('services CREATE — template validation + tag attachment', () => {
       url: '/',
       headers: asUser(),
       payload: { ...validCreate, tagProjectIds: [99] },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(capturedArgs).toEqual([[99], [1], []]);
+    replaceSpy.mockRestore();
+  });
+
+  it('files the service in no workspace when tagWorkspaceIds is an empty list beside a project', async () => {
+    // An explicit `[]` names no workspace, even beside a project: the
+    // caller asked for a service outside every workspace, and the
+    // require-workspace switch (if on) judged that before this point.
+    let capturedArgs: unknown[] | undefined;
+    const serviceTags = await import('../../src/modules/serviceTags.js');
+    const replaceSpy = vi.spyOn(serviceTags, 'replaceServiceTags').mockImplementationOnce(
+      async (_db, _serviceId, _projectIds, _workspaceIds, _labelIds) => {
+        capturedArgs = [_projectIds, _workspaceIds, _labelIds];
+      },
+    );
+    const app = await buildTestApp({
+      db: createFakeDb({
+        insert: {
+          services: [svcRow({ id: 8, name: 'projects-and-none', slug: 'projects-and-none' })],
+        },
+      }),
+    });
+    await app.register(servicesRoutes);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/',
+      headers: asUser(),
+      payload: { ...validCreate, tagProjectIds: [99], tagWorkspaceIds: [] },
     });
     expect(res.statusCode).toBe(200);
     expect(capturedArgs).toEqual([[99], [], []]);
