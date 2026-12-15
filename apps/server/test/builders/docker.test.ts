@@ -1769,3 +1769,123 @@ describe('ordinary HTTP readiness never degrades to an open port', () => {
     expect(fetchMock).toHaveBeenCalledWith('http://172.17.0.2:3000/ready', expect.objectContaining({ redirect: 'manual' }));
   });
 });
+
+// ── X4: a project's private network (lib/projectNetwork.ts) ───────────────
+describe("X4: a service of a project with a private network joins it as it starts", () => {
+  const service = (over: Record<string, unknown> = {}) => ({ slug: 'web', image: 'nginx:1.27', port: 80, cpuShares: 0, memLimitMb: 0, volumeMount: null, healthPath: '/', ...over });
+  const argvs = () => h.run.mock.calls.map((c) => c[1] as string[]);
+  const joins = () => argvs().filter((a) => a[0] === 'network' && a[1] === 'connect');
+  const JOIN = ['network', 'connect', '--alias', 'web', '--gw-priority', '-1', 'nd-proj-shop', 'web-3'];
+
+  beforeEach(() => {
+    h.run.mockReset();
+    h.run.mockResolvedValue(undefined);
+    h.capture.mockReset();
+    h.capture.mockImplementation(async (_cmd: string, args: string[]) => {
+      const argv = args as string[];
+      if (argv[0] === 'network' && argv[1] === 'ls') return argv.includes('nd-proj-shop') ? 'nd-proj-shop' : 'nd-svc-web';
+      if (argv[0] === 'inspect' && argv[1] === 'ninedeploy-traefik') return '{"nd-svc-web":{}}';
+      // The primary, asked which bridges it is on: its own only.
+      if (argv[0] === 'inspect' && argv[1] === 'web-3' && argv.includes('{{json .NetworkSettings.Networks}}')) return '{"nd-svc-web":{}}';
+      return 'running';
+    });
+    h2.reset();
+  });
+
+  it('creates the container, joins it to the project\'s bridge under its slug, and only then starts it', async () => {
+    const ctx = makeCtx({ service: service(), env: {}, commitSha: 'abc', projectNetworks: ['shop'] });
+    await dockerBuilder.buildAndRun(ctx as never);
+    const all = argvs();
+    const create = all.findIndex((a) => a[0] === 'create');
+    const join = all.findIndex((a) => a[0] === 'network' && a[1] === 'connect');
+    const start = all.findIndex((a) => a[0] === 'start' && a[1] === 'web-3');
+    expect(create).toBeGreaterThanOrEqual(0);
+    expect(join).toBeGreaterThan(create);
+    expect(start).toBeGreaterThan(join);
+    expect(joins()).toEqual([JOIN]);
+    expect(all.some((a) => a[0] === 'run' && a[1] === '-d')).toBe(false);
+    expect(ctx.log).toHaveBeenCalledWith(expect.stringContaining('joining web-3 to nd-proj-shop as "web"'));
+  });
+
+  it('control: a service of no such project starts with `docker run` as before and joins nothing', async () => {
+    const ctx = makeCtx({ service: service(), env: {}, commitSha: 'abc' });
+    await dockerBuilder.buildAndRun(ctx as never);
+    expect(joins()).toEqual([]);
+    expect(argvs().some((a) => a[0] === 'create')).toBe(false);
+    expect(argvs().some((a) => a[0] === 'run' && a[1] === '-d' && a.includes('web-3'))).toBe(true);
+  });
+
+  it('a service of several such projects joins each', async () => {
+    const ctx = makeCtx({ service: service(), env: {}, commitSha: 'abc', projectNetworks: ['shop', 'internal'] });
+    await dockerBuilder.buildAndRun(ctx as never);
+    expect(joins().map((a) => [a.at(-2), a[3]])).toEqual([['nd-proj-shop', 'web'], ['nd-proj-internal', 'web']]);
+  });
+
+  it('a refused join is said and the service still starts', async () => {
+    h.run.mockImplementation(async (_cmd: string, args: string[]) => {
+      if (args[0] === 'network' && args[1] === 'connect') throw new Error('Error response from daemon: all predefined address pools have been fully subnetted');
+    });
+    const ctx = makeCtx({ service: service(), env: {}, commitSha: 'abc', projectNetworks: ['shop'] });
+    await expect(dockerBuilder.buildAndRun(ctx as never)).resolves.toMatchObject({ runtimeId: 'web-3' });
+    expect(argvs().some((a) => a[0] === 'start' && a[1] === 'web-3')).toBe(true);
+    expect(ctx.log).toHaveBeenCalledWith(expect.stringContaining('⚠ web-3 could not join the project\'s bridge nd-proj-shop'));
+    expect(ctx.log).toHaveBeenCalledWith(expect.stringContaining('about 30 bridges in all'));
+  });
+
+  it('every replica is created, joined under the same slug, and only then started', async () => {
+    const ctx = makeCtx({ service: service({ replicas: 3 }), env: {}, commitSha: 'abc', projectNetworks: ['shop'] });
+    await dockerBuilder.buildAndRun(ctx as never);
+    const all = argvs();
+    expect(joins().map((a) => a.at(-1))).toEqual(['web-3', 'web-3-r2', 'web-3-r3']);
+    expect(joins().every((a) => a.slice(0, 7).join(' ') === JOIN.slice(0, 7).join(' '))).toBe(true);
+    for (const replica of ['web-3-r2', 'web-3-r3']) {
+      const created = all.findIndex((a) => a[0] === 'create' && a.includes(replica));
+      const joined = all.findIndex((a) => a[0] === 'network' && a[1] === 'connect' && a.at(-1) === replica);
+      const started = all.findIndex((a) => a[0] === 'start' && a[1] === replica);
+      expect(created).toBeGreaterThanOrEqual(0);
+      expect(joined).toBeGreaterThan(created);
+      expect(started).toBeGreaterThan(joined);
+    }
+    expect(all.some((a) => a[0] === 'run' && a[1] === '-d')).toBe(false);
+  });
+
+  it('a replica on the compose path (a multi-line env) is created by compose, joined, then started by compose', async () => {
+    const ctx = makeCtx({ service: service({ replicas: 2, port: 3000, volumeMount: '/data' }), env: { TLS_CERT: 'a\nb' }, commitSha: 'abc', projectNetworks: ['shop'] });
+    await dockerBuilder.buildAndRun(ctx as never);
+    const all = argvs();
+    const replicaCompose = all.filter((a) => a[0] === 'compose' && a.includes('ndrt-web-3-r2'));
+    expect(replicaCompose.map((a) => a.filter((word) => ['create', 'start', 'up'].includes(word)))).toEqual([['create'], ['start']]);
+    expect(joins().map((a) => a.at(-1))).toEqual(['web-3', 'web-3-r2']);
+    const join = all.findIndex((a) => a[0] === 'network' && a[1] === 'connect' && a.at(-1) === 'web-3-r2');
+    expect(join).toBeGreaterThan(all.findIndex((a) => a[0] === 'compose' && a.includes('create') && a.includes('ndrt-web-3-r2')));
+    expect(join).toBeLessThan(all.findIndex((a) => a[0] === 'compose' && a.includes('start') && a.includes('ndrt-web-3-r2')));
+  });
+
+  it('a multi-line env service (the compose path) is created by compose, joined, then started by compose', async () => {
+    const ctx = makeCtx({ service: service({ port: 3000, volumeMount: '/data' }), env: { TLS_CERT: 'a\nb' }, commitSha: 'abc', projectNetworks: ['shop'] });
+    await dockerBuilder.buildAndRun(ctx as never);
+    const all = argvs();
+    const compose = all.filter((a) => a[0] === 'compose');
+    expect(compose.map((a) => a.filter((word) => ['create', 'start', 'up'].includes(word)))).toEqual([['create'], ['start']]);
+    const create = all.findIndex((a) => a[0] === 'compose' && a.includes('create'));
+    const join = all.findIndex((a) => a[0] === 'network' && a[1] === 'connect');
+    const start = all.findIndex((a) => a[0] === 'compose' && a.includes('start'));
+    expect(create).toBeGreaterThanOrEqual(0);
+    expect(join).toBeGreaterThan(create);
+    expect(start).toBeGreaterThan(join);
+    expect(joins()).toEqual([JOIN]);
+  });
+
+  it('with a host port, the previous runtime stops after the creation and before the join', async () => {
+    const ctx = makeCtx({ deploymentId: 4, service: service({ publishedPort: 8080 }), env: {}, commitSha: 'abc', projectNetworks: ['shop'] });
+    await dockerBuilder.buildAndRun(ctx as never, { runtimeId: 'web-3', port: 80, healthPath: '/' } as never);
+    const all = argvs();
+    const create = all.findIndex((a) => a[0] === 'create');
+    const stop = all.findIndex((a) => a[0] === 'stop' && a.includes('web-3'));
+    const join = all.findIndex((a) => a[0] === 'network' && a[1] === 'connect');
+    const start = all.findIndex((a) => a[0] === 'start' && a[1] === 'web-4');
+    expect(stop).toBeGreaterThan(create);
+    expect(join).toBeGreaterThan(stop);
+    expect(start).toBeGreaterThan(join);
+  });
+});

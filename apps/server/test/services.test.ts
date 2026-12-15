@@ -858,6 +858,35 @@ describe('services routes', () => {
     );
   });
 
+  // X4: the project bridges a deleted service joined go with it — each when
+  // nothing else runs on it, after the service's own bridge.
+  const deleteWithProjectNetwork = async (members: string) => {
+    execMocks.capture.mockImplementation(async (_c: unknown, args: string[]) => {
+      if (args[0] === 'network' && args[1] === 'inspect') return args[2] === 'nd-proj-shop' ? members : '';
+      return 'line1\nline2';
+    });
+    try {
+      const app = await buildTestApp({
+        db: createFakeDb({ findFirst: { services: svcRow({ id: 1, name: 'web' }) }, select: { service_projects: [{ slug: 'shop' }] } }),
+      });
+      await app.register(servicesRoutes);
+      const res = await app.inject({ method: 'DELETE', url: '/1', headers: asUser() });
+      expect(res.statusCode).toBe(204);
+    } finally {
+      execMocks.capture.mockImplementation(async () => 'line1\nline2');
+    }
+    const reaped = execMocks.run.mock.calls.filter((c) => Array.isArray(c[1]) && c[1][0] === 'network' && c[1][1] === 'rm').map((c) => (c[1] as string[])[2]);
+    return reaped;
+  };
+
+  it('X4: takes the project\'s bridge away with the service when nothing else runs on it', async () => {
+    expect(await deleteWithProjectNetwork('')).toEqual(['nd-svc-web', 'nd-proj-shop']);
+  });
+
+  it('X4: keeps a project bridge that another container still runs on', async () => {
+    expect(await deleteWithProjectNetwork('api-2 ')).toEqual(['nd-svc-web']);
+  });
+
   // F843: an attached database sits on the service's bridge. Left there, the
   // reaper keeps the bridge, and the next service to take the freed slug — in
   // any workspace — deploys onto it next to the deleted service's database.

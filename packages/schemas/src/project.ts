@@ -21,6 +21,8 @@ export const projectPatch = z
     name: z.string().trim().min(2).max(63).optional(),
     description: z.string().trim().max(500).nullable().optional(),
     workspaceId: z.number().int().positive().nullable().optional(),
+    /** X4: the project's services reach each other by service name over the project's own bridge. */
+    privateNetwork: z.boolean().optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'nothing to update' });
 export type ProjectPatch = z.infer<typeof projectPatch>;
@@ -35,6 +37,8 @@ export interface ProjectEntry {
   name: string;
   slug: string;
   description: string | null;
+  /** X4: whether the project's services reach each other by service name over its own bridge. */
+  privateNetwork: boolean;
   serviceCount: number;
   databaseCount: number;
   createdAt: string;

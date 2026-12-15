@@ -360,6 +360,10 @@ describe('removeServiceBridgeIfEmpty', () => {
 });
 
 describe('r240: projectBridgeCidrs', () => {
+  /** The fake `projects` row the X4 lookup reads: no project unless a test says otherwise. */
+  const noProject = { query: { projects: { findFirst: async () => undefined } } };
+  const PROJECT_SUBNETS = 'docker network inspect nd-proj-shop --format {{range .IPAM.Config}}{{.Subnet}} {{end}}';
+
   it('returns the subnets of the project\'s local service bridges only', async () => {
     const { projectBridgeCidrs } = await import('../../src/lib/serviceBridge.js');
     execState.byArgs.set('docker network inspect nd-svc-web --format {{range .IPAM.Config}}{{.Subnet}} {{end}}', {
@@ -377,8 +381,33 @@ describe('r240: projectBridgeCidrs', () => {
     chain.from = () => chain;
     chain.innerJoin = () => chain;
     chain.where = async () => rows;
-    const db = { select: () => chain };
+    const db = { select: () => chain, ...noProject };
     expect(await projectBridgeCidrs(db as never, 1)).toEqual(['172.21.0.0/16']);
+  });
+
+  it('X4: names the project\'s own bridge while its private network is on, and not when it is off', async () => {
+    const { projectBridgeCidrs } = await import('../../src/lib/serviceBridge.js');
+    execState.byArgs.set(PROJECT_SUBNETS, { stdout: '192.168.0.0/20 ' });
+    const chain: Record<string, unknown> = {};
+    chain.from = () => chain;
+    chain.innerJoin = () => chain;
+    chain.where = async () => [];
+    const withProject = (on: boolean) => ({ select: () => chain, query: { projects: { findFirst: async () => ({ slug: 'shop', privateNetwork: on }) } } });
+    expect(await projectBridgeCidrs(withProject(true) as never, 1)).toEqual(['192.168.0.0/20']);
+    expect(await projectBridgeCidrs(withProject(false) as never, 1)).toEqual([]);
+  });
+
+  it('X4: a project bridge no deploy has made yet adds nothing; any other failure surfaces', async () => {
+    const { projectBridgeCidrs } = await import('../../src/lib/serviceBridge.js');
+    execState.byArgs.set(PROJECT_SUBNETS, { throw: new Error('network nd-proj-shop not found') });
+    const chain: Record<string, unknown> = {};
+    chain.from = () => chain;
+    chain.innerJoin = () => chain;
+    chain.where = async () => [];
+    const db = { select: () => chain, query: { projects: { findFirst: async () => ({ slug: 'shop', privateNetwork: true }) } } };
+    expect(await projectBridgeCidrs(db as never, 1)).toEqual([]);
+    execState.byArgs.set(PROJECT_SUBNETS, { throw: new Error('Cannot connect to the Docker daemon at unix:///var/run/docker.sock') });
+    await expect(projectBridgeCidrs(db as never, 1)).rejects.toThrow(/Docker daemon/);
   });
 
   it('F321: a docker failure other than "no such network" surfaces instead of shrinking the set', async () => {
@@ -393,7 +422,7 @@ describe('r240: projectBridgeCidrs', () => {
     chain.from = () => chain;
     chain.innerJoin = () => chain;
     chain.where = async () => [{ slug: 'web', serverId: null }, { slug: 'api', serverId: null }];
-    await expect(projectBridgeCidrs({ select: () => chain } as never, 1)).rejects.toThrow(/Docker daemon/);
+    await expect(projectBridgeCidrs({ select: () => chain, ...noProject } as never, 1)).rejects.toThrow(/Docker daemon/);
   });
 });
 

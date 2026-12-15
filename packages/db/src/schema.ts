@@ -346,6 +346,8 @@ export const projects = sqliteTable('projects', {
   name: text('name').notNull(),
   slug: text('slug').notNull().unique(),
   description: text('description'),
+  /** X4: on, the project's services reach each other by service name over the project's own bridge (`nd-proj-<slug>`). */
+  privateNetwork: integer('private_network', { mode: 'boolean' }).notNull().default(false),
   createdAt: ts('created_at'),
   updatedAt: tsUpdatable('updated_at'),
 });

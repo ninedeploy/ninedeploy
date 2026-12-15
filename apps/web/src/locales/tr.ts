@@ -4808,6 +4808,9 @@ export const TR: Readonly<Record<string, string>> = {
   'Project deleted — services inside it were detached, not removed':
     'Proje silindi — içindeki servisler kaldırılmadı, ayrıldı',
   'Could not delete the project': 'Proje silinemedi',
+  'Private network': 'Özel ağ',
+  'The services of this project reach each other by service name (http://<service slug>:<port>). Each one joins at its next deploy.':
+    'Bu projenin servisleri birbirlerine servis adıyla ulaşır (http://<servis slug>:<port>). Her biri bir sonraki dağıtımında katılır.',
   'Group services and shared environment variables by purpose. A service can be tagged into many projects.':
     'Servisleri ve paylaşılan ortam değişkenlerini amaca göre gruplayın. Bir servis birçok projeye etiketlenebilir.',
   'New project': 'Yeni proje',

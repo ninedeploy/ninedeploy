@@ -78,6 +78,7 @@ import { autoscaleConfig, canaryConfig } from '@ninedeploy/schemas';
 import { nodeRpsAutoscalingAccepted } from '../lib/autoscaler.js';
 import { canarySkipReason, runCanary } from './canary.js';
 import { ensurePreviewDatabaseCopies } from '../lib/previewDatabases.js';
+import { deploymentProjectNetworks } from '../lib/projectNetwork.js';
 import { canaryActive, canaryOwnedBy, endCanary } from './canaryState.js';
 import { primaryCanaryTraffic } from './primaryCanaryTraffic.js';
 import { preflightNodeCanary } from './nodeCanaryPreflight.js';
@@ -1591,6 +1592,9 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
           ? runtimeEnvironment.attachedDatabases.filter((a) => a.serverId == null && a.container).map((a) => a.container as string)
           : [],
       // ── end 0.16 T6 ──
+      // ── X4 ── the projects whose private network is on; the local docker builder joins each container to
+      // their bridges under the service's slug (never a preview's, never a node service's).
+      projectNetworks: await deploymentProjectNetworks(db, service),
     };
 
     await preflightNodeCanary(db, ctx.service, /^Rollback to #/.test(dep.message ?? ''), async () => {

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { auditLog, buildConfigs, databaseAttachments, databases, deploymentReleaseRecords, deploymentRuntimeOwners, deployments, domains, nodeAutoscaleCapacity, nodeDeploymentPreparations, nodeLifecycleIntents, servers, serviceFiles, serviceRuntimeOwners, services, serviceTargets, serviceVolumeAttachments } from '@ninedeploy/db';
+import { auditLog, buildConfigs, databaseAttachments, databases, deploymentReleaseRecords, deploymentRuntimeOwners, deployments, domains, nodeAutoscaleCapacity, nodeDeploymentPreparations, nodeLifecycleIntents, servers, serviceFiles, serviceProjects, serviceRuntimeOwners, services, serviceTargets, serviceVolumeAttachments } from '@ninedeploy/db';
 import { createComposeRelease, type ComposeRelease } from '../src/lib/composeRelease.js';
 import { logBus } from '../src/engine/logs.js';
 import { filterTrustworthyProjectLinks, runDeployment, splitHookCommand } from '../src/engine/pipeline.js';
@@ -232,6 +232,13 @@ interface FakeDb {
   transaction: ReturnType<typeof vi.fn>;
 }
 
+/** What `select().from()` answers in the fake: a Promise of no rows that also takes the query's own methods, so a query may go on past a join. */
+function queryChain(): Record<string, unknown> {
+  const query = Promise.resolve([]) as unknown as Record<string, unknown>;
+  for (const method of ['where', 'leftJoin', 'innerJoin', 'orderBy']) query[method] = () => queryChain();
+  return query;
+}
+
 function makeDb(): { db: FakeDb; updates: { table: unknown; values: Record<string, unknown> }[]; inserts: { table: unknown; values: Record<string, unknown> }[] } {
   const updates: { table: unknown; values: Record<string, unknown> }[] = [];
   const inserts: { table: unknown; values: Record<string, unknown> }[] = [];
@@ -275,16 +282,10 @@ function makeDb(): { db: FakeDb; updates: { table: unknown; values: Record<strin
         }),
       },
     },
-    select: vi.fn(() => ({
-      from: vi.fn(() => ({
-        where: vi.fn(() => Promise.resolve([])),
-        leftJoin: vi.fn(() => Promise.resolve([])),
-        innerJoin: vi.fn(() => Promise.resolve([])),
-        orderBy: vi.fn(() => Promise.resolve([])),
-        // biome-ignore lint/suspicious/noThenProperty: intentional thenable — the fake DB query result must be awaitable by the code under test.
-        then: (ok: (v: unknown) => unknown) => ok([]),
-      })),
-    })),
+    // The chain `from()` answers: every method answers a chain again, so a query
+    // may continue with `.where` after a join (X4 reads a service's projects
+    // through one) — and it is a real Promise of no rows.
+    select: vi.fn(() => ({ from: vi.fn(() => queryChain()) })),
     update: vi.fn((table: unknown) => ({
       set: (values: Record<string, unknown>) => {
         updates.push({ table, values });
@@ -671,7 +672,7 @@ describe('artifact promotion pipeline', () => {
       state.db.query.sources.findFirst.mockResolvedValue({ id: 7, type: 'github', tokenEncrypted: 'panel-only', allowOnNodes: false });
       state.db.select.mockImplementation(() => ({ from: (table: unknown) => {
         const rows = table === serviceTargets ? [{ id: 9, serverId: 9, runtimeId: 'old-edge' }] : [];
-        return Object.assign(Promise.resolve(rows), { where: () => Object.assign(Promise.resolve(rows), { limit: async () => rows }), leftJoin: async () => [], innerJoin: async () => [], orderBy: async () => [] });
+        return Object.assign(Promise.resolve(rows), { where: () => Object.assign(Promise.resolve(rows), { limit: async () => rows }), leftJoin: async () => [], innerJoin: () => queryChain(), orderBy: async () => [] });
       } }));
       h.agentOp.mockImplementation(artifactAgent());
       return state;
@@ -3037,7 +3038,7 @@ describe('runDeployment on a remote-server target', () => {
         return {
           where: vi.fn(() => Object.assign(Promise.resolve(rows), { limit: vi.fn(() => Promise.resolve(rows)) })),
           leftJoin: vi.fn(() => Promise.resolve([])),
-          innerJoin: vi.fn(() => Promise.resolve([])),
+          innerJoin: vi.fn(() => queryChain()),
           orderBy: vi.fn(() => Promise.resolve([])),
           // biome-ignore lint/suspicious/noThenProperty: intentional thenable — the fake DB query result must be awaitable by the code under test.
           then: (ok: (v: unknown) => unknown) => ok(rows),
@@ -3769,7 +3770,7 @@ describe('r353: source fan-out and Git credentials', () => {
         return {
           where: vi.fn(() => Object.assign(Promise.resolve(rows), { limit: vi.fn(() => Promise.resolve(rows)) })),
           leftJoin: vi.fn(() => Promise.resolve([])),
-          innerJoin: vi.fn(() => Promise.resolve([])),
+          innerJoin: vi.fn(() => queryChain()),
           orderBy: vi.fn(() => Promise.resolve([])),
           // biome-ignore lint/suspicious/noThenProperty: intentional thenable — the fake DB query result must be awaitable by the code under test.
           then: (ok: (v: unknown) => unknown) => ok(rows),
@@ -4443,7 +4444,7 @@ describe('0.13 (T5): GitHub App repositories on nodes — pipeline wiring', () =
         return {
           where: vi.fn(() => Object.assign(Promise.resolve(rows), { limit: vi.fn(() => Promise.resolve(rows)) })),
           leftJoin: vi.fn(() => Promise.resolve([])),
-          innerJoin: vi.fn(() => Promise.resolve([])),
+          innerJoin: vi.fn(() => queryChain()),
           orderBy: vi.fn(() => Promise.resolve([])),
           // biome-ignore lint/suspicious/noThenProperty: intentional thenable — the fake DB query result must be awaitable by the code under test.
           then: (ok: (v: unknown) => unknown) => ok(rows),
@@ -4503,7 +4504,7 @@ describe('0.16 T4: fan-out targets get the primary’s rules and never a differe
         return {
           where: vi.fn(() => Object.assign(Promise.resolve(rows), { limit: vi.fn(() => Promise.resolve(rows)) })),
           leftJoin: vi.fn(() => Promise.resolve([])),
-          innerJoin: vi.fn(() => Promise.resolve([])),
+          innerJoin: vi.fn(() => queryChain()),
           orderBy: vi.fn(() => Promise.resolve([])),
           // biome-ignore lint/suspicious/noThenProperty: intentional thenable — the fake DB query result must be awaitable by the code under test.
           then: (ok: (v: unknown) => unknown) => ok(rows),
@@ -4801,7 +4802,7 @@ describe('0.16 T4: build placement in the pipeline (design §6.3)', () => {
         return {
           where: vi.fn(() => Object.assign(Promise.resolve(rows), { limit: vi.fn(() => Promise.resolve(rows)) })),
           leftJoin: vi.fn(() => Promise.resolve([])),
-          innerJoin: vi.fn(() => Promise.resolve([])),
+          innerJoin: vi.fn(() => queryChain()),
           orderBy: vi.fn(() => Object.assign(Promise.resolve([]), { limit: vi.fn(() => Promise.resolve([])) })),
           // biome-ignore lint/suspicious/noThenProperty: intentional thenable — the fake DB query result must be awaitable by the code under test.
           then: (ok: (v: unknown) => unknown) => ok(rows),
@@ -4827,7 +4828,7 @@ describe('0.16 T4: build placement in the pipeline (design §6.3)', () => {
         return {
           where: vi.fn(() => Object.assign(Promise.resolve(rows), { limit: vi.fn(() => Promise.resolve(rows)) })),
           leftJoin: vi.fn(() => Promise.resolve([])),
-          innerJoin: vi.fn(() => Promise.resolve([])),
+          innerJoin: vi.fn(() => queryChain()),
           orderBy: vi.fn(() => Promise.resolve([])),
           // biome-ignore lint/suspicious/noThenProperty: intentional thenable — the fake DB query result must be awaitable by the code under test.
           then: (ok: (v: unknown) => unknown) => ok(rows),
@@ -4863,6 +4864,45 @@ describe('0.16 T6: attached databases are reachable from the service (D4, O7)', 
     h.builder.buildAndRun.mockClear();
     await runDeployment(db as never, 1);
     expect((h.builder.buildAndRun.mock.calls.at(-1)![0] as { databaseContainers?: string[] }).databaseContainers).toEqual([]);
+  });
+
+  // X4: the projects whose private network is on. The lookup is the one query
+  // that reads `service_projects`; the spy it returns says whether it ran.
+  const withProjectNetworks = (db: FakeDb, slugs: string[]) => {
+    const where = vi.fn(async () => slugs.map((slug) => ({ slug })));
+    const chain: Record<string, unknown> = { innerJoin: () => chain, where };
+    const select = db.select.getMockImplementation()!;
+    db.select.mockImplementation(((projection: unknown) => {
+      const query = select(projection) as { from: (table: unknown) => unknown };
+      return { from: vi.fn((table: unknown) => (table === serviceProjects ? chain : query.from(table))) };
+    }) as never);
+    return where;
+  };
+
+  it('X4: a panel-host docker service of a project with its private network on carries the project to its builder', async () => {
+    const { db } = makeDb();
+    baseSetup(db, { image: 'nginx:latest' });
+    withProjectNetworks(db, ['shop', 'internal']);
+    h.builder.buildAndRun.mockClear();
+    await runDeployment(db as never, 1);
+    expect((h.builder.buildAndRun.mock.calls.at(-1)![0] as { projectNetworks?: string[] }).projectNetworks).toEqual(['shop', 'internal']);
+  });
+
+  it('X4: a service of no such project carries none', async () => {
+    const { db } = makeDb();
+    baseSetup(db, { image: 'nginx:latest' });
+    h.builder.buildAndRun.mockClear();
+    await runDeployment(db as never, 1);
+    expect((h.builder.buildAndRun.mock.calls.at(-1)![0] as { projectNetworks?: string[] }).projectNetworks).toEqual([]);
+  });
+
+  it('X4: a node service is never asked for projects', async () => {
+    const { db } = makeDb();
+    baseSetup(db, { image: 'nginx:latest', serverId: 4 });
+    const asked = withProjectNetworks(db, ['shop']);
+    await runDeployment(db as never, 1);
+    expect(h.agentOp.mock.calls.map((c) => c[2])).toContain('docker.runSpec');
+    expect(asked).not.toHaveBeenCalled();
   });
 
   it('O7: a node service joins its same-node database bridge after the container starts and before the healthcheck', async () => {

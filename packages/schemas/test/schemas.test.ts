@@ -1234,6 +1234,8 @@ describe('service', () => {
       ok(projectPatch, { name: 'Renamed', workspaceId: 2 });
       ok(projectPatch, { description: null, workspaceId: null });
       ok(projectPatch, { description: 'd', name: 'N' + 'ame' });
+      ok(projectPatch, { privateNetwork: true });
+      bad(projectPatch, { privateNetwork: 'yes' });
       bad(projectPatch, {});
     });
   });

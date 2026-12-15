@@ -123,6 +123,14 @@ export interface BuildContext {
    */
   databaseContainers?: string[];
   // ── end 0.16 T6 ──
+  /**
+   * X4: the slugs of the service's projects whose private network is on. The
+   * local docker builder joins each container of the service to
+   * `nd-proj-<slug>` under the service's slug as the container starts, so the
+   * project's other services reach it by name (`http://<slug>:<port>`). Never
+   * filled for a preview, a service on a node, or another builder.
+   */
+  projectNetworks?: string[];
   /** Append a log line (persisted + broadcast to subscribers). */
   log: (line: string) => void;
   /**

@@ -12,6 +12,7 @@ import { ensureDockerImage, pullDockerImage } from '../../lib/dockerPull.js';
 import { NETWORK } from '../proxy.js';
 import { MAX_REPLICAS, deploymentLabels, replicaNames } from '../dockerNames.js';
 import { connectContainerToServiceBridge, ensureServiceBridge } from '../../lib/serviceBridge.js';
+import { joinProjectNetworks } from '../../lib/projectNetwork.js';
 import { buildWithBuildKit } from './buildkit.js';
 import { buildStaticSite } from './staticSite.js';
 import { buildProbeUrl, safeProbePath } from '../../lib/probeUrl.js';
@@ -1499,33 +1500,40 @@ export const dockerBuilder: Builder = {
       if (service.cmd?.length) args.push(...service.cmd);
     }
 
-    log(`${portHandoff ? 'Preparing' : 'Starting'} container ${name} …`);
+    // X4: a service of a project with a private network joins it between its
+    // creation and its start, so its first lookup of a sibling's name answers.
+    // Nothing changes for a service of no such project: `docker run` as before.
+    const projectNetworks = ctx.projectNetworks ?? [];
+    const prepared = portHandoff || projectNetworks.length > 0;
+    log(`${prepared ? 'Preparing' : 'Starting'} container ${name} …`);
     try {
       if (composeSpec) {
-        if (portHandoff) {
+        if (prepared) {
           // Creation validates the candidate while the serving application
           // still owns its ports. No candidate process or healthcheck starts.
           await run('docker', ['compose', '-p', `ndrt-${name}`, '-f', composeSpec.path, 'create', '--no-build', '--pull', 'never'],
             { heartbeatMs: DEPLOY_HEARTBEAT_MS, heartbeatLabel: `Preparing application container ${name}` }, log);
-          await stopPreviousForPorts();
+          if (portHandoff) await stopPreviousForPorts();
+          await joinProjectNetworks(projectNetworks, name, service.slug, log);
           log(`Starting prepared container ${name} …`);
         }
         await run(
           'docker',
-          ['compose', '-p', `ndrt-${name}`, '-f', composeSpec.path, ...(portHandoff ? ['start'] : ['up', '-d', '--no-build', ...(ctx.prebuiltImage ? ['--pull', 'never'] : [])])],
+          ['compose', '-p', `ndrt-${name}`, '-f', composeSpec.path, ...(prepared ? ['start'] : ['up', '-d', '--no-build', ...(ctx.prebuiltImage ? ['--pull', 'never'] : [])])],
           { heartbeatMs: DEPLOY_HEARTBEAT_MS, heartbeatLabel: `Starting application container ${name} (compose bridge: real newlines in env)` },
           log,
         );
       } else {
-        if (portHandoff) {
+        if (prepared) {
           await run('docker', ['create', ...args.slice(2)],
             { heartbeatMs: DEPLOY_HEARTBEAT_MS, heartbeatLabel: `Preparing application container ${name}` }, log);
-          await stopPreviousForPorts();
+          if (portHandoff) await stopPreviousForPorts();
+          await joinProjectNetworks(projectNetworks, name, service.slug, log);
           log(`Starting prepared container ${name} …`);
         }
         await run(
           'docker',
-          portHandoff ? ['start', name] : args,
+          prepared ? ['start', name] : args,
           { heartbeatMs: DEPLOY_HEARTBEAT_MS, heartbeatLabel: `Starting application container ${name}` },
           log,
         );
@@ -1591,50 +1599,74 @@ export const dockerBuilder: Builder = {
         }
         return out;
       };
+      // X4: a replica of a project with a private network is created, joined to
+      // the project's bridges under the service's slug, and only then started —
+      // as the primary is — so its first lookup of a sibling's name answers, and
+      // the name answers every container that serves. A spare one the autoscaler
+      // starts later is on them too.
+      const joinFirst = projectNetworks.length > 0;
       let replicaComposeSpec: SecretFile | null = null;
       for (let i = 2; i <= replicaCount; i++) {
-          const replicaName = `${name}-r${i}`;
-          try {
-            if (composeSpec && replicaEnvFile) {
-              replicaComposeSpec = writeSecretFile(
-                'nd-env',
-                'runtime-compose.yml',
-                renderRuntimeCompose({
-                  name: replicaName,
-                  image: target,
-                  restart: safeRestartPolicy(buildConfig?.restartPolicy),
-                  bridge,
-                  cpuShares: service.cpuShares ?? 0,
-                  cpuLimitMilli: service.cpuLimitMilli ?? 0,
-                  memLimitMb: service.memLimitMb ?? 0,
-                  dataVolume: service.volumeMount ? `nd-svc-${service.slug}-data` : null,
-                  dataMount: service.volumeMount ?? null,
-                  attachments: ctx.volumeAttachments ?? [],
-                  publishedPort: null,
-                  containerPort: null,
-                  dockerSocket: service.dockerSocket === true,
-                  cmd: service.cmd?.length ? service.cmd : null,
-                  envFile: replicaEnvFile.path,
-                  labels,
-                  runtimeOptions: service.runtimeOptions,
-                }),
-              );
+        const replicaName = `${name}-r${i}`;
+        try {
+          if (composeSpec && replicaEnvFile) {
+            replicaComposeSpec = writeSecretFile(
+              'nd-env',
+              'runtime-compose.yml',
+              renderRuntimeCompose({
+                name: replicaName,
+                image: target,
+                restart: safeRestartPolicy(buildConfig?.restartPolicy),
+                bridge,
+                cpuShares: service.cpuShares ?? 0,
+                cpuLimitMilli: service.cpuLimitMilli ?? 0,
+                memLimitMb: service.memLimitMb ?? 0,
+                dataVolume: service.volumeMount ? `nd-svc-${service.slug}-data` : null,
+                dataMount: service.volumeMount ?? null,
+                attachments: ctx.volumeAttachments ?? [],
+                publishedPort: null,
+                containerPort: null,
+                dockerSocket: service.dockerSocket === true,
+                cmd: service.cmd?.length ? service.cmd : null,
+                envFile: replicaEnvFile.path,
+                labels,
+                runtimeOptions: service.runtimeOptions,
+              }),
+            );
+            if (joinFirst) {
               await run(
                 'docker',
-                ['compose', '-p', `ndrt-${replicaName}`, '-f', replicaComposeSpec.path, 'up', '-d', '--no-build', ...(ctx.prebuiltImage ? ['--pull', 'never'] : [])],
-                { heartbeatMs: DEPLOY_HEARTBEAT_MS, heartbeatLabel: `Starting replica ${replicaName}` },
+                ['compose', '-p', `ndrt-${replicaName}`, '-f', replicaComposeSpec.path, 'create', '--no-build', ...(ctx.prebuiltImage ? ['--pull', 'never'] : [])],
+                { heartbeatMs: DEPLOY_HEARTBEAT_MS, heartbeatLabel: `Preparing replica ${replicaName}` },
                 log,
               );
-            } else {
-              await run(
-                'docker',
-                cloneArgs(replicaName),
-                { heartbeatMs: DEPLOY_HEARTBEAT_MS, heartbeatLabel: `Starting replica ${replicaName}` },
-                log,
-              );
+              await joinProjectNetworks(projectNetworks, replicaName, service.slug, log);
             }
-            achievedReplicas++;
-            log(`Replica ${replicaName} started (${i}/${replicaCount})`);
+            await run(
+              'docker',
+              ['compose', '-p', `ndrt-${replicaName}`, '-f', replicaComposeSpec.path, ...(joinFirst ? ['start'] : ['up', '-d', '--no-build', ...(ctx.prebuiltImage ? ['--pull', 'never'] : [])])],
+              { heartbeatMs: DEPLOY_HEARTBEAT_MS, heartbeatLabel: `Starting replica ${replicaName}` },
+              log,
+            );
+          } else {
+            if (joinFirst) {
+              await run(
+                'docker',
+                ['create', ...cloneArgs(replicaName).slice(2)],
+                { heartbeatMs: DEPLOY_HEARTBEAT_MS, heartbeatLabel: `Preparing replica ${replicaName}` },
+                log,
+              );
+              await joinProjectNetworks(projectNetworks, replicaName, service.slug, log);
+            }
+            await run(
+              'docker',
+              joinFirst ? ['start', replicaName] : cloneArgs(replicaName),
+              { heartbeatMs: DEPLOY_HEARTBEAT_MS, heartbeatLabel: `Starting replica ${replicaName}` },
+              log,
+            );
+          }
+          achievedReplicas++;
+          log(`Replica ${replicaName} started (${i}/${replicaCount})`);
           } catch (err) {
             log(`warning: replica ${replicaName} failed to start — continuing with fewer replicas (${msg(err)})`);
             // F525: the proxy routes `replicaNames(id, achieved)` — the

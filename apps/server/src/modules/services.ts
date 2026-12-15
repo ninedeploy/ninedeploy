@@ -89,6 +89,7 @@ import { deleteLog } from '../engine/logs.js';
 import { writeDynamicConfig } from '../engine/proxy.js';
 import { removeServiceBridgeIfEmpty, serviceBridgeName } from '../lib/serviceBridge.js';
 import { removeNodeServiceBridge } from '../lib/nodeServiceBridge.js';
+import { privateNetworkProjects, removeProjectBridgeIfEmpty } from '../lib/projectNetwork.js';
 import { removeSwarmStack, restartSwarmService, scaleSwarmService, swarmRuntimeOf } from '../lib/swarm.js';
 import { applyDefaultTags, defaultWorkspaceIdsForUser, replaceServiceTags } from './serviceTags.js';
 import { assertServiceWorkspaceRoom, budgetCounts, chargeChangeGuard, racedBudget, serviceCharge, workspaceRequired, workspaceRequiredError } from '../lib/workspaceLimits.js';
@@ -1262,6 +1263,9 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
     }
     // 0.16.5: whether its nodes hold copies of its files, read before the rows cascade.
     const hadFiles = (await serviceFileCount(app.db, id).catch(() => 0)) > 0;
+    // X4: the projects whose private network it joined on the panel host, read
+    // while the row still names them — each bridge goes when nothing else runs on it.
+    const projectNetworks = svc.type === 'docker' && svc.serverId == null ? await privateNetworkProjects(app.db, id).catch(() => []) : [];
     let orphanLogs: Array<{ id: number }> = [];
     try {
       orphanLogs = await app.db.select({ id: deployments.id }).from(deployments).where(eq(deployments.serviceId, id));
@@ -1344,6 +1348,10 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
       await removeServiceBridgeIfEmpty(svc.slug, (line) => req.log.info({ bridge: svc.slug }, line));
     } catch (err) {
       req.log.warn({ err, slug: svc.slug }, 'failed to reap per-service bridge');
+    }
+    // X4: and the project bridges it joined, when nothing else runs on them.
+    for (const projectSlug of projectNetworks) {
+      await removeProjectBridgeIfEmpty(projectSlug, (line) => req.log.info({ bridge: projectSlug }, line));
     }
     // G4.4: its buildpacks cache volumes on the panel host, after the runtime
     // is gone (absent unless it built with paketo or heroku).

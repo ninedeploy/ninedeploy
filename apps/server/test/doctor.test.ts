@@ -373,6 +373,34 @@ describe('doctor scan', () => {
     expect(f).toMatchObject({ id: 'orphan_network:ndcmp-gone', action: 'remove_network' });
   });
 
+  it('X4: a project network is kept while its project has its private network on', async () => {
+    host.networks = 'nd-proj-shop\tbridge\n';
+    host.networkMembers['nd-proj-shop'] = '';
+    const report = await scanDoctor(createFakeDb({ select: { projects: [{ id: 1, slug: 'shop', name: 'Shop', on: true }] } }));
+    expect(report.findings.filter((f) => f.kind === 'orphan_network')).toEqual([]);
+  });
+
+  it('X4: flags a project network whose project is gone, or has its private network off', async () => {
+    host.networks = 'nd-proj-shop\tbridge\n';
+    host.networkMembers['nd-proj-shop'] = '';
+    const off = await scanDoctor(createFakeDb({ select: { projects: [{ id: 1, slug: 'shop', name: 'Shop', on: false }] } }));
+    const gone = await scanDoctor(createFakeDb());
+    for (const report of [off, gone]) {
+      const f = report.findings.find((x) => x.kind === 'orphan_network');
+      expect(f).toMatchObject({ id: 'orphan_network:nd-proj-shop', action: 'remove_network' });
+      expect(f?.title).toContain('Project network');
+    }
+  });
+
+  it('X4: a project network that still holds containers is named, not offered for removal', async () => {
+    host.networks = 'nd-proj-shop\tbridge\n';
+    host.networkMembers['nd-proj-shop'] = 'web-3 ';
+    const report = await scanDoctor(createFakeDb());
+    const f = report.findings.find((x) => x.kind === 'orphan_network');
+    expect(f).toMatchObject({ id: 'orphan_network:nd-proj-shop', action: null });
+    expect(f?.detail).toContain('next deploy');
+  });
+
   it('counts dangling images and disk pressure as reclaimable findings', async () => {
     host.images = [JSON.stringify({ Repository: '<none>', Tag: '<none>', Size: '500MB' }), JSON.stringify({ Repository: 'nginx', Tag: '1', Size: '100MB' })].join('\n');
     ap.getDiskUsage.mockReturnValue({ diskUsedPercent: 92, diskTotalBytes: 100, diskFreeBytes: 8 });

@@ -619,33 +619,53 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
     /* daemon hiccup — network findings are best-effort */
   }
   const serviceSlugs = new Set(svcs.map((s) => s.slug));
+  // X4: a project's own bridge (`nd-proj-<slug>`, lib/projectNetwork.ts) belongs
+  // to a project whose private network is on; with the project gone, or the
+  // network off, it is a leftover.
+  let networkProjects = new Set<string>();
+  try {
+    const rows = await db.select({ slug: projects.slug, on: projects.privateNetwork }).from(projects);
+    networkProjects = new Set(rows.filter((row) => row.on).map((row) => row.slug));
+  } catch {
+    /* best-effort, as the network findings are */
+  }
   for (const net of userNetworks) {
     if (net.name === SHARED_NETWORK || BUILT_IN_NETWORKS.has(net.name)) continue;
+    const project = net.name.startsWith('nd-proj-') ? net.name.slice('nd-proj-'.length) : null;
+    if (project !== null && networkProjects.has(project)) continue;
     // Compose networks are `ndcmp-<slug>_default` (lib/serviceBridge.ts) —
     // strip the project suffix before the ownership check or every healthy
     // compose stack reads as an orphan, and a stopped-but-existing stack's
     // network becomes an actionable delete.
-    const slug = net.name.startsWith('nd-svc-')
+    const slug = project ?? (net.name.startsWith('nd-svc-')
       ? net.name.slice('nd-svc-'.length)
       : net.name.startsWith('ndcmp-')
         ? net.name.slice('ndcmp-'.length).replace(/_default$/, '')
-        : null;
-    if (slug === null) continue;
-    if (serviceSlugs.has(slug)) continue;
+        : null);
+    if (project === null) {
+      if (slug === null) continue;
+      if (serviceSlugs.has(slug)) continue;
+    }
     let members: string[] = [];
     try {
       members = await networkMembers(net.name);
     } catch {
       continue; // already gone
     }
+    const held = members.slice(0, 5).join(', ') + (members.length > 5 ? ', …' : '');
     finding({
       id: `orphan_network:${net.name}`,
       kind: 'orphan_network',
       severity: 'info',
-      title: `Network ${net.name} has no owner${members.length ? ` but still holds ${members.length} container(s)` : ''}`,
-      detail: members.length
-        ? `Containers (${members.slice(0, 5).join(', ')}${members.length > 5 ? ', …' : ''}) still sit on it; nothing in the panel claims the network any more.`
-        : 'An empty leftover from a deleted service or compose project.',
+      title: `${project === null ? 'Network' : 'Project network'} ${net.name} has no owner${members.length ? ` but still holds ${members.length} container(s)` : ''}`,
+      detail:
+        members.length
+          ? project === null
+            ? `Containers (${held}) still sit on it; nothing in the panel claims the network any more.`
+            : `Containers (${held}) still sit on it; they leave it at their next deploy, or when the project's services are deployed again with its private network off.`
+          : project === null
+            ? 'An empty leftover from a deleted service or compose project.'
+            : 'An empty leftover: the project is gone, or its private network is off.',
       target: { type: 'network', name: net.name, id: null },
       action: members.length ? null : 'remove_network',
     });

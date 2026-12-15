@@ -653,6 +653,15 @@ project's default. A node whose Docker has no address space left for
 another bridge (about 30 by default) keeps the service on the shared
 `ninedeploy` network, and the deploy log says so with the remedy.
 
+A project can have a private network (X4, `lib/projectNetwork.ts`): with
+**Private network** on, every Docker service of the project on the panel host
+is joined, between its creation and its start, to the project's own bridge
+`nd-proj-<project slug>` under an alias that is its slug — so the project's
+services reach it as `http://<slug>:<port>` and nothing else can. Its own
+bridge stays its door to the proxy, the databases and the internet: the join
+carries a lower gateway priority, so the container's default route does not
+move. A preview never joins, and a service on a node does not join yet.
+
 Per domain: www → apex and custom redirects, response headers, basicAuth,
 `ipAllowList`, `rateLimit`, sticky sessions, panel sign-in (forward auth),
 maintenance mode and custom error pages, compose-service targets. Settings

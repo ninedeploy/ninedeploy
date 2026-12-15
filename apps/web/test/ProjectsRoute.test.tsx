@@ -287,9 +287,45 @@ describe('Projects route', () => {
         name: 'Acme Site',
         description: 'Marketing site',
         workspaceId: 2,
+        privateNetwork: false,
       }),
     );
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Project updated', 'success'));
+  });
+
+  it('X4: a project with its private network on says so in its row, and the switch turns it off with the save', async () => {
+    mockOf(api.projects.list).mockResolvedValue([project({ privateNetwork: true })] as never);
+    mockOf(api.projects.update).mockResolvedValue(project({ privateNetwork: false }) as never);
+    renderWithProviders(<Projects />);
+
+    expect(await screen.findByText('Private network')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit project' }));
+    expect(screen.getByText(/reach each other by service name/)).toBeInTheDocument();
+    const toggle = screen.getByRole('switch', { name: 'Private network' });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(toggle);
+    expect(screen.getByRole('switch', { name: 'Private network' })).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() =>
+      expect(api.projects.update).toHaveBeenCalledWith(1, {
+        name: 'Acme Web',
+        description: 'Marketing site',
+        workspaceId: 2,
+        privateNetwork: false,
+      }),
+    );
+  });
+
+  it('X4: a new project is created without the switch', async () => {
+    mockOf(api.projects.create).mockResolvedValue(project({ id: 9 }) as never);
+    renderWithProviders(<Projects />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /New project/ }));
+    expect(screen.queryByRole('switch', { name: 'Private network' })).toBeNull();
+    // And a project without the network shows no mark in its row.
+    expect(screen.queryByText('Private network')).toBeNull();
   });
 
   it('pre-fills an unscoped project without a description', async () => {

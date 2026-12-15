@@ -13,12 +13,13 @@
  * Every helper here is idempotent: safe to call on every deploy.
  */
 import { eq } from 'drizzle-orm';
-import { type DB, serviceProjects, services } from '@ninedeploy/db';
+import { type DB, projects, serviceProjects, services } from '@ninedeploy/db';
 import { capture, run } from './exec.js';
 // From the leaf module, not from `proxy` — importing them from there
 // closes a cycle whose top-level `RESERVED_NETWORKS` evaluation crashed
 // the server on boot with a temporal-dead-zone ReferenceError.
 import { NETWORK, TRAEFIK_CONTAINER } from '../engine/dockerNames.js';
+import { projectBridgeName } from './projectNetwork.js';
 
 const swallow = (): void => undefined;
 
@@ -185,7 +186,9 @@ export const RESERVED_NETWORKS = [NETWORK] as const;
  * r240: the IPv4 subnets of a project's local service bridges: the source
  * networks an egress SNAT rule has to match. Remote-node services are skipped
  * (their traffic never leaves through this host), as are bridges that do not
- * exist yet (a never-deployed service).
+ * exist yet (a never-deployed service). X4: a project with its private network
+ * on names its own bridge too — its services carry a second address there, and
+ * a daemon without gateway priorities sends their outbound traffic from it.
  */
 export async function projectBridgeCidrs(db: DB, projectId: number): Promise<string[]> {
   const rows = await db
@@ -196,18 +199,23 @@ export async function projectBridgeCidrs(db: DB, projectId: number): Promise<str
   const cidrs: string[] = [];
   for (const row of rows) {
     if (row.serverId != null) continue;
-    try {
-      const out = await capture('docker', [
-        'network', 'inspect', serviceBridgeName(row.slug),
-        '--format', '{{range .IPAM.Config}}{{.Subnet}} {{end}}',
-      ]);
-      for (const subnet of out.split(/\s+/)) if (/^\d+\.\d+\.\d+\.\d+\/\d+$/.test(subnet)) cidrs.push(subnet);
-    } catch (err) {
-      // Bridge not created yet. F321: any other failure must surface — the
-      // egress driver persists this list as the rule set it applied.
-      if (!isMissingNetwork(err)) throw err;
-    }
+    cidrs.push(...(await subnetsOf(serviceBridgeName(row.slug))));
   }
+  const project = await db.query.projects.findFirst({ where: eq(projects.id, projectId), columns: { slug: true, privateNetwork: true } });
+  if (project?.privateNetwork) cidrs.push(...(await subnetsOf(projectBridgeName(project.slug))));
   return cidrs;
+}
+
+/** A bridge's IPv4 subnets; none when no deploy has made it yet. */
+async function subnetsOf(name: string): Promise<string[]> {
+  try {
+    const out = await capture('docker', ['network', 'inspect', name, '--format', '{{range .IPAM.Config}}{{.Subnet}} {{end}}']);
+    return out.split(/\s+/).filter((subnet) => /^\d+\.\d+\.\d+\.\d+\/\d+$/.test(subnet));
+  } catch (err) {
+    // Bridge not created yet. F321: any other failure must surface — the
+    // egress driver persists this list as the rule set it applied.
+    if (!isMissingNetwork(err)) throw err;
+    return [];
+  }
 }
 

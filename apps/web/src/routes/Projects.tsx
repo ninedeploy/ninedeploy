@@ -7,7 +7,7 @@ import { useAuth } from '../lib/auth.js';
 import { useWorkspace } from '../lib/workspace.js';
 import { useTagScope } from '../lib/projects.js';
 import { useToast } from '../components/Toast.js';
-import { Badge, Button, Card, ConfirmDialog, EmptyState, ErrorCard, Field, Input, Modal, PageHeader, Skeleton, Textarea } from '../components/ui.js';
+import { Badge, Button, Card, ConfirmDialog, EmptyState, ErrorCard, Field, Input, Modal, PageHeader, Skeleton, Switch, Textarea } from '../components/ui.js';
 import { formatDateTime } from '../lib/format.js';
 import { useT } from '../lib/i18n.js';
 import type { ProjectEntry } from '@ninedeploy/sdk';
@@ -49,6 +49,8 @@ export function Projects() {
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [description, setDescription] = useState('');
+  // X4: the project's private network — set on an existing project only.
+  const [privateNetwork, setPrivateNetwork] = useState(false);
   const [workspaceId, setWorkspaceId] = useState<number | ''>('');
   const [pendingDelete, setPendingDelete] = useState<ProjectEntry | null>(null);
   // 0.15: who reaches a project and why (project admins; the server decides).
@@ -74,6 +76,7 @@ export function Projects() {
     setName('');
     setSlug('');
     setDescription('');
+    setPrivateNetwork(false);
     setWorkspaceId(activeWorkspaceId ?? '');
     setShowForm(true);
   };
@@ -82,6 +85,7 @@ export function Projects() {
     setName(p.name);
     setSlug(p.slug);
     setDescription(p.description ?? '');
+    setPrivateNetwork(p.privateNetwork === true);
     setWorkspaceId(p.workspaceId ?? '');
     setShowForm(true);
   };
@@ -100,6 +104,8 @@ export function Projects() {
         ...(!editing && slug.trim() ? { slug: slug.trim() } : {}),
         description: descriptionValue,
         workspaceId: workspaceId === '' ? null : Number(workspaceId),
+        // X4: the private network belongs to an existing project.
+        ...(editing ? { privateNetwork } : {}),
       };
       return editing
         ? api.projects.update(editing.id, payload)
@@ -212,6 +218,9 @@ export function Projects() {
                         <div className="font-medium text-slate-200 hover:text-indigo-300">{p.name}</div>
                         {p.description && (
                           <div className="text-xs text-slate-500 mt-0.5 line-clamp-1 max-w-md">{p.description}</div>
+                        )}
+                        {p.privateNetwork && (
+                          <Badge tone="indigo" className="mt-1 text-[10px] uppercase">{t('Private network')}</Badge>
                         )}
                         <div className="text-[10px] font-mono text-slate-600 mt-0.5">/{p.slug}</div>
                       </button>
@@ -328,6 +337,18 @@ export function Projects() {
                 maxLength={500}
               />
             </Field>
+            {/* X4: the private network — an existing project's switch. */}
+            {editing && (
+              <div className="flex items-start justify-between gap-4 rounded-lg border border-slate-800 bg-slate-900/40 px-3 py-2.5">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-slate-200">{t('Private network')}</div>
+                  <div className="text-xs text-slate-500 mt-0.5">
+                    {t('The services of this project reach each other by service name (http://<service slug>:<port>). Each one joins at its next deploy.')}
+                  </div>
+                </div>
+                <Switch checked={privateNetwork} onChange={setPrivateNetwork} label={t('Private network')} />
+              </div>
+            )}
             <Field
               label={t('Workspace')}
               hint={t('Pick a workspace to scope this project. Operators may also leave it unscoped (shared).')}

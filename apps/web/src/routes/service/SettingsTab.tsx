@@ -126,6 +126,7 @@ export function TagsCard({ serviceId }: { serviceId: number; svc: Service }) {
       name: p.name,
       slug: p.slug,
       description: null as string | null,
+      privateNetwork: false,
       serviceCount: 0,
       databaseCount: 0,
       createdAt: '',

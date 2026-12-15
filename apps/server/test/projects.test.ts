@@ -7,6 +7,8 @@ void cryptoNotNeeded;
 
 const auditMocks = vi.hoisted(() => ({ audit: vi.fn(async () => undefined) }));
 vi.mock('../src/lib/audit.js', () => auditMocks);
+const projectMocks = vi.hoisted(() => ({ removeProjectBridgeIfEmpty: vi.fn(async () => undefined) }));
+vi.mock('../src/lib/projectNetwork.js', () => projectMocks);
 
 const projectRow = (over: Record<string, unknown> = {}) => ({
   id: 1,
@@ -149,6 +151,46 @@ describe('projects routes', () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ name: 'Renamed', description: 'd' });
+  });
+
+  it('X4: turns the private network on and off, and says which it is', async () => {
+    for (const privateNetwork of [true, false]) {
+      const app = await appWith({ findFirst: { projects: projectRow() }, update: { projects: [projectRow({ privateNetwork })] } });
+      const res = await app.inject({
+        method: 'PATCH',
+        url: '/projects/1',
+        headers: { ...asUser(), 'content-type': 'application/json' },
+        payload: { privateNetwork },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json()).toMatchObject({ privateNetwork });
+    }
+  });
+
+  it('X4: a viewer of the workspace may not turn it on', async () => {
+    const app = await appWith({
+      findFirst: {
+        projects: projectRow({ workspaceId: 5 }),
+        workspaceMembers: { id: 2, workspaceId: 5, userId: 1, role: 'viewer' },
+      },
+    });
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/projects/1',
+      headers: { ...asUser({ isOperator: false }), 'content-type': 'application/json' },
+      payload: { privateNetwork: true },
+    });
+    expect(res.statusCode).toBe(403);
+  });
+
+  it('X4: deleting a project takes its bridge away when nothing runs on it; a project without the network asks Docker nothing', async () => {
+    const withNetwork = await appWith({ findFirst: { projects: projectRow({ privateNetwork: true }) } });
+    expect((await withNetwork.inject({ method: 'DELETE', url: '/projects/1', headers: asUser() })).statusCode).toBe(200);
+    expect(projectMocks.removeProjectBridgeIfEmpty.mock.calls.map((call) => call.slice(0, 2))).toEqual([['acme', expect.any(Function)]]);
+    projectMocks.removeProjectBridgeIfEmpty.mockClear();
+    const without = await appWith({ findFirst: { projects: projectRow() } });
+    expect((await without.inject({ method: 'DELETE', url: '/projects/1', headers: asUser() })).statusCode).toBe(200);
+    expect(projectMocks.removeProjectBridgeIfEmpty).not.toHaveBeenCalled();
   });
 
   it('forbids a viewer from changing or deleting a workspace project', async () => {

@@ -21,6 +21,7 @@ import {
   roleAtLeast,
 } from '../lib/resourceAccess.js';
 import { badRequest, conflict, parseId } from '../lib/errors.js';
+import { removeProjectBridgeIfEmpty } from '../lib/projectNetwork.js';
 import { iso } from '../lib/serialize.js';
 import { slugify } from '../lib/slug.js';
 
@@ -36,6 +37,7 @@ function serialize(
     name: p.name,
     slug: p.slug,
     description: p.description,
+    privateNetwork: p.privateNetwork,
     serviceCount: counts?.services ?? 0,
     databaseCount: counts?.databases ?? 0,
     createdAt: iso(p.createdAt),
@@ -138,12 +140,16 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     if (input.workspaceId === null && !req.user!.isOperator) {
       throw badRequest('Only an operator can detach a project from its workspace');
     }
+    // X4: the private network is read at each deploy, so a service joins at
+    // its next deploy after the switch is turned on and leaves at its next
+    // deploy after it is turned off.
     const [updated] = await app.db
       .update(projects)
       .set({
         ...(input.name != null && { name: input.name }),
         ...(input.description !== undefined && { description: input.description }),
         ...(input.workspaceId !== undefined && { workspaceId: input.workspaceId }),
+        ...(input.privateNetwork !== undefined && { privateNetwork: input.privateNetwork }),
       })
       .where(eq(projects.id, id))
       .returning();
@@ -176,6 +182,9 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
       await purgeProjectEnvVars(tx, [id]);
       await tx.delete(projects).where(eq(projects.id, id));
     });
+    // X4: the project's bridge goes when nothing runs on it; a service still
+    // on it keeps it until its next deploy, and the Doctor names it then.
+    if (row.privateNetwork) await removeProjectBridgeIfEmpty(row.slug, (line) => req.log.info({ bridge: row.slug }, line));
     void audit(app.db, req.user!.id, 'project.delete', row.name);
     return { ok: true };
   });
