@@ -39,6 +39,8 @@ const OPERATOR = asUser({ id: 1, isOperator: true });
 const MEMBER = asUser({ id: 2, isOperator: false });
 const OUTSIDER = asUser({ id: 3, isOperator: false });
 const none = { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0 };
+/** The default row: the limits, and the switch that rides on it. */
+const noDefault = { ...none, requireWorkspace: false };
 const KEY = 'workspace_default_limits';
 
 let db: DB;
@@ -67,29 +69,41 @@ async function app() {
 
 describe('the default for new workspaces', () => {
   it('is none until an operator sets it, and a stored value that does not parse is none', async () => {
-    expect(await readWorkspaceDefaultLimits(db)).toEqual(none);
+    expect(await readWorkspaceDefaultLimits(db)).toEqual(noDefault);
     await db.insert(settings).values({ key: KEY, value: JSON.stringify({ maxServices: 'ten', maxDatabases: -1, maxConcurrentDeploys: 65, maxCpuMilli: -5, maxMemoryMb: 'lots' }) });
-    expect(await readWorkspaceDefaultLimits(db)).toEqual(none);
+    expect(await readWorkspaceDefaultLimits(db)).toEqual(noDefault);
     await db.update(settings).set({ value: JSON.stringify({ maxServices: 5, maxDatabases: 2.5, maxCpuMilli: 4000 }) }).where(eq(settings.key, KEY));
-    expect(await readWorkspaceDefaultLimits(db)).toEqual({ ...none, maxServices: 5, maxCpuMilli: 4000 });
+    expect(await readWorkspaceDefaultLimits(db)).toEqual({ ...noDefault, maxServices: 5, maxCpuMilli: 4000 });
   });
 
   it('is read by anyone signed in and set by an operator only; a field left out keeps its value and 0 removes the limit', async () => {
     const server = await app();
     for (const who of [OPERATOR, MEMBER, OUTSIDER]) {
-      expect((await server.inject({ url: '/workspaces/default-limits', headers: who })).json()).toEqual(none);
+      expect((await server.inject({ url: '/workspaces/default-limits', headers: who })).json()).toEqual(noDefault);
     }
     expect((await server.inject({ method: 'PATCH', url: '/workspaces/default-limits', headers: MEMBER, payload: { maxServices: 5 } })).statusCode).toBe(403);
     expect((await server.inject({ method: 'PATCH', url: '/workspaces/default-limits', headers: OPERATOR, payload: {} })).statusCode).toBe(400);
     const patch = (payload: object) => server.inject({ method: 'PATCH', url: '/workspaces/default-limits', headers: OPERATOR, payload });
-    expect((await patch({ maxServices: 5, maxConcurrentDeploys: 2 })).json()).toEqual({ ...none, maxServices: 5, maxConcurrentDeploys: 2 });
-    expect((await patch({ maxDatabases: 3, maxCpuMilli: 4000 })).json()).toEqual({ ...none, maxServices: 5, maxDatabases: 3, maxConcurrentDeploys: 2, maxCpuMilli: 4000 });
-    expect((await patch({ maxServices: 0, maxCpuMilli: 0 })).json()).toEqual({ ...none, maxServices: 0, maxDatabases: 3, maxConcurrentDeploys: 2 });
+    expect((await patch({ maxServices: 5, maxConcurrentDeploys: 2 })).json()).toEqual({ ...noDefault, maxServices: 5, maxConcurrentDeploys: 2 });
+    expect((await patch({ maxDatabases: 3, maxCpuMilli: 4000 })).json()).toEqual({ ...noDefault, maxServices: 5, maxDatabases: 3, maxConcurrentDeploys: 2, maxCpuMilli: 4000 });
+    expect((await patch({ maxServices: 0, maxCpuMilli: 0 })).json()).toEqual({ ...noDefault, maxServices: 0, maxDatabases: 3, maxConcurrentDeploys: 2 });
     expect(audit).toHaveBeenLastCalledWith(db, 1, 'workspace.default_limits.set', 'new workspaces', {
-      before: { maxServices: 5, maxDatabases: 3, maxConcurrentDeploys: 2, maxCpuMilli: 4000, maxMemoryMb: 0 },
+      before: { maxServices: 5, maxDatabases: 3, maxConcurrentDeploys: 2, maxCpuMilli: 4000, maxMemoryMb: 0, requireWorkspace: false },
       after: { maxServices: 0, maxCpuMilli: 0 },
     });
-    expect((await server.inject({ url: '/workspaces/default-limits', headers: OUTSIDER })).json()).toEqual({ ...none, maxDatabases: 3, maxConcurrentDeploys: 2 });
+    expect((await server.inject({ url: '/workspaces/default-limits', headers: OUTSIDER })).json()).toEqual({ ...noDefault, maxDatabases: 3, maxConcurrentDeploys: 2 });
+    // `requireWorkspace` is not a new workspace's limit: it rides on the same
+    // call and row, and is kept while limits alone are patched.
+    expect((await patch({ requireWorkspace: true })).json()).toEqual({ ...noDefault, maxDatabases: 3, maxConcurrentDeploys: 2, requireWorkspace: true });
+    expect(audit).toHaveBeenLastCalledWith(db, 1, 'workspace.default_limits.set', 'new workspaces', {
+      before: { maxServices: 0, maxDatabases: 3, maxConcurrentDeploys: 2, maxCpuMilli: 0, maxMemoryMb: 0, requireWorkspace: false },
+      after: { requireWorkspace: true },
+    });
+    expect(await readWorkspaceDefaultLimits(db)).toEqual({ ...noDefault, maxDatabases: 3, maxConcurrentDeploys: 2, requireWorkspace: true });
+    expect((await patch({ maxServices: 2 })).json()).toEqual({ ...noDefault, maxServices: 2, maxDatabases: 3, maxConcurrentDeploys: 2, requireWorkspace: true });
+    for (const payload of [{ requireWorkspace: 'true' }, { requireWorkspace: 1 }]) {
+      expect((await patch(payload)).statusCode).toBe(400);
+    }
     await server.close();
   });
 
@@ -130,7 +144,7 @@ describe('the default for new workspaces', () => {
   });
 
   it('is what the personal workspace of a first sign-in starts with', async () => {
-    await saveWorkspaceDefaultLimits(db, { maxServices: 4, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 4096 });
+    await saveWorkspaceDefaultLimits(db, { maxServices: 4, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 4096, requireWorkspace: false });
     const made = await ensureDefaultWorkspace(db, { id: 3, name: 'Out', email: 'outsider@example.com' });
     expect(made).toMatchObject({ ownerId: 3, maxServices: 4, maxDatabases: 0, maxConcurrentDeploys: 0, maxMemoryMb: 4096 });
     // The second call finds it and makes nothing.

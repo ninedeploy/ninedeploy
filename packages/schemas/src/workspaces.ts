@@ -79,16 +79,39 @@ export interface WorkspaceLimits {
 }
 
 /**
- * GET and PATCH /v1/workspaces/default-limits — the limits every workspace
- * made afterwards starts with (0 = none, the default). One workspace's own
- * limits are read and set on `/v1/workspaces/:id/limits`.
+ * PATCH /v1/workspaces/default-limits — instance operators only. The limits
+ * a workspace made afterwards starts with, and the one rule that is no
+ * workspace's: `requireWorkspace`. A field left out keeps its value.
  */
+export const workspaceDefaultLimitsPatch = z
+  .object({
+    maxServices: resourceLimit.optional(),
+    maxDatabases: resourceLimit.optional(),
+    maxConcurrentDeploys: z.number().int().min(0).max(64).optional(),
+    maxCpuMilli: z.number().int().min(0).max(CPU_BUDGET_MAX).optional(),
+    maxMemoryMb: z.number().int().min(0).max(MEMORY_BUDGET_MAX).optional(),
+    /**
+     * A resource outside every workspace is charged to none: an untagged
+     * service, a database with no project. When this is on, a caller who is
+     * not an instance operator makes none — a service has to be tagged into a
+     * workspace and a database filed in a project. An operator is not bound.
+     */
+    requireWorkspace: z.boolean().optional(),
+  })
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, { message: 'nothing to update' });
+export type WorkspaceDefaultLimitsPatch = z.infer<typeof workspaceDefaultLimitsPatch>;
+export type WorkspaceDefaultLimitsPatchInput = z.input<typeof workspaceDefaultLimitsPatch>;
+
+/** GET /v1/workspaces/default-limits — what every workspace made afterwards starts with (0 = none, the default), and whether a resource must belong to a workspace. */
 export interface WorkspaceDefaultLimits {
   maxServices: number;
   maxDatabases: number;
   maxConcurrentDeploys: number;
   maxCpuMilli: number;
   maxMemoryMb: number;
+  /** Off by default. On: a caller who is not an operator makes no resource outside every workspace (see `workspaceDefaultLimitsPatch`). */
+  requireWorkspace: boolean;
 }
 
 export const workspaceMemberAdd = z.object({

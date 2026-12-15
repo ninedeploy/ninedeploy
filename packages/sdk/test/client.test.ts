@@ -2019,6 +2019,13 @@ describe('createClient', () => {
         url: '/v1/workspaces/default-limits',
         init: { method: 'PATCH', body: JSON.stringify({ maxServices: 10, maxMemoryMb: 2048 }) },
       });
+
+      // The switch that rides on the same call: on its own.
+      await client.workspaces.defaultLimits.set({ requireWorkspace: true });
+      expect(last(calls)).toMatchObject({
+        url: '/v1/workspaces/default-limits',
+        init: { method: 'PATCH', body: JSON.stringify({ requireWorkspace: true }) },
+      });
     });
 
     it('reads a workspace’s usage as JSON and as the CSV text, with the window in the query; a refusal of the text path is typed', async () => {

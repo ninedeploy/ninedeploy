@@ -89,7 +89,7 @@ import { writeDynamicConfig } from '../engine/proxy.js';
 import { removeServiceBridgeIfEmpty, serviceBridgeName } from '../lib/serviceBridge.js';
 import { removeSwarmStack, restartSwarmService, scaleSwarmService, swarmRuntimeOf } from '../lib/swarm.js';
 import { applyDefaultTags, defaultWorkspaceIdsForUser, replaceServiceTags } from './serviceTags.js';
-import { assertServiceWorkspaceRoom, budgetCounts, chargeChangeGuard, racedBudget, serviceCharge } from '../lib/workspaceLimits.js';
+import { assertServiceWorkspaceRoom, budgetCounts, chargeChangeGuard, racedBudget, serviceCharge, workspaceRequired, workspaceRequiredError } from '../lib/workspaceLimits.js';
 import { analyseComposeContent, stackEnvSeeds, stackPublicUrl } from './composeStacks.js';
 import { materialiseComposeFile } from '../lib/composeWorkspace.js';
 import { reconcileEnvironment } from './templates.js';
@@ -546,9 +546,20 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
     // here, before the row exists (r692: a refused request leaves nothing
     // behind); `replaceServiceTags` repeats both rules when the seats are
     // written.
-    const seatWorkspaceIds = explicitTags ? input.tagWorkspaceIds ?? [] : await defaultWorkspaceIdsForUser(app.db, req.user!);
+    // `tagWorkspaceIds` left out is every workspace the caller holds a seat
+    // in — also when a project or a label is named (the schema's documented
+    // default; the panel's wizard names a project and no workspaces). `[]`
+    // names none, and the service is then outside every workspace.
+    const namedWorkspaces = input.tagWorkspaceIds !== undefined;
+    const seatWorkspaceIds = namedWorkspaces ? input.tagWorkspaceIds ?? [] : await defaultWorkspaceIdsForUser(app.db, req.user!);
+    // N17: an operator may require that no resource be made outside every
+    // workspace. Operators are not bound; anyone else names at least one.
+    // (A caller in no workspace at all is refused above, before this.)
+    if (!req.user!.isOperator && seatWorkspaceIds.length === 0 && (await workspaceRequired(app.db))) {
+      throw workspaceRequiredError('service');
+    }
     await assertServiceWorkspaceRoom(app.db, seatWorkspaceIds, {
-      hint: explicitTags ? undefined : 'To create it elsewhere, name the workspaces it belongs to (tagWorkspaceIds).',
+      hint: namedWorkspaces ? undefined : 'To create it elsewhere, name the workspaces it belongs to (tagWorkspaceIds).',
       charge: {
         next: serviceCharge({ type: input.type, isEphemeralPreview: false, cpuLimitMilli: input.cpuLimitMilli ?? 0, memLimitMb: input.memLimitMb ?? 0, replicas: input.replicas ?? 1 }),
         counted: budgetCounts({ type: input.type, isEphemeralPreview: false }),
@@ -646,14 +657,15 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
       if (stackEnv.length > 0) await reconcileEnvironment(app, svc.id, { env: stackEnv }, []);
     }
     // Tagging is a separate concern from the row itself: an explicit tag set
-    // (validated above) wins, otherwise the service lands in every workspace
+    // (validated above) wins — the workspaces it names, or the caller's own
+    // where it names none — otherwise the service lands in every workspace
     // the caller belongs to so it is visible to their team by default.
     if (explicitTags) {
       await replaceServiceTags(
         app.db,
         svc!.id,
         input.tagProjectIds ?? [],
-        input.tagWorkspaceIds ?? [],
+        seatWorkspaceIds,
         input.tagLabelIds ?? [],
       );
     } else {
@@ -1964,10 +1976,15 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
     if (svc.volumeMount) await assertPrimaryVolumeNotAttachedElsewhere(app.db, newSlug, null);
     // N17: the clone joins the source's workspaces (below), so each needs
     // room — for one more service, and in its budgets for what the clone
-    // holds (the limits and the replica count travel with it).
+    // holds (the limits and the replica count travel with it). A source in
+    // no workspace clones to no workspace: refused where that is required.
+    const sourceWorkspaces = (await tagIdsOf(app.db, svc.id)).workspaceIds;
+    if (!req.user!.isOperator && sourceWorkspaces.length === 0 && (await workspaceRequired(app.db))) {
+      throw workspaceRequiredError('service.clone', svc.name);
+    }
     await assertServiceWorkspaceRoom(
       app.db,
-      (await tagIdsOf(app.db, svc.id)).workspaceIds,
+      sourceWorkspaces,
       {
         charge: {
           next: serviceCharge({ type: svc.type, isEphemeralPreview: false, cpuLimitMilli: svc.cpuLimitMilli, memLimitMb: svc.memLimitMb, replicas: svc.replicas }),

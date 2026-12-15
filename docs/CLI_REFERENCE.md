@@ -1767,6 +1767,8 @@ Show the limits every new workspace starts with, and set them with a flag
 | `--concurrent-deploys <n>` | Set how many of a new workspace's deploys may run at once (0 = no limit) |
 | `--cpu <cores>` | Set the CPU budget of new workspaces in cores, up to three decimals (0 = no budget) |
 | `--memory <mb>` | Set the memory budget of new workspaces in megabytes (0 = no budget) |
+| `--require-workspace` | Require a service to be in a workspace and a database in a project, for callers who are not operators |
+| `--allow-no-workspace` | Allow a resource outside every workspace again |
 
 ### `workspaces usage`
 

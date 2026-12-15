@@ -78,7 +78,7 @@ describe('CLI workspaces commands', () => {
   });
 
   describe('default-limits', () => {
-    const none = { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0 };
+    const none = { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0, requireWorkspace: false };
 
     it('reads the limits a new workspace starts with, and says "none" for 0', async () => {
       vi.mocked(fakeClient.workspaces.defaultLimits.get).mockResolvedValueOnce({ ...none, maxServices: 10 });
@@ -91,6 +91,25 @@ describe('CLI workspaces commands', () => {
       expect(logSpy).toHaveBeenCalledWith('  Deploys at once:   limit none');
       expect(logSpy).toHaveBeenCalledWith('  CPU budget:        budget none');
       expect(logSpy).toHaveBeenCalledWith('  Memory budget:     budget none');
+      expect(logSpy).toHaveBeenCalledWith('  Require workspace:  off');
+    });
+
+    it('a panel older than the switch leaves its line out', async () => {
+      const { requireWorkspace: _older, ...before } = none;
+      vi.mocked(fakeClient.workspaces.defaultLimits.get).mockResolvedValueOnce(before);
+      await workspacesDefaultLimits(fakeClient);
+      expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining('Require workspace'));
+    });
+
+    it('sets the switch with either value and says what on means', async () => {
+      vi.mocked(fakeClient.workspaces.defaultLimits.set).mockResolvedValueOnce({ ...none, requireWorkspace: true });
+      await workspacesDefaultLimits(fakeClient, { requireWorkspace: true });
+      expect(fakeClient.workspaces.defaultLimits.set).toHaveBeenCalledWith({ requireWorkspace: true });
+      expect(logSpy).toHaveBeenCalledWith('  Require workspace:  on — a service in a workspace, a database in a project (operators are not bound)');
+      vi.mocked(fakeClient.workspaces.defaultLimits.set).mockResolvedValueOnce(none);
+      await workspacesDefaultLimits(fakeClient, { requireWorkspace: false });
+      expect(fakeClient.workspaces.defaultLimits.set).toHaveBeenLastCalledWith({ requireWorkspace: false });
+      expect(logSpy).toHaveBeenLastCalledWith('  Require workspace:  off');
     });
 
     it('sets only the limits whose flag was given, and prints the result', async () => {

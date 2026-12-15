@@ -1006,6 +1006,10 @@ const limitFlags = (opts: LimitFlags) => ({
   ...(opts.cpu !== undefined && { cpuMilli: opts.cpu }),
   ...(opts.memory !== undefined && { memoryMb: opts.memory }),
 });
+type SwitchFlags = { requireWorkspace?: boolean; allowNoWorkspace?: boolean };
+/** `--require-workspace` turns the switch on and `--allow-no-workspace` off; with neither the command only reads. */
+const switchFlag = (opts: SwitchFlags): { requireWorkspace?: boolean } =>
+  opts.requireWorkspace ? { requireWorkspace: true } : opts.allowNoWorkspace ? { requireWorkspace: false } : {};
 workspaces.command('limits <id>').description('Show a workspace\'s limits and what it holds now (services, databases, deploys at once, CPU and memory budgets)')
   .option('--services <n>', 'Set the service limit (0 = no limit)', nonNegativeIntOption(1_000_000))
   .option('--databases <n>', 'Set the database limit (0 = no limit)', nonNegativeIntOption(1_000_000))
@@ -1020,7 +1024,9 @@ workspaces.command('default-limits').description('Show the limits every new work
   .option('--concurrent-deploys <n>', 'Set how many of a new workspace\'s deploys may run at once (0 = no limit)', nonNegativeIntOption(64))
   .option('--cpu <cores>', 'Set the CPU budget of new workspaces in cores, up to three decimals (0 = no budget)', cpuBudgetOption(100_000))
   .option('--memory <mb>', 'Set the memory budget of new workspaces in megabytes (0 = no budget)', nonNegativeIntOption(4_194_304_000))
-  .action((opts: LimitFlags) => workspacesDefaultLimits(getClient(), limitFlags(opts)));
+  .option('--require-workspace', 'Require a service to be in a workspace and a database in a project, for callers who are not operators')
+  .option('--allow-no-workspace', 'Allow a resource outside every workspace again')
+  .action((opts: LimitFlags & SwitchFlags) => workspacesDefaultLimits(getClient(), { ...limitFlags(opts), ...switchFlag(opts) }));
 // N17: the usage report for one workspace; --csv writes the spreadsheet file to stdout as it is.
 workspaces.command('usage <id>').description('Show what a workspace\'s services used in a window (CPU, memory, disk, egress, requests, deploys)')
   .option('--days <n>', 'Window in days, 1 to 90 (default 30)', positiveIntOption(90))

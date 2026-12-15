@@ -24,7 +24,8 @@ import { runtimeReplicaCounts } from './runtimeReplicaCounts.js';
  * An ephemeral PR preview, and the database copies made for one, are copies
  * of resources already counted, capped by their parent's preview limit: they
  * are neither counted nor refused. A resource outside every workspace (an
- * untagged service, a database with no project) is charged to no workspace.
+ * untagged service, a database with no project) is charged to no workspace —
+ * so an operator can require that there be none (`workspaceRequired`).
  *
  * Each rule is written twice on purpose. `assert*Room` answers BEFORE a row
  * is made or changed and names the workspace; the `*Fits*` fragments repeat
@@ -647,6 +648,8 @@ export async function readWorkspaceDefaultLimits(db: Pick<DB, 'query'>): Promise
     maxConcurrentDeploys: count(stored.maxConcurrentDeploys, DEPLOYS_MAX),
     maxCpuMilli: count(stored.maxCpuMilli, CPU_BUDGET_MAX),
     maxMemoryMb: count(stored.maxMemoryMb, MEMORY_BUDGET_MAX),
+    // Only a stored `true` requires: a row written before the flag is off.
+    requireWorkspace: stored.requireWorkspace === true,
   };
 }
 
@@ -667,3 +670,43 @@ export function defaultLimitColumns(limits: WorkspaceDefaultLimits): Partial<Wor
     ...(limits.maxMemoryMb > 0 && { maxMemoryMb: limits.maxMemoryMb }),
   };
 }
+
+// ── outside every workspace ────────────────────────────────────────────────
+
+export const WORKSPACE_REQUIRED_CODE = 'workspace_required';
+
+/**
+ * N17: whether this instance requires a resource to belong to a workspace —
+ * `requireWorkspace`, set by an operator with the default limits. It closes
+ * the way around every limit that a resource outside all of them was. Read
+ * before the row is made; an operator who turns it on while a request is in
+ * flight lets that one through.
+ */
+export async function workspaceRequired(db: Pick<DB, 'query'>): Promise<boolean> {
+  return (await readWorkspaceDefaultLimits(db)).requireWorkspace;
+}
+
+type RequiredRefusal = 'service' | 'service.left' | 'service.clone' | 'database';
+
+// A caller who holds no seat in any workspace is refused a create before
+// this is asked ("Creating a service requires the "member" role in a
+// workspace"), so every message here names a way out that exists.
+const REQUIRED_MESSAGES: Record<RequiredRefusal, (name: string) => string> = {
+  service: () =>
+    'This instance requires a service to belong to a workspace. Name the workspaces it belongs to (tagWorkspaceIds).',
+  'service.left': () =>
+    'This instance requires a service to belong to a workspace, and this change would leave it in none. Keep one of its workspaces, or name one it belongs to (workspaceIds).',
+  'service.clone': (name) =>
+    `This instance requires a service to belong to a workspace, and "${name}" is in none. File it in one first, then clone it.`,
+  database: () =>
+    'This instance requires a database to belong to a project, so that a workspace counts it. Give it a project (projectId).',
+};
+
+/**
+ * The refusal (403 `workspace_required`) for a resource that would belong to
+ * no workspace while the instance requires one. It is asked only of a caller
+ * who is not an instance operator: an operator may make a resource outside
+ * every workspace.
+ */
+export const workspaceRequiredError = (what: RequiredRefusal, name = ''): HttpError =>
+  new HttpError(403, WORKSPACE_REQUIRED_CODE, REQUIRED_MESSAGES[what](name));

@@ -42,7 +42,7 @@ import {
 import { studioCookieEpoch, studioCookieName, studioCookieSetHeader, studioProxyPathFor } from './studioProxy.js';
 import { badRequest, conflict, forbidden, HttpError, notFound, parseId as num, unauthorized, unprocessable } from '../lib/errors.js';
 import { aliasFor } from '../lib/databaseAlias.js';
-import { databaseRoom, isDatabaseLimitRefusal, racedLimit, withinDatabaseLimit } from '../lib/workspaceLimits.js';
+import { databaseRoom, isDatabaseLimitRefusal, racedLimit, withinDatabaseLimit, workspaceRequired, workspaceRequiredError } from '../lib/workspaceLimits.js';
 import { slugify } from '../lib/slug.js';
 import { authCredentialOf } from '../lib/authCredential.js';
 // ── 0.16 T6 node databases ──
@@ -240,6 +240,11 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
         }
         await assertProjectRole(app.db, project, req.user!, 'member');
       } else if (!req.user!.isOperator) throw badRequest('Project not found');
+    } else if (!req.user!.isOperator && (await workspaceRequired(app.db))) {
+      // N17: a database with no project belongs to no workspace, so no limit
+      // counts it. Where the instance requires a workspace, it has a project;
+      // an operator is not bound.
+      throw workspaceRequiredError('database');
     }
     const slug = slugify(input.name);
     const cfg = ENGINES[input.engine];

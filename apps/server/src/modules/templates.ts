@@ -27,7 +27,7 @@ import { slugify } from '../lib/slug.js';
 import { assertPrimaryVolumeNotAttachedElsewhere, assertSlugVolumeNotRetained } from '../lib/retainedSlugVolume.js';
 import { visibleProjectIds } from './projects.js';
 import { applyDefaultTags, defaultWorkspaceIdsForUser, replaceServiceTags } from './serviceTags.js';
-import { assertServiceWorkspaceRoom, budgetCounts, chargeChangeGuard, serviceCharge } from '../lib/workspaceLimits.js';
+import { assertServiceWorkspaceRoom, budgetCounts, chargeChangeGuard, serviceCharge, workspaceRequired, workspaceRequiredError } from '../lib/workspaceLimits.js';
 import { prepareComposeStack } from './composeStacks.js';
 
 const summary = (t: Template) => ({
@@ -226,7 +226,13 @@ async function prepareTemplateService(
     // room — for one more service, and in its budgets for the limits the
     // request gives it. Answered before the row exists, as a create's is.
     const limits = { type: 'docker', isEphemeralPreview: false, cpuLimitMilli: input.cpuLimitMilli ?? 0, memLimitMb: input.memLimitMb ?? 0, replicas: 1 } as const;
-    await assertServiceWorkspaceRoom(app.db, await defaultWorkspaceIdsForUser(app.db, user), {
+    const seats = await defaultWorkspaceIdsForUser(app.db, user);
+    // And where the instance requires a workspace, a caller who is not an
+    // operator holds one to put the service in.
+    if (!user.isOperator && seats.length === 0 && (await workspaceRequired(app.db))) {
+      throw workspaceRequiredError('service');
+    }
+    await assertServiceWorkspaceRoom(app.db, seats, {
       charge: { next: serviceCharge(limits), counted: budgetCounts(limits) },
     });
     const [created] = await app.db.insert(services).values({

@@ -21,6 +21,8 @@ import {
   seatRefusal,
   serviceCharge,
   serviceFitsWorkspace,
+  workspaceRequired,
+  workspaceRequiredError,
 } from '../lib/workspaceLimits.js';
 import { visibleLabelIds } from './labels.js';
 import { visibleProjectIds } from './projects.js';
@@ -117,6 +119,12 @@ export const serviceTagRoutes: FastifyPluginAsync = async (app) => {
       }
       const manageableLabels = new Set(await visibleLabelIds(app.db, user, currentLabels));
       labelIds = [...new Set([...input.labelIds, ...currentLabels.filter((l) => !manageableLabels.has(l))])];
+      // N17: where the instance requires a service to belong to a workspace,
+      // this change may not leave it in none — judged on what will be
+      // written, after the seats the caller cannot manage were kept.
+      if (workspaceIds.length === 0 && (await workspaceRequired(app.db))) {
+        throw workspaceRequiredError('service.left');
+      }
     }
 
     await replaceServiceTags(app.db, id, projectIds, workspaceIds, labelIds);

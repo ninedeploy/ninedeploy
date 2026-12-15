@@ -972,6 +972,22 @@ new workspace too; a limit that is none adds no column. Anyone signed in
 reads the default; an operator sets it (audited `workspace.default_limits.set`).
 A workspace that exists keeps its own.
 
+**Outside every workspace (N17).** A resource in no workspace is charged to
+none: a service tagged into none, a database with no project.
+`requireWorkspace` rides on the same settings row and the same `PATCH`
+(`workspaceDefaultLimitsPatch`). While it is on, a caller who is not an
+instance operator gets 403 `workspace_required` (`workspaceRequired` in
+`lib/workspaceLimits.ts`) for a service named into no workspace
+(`tagWorkspaceIds: []`), a clone of a service in none, a tags change that
+would leave a service in none, and a database with no project; operators are
+not bound. The check is read before the row is made and not repeated inside
+it — an operator turning it on while a request is in flight lets that one
+through. A service's `tagWorkspaceIds` left out is every workspace the caller
+holds a seat in, a project or a label named or not: the documented default,
+which the create route broke when a project was named (the panel's wizard
+names a project and no workspaces, so its services sat outside every
+workspace and every limit).
+
 ## 11. Web UI
 
 - **Stack**: React 19.2, react-router 8, Vite 8, Tailwind CSS 4 (CSS-first
@@ -1359,9 +1375,10 @@ Work that is planned but not implemented, tracked as packages in the
 - Workspace limits cover the counts of services and databases, the deploys
   running at once, and the CPU and memory the Docker services declare, set
   per workspace by an operator and given to every new workspace; a workspace's
-  usage is read and exported as CSV. No storage or backup budgets, no budget
-  for a database, a compose stack or a PM2 service, and no limit on a resource
-  outside every workspace — N17
+  usage is read and exported as CSV, and an operator can require that no
+  resource be made outside every workspace. No storage or backup budgets, no
+  budget for a database, a compose stack or a PM2 service, and a template's
+  database is filed where the service's first project is — N17
 - Desktop installers are unsigned and Keychain sign-in is unverified on a
   real Mac; cloud provisioning is not accepted on live provider accounts — N18
 - 60 singleton settings keys are read through `lib/settings.ts` with no

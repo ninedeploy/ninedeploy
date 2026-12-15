@@ -7,10 +7,15 @@ const apiMock = vi.hoisted(() => ({
   api: {
     databases: { create: vi.fn() },
     volumes: { list: vi.fn().mockResolvedValue([]) },
+    projects: { list: vi.fn().mockResolvedValue([]) },
+    workspaces: { defaultLimits: { get: vi.fn().mockResolvedValue(null) } },
   },
 }));
 
 vi.mock('../src/lib/api.js', () => apiMock);
+
+// Who the wizard is open for: an operator is not bound by `requireWorkspace`.
+const authState = vi.hoisted(() => ({ isOperator: true }));
 
 const modeMock = vi.hoisted(() => ({
   useExperienceMode: vi.fn(() => ({
@@ -35,18 +40,30 @@ function renderWizard(onClose = vi.fn()) {
   };
 }
 
+/** The retained-volume select; the Details step has the project's select too. */
+const volumeSelectIfAny = () =>
+  screen.getAllByRole('combobox').find((el) => [...(el as HTMLSelectElement).options].some((option) => option.value.startsWith('nd-db-'))) as HTMLSelectElement | undefined;
+const volumeSelect = () => {
+  const select = volumeSelectIfAny();
+  if (!select) throw new Error('The retained-volume select is not on the page');
+  return select;
+};
+
 // r473: the wizard gates its inventory query on the operator flag — the
 // retained-volume tests need an operator in context.
 vi.mock('../src/lib/auth.js', () => ({
   AuthProvider: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
-  useAuth: vi.fn(() => ({ user: { id: 1, isOperator: true }, loading: false })),
+  useAuth: vi.fn(() => ({ user: { id: 1, isOperator: authState.isOperator }, loading: false })),
 }));
 
 describe('DatabaseWizard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    authState.isOperator = true;
     apiMock.api.databases.create.mockResolvedValue({ id: 1 });
     apiMock.api.volumes.list.mockResolvedValue([]);
+    apiMock.api.projects.list.mockResolvedValue([]);
+    apiMock.api.workspaces.defaultLimits.get.mockResolvedValue(null);
   });
 
   it('starts on the engine step with all four engines', () => {
@@ -243,13 +260,13 @@ describe('DatabaseWizard', () => {
     await user.type(screen.getByPlaceholderText('my-database'), 'restored-db');
     expect(await screen.findByText(/Re-attach retained volume/i)).toBeInTheDocument();
     await user.click(screen.getByText(/Re-attach retained volume/i));
-    const select = screen.getByRole('combobox');
+    const select = volumeSelect();
     expect(select).toBeInTheDocument();
     await user.selectOptions(select, 'nd-db-second-postgres-data');
     await user.click(screen.getByText(/Create fresh volume/i));
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(volumeSelectIfAny()).toBeUndefined();
     await user.click(screen.getByText(/Re-attach retained volume/i));
-    await user.selectOptions(screen.getByRole('combobox'), 'nd-db-second-postgres-data');
+    await user.selectOptions(volumeSelect(), 'nd-db-second-postgres-data');
     await user.click(screen.getByRole('button', { name: /continue/i }));
     expect(screen.getByText(/Re-attach \(nd-db-second-postgres-data\)/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /create database/i }));
@@ -344,6 +361,69 @@ describe('DatabaseWizard', () => {
     hold.resolve({ id: 1 });
     await waitFor(() =>
       expect(screen.queryByText('Creating…')).not.toBeInTheDocument());
+  });
+
+  // N17: the project a new database is filed in — optional, and required of a
+  // member where the instance requires a workspace.
+  const PROJECTS = [{ id: 7, name: 'acme-app', slug: 'acme-app', workspaceId: 1 }];
+  const toDetails = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByText('PostgreSQL'));
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    await user.type(screen.getByPlaceholderText('my-database'), 'prod');
+  };
+
+  it('files the database in a project that is chosen, and none when none is', async () => {
+    apiMock.api.projects.list.mockResolvedValue(PROJECTS);
+    const user = userEvent.setup();
+    renderWizard();
+    await toDetails(user);
+    expect(await screen.findByRole('option', { name: 'acme-app' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'No project' })).toBeInTheDocument();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Project' }), '7');
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    expect(screen.getByText('acme-app')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /create database/i }));
+    await waitFor(() => expect(apiMock.api.databases.create).toHaveBeenCalledWith({ name: 'prod', engine: 'postgres', version: undefined, projectId: 7 }));
+  });
+
+  it('where the instance requires a workspace, a member has to choose a project before the database is made', async () => {
+    authState.isOperator = false;
+    apiMock.api.projects.list.mockResolvedValue(PROJECTS);
+    apiMock.api.workspaces.defaultLimits.get.mockResolvedValue({ requireWorkspace: true });
+    const user = userEvent.setup();
+    renderWizard();
+    // One click names no project, so it is not offered.
+    await user.click(screen.getByText('PostgreSQL'));
+    expect(screen.queryByRole('button', { name: 'Create Now' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    await user.type(screen.getByPlaceholderText('my-database'), 'prod');
+    expect(await screen.findByText('This instance requires a database to belong to a project, so that a workspace can count it.')).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Choose a project' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /continue/i })).toBeDisabled();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Project' }), '7');
+    expect(screen.getByRole('button', { name: /continue/i })).toBeEnabled();
+  });
+
+  it('tells a member who can see no project where to ask', async () => {
+    authState.isOperator = false;
+    apiMock.api.workspaces.defaultLimits.get.mockResolvedValue({ requireWorkspace: true });
+    const user = userEvent.setup();
+    renderWizard();
+    await toDetails(user);
+    expect(await screen.findByText(/and you can see none\. Ask a workspace owner for access to one\./)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /continue/i })).toBeDisabled();
+  });
+
+  it('an operator is not asked for a project where a member is', async () => {
+    apiMock.api.workspaces.defaultLimits.get.mockResolvedValue({ requireWorkspace: true });
+    const user = userEvent.setup();
+    renderWizard();
+    await user.click(screen.getByText('PostgreSQL'));
+    await waitFor(() => expect(apiMock.api.workspaces.defaultLimits.get).toHaveBeenCalled());
+    await user.click(screen.getByRole('button', { name: 'Create Now' }));
+    await waitFor(() =>
+      expect(apiMock.api.databases.create).toHaveBeenCalledWith(expect.not.objectContaining({ projectId: expect.anything() }) as never),
+    );
   });
 
   it('renders the DevOps Pro badge in advanced mode', async () => {

@@ -78,6 +78,7 @@ import {
   workspaceCreate,
   workspaceUpdate,
   workspaceLimitsPatch,
+  workspaceDefaultLimitsPatch,
   workspaceMemberAdd,
   workspaceMemberRoleUpdate,
   workspaceInvitationCreate,
@@ -1280,6 +1281,19 @@ describe('service', () => {
       bad(workspaceLimitsPatch, { maxMemoryMb: 4_194_304_001 });
       bad(workspaceLimitsPatch, { maxServices: 5, other: 1 });
       const empty = workspaceLimitsPatch.safeParse({});
+      expect(empty.success ? 'parsed' : empty.error.issues[0]?.message).toBe('nothing to update');
+    });
+
+    it('workspaceDefaultLimitsPatch is the limits patch and requireWorkspace, a boolean, each on its own', () => {
+      expect(ok(workspaceDefaultLimitsPatch, { requireWorkspace: true })).toEqual({ requireWorkspace: true });
+      expect(ok(workspaceDefaultLimitsPatch, { maxServices: 3, requireWorkspace: false })).toEqual({ maxServices: 3, requireWorkspace: false });
+      expect(ok(workspaceDefaultLimitsPatch, { maxCpuMilli: 1_500 })).toEqual({ maxCpuMilli: 1_500 });
+      bad(workspaceDefaultLimitsPatch, { requireWorkspace: 'yes' });
+      bad(workspaceDefaultLimitsPatch, { requireWorkspace: 1 });
+      bad(workspaceDefaultLimitsPatch, { requireWorkspace: null });
+      bad(workspaceDefaultLimitsPatch, { maxServices: -1 });
+      bad(workspaceDefaultLimitsPatch, { requireWorkspace: true, other: 1 });
+      const empty = workspaceDefaultLimitsPatch.safeParse({});
       expect(empty.success ? 'parsed' : empty.error.issues[0]?.message).toBe('nothing to update');
     });
 

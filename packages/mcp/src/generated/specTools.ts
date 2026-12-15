@@ -79,7 +79,7 @@ export const SPEC_TOOLS: ToolDef[] = [
   },
   {
     name: 'get_workspace_default_limits',
-    description: 'The limits (services, databases, deploys at once, and the CPU and memory budgets; 0 = none) that every new workspace starts with. Read-only: an operator sets them from the panel or the CLI.',
+    description: 'The limits (services, databases, deploys at once, and the CPU and memory budgets; 0 = none) that every new workspace starts with, and `requireWorkspace`: on, a caller who is not an operator makes no resource outside every workspace (a service has to be tagged into a workspace, a database filed in a project). Read-only: an operator sets them from the panel or the CLI.',
     input: z.object({}),
     // GET /v1/workspaces/default-limits
     coarseTokenOnly: true,

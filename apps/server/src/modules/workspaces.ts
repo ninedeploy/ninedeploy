@@ -17,6 +17,7 @@ import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import {
   usageQuery,
   workspaceCreate,
+  workspaceDefaultLimitsPatch,
   workspaceLimitsPatch,
   workspaceMemberAdd,
   workspaceMemberRoleUpdate,
@@ -371,14 +372,15 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // ── N17: the default for new workspaces ──
-  // What every workspace made afterwards starts with. Anyone may read it —
-  // a member about to make a workspace sees what it will get — and only an
-  // instance operator sets it, like a workspace's own limits. It changes no
-  // workspace that exists.
+  // What every workspace made afterwards starts with, and — `requireWorkspace`
+  // — the one rule that is no workspace's: that no resource be made outside
+  // all of them. Anyone may read it — a member about to make a workspace sees
+  // what it will get — and only an instance operator sets it, like a
+  // workspace's own limits. It changes no workspace that exists.
   app.get('/default-limits', async () => readWorkspaceDefaultLimits(app.db));
 
   app.patch('/default-limits', { preHandler: app.requireOperator }, async (req) => {
-    const input = workspaceLimitsPatch.parse(req.body);
+    const input = workspaceDefaultLimitsPatch.parse(req.body);
     const before = await readWorkspaceDefaultLimits(app.db);
     const after = {
       maxServices: input.maxServices ?? before.maxServices,
@@ -386,6 +388,7 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
       maxConcurrentDeploys: input.maxConcurrentDeploys ?? before.maxConcurrentDeploys,
       maxCpuMilli: input.maxCpuMilli ?? before.maxCpuMilli,
       maxMemoryMb: input.maxMemoryMb ?? before.maxMemoryMb,
+      requireWorkspace: input.requireWorkspace ?? before.requireWorkspace,
     };
     await saveWorkspaceDefaultLimits(app.db, after);
     void audit(app.db, req.user!.id, 'workspace.default_limits.set', 'new workspaces', { before, after: input });

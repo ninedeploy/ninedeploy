@@ -786,14 +786,23 @@ describe('workspace limits flag wiring', () => {
   it('registers the two budget flags on both commands', async () => {
     await loadIndex();
     const workspaces = findCommand('workspaces');
-    // The fake keeps the last option a command registered: the memory budget, after the CPU one.
-    for (const name of ['limits <id>', 'default-limits']) {
-      expect(workspaces.children.find((c) => c.cmdName === name)!.opts).toEqual({
-        flags: '--memory <mb>',
-        opts: name === 'limits <id>' ? 'Set the memory budget in megabytes (0 = no budget)' : 'Set the memory budget of new workspaces in megabytes (0 = no budget)',
-      });
-    }
+    // The fake keeps the last option a command registered: the memory budget on `limits`, after the CPU one.
+    // (`default-limits` takes them too; its last option is the switch, checked below.)
+    expect(workspaces.children.find((c) => c.cmdName === 'limits <id>')!.opts).toEqual({
+      flags: '--memory <mb>',
+      opts: 'Set the memory budget in megabytes (0 = no budget)',
+    });
     expect(h.nonNegativeIntOption).toHaveBeenCalledWith(4_194_304_000);
+  });
+
+  it('registers the switch of `default-limits` after its budget flags', async () => {
+    await loadIndex();
+    const workspaces = findCommand('workspaces');
+    // The fake keeps the last option registered: on `default-limits` that is the switch that turns the requirement off.
+    expect(workspaces.children.find((c) => c.cmdName === 'default-limits')!.opts).toEqual({
+      flags: '--allow-no-workspace',
+      opts: 'Allow a resource outside every workspace again',
+    });
   });
 });
 
@@ -1123,6 +1132,12 @@ describe('delegating actions', () => {
     expect(h.workspacesUsage).toHaveBeenCalledWith(client, '7', { days: 7, csv: true });
     await workspaces.children.find((c) => c.cmdName === 'default-limits')!.actionFn!({ services: 10 });
     expect(h.workspacesDefaultLimits).toHaveBeenCalledWith(client, { services: 10 });
+    // N17: either switch flag sets the requirement; with neither the command only reads (no key goes to the command).
+    const defaultLimits = workspaces.children.find((c) => c.cmdName === 'default-limits')!;
+    await defaultLimits.actionFn!({ requireWorkspace: true });
+    expect(h.workspacesDefaultLimits).toHaveBeenCalledWith(client, { requireWorkspace: true });
+    await defaultLimits.actionFn!({ allowNoWorkspace: true, services: 2 });
+    expect(h.workspacesDefaultLimits).toHaveBeenCalledWith(client, { services: 2, requireWorkspace: false });
 
     await findCommand('system').children.find((c) => c.cmdName === 'prune')!.actionFn!();
     expect(h.housekeepingPrune).toHaveBeenCalledWith(client);

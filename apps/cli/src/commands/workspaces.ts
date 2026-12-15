@@ -127,18 +127,24 @@ export async function workspacesLimits(
 }
 
 /**
- * N17: the limits every workspace made afterwards starts with. With a
- * `--services`, `--databases`, `--concurrent-deploys`, `--cpu` or `--memory`
- * flag they are set first — an instance operator's call; a flag left out keeps
- * its value and 0 removes the limit — and what is printed is the result. No
- * workspace that exists changes.
+ * N17: the limits every workspace made afterwards starts with, and whether a
+ * resource has to belong to a workspace. With a `--services`, `--databases`,
+ * `--concurrent-deploys`, `--cpu` or `--memory` flag they are set first — an
+ * instance operator's call; a flag left out keeps its value and 0 removes the
+ * limit — with `--require-workspace` or `--allow-no-workspace` the switch is
+ * set, and what is printed is the result. No workspace that exists changes.
  */
 export async function workspacesDefaultLimits(
   client: NineDeployClient,
-  opts: { services?: number; databases?: number; concurrentDeploys?: number; cpuMilli?: number; memoryMb?: number } = {},
+  opts: { services?: number; databases?: number; concurrentDeploys?: number; cpuMilli?: number; memoryMb?: number; requireWorkspace?: boolean } = {},
 ): Promise<void> {
   const setting =
-    opts.services !== undefined || opts.databases !== undefined || opts.concurrentDeploys !== undefined || opts.cpuMilli !== undefined || opts.memoryMb !== undefined;
+    opts.services !== undefined ||
+    opts.databases !== undefined ||
+    opts.concurrentDeploys !== undefined ||
+    opts.cpuMilli !== undefined ||
+    opts.memoryMb !== undefined ||
+    opts.requireWorkspace !== undefined;
   const limits = await spinner(setting ? 'Setting the limits of new workspaces' : 'Fetching the limits of new workspaces', () =>
     setting
       ? client.workspaces.defaultLimits.set({
@@ -147,6 +153,7 @@ export async function workspacesDefaultLimits(
           ...(opts.concurrentDeploys !== undefined && { maxConcurrentDeploys: opts.concurrentDeploys }),
           ...(opts.cpuMilli !== undefined && { maxCpuMilli: opts.cpuMilli }),
           ...(opts.memoryMb !== undefined && { maxMemoryMb: opts.memoryMb }),
+          ...(opts.requireWorkspace !== undefined && { requireWorkspace: opts.requireWorkspace }),
         })
       : client.workspaces.defaultLimits.get(),
   );
@@ -156,6 +163,10 @@ export async function workspacesDefaultLimits(
   console.log(`  Deploys at once:   limit ${ceiling(limits.maxConcurrentDeploys)}`);
   console.log(`  CPU budget:        budget ${limits.maxCpuMilli > 0 ? cpuText(limits.maxCpuMilli) : 'none'}`);
   console.log(`  Memory budget:     budget ${limits.maxMemoryMb > 0 ? memText(limits.maxMemoryMb) : 'none'}`);
+  // A panel older than the switch leaves the field out.
+  if (limits.requireWorkspace !== undefined) {
+    console.log(`  Require workspace:  ${limits.requireWorkspace ? 'on — a service in a workspace, a database in a project (operators are not bound)' : 'off'}`);
+  }
 }
 
 const USAGE_COLUMNS = ['id', 'name', 'deploys', 'cpuHours', 'memGbHours', 'diskGbHours', 'egressGb', 'requests'];

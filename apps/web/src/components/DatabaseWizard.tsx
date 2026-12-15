@@ -81,6 +81,18 @@ export function DatabaseWizard({
   const dbHosts = registeredNodes(servers.data).filter((s) => s.features?.databases === true);
   const hostLabel = host === '' ? t('Panel host') : (dbHosts.find((s) => String(s.id) === host)?.name ?? t('node #{id}', { id: host }));
 
+  // N17: a database in a project is counted in the project's workspace, and
+  // where the instance requires a workspace a member has to file a new one
+  // in a project (an operator is not bound). The panel asked for none before.
+  const projects = useQuery({ queryKey: ['projects'], queryFn: () => api.projects.list() });
+  const defaults = useQuery({
+    queryKey: ['workspace-default-limits'],
+    queryFn: () => api.workspaces.defaultLimits.get(),
+    retry: false,
+  });
+  const projectRequired = defaults.data?.requireWorkspace === true && !isOperator;
+  const [projectId, setProjectId] = useState('');
+
   const retainedVolumes = (volumes.data || []).filter(
     (v) => v.owner === null && !v.inUse && v.name.startsWith('nd-db-'),
   );
@@ -98,6 +110,7 @@ export function DatabaseWizard({
         existingVolume: selectedVolume || undefined,
         extensions: pgvector && engine === 'postgres' ? ['pgvector'] : undefined,
         ...(host === '' ? {} : { serverId: Number(host) }),
+        ...(projectId === '' ? {} : { projectId: Number(projectId) }),
       }),
     onSuccess: (created) => {
       qc.invalidateQueries({ queryKey: ['databases'] });
@@ -110,7 +123,7 @@ export function DatabaseWizard({
     onError: (err) => toast(err instanceof Error ? err.message : t('Could not create the database'), 'error'),
   });
 
-  const canNext = step === 0 ? !!engine : step === 1 ? !!name.trim() : true;
+  const canNext = step === 0 ? !!engine : step === 1 ? !!name.trim() && (!projectRequired || projectId !== '') : true;
 
   const next = () => setStep((s) => Math.min(s + 1, STEPS.length - 1));
   const back = () => setStep((s) => Math.max(s - 1, 0));
@@ -173,7 +186,8 @@ export function DatabaseWizard({
                 ))}
               </div>
 
-              {!isAdvanced && engine && (
+              {/* One click names no project, so it is not offered where one is required. */}
+              {!isAdvanced && engine && !projectRequired && (
                 <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3 flex items-center justify-between">
                   <div>
                     <div className="text-xs font-semibold text-emerald-300 flex items-center gap-1">
@@ -207,6 +221,30 @@ export function DatabaseWizard({
               <div>
                 <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Version (optional)')}</span>
                 <Input value={version} onChange={(e) => setVersion(e.target.value)} placeholder={t('e.g. 16 (default if empty)')} />
+              </div>
+
+              <div>
+                <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Project')}</span>
+                <select
+                  aria-label={t('Project')}
+                  value={projectId}
+                  onChange={(e) => setProjectId(e.target.value)}
+                  className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="">{projectRequired ? t('Choose a project') : t('No project')}</option>
+                  {(projects.data ?? []).map((p) => (
+                    <option key={p.id} value={String(p.id)}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                {projectRequired && (
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-amber-300">
+                    {projects.data && projects.data.length === 0
+                      ? t('This instance requires a database to belong to a project, and you can see none. Ask a workspace owner for access to one.')
+                      : t('This instance requires a database to belong to a project, so that a workspace can count it.')}
+                  </p>
+                )}
               </div>
 
               {engine === 'postgres' && (
@@ -312,6 +350,7 @@ export function DatabaseWizard({
               <Row label={t('Engine')} value={`${ENGINES.find((e) => e.id === engine)!.emoji} ${ENGINES.find((e) => e.id === engine)!.label}`} />
               <Row label={t('Name')} value={name} />
               <Row label={t('Version')} value={version || t('default')} />
+              {projectId !== '' && <Row label={t('Project')} value={projects.data?.find((p) => String(p.id) === projectId)?.name ?? ''} />}
               {dbHosts.length > 0 && <Row label={t('Host')} value={hostLabel} />}
               <Row label={t('Volume')} value={selectedVolume ? t('Re-attach ({volume})', { volume: selectedVolume }) : `nd-db-${name}-data`} />
               <Row label={t('Credentials')} value={t('auto-generated, encrypted')} />

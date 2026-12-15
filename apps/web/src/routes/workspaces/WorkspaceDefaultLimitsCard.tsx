@@ -6,7 +6,7 @@ import { api } from '../../lib/api.js';
 import { useAuth } from '../../lib/auth.js';
 import { useT } from '../../lib/i18n.js';
 import { useToast } from '../../components/Toast.js';
-import { Button, Card, CardBody } from '../../components/ui.js';
+import { Button, Card, CardBody, Switch } from '../../components/ui.js';
 import { cpuText, memText } from './budgetText.js';
 import { LimitsEditorModal, type LimitsInput } from './LimitsEditorModal.js';
 
@@ -22,9 +22,10 @@ function Ceiling({ label, max, text = String }: { label: string; max: number; te
 }
 
 /**
- * N17 (workspaces): the limits every workspace made afterwards starts with.
- * An instance operator sets them here; they change no workspace that exists,
- * whose limits are on the card above.
+ * N17 (workspaces): the limits every workspace made afterwards starts with,
+ * and the one rule that is no workspace's — that a resource belong to one. An
+ * instance operator sets them here; the limits change no workspace that
+ * exists, whose limits are on the card above.
  */
 export function WorkspaceDefaultLimitsCard() {
   const t = useT();
@@ -44,8 +45,22 @@ export function WorkspaceDefaultLimitsCard() {
     },
     onError: (err: Error) => toast(err.message, 'error'),
   });
+  // The switch saves on its own: it is not one of a new workspace's limits.
+  const toggle = useMutation({
+    mutationFn: (requireWorkspace: boolean) => api.workspaces.defaultLimits.set({ requireWorkspace }),
+    onSuccess: (view: WorkspaceDefaultLimits) => {
+      qc.setQueryData(['workspace-default-limits'], view);
+      toast(
+        view.requireWorkspace ? t('Resources outside every workspace are no longer allowed') : t('Resources outside every workspace are allowed again'),
+        'success',
+      );
+    },
+    onError: (err: Error) => toast(err.message, 'error'),
+  });
   if (!operator || q.isError || !q.data) return null;
   const view = q.data;
+  // A panel older than the switch leaves it out.
+  const hasSwitch = typeof view.requireWorkspace === 'boolean';
 
   return (
     <Card className="mt-6" data-testid="workspace-default-limits">
@@ -68,6 +83,17 @@ export function WorkspaceDefaultLimitsCard() {
         <p className="text-xs text-slate-500">
           {t('Every workspace made from now on starts with these limits, the personal one of a new sign-in included. Workspaces that exist keep their own.')}
         </p>
+        {hasSwitch && (
+          <div className="flex items-start gap-3 border-t border-white/5 pt-4">
+            <Switch checked={view.requireWorkspace} onChange={(v) => toggle.mutate(v)} disabled={toggle.isPending} label={t('Require a workspace')} />
+            <div>
+              <div className="text-slate-300">{t('Require a workspace')}</div>
+              <div className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
+                {t('A service in no workspace and a database in no project are counted by no limit. On, a member makes neither: a service has to be in a workspace, a database in a project. Operators are not bound.')}
+              </div>
+            </div>
+          </div>
+        )}
       </CardBody>
 
       {open && (

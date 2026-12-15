@@ -41,6 +41,7 @@ import type {
   TwoFactorRequirementView,
   WorkspaceLimits,
   WorkspaceLimitsPatchInput,
+  WorkspaceDefaultLimitsPatchInput,
   WorkspaceTwoFactorInput,
   WorkspaceTwoFactorView,
   WorkspaceDefaultLimits,
@@ -160,13 +161,14 @@ export interface AuthApi {
       set: (id: number, input: WorkspaceLimitsPatchInput) => Promise<WorkspaceLimits>;
     };
     /**
-     * N17: the limits every workspace made afterwards starts with (0 = none).
-     * Anyone reads them; only an instance operator sets them, and it changes
-     * no workspace that exists.
+     * N17: the limits every workspace made afterwards starts with (0 = none),
+     * and `requireWorkspace` — on, a caller who is not an operator makes no
+     * resource outside every workspace. Anyone reads them; only an instance
+     * operator sets them, and it changes no workspace that exists.
      */
     defaultLimits: {
       get: () => Promise<WorkspaceDefaultLimits>;
-      set: (input: WorkspaceLimitsPatchInput) => Promise<WorkspaceDefaultLimits>;
+      set: (input: WorkspaceDefaultLimitsPatchInput) => Promise<WorkspaceDefaultLimits>;
     };
     /**
      * N17: what the workspace's services used in a window (`days`, 1–90; 30

@@ -230,6 +230,20 @@ nothing until an operator sets one.
   member creates and the personal one a first sign-in makes. Anyone signed
   in reads the default (`GET /v1/workspaces/default-limits`); a workspace
   that exists keeps its own limits.
+- A resource in no workspace was charged to none — a service tagged into
+  none, a database with no project — and the panel's own wizard made such
+  services: it named a project, and a create with an explicit tag set got only
+  the workspaces it named, none. A service whose `tagWorkspaceIds` is left out
+  now takes every workspace the caller holds a seat in, a project named or
+  not. And an operator can require that no resource be made outside every
+  workspace at all (**Workspaces → New workspaces → Require a workspace**, or
+  `ninedeploy workspaces default-limits --require-workspace`; `requireWorkspace`
+  on the same `PATCH /v1/workspaces/default-limits`, off by default). While it
+  is on, a caller who is not an operator gets 403 `workspace_required` for a
+  service named into no workspace (`tagWorkspaceIds: []`), a clone of a
+  service that is in none, a change that would leave a service in none, and a
+  database with no project — the panel's **New database** then asks for one.
+  Operators are not bound.
 
 **CPU and memory budgets** are two more limits of the same kind, in cores and
 megabytes on the page and the CLI (`--cpu <cores>`, `--memory <mb>`), in
@@ -266,9 +280,10 @@ cost is the instance's, not the workspace's: only an instance operator gets
 (`GET /v1/workspaces/:id/usage/download`, the page's **Export CSV**, the CLI's
 `--csv`) carries a `cost` column.
 
-Not covered: a service tagged into no workspace, a database with no project,
-databases in the CPU and memory budgets, storage and backups. These are the
-next slices of N17 in
+Not covered: a template's database — made at the deploy, filed where the
+service's first project is, in none when the service has none — databases in
+the CPU and memory budgets, storage and backups. These are the next slices of
+N17 in
 [the November work plan](plans/PROJECT_REVIEW_2026-11-16.md).
 
 ---

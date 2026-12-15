@@ -3,8 +3,9 @@ import {
   passwordReset,
   userCreate,
   workspaceCreate,
-  workspaceLimitsPatch,
+  workspaceDefaultLimitsPatch,
   workspaceInvitationCreate,
+  workspaceLimitsPatch,
   workspaceMemberAdd,
   workspaceMemberRoleUpdate,
   workspaceTwoFactorInput,
@@ -72,26 +73,26 @@ export const workspacesSpecs: RouteSpecMap = {
     validation: 'zod',
   },
   'GET /v1/workspaces/default-limits': {
-    summary: 'The limits every new workspace starts with',
+    summary: 'The limits every new workspace starts with, and whether a resource must belong to one',
     tag: 'workspaces',
     description:
-      'N17. `0` is none. Every workspace made after the default is set starts with these limits — one a member creates, and the personal one a sign-in makes — so a new workspace is not a way around the limits. It changes no workspace that exists.',
+      'N17. `0` is none. Every workspace made after the default is set starts with these limits — one a member creates, and the personal one a sign-in makes — so a new workspace is not a way around the limits. It changes no workspace that exists. `requireWorkspace` is the one rule of the instance that is no workspace’s: on, a caller who is not an operator makes no resource outside every workspace.',
     floor: 'authed',
     responseType: 'WorkspaceDefaultLimits',
     mcp: {
       name: 'get_workspace_default_limits',
       description:
-        'The limits (services, databases, deploys at once, and the CPU and memory budgets; 0 = none) that every new workspace starts with. Read-only: an operator sets them from the panel or the CLI.',
+        'The limits (services, databases, deploys at once, and the CPU and memory budgets; 0 = none) that every new workspace starts with, and `requireWorkspace`: on, a caller who is not an operator makes no resource outside every workspace (a service has to be tagged into a workspace, a database filed in a project). Read-only: an operator sets them from the panel or the CLI.',
       readOnly: true,
     },
   },
   'PATCH /v1/workspaces/default-limits': {
-    summary: 'Set the limits new workspaces start with',
+    summary: 'Set the limits new workspaces start with, and whether a resource must belong to a workspace',
     tag: 'workspaces',
     description:
-      'N17. A field left out keeps its value; 0 removes the limit. It changes no workspace that exists: a workspace’s own limits are set with `PATCH /v1/workspaces/:id/limits`. Audited workspace.default_limits.set.',
+      'N17. A field left out keeps its value; 0 removes the limit. It changes no workspace that exists: a workspace’s own limits are set with `PATCH /v1/workspaces/:id/limits`. `requireWorkspace` closes the way around every limit that a resource outside all of them was: while it is on, a caller who is not an operator gets 403 `workspace_required` for a service named into no workspace, a clone of one in none, a change that would leave one in none, and a database with no project. Operators are not bound. Audited workspace.default_limits.set.',
     floor: 'operator',
-    body: workspaceLimitsPatch,
+    body: workspaceDefaultLimitsPatch,
     responseType: 'WorkspaceDefaultLimits',
     validation: 'zod',
   },

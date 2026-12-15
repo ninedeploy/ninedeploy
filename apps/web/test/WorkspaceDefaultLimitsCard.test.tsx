@@ -27,11 +27,12 @@ vi.mock('../src/components/Toast.js', async () => {
  * operator's card, with the form the limits card uses.
  */
 describe('WorkspaceDefaultLimitsCard', () => {
-  const none = { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0 };
+  const none = { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0, requireWorkspace: false };
   const as = (isOperator: boolean) =>
     mockOf(useAuth).mockReturnValue({ user: { id: 1, email: 'me@acme.com', name: 'Me', isOperator }, loading: false } as never);
   const render = () => renderWithProviders(<WorkspaceDefaultLimitsCard />).container;
   const editorInput = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+  const theSwitch = () => screen.getByRole('switch', { name: 'Require a workspace' });
 
   beforeEach(() => {
     cleanup();
@@ -100,5 +101,41 @@ describe('WorkspaceDefaultLimitsCard', () => {
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Workspace limit reached', 'error'));
     // The form stays open: nothing was saved.
     expect(screen.getByLabelText('Max services')).toBeInTheDocument();
+  });
+
+  it('offers the switch for resources outside every workspace; a panel that does not send it shows none', async () => {
+    render();
+    expect(await screen.findByText('New workspaces')).toBeInTheDocument();
+    expect(theSwitch()).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByText(/A service in no workspace and a database in no project are counted by no limit/)).toBeInTheDocument();
+    cleanup();
+    const { requireWorkspace: _older, ...before } = none;
+    mockOf(api.workspaces.defaultLimits.get).mockResolvedValue({ ...before, maxServices: 10 });
+    render();
+    expect(await screen.findByText('New workspaces')).toBeInTheDocument();
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+  });
+
+  it('the switch saves on its own, each way, and says so; a save the server refused leaves it where it was', async () => {
+    mockOf(api.workspaces.defaultLimits.set).mockResolvedValue({ ...none, requireWorkspace: true });
+    render();
+    fireEvent.click(await screen.findByRole('switch', { name: 'Require a workspace' }));
+    await waitFor(() => expect(api.workspaces.defaultLimits.set).toHaveBeenCalledWith({ requireWorkspace: true }));
+    await waitFor(() => expect(theSwitch()).toHaveAttribute('aria-checked', 'true'));
+    expect(toastSpy.toast).toHaveBeenLastCalledWith('Resources outside every workspace are no longer allowed', 'success');
+
+    mockOf(api.workspaces.defaultLimits.set).mockRejectedValue(new Error('offline'));
+    fireEvent.click(theSwitch());
+    await waitFor(() => expect(api.workspaces.defaultLimits.set).toHaveBeenLastCalledWith({ requireWorkspace: false }));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenLastCalledWith('offline', 'error'));
+    // Still on: the save did not go through.
+    expect(theSwitch()).toHaveAttribute('aria-checked', 'true');
+
+    mockOf(api.workspaces.defaultLimits.set).mockResolvedValue(none);
+    fireEvent.click(theSwitch());
+    await waitFor(() => expect(theSwitch()).toHaveAttribute('aria-checked', 'false'));
+    expect(toastSpy.toast).toHaveBeenLastCalledWith('Resources outside every workspace are allowed again', 'success');
+    // The limits form was never involved.
+    expect(screen.queryByLabelText('Max services')).not.toBeInTheDocument();
   });
 });
