@@ -3782,6 +3782,26 @@ export const TR: Readonly<Record<string, string>> = {
     'Kuyruk dolu olduğu veya bir log satırı grup sınırını aştığı için {n} kaynakta yakalama duraklatıldı. Yakalanmayan loglar konteyner log rotasyonuna tabi kalır.',
   'Delivery is paused while this destination is disabled. Its queue is retained.':
     'Bu hedef devre dışıyken teslimat duraklatılır. Kuyruğu korunur.',
+  'Delivery is failing: the destination answered HTTP {status}. {n} batches are kept and retried.':
+    'Teslimat başarısız: hedef HTTP {status} yanıtı verdi. {n} grup saklanıyor ve yeniden deneniyor.',
+  'Delivery is failing: the connection to the destination failed. {n} batches are kept and retried.':
+    'Teslimat başarısız: hedefe bağlantı kurulamadı. {n} grup saklanıyor ve yeniden deneniyor.',
+  'Delivery is failing: the destination could not be reached. {n} batches are kept and retried.':
+    'Teslimat başarısız: hedefe ulaşılamadı. {n} grup saklanıyor ve yeniden deneniyor.',
+  'Delivery is failing: a queued batch can no longer be decrypted. {n} batches are kept and retried.':
+    'Teslimat başarısız: kuyruktaki bir grup artık çözülemiyor. {n} grup saklanıyor ve yeniden deneniyor.',
+  'Delivery is failing: {error}. {n} batches are kept and retried.':
+    'Teslimat başarısız: {error}. {n} grup saklanıyor ve yeniden deneniyor.',
+  'The next delivery attempt is due now.': 'Sonraki teslimat denemesi birazdan yapılacak.',
+  'The next delivery attempt is at {time}.': 'Sonraki teslimat denemesi {time} saatinde.',
+  'Capture for {service} ({runtime}) is paused: the queue is full.':
+    '{service} ({runtime}) için yakalama duraklatıldı: kuyruk dolu.',
+  'Capture for {service} ({runtime}) is paused: a log line exceeds the batch limit.':
+    '{service} ({runtime}) için yakalama duraklatıldı: bir log satırı grup sınırını aşıyor.',
+  'Capture for {service} ({runtime}) is paused: {reason}.': '{service} ({runtime}) için yakalama duraklatıldı: {reason}.',
+  'Delivery failing': 'Teslimat başarısız',
+  'Capture paused': 'Yakalama duraklatıldı',
+  '{n} queued lines': '{n} satır kuyrukta',
   'Monitoring settings unavailable': 'İzleme ayarları kullanılamıyor',
   'Loading monitoring settings…': 'İzleme ayarları yükleniyor…',
   'Monitoring settings saved': 'İzleme ayarları kaydedildi',

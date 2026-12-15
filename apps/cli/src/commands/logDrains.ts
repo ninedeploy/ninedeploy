@@ -12,6 +12,14 @@ export async function logDrainQueueAction(client: NineDeployClient, id: string):
     info('Pending: ' + status.pendingBatches + ' batch(es), ' + status.pendingEntries + ' entries, ' + status.payloadBytes + ' bytes');
     info('Blocked: ' + status.blockedBatches + ' batch(es); paused sources: ' + status.pausedSources);
     info('Oldest: ' + (status.oldestAt ?? 'none'));
+    // N15: why the queue is not moving — a delivery that keeps failing, a capture that paused.
+    // Either field may be missing from a panel older than this release.
+    if ((status.failingBatches ?? 0) > 0) {
+      info('Failing: ' + status.failingBatches + ' batch(es) failed their last delivery; last error: ' + (status.lastError ?? 'none') + '; next retry: ' + (status.nextRetryAt ?? 'none'));
+    }
+    for (const source of status.paused ?? []) {
+      info('Paused: ' + (source.serviceName ?? '#' + source.serviceId) + ' (' + source.runtimeKey + ') — ' + source.reason);
+    }
   } catch (err) { error(err instanceof Error ? err.message : String(err)); process.exitCode = 1; }
 }
 

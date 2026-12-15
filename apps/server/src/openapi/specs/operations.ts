@@ -264,7 +264,13 @@ export const operationsSpecs: RouteSpecMap = {
     summary: 'Prometheus text exposition of fresh service metrics (opt-in)', tag: 'metrics', floor: 'operator', sensitive: true,
   },
   'GET /v1/log-drains/:id/queue': {
-    summary: 'Delivery queue counts and backpressure for a log destination', tag: 'log-drains', floor: 'operator', responseType: 'LogQueueStatus',
+    summary: 'Delivery queue of a log destination: counts, why delivery is failing and which sources are paused',
+    description:
+      'Queued, blocked and paused counts, and — N15 — what a failing or paused drain is doing: `failingBatches` and the `lastError` of the failure written last ' +
+      '(`http_<status>`, `transport_error`, `delivery_unavailable`, `key_or_payload_unavailable`), when a failing batch is next tried (`nextRetryAt`, the earliest ' +
+      'among them — lines captured behind a failing batch wait for it), and the paused sources (`paused`) ' +
+      'with their reason (`queue_full`, `line_too_large`). A delivery failure never pauses a drain: it is retried with a growing delay for as long as the queue has room.',
+    tag: 'log-drains', floor: 'operator', responseType: 'LogQueueStatus',
   },
   'POST /v1/log-drains/:id/queue/retry': {
     summary: 'Schedule pending log batches for retry', tag: 'log-drains', floor: 'operator', responseType: 'LogQueueStatus',

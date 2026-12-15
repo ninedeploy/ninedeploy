@@ -714,7 +714,7 @@ metricsCmd.command('show').description('Show the active backend, events, and las
 metricsCmd.command('flush').description('Run the built-in backend retention sweep').action(() => metricsFlushAction(getClient()));
 
 const logDrainsCmd = program.command('log-drains').description('Inspect and recover durable log delivery');
-logDrainsCmd.command('queue <id>').description('Show pending, blocked and paused log delivery').action((id: string) => logDrainQueueAction(getClient(), id));
+logDrainsCmd.command('queue <id>').description('Show pending, blocked, failing and paused log delivery').action((id: string) => logDrainQueueAction(getClient(), id));
 logDrainsCmd.command('retry <id>').description('Schedule pending logs for the next delivery cycle').action((id: string) => logDrainRetryAction(getClient(), id));
 logDrainsCmd.command('discard <id>').description('Permanently discard pending logs')
   .option('--yes', 'Confirm permanent removal of queued logs')

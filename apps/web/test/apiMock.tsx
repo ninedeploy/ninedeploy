@@ -484,7 +484,7 @@ export function createFakeApiModule() {
     logDrains: {
       // G1.5: shipped-log search on the service Activity tab.
       search: vi.fn(),
-      queue: vi.fn().mockResolvedValue({ pendingBatches: 0, pendingEntries: 0, payloadBytes: 0, blockedBatches: 0, pausedSources: 0, oldestAt: null }),
+      queue: vi.fn().mockResolvedValue({ pendingBatches: 0, pendingEntries: 0, payloadBytes: 0, blockedBatches: 0, pausedSources: 0, oldestAt: null, failingBatches: 0, lastError: null, nextRetryAt: null, paused: [] }),
       retryQueue: vi.fn(), discardQueue: vi.fn(),
       list: vi.fn(),
       get: vi.fn(),

@@ -24,7 +24,8 @@ describe('operator log queue API', () => {
     const f = await queued();
     const r = await f.app.inject({ url: '/' + f.id + '/queue', headers: asUser() });
     expect(r.statusCode).toBe(200);
-    expect(r.json()).toMatchObject({ pendingBatches: 1, pendingEntries: 1, blockedBatches: 0, pausedSources: 0 });
+    expect(r.json()).toMatchObject({ pendingBatches: 1, pendingEntries: 1, blockedBatches: 0, pausedSources: 0, failingBatches: 1, lastError: 'http_503', paused: [] });
+    expect((r.json() as { nextRetryAt: string | null }).nextRetryAt).toBe('2026-10-22T15:01:10.000Z');
     expect(r.body).not.toContain('private log body'); expect(r.body).not.toContain('payloadEncrypted');
     await f.app.close();
   });

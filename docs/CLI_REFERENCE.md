@@ -959,7 +959,7 @@ Inspect and recover durable log delivery
 ninedeploy log-drains queue [options] <id>
 ```
 
-Show pending, blocked and paused log delivery
+Show pending, blocked, failing and paused log delivery
 
 ### `log-drains retry`
 

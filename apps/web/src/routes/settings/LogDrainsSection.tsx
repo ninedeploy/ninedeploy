@@ -4,7 +4,7 @@ import { Activity, Plus, Radio, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
 import { msg, useT } from '../../lib/i18n.js';
-import { LogDrainQueue } from '../../components/LogDrainQueue.js';
+import { LogDrainHealth, LogDrainQueue } from '../../components/LogDrainQueue.js';
 import { Button, Card, CardBody, Input, Modal, Select, cn } from '../../components/ui.js';
 import type { LogDrain, LogDrainCreateInput, LogDrainFormat, LogDrainType } from '@ninedeploy/sdk';
 
@@ -161,6 +161,7 @@ export function LogDrainsSection() {
                           {t('Global')}
                         </span>
                       )}
+                      <LogDrainHealth id={d.id} />
                     </div>
                     <p className="font-mono text-xs text-slate-400 truncate max-w-md">{d.url}</p>
                   </div>

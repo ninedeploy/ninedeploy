@@ -59,6 +59,32 @@ describe('log queue CLI', () => {
     await logDrainQueueAction(client as never, '4');
     expect(client.logDrains.queue).toHaveBeenCalledWith(4);
     expect(output.info.mock.calls.flat().join('\n')).toContain('Blocked: 1 batch(es); paused sources: 1');
+    // A panel older than N15 answers without the new fields: the three lines still print, nothing more.
+    expect(output.info.mock.calls.flat().join('\n')).not.toContain('Failing');
+    expect(output.info.mock.calls.flat().join('\n')).not.toContain('Paused:');
+  });
+  it('N15: says why delivery is not moving — the failing batches, the last error, the next retry and each paused source', async () => {
+    const client = fakeClient();
+    client.logDrains.queue.mockResolvedValue({
+      ...status, pendingBatches: 3, blockedBatches: 0, pausedSources: 2, failingBatches: 3, lastError: 'http_429', nextRetryAt: '2026-12-15T17:05:00.000Z',
+      paused: [
+        { serviceId: 9, serviceName: 'web', runtimeKey: 'web-12', reason: 'queue_full' },
+        { serviceId: 10, serviceName: null, runtimeKey: 'web-2', reason: 'line_too_large' },
+      ],
+    });
+    await logDrainQueueAction(client as never, '4');
+    const text = output.info.mock.calls.flat().join('\n');
+    expect(text).toContain('Failing: 3 batch(es) failed their last delivery; last error: http_429; next retry: 2026-12-15T17:05:00.000Z');
+    expect(text).toContain('Paused: web (web-12) — queue_full');
+    expect(text).toContain('Paused: #10 (web-2) — line_too_large');
+  });
+  it('N15: with the new fields empty it says nothing of failures or pauses', async () => {
+    const client = fakeClient();
+    client.logDrains.queue.mockResolvedValue({ ...status, failingBatches: 0, lastError: null, nextRetryAt: null, paused: [] });
+    await logDrainQueueAction(client as never, '4');
+    const text = output.info.mock.calls.flat().join('\n');
+    expect(text).not.toContain('Failing');
+    expect(text).not.toContain('Paused:');
   });
   it('schedules retries without claiming logs were delivered', async () => {
     const client = fakeClient();

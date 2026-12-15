@@ -21,6 +21,15 @@ export type ObservabilityPatch = z.infer<typeof observabilityPatch>;
 export type ObservabilityView = Omit<ObservabilitySettings, 'otlpAuthorization'> & {
   hasOtlpAuthorization: boolean;
 };
+/** One source whose capture a drain has paused (N15). `reason` is what the shipper wrote: `queue_full` or `line_too_large`. */
+export interface LogDrainPausedSource {
+  serviceId: number;
+  /** The service's slug; a paused cursor is deleted with its service, so the name is at hand. */
+  serviceName: string | null;
+  /** The container name, `node:<id>:<container>` on a node, or `swarm:<task id>` for a Swarm task. */
+  runtimeKey: string;
+  reason: string;
+}
 export interface LogQueueStatus {
   pendingBatches: number;
   pendingEntries: number;
@@ -28,6 +37,14 @@ export interface LogQueueStatus {
   blockedBatches: number;
   pausedSources: number;
   oldestAt: string | null;
+  /** N15: pending batches that failed at least one delivery. A delivery failure never pauses a drain: it is retried with a growing delay for as long as the queue has room. */
+  failingBatches: number;
+  /** The error written last on a pending batch — `http_<status>`, `transport_error`, `delivery_unavailable` or `key_or_payload_unavailable`; null when no batch is failing. */
+  lastError: string | null;
+  /** When a failing batch is next tried — the earliest among them. Null when no batch is failing; a batch captured behind a failing one has not been tried yet and does not count. */
+  nextRetryAt: string | null;
+  /** The sources whose capture is paused, by service and runtime, at most 200; `pausedSources` is the exact count. */
+  paused: LogDrainPausedSource[];
 }
 
 export interface ObservabilityExportResult { ok: boolean; status: number; samples: number; error: string | null }

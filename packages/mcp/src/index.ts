@@ -165,6 +165,8 @@ export const READ_ONLY_TOOL_NAMES = new Set([
   'activity_log', 'system_stats', 'topology', 'health',
   'list_plugins', 'marketplace_plugins', 'list_menus',
   'list_workspaces', 'get_workspace', 'list_log_drains',
+  // N15: a drain's delivery queue — counts, the last delivery error, the paused sources; no log line.
+  'log_drain_queue',
   // 0.13: App and installation metadata; the API never returns a secret.
   'list_github_installations',
   // 0.14: database public-access state and import history; neither carries a credential.

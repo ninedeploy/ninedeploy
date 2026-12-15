@@ -97,7 +97,7 @@ so there is no generated write tool and no "call any endpoint" tool. At 0.19.0
 this table had 22 tools; `get_workspace_limits` (workspace limits, N17)
 made it 23, `get_workspace_usage` (a workspace's usage, N17) 24 and
 `get_workspace_default_limits` (the limits new workspaces start with, N17)
-25, so with the 42 hand-written ones the server lists 67.
+25, so with the 43 hand-written ones the server lists 68 (`log_drain_queue`, a drain's delivery queue — N15 — is the latest hand-written one).
 
 | Tool | Route | Who |
 |---|---|---|

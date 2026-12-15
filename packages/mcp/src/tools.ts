@@ -413,6 +413,16 @@ const HAND_WRITTEN: ToolDef[] = [
     requiredScopes: ['operator'],
     handler: (c, input) => c.logDrains.list(input as { serviceId?: number }),
   },
+  {
+    name: 'log_drain_queue',
+    description:
+      'Delivery queue of one log drain (N15): pending, blocked and failing batches, the last delivery error and the next retry, and the sources whose capture is paused with the reason. Read it when logs may not be reaching the destination: a failed delivery is retried for as long as the queue has room, and a full queue pauses the capture.',
+    input: z.object({ drainId: z.number().int().positive() }),
+    // GET /v1/log-drains/:id/queue: unmapped prefix, operator-only (requireOperator).
+    coarseTokenOnly: true,
+    requiredScopes: ['operator'],
+    handler: (c, input) => c.logDrains.queue((input as { drainId: number }).drainId),
+  },
   // ── GitHub App (0.13) ──────────────────────────────────────────────────
   {
     name: 'list_github_installations',

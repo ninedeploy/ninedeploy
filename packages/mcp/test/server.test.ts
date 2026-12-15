@@ -52,6 +52,7 @@ describe('buildServer', () => {
     expect(tools.tools.map((t) => t.name)).toContain('inspect_container');
     expect(tools.tools.map((t) => t.name)).toContain('get_container_compose');
     expect(tools.tools.map((t) => t.name)).toContain('list_log_drains');
+    expect(tools.tools.map((t) => t.name)).toContain('log_drain_queue');
     expect(tools.tools.map((t) => t.name)).toContain('seed_demo');
     expect(tools.tools.map((t) => t.name)).toContain('update_service');
     expect(tools.tools.map((t) => t.name)).toContain('list_plugins');
@@ -91,7 +92,7 @@ describe('buildServer', () => {
       tokenScopes: ['operator', 'nd://scope/read/services', 'nd://scope/read/config'],
     });
     const names = (await mcp.listTools()).tools.map((tool) => tool.name);
-    for (const hidden of ['activity_log', 'system_stats', 'list_plugins', 'list_menus', 'list_workspaces', 'inspect_container', 'list_log_drains', 'seed_demo']) {
+    for (const hidden of ['activity_log', 'system_stats', 'list_plugins', 'list_menus', 'list_workspaces', 'inspect_container', 'list_log_drains', 'log_drain_queue', 'seed_demo']) {
       expect(names).not.toContain(hidden);
     }
     expect(names).toContain('list_services');

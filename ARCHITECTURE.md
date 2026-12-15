@@ -107,7 +107,7 @@ ninedeploy/                         pnpm 11.23 workspace + Turborepo
 │   ├── schemas/     Zod v4 DTOs shared by server, web, CLI, SDK and MCP (65 files)
 │   ├── sdk/         typed API client: 19 resource namespaces, terminal, manifest
 │   │                and import helpers
-│   ├── mcp/         `ninedeploy-mcp` server package (67 tools)
+│   ├── mcp/         `ninedeploy-mcp` server package (68 tools)
 │   └── plugin-sdk/  definePlugin + scopedConfig helpers for kernel plugins
 ├── desktop/         Electron 44 desktop client (outside the pnpm workspace, own lockfile)
 ├── e2e/             Playwright 1.64 browser journeys (own lockfile)
@@ -154,7 +154,7 @@ Five clients consume the same REST API (`/v1`):
   templates and system tooling — see [docs/AI_MCP_CLI.md](docs/AI_MCP_CLI.md)
 - **MCP** (`packages/mcp`) — Model Context Protocol server over stdio and
   over Streamable HTTP served by the panel itself (`/v1/mcp`, with OAuth 2.1
-  authorization and an operator policy). 67 tools: 42 hand-written ones that
+  authorization and an operator policy). 68 tools: 43 hand-written ones that
   map onto the typed SDK, and 25 read-only ones generated from the OpenAPI
   route specs (`mcpSpecToolsDrift.test.ts` fails on drift). Read-only
   inspection, guarded actions (deploy, restart, cancel, rollback, prune) and

@@ -80,6 +80,22 @@ describe('LogDrainsSection', () => {
     expect(screen.getByText('Disabled')).toBeInTheDocument();
   });
 
+  it('N15: shows on each card what its delivery is doing — failing on one, paused on the other', async () => {
+    const healthy = { pendingBatches: 0, pendingEntries: 0, payloadBytes: 0, blockedBatches: 0, pausedSources: 0, oldestAt: null, failingBatches: 0, lastError: null, nextRetryAt: null, paused: [] };
+    mockOf(api.logDrains.queue).mockImplementation(async (id: number) => {
+      if (id === 1) return { ...healthy, pendingBatches: 3, pendingEntries: 40, failingBatches: 3, lastError: 'http_401', nextRetryAt: new Date(Date.now() + 60_000).toISOString() } as never;
+      if (id === 2) return { ...healthy, pausedSources: 1, paused: [{ serviceId: 10, serviceName: 'Frontend Web', runtimeKey: 'web-12', reason: 'line_too_large' }] } as never;
+      return healthy as never;
+    });
+    renderWithProviders(<LogDrainsSection />);
+
+    expect(await screen.findByText('Delivery failing')).toBeInTheDocument();
+    expect(screen.getByText('Capture paused')).toBeInTheDocument();
+    // The reason, once, on the failing card; the paused source, once, on the other.
+    expect(screen.getAllByText(/Delivery is failing: the destination answered HTTP 401/)).toHaveLength(1);
+    expect(screen.getAllByText('Capture for Frontend Web (web-12) is paused: a log line exceeds the batch limit.')).toHaveLength(1);
+  });
+
   it('renders empty state, opens modal, and closes via close button and cancel', async () => {
     mockOf(api.logDrains.list).mockResolvedValueOnce([] as never);
     renderWithProviders(<LogDrainsSection />);

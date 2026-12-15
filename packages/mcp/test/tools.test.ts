@@ -65,6 +65,7 @@ function fakeClient(): NineDeployClient {
     },
     logDrains: {
       list: vi.fn(async () => 'LOG_DRAINS_LIST'),
+      queue: vi.fn(async (id: number) => `LOG_DRAIN_QUEUE_${id}`),
     },
     housekeeping: {
       runPrune: vi.fn(async () => 'PRUNE_RUN'),
@@ -86,8 +87,8 @@ const byName = (name: string) => {
 };
 
 describe('MCP tools', () => {
-  it('exposes 42 hand-written tools plus the generated ones, every name unique', () => {
-    expect(TOOLS).toHaveLength(42 + SPEC_TOOLS.length);
+  it('exposes 43 hand-written tools plus the generated ones, every name unique', () => {
+    expect(TOOLS).toHaveLength(43 + SPEC_TOOLS.length);
     expect(new Set(TOOLS.map((t) => t.name)).size).toBe(TOOLS.length);
     for (const t of TOOLS) expect(t.description.length).toBeGreaterThan(10);
   });
@@ -250,6 +251,13 @@ describe('MCP tools', () => {
 
     expect(await byName('list_log_drains').handler(c, { serviceId: 5 })).toBe('LOG_DRAINS_LIST');
     expect(c.logDrains.list).toHaveBeenCalledWith({ serviceId: 5 });
+
+    // N15: one drain's delivery queue — why it is not moving.
+    expect(await byName('log_drain_queue').handler(c, { drainId: 7 })).toBe('LOG_DRAIN_QUEUE_7');
+    expect(c.logDrains.queue).toHaveBeenCalledWith(7);
+    expect(byName('log_drain_queue').input.safeParse({ drainId: 1 }).success).toBe(true);
+    for (const bad of [{ drainId: 0 }, { drainId: -2 }, { drainId: 'x' }, { id: 3 }, {}]) expect(byName('log_drain_queue').input.safeParse(bad).success).toBe(false);
+    expect(READ_ONLY_TOOL_NAMES.has('log_drain_queue')).toBe(true);
 
     expect(await byName('system_autoprune').handler(c, {})).toBe('PRUNE_RUN');
     expect(c.housekeeping.runPrune).toHaveBeenCalled();

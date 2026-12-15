@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, asc, eq, inArray, lt, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lt, lte, or, sql } from 'drizzle-orm';
 import { logDrainBatches, logDrainCursors, logDrains, services, type DB, type LogDrain } from '@ninedeploy/db';
 import type { LogDrainFormat, LogDrainType, LogQueueStatus } from '@ninedeploy/schemas';
 import { decrypt, encrypt } from '../lib/crypto.js';
@@ -13,6 +13,8 @@ import { runningSwarmTasks, swarmRuntimeOf, swarmTaskLogsSince } from '../lib/sw
 export const MAX_LINES_PER_RUNTIME = 1000;
 const MAX_BATCH_BYTES = 256 * 1024;
 const MAX_DELIVERIES = 20;
+/** N15: how many paused sources one queue status names; the count it returns is exact regardless. */
+export const MAX_PAUSED_SOURCES_LISTED = 200;
 
 export interface ShipperDeps {
   readRemoteLogs?: (serverId: number, container: string, since: string) => Promise<string[]>;
@@ -66,13 +68,34 @@ export async function logQueueStatus(db: DB, drain: LogDrain): Promise<LogQueueS
     payloadBytes: sql<number>`coalesce(sum(${logDrainBatches.payloadBytes}), 0)`,
     blockedBatches: sql<number>`coalesce(sum(case when ${logDrainBatches.binding} = ${binding ?? ''} then 0 else 1 end), 0)`,
     oldest: sql<number | null>`min(${logDrainBatches.createdAt})`,
+    // N15: a delivery failure stays on its batch until the batch is delivered or discarded. The next retry is
+    // the earliest among those: a batch captured behind a failing one has never been tried, and its own time
+    // is the moment it was captured — which reads as "due now" for as long as the head waits.
+    failingBatches: sql<number>`coalesce(sum(case when ${logDrainBatches.attempts} > 0 then 1 else 0 end), 0)`,
+    nextRetry: sql<number | null>`min(case when ${logDrainBatches.attempts} > 0 then ${logDrainBatches.nextAttemptAt} end)`,
   }).from(logDrainBatches).where(eq(logDrainBatches.drainId, drain.id));
-  const [p] = await db.select({ n: sql<number>`count(*)` }).from(logDrainCursors)
+  const [paused] = await db.select({ n: sql<number>`count(*)` }).from(logDrainCursors)
     .where(and(eq(logDrainCursors.drainId, drain.id), sql`${logDrainCursors.pausedReason} is not null`));
+  // The failure written last. A drain is delivered from the head of its queue, one group at a time, and
+  // the whole group gets one error and one next attempt, so its failing batches agree; should rows of an
+  // older group remain behind, the latest next attempt is the newest failure's.
+  const newestFailure = Number(q?.failingBatches ?? 0) > 0
+    ? (await db.select({ lastError: logDrainBatches.lastError }).from(logDrainBatches)
+      .where(and(eq(logDrainBatches.drainId, drain.id), sql`${logDrainBatches.attempts} > 0`))
+      .orderBy(desc(logDrainBatches.nextAttemptAt), desc(logDrainBatches.id)).limit(1))[0]
+    : undefined;
+  const pausedSources = await db.select({
+    serviceId: logDrainCursors.serviceId, serviceName: services.slug, runtimeKey: logDrainCursors.runtimeKey, reason: logDrainCursors.pausedReason,
+  }).from(logDrainCursors).leftJoin(services, eq(logDrainCursors.serviceId, services.id))
+    .where(and(eq(logDrainCursors.drainId, drain.id), sql`${logDrainCursors.pausedReason} is not null`))
+    .orderBy(asc(services.slug), asc(logDrainCursors.runtimeKey)).limit(MAX_PAUSED_SOURCES_LISTED);
   return {
     pendingBatches: Number(q?.pendingBatches ?? 0), pendingEntries: Number(q?.pendingEntries ?? 0),
     payloadBytes: Number(q?.payloadBytes ?? 0), blockedBatches: Number(q?.blockedBatches ?? 0),
-    pausedSources: Number(p?.n ?? 0), oldestAt: q?.oldest == null ? null : new Date(q.oldest * 1000).toISOString(),
+    pausedSources: Number(paused?.n ?? 0), oldestAt: q?.oldest == null ? null : new Date(q.oldest * 1000).toISOString(),
+    failingBatches: Number(q?.failingBatches ?? 0), lastError: newestFailure?.lastError ?? null,
+    nextRetryAt: q?.nextRetry == null ? null : new Date(q.nextRetry * 1000).toISOString(),
+    paused: pausedSources.map((row) => ({ serviceId: row.serviceId, serviceName: row.serviceName ?? null, runtimeKey: row.runtimeKey, reason: row.reason ?? '' })),
   };
 }
 

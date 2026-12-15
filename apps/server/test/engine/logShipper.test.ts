@@ -52,10 +52,15 @@ describe('durable log-drain shipper', () => {
     expect(batch!.payloadEncrypted).not.toContain('one line');
     expect(JSON.parse(decrypt(batch!.payloadEncrypted))[0].line).toBe('one line');
     expect(batch!.lastError).toBe('http_503');
+    // N15: the queue says the delivery is failing, why, and when it is next tried — and no log line with it.
+    const failing = await logQueueStatus(f.db, f.drain);
+    expect(failing).toMatchObject({ pendingBatches: 1, failingBatches: 1, lastError: 'http_503', nextRetryAt: '2026-10-22T15:01:10.000Z', paused: [] });
+    expect(JSON.stringify(failing)).not.toContain('one line');
     await f.db.update(services).set({ status: 'stopped' });
     f.time('2026-10-22T15:02:00Z'); f.dispatch.mockResolvedValue({ ok: true, status: 204 });
     expect(await f.tick()).toMatchObject({ shipped: 1 });
     expect(await f.db.select().from(logDrainBatches)).toEqual([]);
+    expect(await logQueueStatus(f.db, f.drain)).toMatchObject({ failingBatches: 0, lastError: null, nextRetryAt: null });
   });
   it('does not resend a successful destination when another destination retries', async () => {
     const f = await setup();
@@ -137,6 +142,8 @@ describe('durable log-drain shipper', () => {
     const [cursor] = await f.db.select().from(logDrainCursors);
     expect(cursor!.pausedReason).toBe('queue_full'); expect(cursor!.lastTimestamp).toBe('2026-10-22T15:00:00.000Z');
     expect(await logQueueStatus(f.db, f.drain)).toMatchObject({ pendingBatches: 3, pausedSources: 1 });
+    // N15: which source, and why.
+    expect((await logQueueStatus(f.db, f.drain)).paused).toEqual([{ serviceId: 1, serviceName: 'web', runtimeKey: 'web-7', reason: 'queue_full' }]);
     await f.db.delete(logDrainBatches); await f.tick();
     expect(f.dispatch).toHaveBeenCalledTimes(1);
   });
@@ -145,6 +152,32 @@ describe('durable log-drain shipper', () => {
     f.readLogs.mockResolvedValue(['2026-10-22T15:00:02Z ' + 'x'.repeat(300000)]);
     expect(await f.tick()).toMatchObject({ queued: 0, paused: 1 });
     expect((await f.db.select().from(logDrainCursors))[0]!.pausedReason).toBe('line_too_large');
+    expect((await logQueueStatus(f.db, f.drain)).paused).toEqual([{ serviceId: 1, serviceName: 'web', runtimeKey: 'web-7', reason: 'line_too_large' }]);
+  });
+  it('N15: names each kind of failure as the shipper writes it', async () => {
+    const f = await setup(); await f.tick(); f.time();
+    // A dispatch that throws is written `delivery_unavailable`; one that answers with no status, `transport_error`.
+    f.dispatch.mockRejectedValue(new Error('socket hang up')); await f.tick();
+    expect(await logQueueStatus(f.db, f.drain)).toMatchObject({ failingBatches: 1, lastError: 'delivery_unavailable' });
+    f.time('2026-10-22T15:02:00Z');
+    f.dispatch.mockResolvedValue({ ok: false }); await f.tick();
+    expect(await logQueueStatus(f.db, f.drain)).toMatchObject({ failingBatches: 1, lastError: 'transport_error', nextRetryAt: '2026-10-22T15:02:20.000Z' });
+    // An empty queue names nothing.
+    await f.db.delete(logDrainBatches); await f.db.delete(logDrainCursors);
+    expect(await logQueueStatus(f.db, f.drain)).toMatchObject({ pendingBatches: 0, failingBatches: 0, lastError: null, nextRetryAt: null, oldestAt: null, pausedSources: 0, paused: [] });
+  });
+  it('N15: a batch captured behind a failing one does not move the retry time', async () => {
+    const f = await setup(); await f.tick(); f.time();
+    f.dispatch.mockResolvedValue({ ok: false, status: 503 }); await f.tick();
+    expect(await logQueueStatus(f.db, f.drain)).toMatchObject({ failingBatches: 1, nextRetryAt: '2026-10-22T15:01:10.000Z' });
+    // Lines keep being captured while the head of the queue waits for its retry.
+    f.readLogs.mockResolvedValue(['2026-10-22T15:00:03.000000001Z another']); f.time('2026-10-22T15:01:05Z'); await f.tick();
+    expect(await logQueueStatus(f.db, f.drain)).toMatchObject({ pendingBatches: 2, failingBatches: 1, lastError: 'http_503', nextRetryAt: '2026-10-22T15:01:10.000Z' });
+    // The retry delivers both in one request, in order; a delivered batch stops counting.
+    f.time('2026-10-22T15:01:10Z'); f.dispatch.mockResolvedValue({ ok: true, status: 204 }); await f.tick();
+    expect(f.dispatch).toHaveBeenCalledTimes(2);
+    expect(f.dispatch.mock.calls[1]![1].map((entry) => entry.line)).toEqual(['one line', 'another']);
+    expect(await logQueueStatus(f.db, f.drain)).toMatchObject({ pendingBatches: 0, failingBatches: 0, lastError: null, nextRetryAt: null });
   });
   it('leaves a stopped or deleted source independent of delivery and cleans foreign keys on deletion', async () => {
     const f = await setup(); await f.tick(); f.time();
