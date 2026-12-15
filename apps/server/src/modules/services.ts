@@ -88,6 +88,7 @@ import { pm2Builder, pm2Restart, pm2Start, pm2Stop } from '../engine/builders/pm
 import { deleteLog } from '../engine/logs.js';
 import { writeDynamicConfig } from '../engine/proxy.js';
 import { removeServiceBridgeIfEmpty, serviceBridgeName } from '../lib/serviceBridge.js';
+import { removeNodeServiceBridge } from '../lib/nodeServiceBridge.js';
 import { removeSwarmStack, restartSwarmService, scaleSwarmService, swarmRuntimeOf } from '../lib/swarm.js';
 import { applyDefaultTags, defaultWorkspaceIdsForUser, replaceServiceTags } from './serviceTags.js';
 import { assertServiceWorkspaceRoom, budgetCounts, chargeChangeGuard, racedBudget, serviceCharge, workspaceRequired, workspaceRequiredError } from '../lib/workspaceLimits.js';
@@ -1097,6 +1098,8 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
     // r662: the checkout it leaves behind on the old node goes too.
     if (moving && existing.serverId != null) {
       await removeNodeWorkspace(app.db, existing.serverId, existing.slug, (msg) => req.log.warn({ serviceId: id }, msg));
+      // X4: and the bridge it had there — each one is a slice of the node's address space.
+      if (existing.type === 'docker') await removeNodeServiceBridge(app.db, existing.serverId, existing.slug, (msg) => req.log.warn({ serviceId: id }, msg));
     }
     // updatedAt is always set: a PATCH carrying only `build` leaves the service
     // patch empty, and drizzle refuses an empty SET ("No values to set", a 500).
@@ -1321,6 +1324,8 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
     // r662: and every node checkout of it — the primary's and each target's.
     for (const serverId of new Set([...(svc.serverId != null ? [svc.serverId] : []), ...targetRows.map((t) => t.serverId)])) {
       await removeNodeWorkspace(app.db, serverId, svc.slug, (line) => req.log.warn({ serverId }, line));
+      // X4: and its bridge on that node.
+      if (svc.type === 'docker') await removeNodeServiceBridge(app.db, serverId, svc.slug, (line) => req.log.warn({ serverId }, line));
       // 0.16.5: and the copies of its file mounts there (only a service that had files asks).
       if (hadFiles) await removeNodeFileMounts(app.db, serverId, svc.slug, (line) => req.log.warn({ serverId }, line));
     }
@@ -1464,6 +1469,8 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
         // r662: a node that stops being a target keeps no checkout of it.
         if (t.serverId !== svc.serverId) {
           await removeNodeWorkspace(app.db, t.serverId, svc.slug, (line) => req.log.warn({ serverId: t.serverId }, line));
+          // X4: nor its bridge (a container still on it keeps the bridge, and the log says so).
+          if (svc.type === 'docker') await removeNodeServiceBridge(app.db, t.serverId, svc.slug, (line) => req.log.warn({ serverId: t.serverId }, line));
         }
       }
     }

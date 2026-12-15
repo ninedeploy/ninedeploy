@@ -11,6 +11,7 @@ import { bindNodeProxyWrite, checkpointNodeProxyWrite, reserveNodeProxyWrite } f
 import { z } from 'zod';
 import { checkNodeWakeRoutePromotion, type NodeWakeRoutePromotion } from './nodeWakeRoutePromotion.js';
 import { checkNodeCatcherRoutePromotion, type NodeCatcherRoutePromotion } from './nodeCatcherRoutePromotion.js';
+import { reattachNodeProxy } from './nodeServiceBridge.js';
 
 const orderedReceipt = z.object({ revision: z.number().int().positive(), requestId: z.string().regex(/^[a-f0-9]{32}$/),
   contentHash: z.string().regex(/^[a-f0-9]{64}$/), complete: z.literal(true), changed: z.boolean() }).strict();
@@ -156,6 +157,10 @@ export async function syncNodeProxy(
       );
       ensureStarted = true;
       await call('proxy.ensure', {}, sink);
+      // X4: the recreated proxy is on the shared network alone; it goes back
+      // on every bridge a service of this node is on (its own, or its compose
+      // project's default), or each of them answers 502 from here on.
+      await reattachNodeProxy(db, serverId, call, log);
     }
     if (confirmRouting) {
       const receipt = await call('proxy.confirmRouting', { content: dynamicConfig }, () => undefined);

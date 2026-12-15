@@ -17,6 +17,8 @@ type CapacityClient = Parameters<typeof prepareNodeAutoscaleCapacity>[0];
 export async function prepareNodeAutoscaleDeployment(input: {
   service: Service; owner: DeploymentRuntimeOwner; image: string; creationWatermark: number; env: Record<string, string>;
   attachments?: readonly NodeVolumeAttachment[]; files?: readonly NodeServiceFile[]; extraNetworks?: readonly string[]; databaseNetworkIdentities?: readonly string[];
+  /** X4: the network every replica of the generation starts on — the service's own bridge, or the node's shared network. */
+  network?: string;
   agent: AgentCall; client: CapacityClient; sealed: boolean; checkpoint: () => Promise<void>; log: (line: string) => void;
   journal: { begin: (spec: { runtimeId: string; imageId: string; serving: number; capacity: number; databaseNetworks: string[] }) => Promise<unknown>;
     complete: (targets: Array<{ id: string; name: string }>) => Promise<unknown> };
@@ -78,7 +80,7 @@ export async function prepareNodeAutoscaleDeployment(input: {
   let result: Awaited<ReturnType<typeof prepareNodeAutoscaleCapacity>>;
   try {
     result = await prepareNodeAutoscaleCapacity(guarded, { service, owner, imageId: match[1]!, envFile,
-      creationWatermark: input.creationWatermark, attachments, files: fileMounts, runtimeOptions, extraNetworks: input.extraNetworks });
+      creationWatermark: input.creationWatermark, attachments, files: fileMounts, runtimeOptions, extraNetworks: input.extraNetworks, network: input.network });
     await input.checkpoint();
     await input.journal.complete(result.capacity); await input.checkpoint();
     prepareConfirmed = true;

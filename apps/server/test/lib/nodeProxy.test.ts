@@ -156,6 +156,58 @@ describe('syncNodeProxy', () => {
     expect(opsIssued()).toContain('proxy.ensure');
   });
 
+  /** A node whose services are these (the panel's rows for `reattachNodeProxy`). */
+  const nodeWith = (rows: Array<{ slug: string; type: string; orchestrator: string | null }>) =>
+    ({ select: () => ({ from: () => ({ leftJoin: () => ({ where: async () => rows }) }) }) }) as never;
+  const proxyAttachedTo = () => h.agentOp.mock.calls.filter((c) => (c as unknown[])[2] === 'docker.networkConnect').map((c) => (c as unknown[])[3]);
+
+  it("X4: a recreated proxy goes back on every bridge of the node's services, right after proxy.ensure", async () => {
+    h.agentOp.mockReset();
+    h.agentOp.mockImplementation(async (_db: unknown, _id: unknown, op: string, params: unknown) => {
+      if (op === 'proxy.writeConfig') return { exitCode: 0, lines: [`proxy-config x ${(params as { kind: string }).kind === 'static' ? 'changed' : 'unchanged'}`] };
+      if (op === 'docker.inspect') return { exitCode: 0, lines: ['running|172.18.0.2'] };
+      return { exitCode: 0, lines: [] };
+    });
+    // One Docker service, one Compose stack, and a Swarm service (routed over its own overlay, not a bridge).
+    const lines: string[] = [];
+
+    await expect(syncNodeProxy(nodeWith([{ slug: 'web', type: 'docker', orchestrator: null }, { slug: 'site', type: 'compose', orchestrator: null },
+      { slug: 'jobs', type: 'docker', orchestrator: 'swarm' }]), 4, (l) => lines.push(l))).resolves.toEqual({ ok: true });
+
+    const ops = opsIssued();
+    expect(ops).toContain('proxy.ensure');
+    expect(proxyAttachedTo()).toEqual([{ network: 'nd-svc-web', container: 'ninedeploy-proxy' }, { network: 'ndcmp-site_default', container: 'ninedeploy-proxy' }]);
+    expect(ops.lastIndexOf('proxy.ensure')).toBeLessThan(ops.indexOf('docker.networkConnect'));
+    expect(lines).toContain('  node proxy: back on nd-svc-web');
+    expect(lines).toContain('  node proxy: back on ndcmp-site_default');
+  });
+
+  it('X4: a proxy that was left alone is attached to nothing', async () => {
+    h.agentOp.mockReset();
+    agentSteady();
+
+    await syncNodeProxy(nodeWith([{ slug: 'web', type: 'docker', orchestrator: null }]), 4);
+
+    expect(opsIssued()).not.toContain('proxy.ensure');
+    expect(opsIssued()).not.toContain('docker.networkConnect');
+  });
+
+  it('X4: a proxy that cannot be put back on a bridge is said, and the sync still succeeds', async () => {
+    h.agentOp.mockReset();
+    h.agentOp.mockImplementation(async (_db: unknown, _id: unknown, op: string, params: unknown) => {
+      if (op === 'proxy.writeConfig') return { exitCode: 0, lines: [`proxy-config x ${(params as { kind: string }).kind === 'static' ? 'changed' : 'unchanged'}`] };
+      if (op === 'docker.inspect') return { exitCode: 0, lines: ['running|172.18.0.2'] };
+      // A bridge the panel cannot put the proxy back on.
+      if (op === 'docker.networkConnect') throw new Error('agent docker.networkConnect exited with 1');
+      return { exitCode: 0, lines: [] };
+    });
+    const lines: string[] = [];
+
+    await expect(syncNodeProxy(nodeWith([{ slug: 'web', type: 'docker', orchestrator: null }]), 4, (l) => lines.push(l))).resolves.toEqual({ ok: true });
+    // The routing is written and the proxy runs; what is lost is said, not hidden behind a failed sync.
+    expect(lines.some((line) => line.startsWith('⚠ node proxy not attached to nd-svc-web: agent docker.networkConnect exited with 1'))).toBe(true);
+  });
+
   it('reports an unreachable node without throwing into the deploy', async () => {
     h.agentOp.mockReset();
     h.agentOp.mockRejectedValue(new Error('connect ECONNREFUSED'));

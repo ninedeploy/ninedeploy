@@ -1,5 +1,6 @@
 import { splitHookCommand } from '../lib/hookCommand.js';
 import { nodeRuntimeImage, runNodeHook } from '../lib/nodeDeployHooks.js';
+import { ensureNodeServiceBridge, type NodeServiceNetwork } from '../lib/nodeServiceBridge.js';
 import path from 'node:path';
 import { existsSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -960,6 +961,8 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
   let remoteBuilderFor: ((prebuiltImage?: BuildContext['prebuiltImage'], orderedCapacity?: boolean) => Builder) | null = null;
   let currentRemoteImage: BuildContext['prebuiltImage'];
   let remoteNodeCall: AgentCall | undefined;
+  /** X4: the network this deployment's containers start on at the node — the service's own bridge, or the shared one; null off a node. */
+  let nodeNetwork: NodeServiceNetwork | null = null;
   /** P2: the node database bridges a node hook joins, as the replicas do (set with the runtime environment). */
   let nodeHookNetworks: string[] = [];
   let orderedDatabaseCheck: (() => Promise<void>) | undefined;
@@ -1038,6 +1041,22 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
       return invoke(op, params, sink, options);
     };
     remoteNodeCall = call;
+    // r660: the node's name goes into the "update this agent" refusal.
+    const label = await nodeLabel(db, serverId);
+    const isSealed = async () => {
+      await nodeAuthority?.check();
+      try { return await agentTransportSealed(db, serverId, deployAbortSignal()); } finally { await nodeAuthority?.check(); }
+    };
+    // X4: the service's own bridge on the node (`lib/nodeServiceBridge.ts`),
+    // decided once and before anything is built — every container of this
+    // generation, the ordered capacity and the deploy hooks start on it, and
+    // the node's proxy is put on it, so the service cannot reach the node's
+    // other services by container name (as on the panel host). A node that
+    // cannot make the bridge says so here, in the deploy log, and the service
+    // keeps the shared network.
+    nodeNetwork = service.type === 'docker'
+      ? await ensureNodeServiceBridge(call, service.slug, { label, sealed: await isSealed() }, log)
+      : null;
     // P2: the node's pre-deploy hook, in a one-off container from the release
     // image, once that image is on the node and before any replica exists.
     const preDeployCmd = buildConfig?.preDeployCmd?.trim() ? buildConfig.preDeployCmd : null;
@@ -1045,12 +1064,10 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
       ? async (input: { service: BuildContext['service']; image: string; env: Record<string, string> }) => {
         log(`▶ Running Pre-Deploy Hook on the node: ${preDeployCmd} …`);
         await runNodeHook(call, { service: input.service, deploymentId, phase: 'pre-deploy', cmd: preDeployCmd, image: input.image,
-          env: input.env, extraNetworks: nodeHookNetworks, log });
+          env: input.env, extraNetworks: nodeHookNetworks, ...(nodeNetwork ? { network: nodeNetwork.network } : {}), log });
         if (await isCancelled(db, deploymentId)) throw new DeploymentCancelled();
       }
       : null;
-    // r660: the node's name goes into the "update this agent" refusal.
-    const label = await nodeLabel(db, serverId);
     // 0.13 (T5): a GitHub App repository is checked out on the node with a
     // per-job token (minted, sent sealed, revoked by the builder).
     const gitCredential = nodeGitCredentialSource(db, service);
@@ -1058,10 +1075,8 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
       currentRemoteImage = prebuiltImage;
       return service.type === 'compose'
         ? createRemoteComposeBuilder(call, { nodeLabel: label, gitCredential })
-        : createRemoteDockerBuilder(call, { nodeLabel: label, gitCredential, ...(nodePreDeploy ? { beforeRun: nodePreDeploy } : {}), isSealed: async () => {
-          await nodeAuthority?.check();
-          try { return await agentTransportSealed(db, serverId, deployAbortSignal()); } finally { await nodeAuthority?.check(); }
-        }, ...(prebuiltImage ? { prebuiltImage } : {}), ...(orderedCapacity && admission?.claimed && nodeAuthority ? {
+        : createRemoteDockerBuilder(call, { nodeLabel: label, gitCredential, ...(nodePreDeploy ? { beforeRun: nodePreDeploy } : {}), isSealed,
+          ...(nodeNetwork ? { network: nodeNetwork.network } : {}), ...(prebuiltImage ? { prebuiltImage } : {}), ...(orderedCapacity && admission?.claimed && nodeAuthority ? {
           prepareCapacity: bindNodeAutoscalePreparation({ db, owner: admission.owner, agent: call, signal: deployAbortSignal(), log,
             extraNetworks: orderedDatabaseNetworks, databaseNetworkIdentities: orderedDatabaseIdentities,
             sealed: () => agentTransportSealed(db, serverId, deployAbortSignal()), checkpoint: candidateCheckpoint }),
@@ -1759,7 +1774,7 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
           if (!runtime) throw new Error('the new release has no runtime, so the hook was not run');
           const image = await nodeRuntimeImage(remoteNodeCall, runtime);
           await runNodeHook(remoteNodeCall, { service: ctx.service, deploymentId, phase: 'post-deploy', cmd: buildConfig.postDeployCmd,
-            image, env: ctx.env, extraNetworks: nodeHookNetworks, log });
+            image, env: ctx.env, extraNetworks: nodeHookNetworks, ...(nodeNetwork ? { network: nodeNetwork.network } : {}), log });
         } else if (remoteNodeCall) {
           // Never the panel host's shell for a node service (r522): the gate admits docker only.
           throw new Error('on a node, hooks run only for a docker service; it was not run');

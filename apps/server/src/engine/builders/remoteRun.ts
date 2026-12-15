@@ -34,6 +34,11 @@ import { runRemoteReplicas } from './remoteReplicas.js';
  * every missing managed volume it mounts was created on the node. A service
  * that needs none of these takes the `docker.runEnv` path byte-for-byte as
  * before, on any agent — the regression baseline.
+ *
+ * X4: a service on its own bridge (`input.network`, from
+ * `lib/nodeServiceBridge.ts`) takes `docker.runSpec` too — only that op names
+ * a network — so today only a node that could not make the bridge, or a
+ * caller that names none, takes the `docker.runEnv` path.
  */
 
 /**
@@ -80,6 +85,13 @@ export interface RemoteRunInput {
   // ── end 0.16 T5 ──
   /** 0.16.5: the service's file mounts (`ctx.nodeFiles`); absent or empty: none. */
   files?: readonly NodeServiceFile[];
+  /**
+   * X4: the node network the container starts on — the service's own bridge
+   * (`nd-svc-<slug>`), as `ensureNodeServiceBridge` answered it. Absent, or the
+   * node's shared network: as before. Only `docker.runSpec` names a network, so
+   * a service on its own bridge takes that op even when it needs nothing else.
+   */
+  network?: string;
 }
 
 /** One volume a `docker.runSpec` container mounts. */
@@ -126,7 +138,8 @@ export async function runRemoteContainer(agent: AgentCall, input: RemoteRunInput
   const files = input.files ?? [];
   // 0.16.6: applied when the agent can; otherwise the container starts without them, as before.
   const runtimeOptions = await nodeRuntimeOptions(agent, input.nodeLabel ?? `#${service.serverId ?? '?'}`, input.sealed ?? true, service, log);
-  const runSpec = nodeRunNeeds(service, attachments, files.length).length > 0 || runtimeOptions !== null;
+  const ownBridge = input.network !== undefined && input.network !== 'ninedeploy';
+  const runSpec = nodeRunNeeds(service, attachments, files.length).length > 0 || runtimeOptions !== null || ownBridge;
   const specVolumes: SpecVolume[] = [];
   let fileMounts: NodeFileMount[] = [];
   if (runSpec) {
@@ -179,7 +192,7 @@ export async function runRemoteContainer(agent: AgentCall, input: RemoteRunInput
     runParams['mount'] = service.volumeMount;
   }
   // A published port is only needed for direct, domain-less access. Domain
-  // traffic goes through the NODE's Traefik over the shared network, so the
+  // traffic goes through the NODE's Traefik over the service's network, so the
   // common case publishes nothing.
   if (service.publishedPort && resolvedPort) {
     runParams['publish'] = `${service.publishedPort}:${resolvedPort}`;
@@ -225,6 +238,7 @@ export async function runRemoteContainer(agent: AgentCall, input: RemoteRunInput
           ports,
           fileMounts,
           runtimeOptions,
+          ...(ownBridge ? { network: input.network } : {}),
         }),
         sink,
       );
@@ -274,6 +288,8 @@ export function runSpecParams(
     fileMounts?: readonly NodeFileMount[];
     /** 0.16.6 (`docker.runtimeOptions`): the container options, when the agent applies them. */
     runtimeOptions?: ServiceRuntimeOptions | null;
+    /** X4: the service's own bridge on the node (`nd-svc-<slug>`); absent = the node's shared network. */
+    network?: string;
   },
 ): Record<string, unknown> {
   // runSpec accepts only the agent's own env-file shape, which is what
@@ -284,7 +300,7 @@ export function runSpecParams(
     image: run.image,
     envFile,
     restart: 'unless-stopped',
-    network: 'ninedeploy',
+    network: run.network ?? 'ninedeploy',
     deploymentId: run.deploymentId,
     serviceId: service.id,
   };

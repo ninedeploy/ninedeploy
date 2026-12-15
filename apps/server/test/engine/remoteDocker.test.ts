@@ -873,3 +873,54 @@ describe('0.16: the shared ninedeploy network on the node', () => {
     expect(lines.join('\n')).toMatch(/Could not create the "ninedeploy" network on the node: agent docker.networkCreate exited with 1/);
   });
 });
+
+/**
+ * X4: a node service's own bridge. The pipeline makes `nd-svc-<slug>` on the
+ * node and puts the proxy on it (`lib/nodeServiceBridge.ts`), then hands this
+ * builder the network; only `docker.runSpec` names one, so a service that
+ * needs nothing else takes that op too.
+ */
+describe('X4: the service\'s own bridge on the node', () => {
+  const CAPS = 'ND-AGENT {"version":"0.19.0","caps":["build-path-guard","workspace.remove","docker.recovery","docker.probe","docker.runSpec"]}';
+  const runOf = (calls: Array<{ op: string; params: Record<string, unknown> }>) => calls.find(call => call.op === 'docker.runEnv' || call.op === 'docker.runSpec');
+
+  it('starts a plain image service with docker.runSpec on the bridge, and the pre-deploy hook is told it', async () => {
+    const { agent, calls, ops } = fakeAgent({ 'agent.ping': { exitCode: 0, lines: [CAPS] } });
+    const beforeRun = vi.fn(async (_input: { network?: string }) => undefined);
+    const runtime = await createRemoteDockerBuilder(agent, { network: 'nd-svc-web', beforeRun }).buildAndRun(ctx({ service: svc({ image: 'nginx:1.27' }) }));
+    expect(ops()).not.toContain('docker.runEnv');
+    expect(ops()).toContain('docker.runSpec');
+    expect(runOf(calls)).toMatchObject({ op: 'docker.runSpec', params: { name: 'web-7', image: 'nginx:1.27', envFile: '.agent-env/web-7.env', restart: 'unless-stopped', network: 'nd-svc-web', deploymentId: 7, serviceId: 1 } });
+    expect(beforeRun).toHaveBeenCalledWith(expect.objectContaining({ image: 'nginx:1.27', env: { FOO: 'bar' }, network: 'nd-svc-web' }));
+    expect(runtime).toMatchObject({ runtimeId: 'web-7', nodeReadinessId: 'a'.repeat(64) });
+  });
+
+  it('hands the bridge to ordered capacity preparation', async () => {
+    const imageId = `sha256:${'a'.repeat(64)}`, node = fakeAgent({ 'agent.ping': { exitCode: 0, lines: [CAPS] }, 'docker.inspect': { exitCode: 0, lines: [imageId] } });
+    const prepareCapacity = vi.fn(async (_input: { network?: string }) => ({ runtimeId: 'web-7', port: 3000,
+      healthPath: '/', imageDigest: imageId, nodeDeploymentOwner: { serviceId: 1, serverId: 4, deploymentId: 7, epoch: 1, requestId: 'b'.repeat(32) },
+      nodeTargets: [{ id: 'c'.repeat(64), name: 'web-7' }], nodeCapacityTargets: [{ id: 'c'.repeat(64), name: 'web-7' }], replicas: 1 }));
+    await createRemoteDockerBuilder(node.agent, { prebuiltImage: { tag: imageId, imageId, builtWithNixpacks: true }, prepareCapacity, network: 'nd-svc-web' })
+      .buildAndRun(ctx({ service: svc({ port: null, repoUrl: 'https://example.test/repo.git' }) }));
+    expect(prepareCapacity).toHaveBeenCalledWith(expect.objectContaining({ network: 'nd-svc-web' }));
+    expect(node.ops()).not.toContain('docker.runEnv'); expect(node.ops()).not.toContain('docker.runSpec');
+  });
+
+  it.each([undefined, 'ninedeploy'])('the shared network named (%s), or none, keeps the docker.runEnv path', async (network) => {
+    const { agent, calls, ops } = fakeAgent();
+    await createRemoteDockerBuilder(agent, { network }).buildAndRun(ctx({ service: svc({ image: 'nginx:1.27' }) }));
+    expect(ops()).toContain('docker.runEnv');
+    expect(ops()).not.toContain('docker.runSpec');
+    expect(runOf(calls)?.params.network).toBeUndefined();
+  });
+
+  it('a bridge named to an agent without docker.runSpec is refused before anything starts, as any runSpec feature is', async () => {
+    const { agent, ops } = fakeAgent();
+    const lines: string[] = [];
+    await expect(createRemoteDockerBuilder(agent, { network: 'nd-svc-web' }).buildAndRun(ctx({ service: svc({ image: 'nginx:1.27' }), log: (l) => lines.push(l) })))
+      .rejects.toThrow(/cannot run a service with volume attachments, a command or the Docker socket\. Update the node agent to v0\.15\.2/);
+    expect(ops()).not.toContain('docker.runEnv');
+    expect(ops()).not.toContain('docker.runSpec');
+    expect(ops()).not.toContain('file.writeEnv');
+  });
+});

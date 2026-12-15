@@ -138,7 +138,9 @@ describe('multi-server fan-out (phase 1)', () => {
     const ops = agentMocks.agentOp.mock.calls.map((c) => c[2]);
     // No registryAuth in this context — the login op is skipped.
     // F117: three consecutive stable samples before the node counts as serving.
-    expect(ops).toEqual(['docker.pull', 'file.writeEnv', 'docker.runEnv', 'file.deleteEnv', 'docker.inspect', 'docker.inspect', 'docker.inspect']);
+    // X4: the first ping asks whether the target can start a container on its own bridge; this agent
+    // names no capability, so the target keeps the shared network and the run is as before.
+    expect(ops).toEqual(['agent.ping', 'docker.pull', 'file.writeEnv', 'docker.runEnv', 'file.deleteEnv', 'docker.inspect', 'docker.inspect', 'docker.inspect']);
     const run = agentMocks.agentOp.mock.calls.find((c) => c[2] === 'docker.runEnv')![3] as Record<string, unknown>;
     expect(run).toMatchObject({ name: 'web-t5-9', image: 'nginx:1.25@sha256:abc' });
   });
@@ -585,7 +587,8 @@ describe('0.16 T4: fan-out runs what the primary runs (D1) and ships what it bui
       log,
     );
     expect(older[0]).toMatchObject({ ok: true });
-    expect(ops()).toContain('docker.runEnv');
+    // X4: the agent has `docker.runSpec`, so the target starts on the service's own bridge — through that op.
+    expect(ops()).toContain('docker.runSpec');
     expect(log).toHaveBeenCalledWith(expect.stringMatching(/Container options .* are not applied on node .*Update the node agent to v0\.16\.6/));
 
     vi.clearAllMocks();
@@ -615,7 +618,38 @@ describe('0.16 T4: fan-out runs what the primary runs (D1) and ships what it bui
     expect(results[0]).toEqual({ serverId: 5, runtimeId: 'web-t5-9', ok: true, error: undefined });
     expect(results[1]).toMatchObject({ serverId: 6, ok: false, error: expect.stringMatching(/cannot receive an image/) });
     expect(ops().filter((op) => op === 'docker.pull' || op === 'docker.build' || op.startsWith('git.'))).toEqual([]);
-    expect(agentMocks.agentOp.mock.calls.find((c) => c[1] === 5 && c[2] === 'docker.runEnv')![3]).toMatchObject({ image: 'ninedeploy/web:abc1234-b9' });
+    expect(agentMocks.agentOp.mock.calls.find((c) => c[1] === 5 && c[2] === 'docker.runSpec')![3]).toMatchObject({ image: 'ninedeploy/web:abc1234-b9', network: 'nd-svc-web' });
+  });
+
+  it("X4: a target starts on the service's own bridge on its node, the proxy having been put on it; a target that cannot make the bridge keeps the shared network", async () => {
+    answer(CAPS_ALL);
+    let poolsFull = false;
+    const base = agentMocks.agentOp.getMockImplementation()!;
+    agentMocks.agentOp.mockImplementation(async (...args: unknown[]) => {
+      const [op, params] = args.slice(2) as [string, Record<string, unknown>];
+      if (op === 'docker.networkCreate' && poolsFull) return { exitCode: 1, lines: ['Error response from daemon: all predefined address pools have been fully subnetted'] };
+      return (base as (...a: unknown[]) => Promise<unknown>)(...args);
+    });
+    const log = vi.fn(), target = () => dbWithTargets([{ serverId: 5, runtimeId: null }]);
+    const context = { service: svc, deploymentId: 9, image: 'nginx:1.25', env: {}, primaryServerId: null };
+
+    const isolated = await deployToTargets(target() as never, context, log);
+    expect(isolated[0]).toMatchObject({ ok: true });
+    expect(ops()).toEqual(expect.arrayContaining(['agent.ping', 'docker.networkCreate', 'docker.networkConnect', 'docker.runSpec']));
+    expect(ops()).not.toContain('docker.runEnv');
+    expect(ops().indexOf('docker.networkConnect')).toBeLessThan(ops().indexOf('docker.runSpec'));
+    expect(agentMocks.agentOp.mock.calls.find((c) => c[2] === 'docker.networkCreate')![3]).toEqual({ name: 'nd-svc-web', driver: 'bridge' });
+    expect(agentMocks.agentOp.mock.calls.find((c) => c[2] === 'docker.networkConnect')![3]).toEqual({ network: 'nd-svc-web', container: 'ninedeploy-proxy' });
+    expect(agentMocks.agentOp.mock.calls.find((c) => c[2] === 'docker.runSpec')![3]).toMatchObject({ name: 'web-t5-9', network: 'nd-svc-web' });
+
+    vi.clearAllMocks();
+    poolsFull = true;
+    const shared = await deployToTargets(target() as never, context, log);
+    expect(shared[0]).toMatchObject({ ok: true });
+    expect(ops()).not.toContain('docker.runSpec');
+    expect(ops()).not.toContain('docker.networkConnect');
+    expect(ops()).toContain('docker.runEnv');
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/the service's own bridge nd-svc-web could not be made \(Error response from daemon: all predefined address pools have been fully subnetted\)/));
   });
 });
 // ── end 0.16 T4 ──

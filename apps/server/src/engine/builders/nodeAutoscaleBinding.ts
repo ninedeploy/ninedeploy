@@ -15,7 +15,7 @@ export function bindNodeAutoscalePreparation(input: { db: DB; owner: DeploymentR
     await authority.check(); input.signal?.throwIfAborted(); };
   const client = createNodeRuntimeMutationClient(input.db, owner.serverId, { checkpoint, signal: input.signal, onLine: input.log });
   return async (runtime: { service: BuildContext['service']; deploymentId: number; image: string; env: Record<string, string>;
-    volumeAttachments: NonNullable<BuildContext['volumeAttachments']>; files: NonNullable<BuildContext['nodeFiles']> }) => {
+    volumeAttachments: NonNullable<BuildContext['volumeAttachments']>; files: NonNullable<BuildContext['nodeFiles']>; network?: string }) => {
     await checkpoint();
     if (runtime.deploymentId !== owner.deploymentId || runtime.service.id !== owner.serviceId || runtime.service.serverId !== owner.serverId) {
       throw new Error('Node preparation binding owner changed');
@@ -28,6 +28,7 @@ export function bindNodeAutoscalePreparation(input: { db: DB; owner: DeploymentR
     await checkpoint();
     const result = await prepareNodeAutoscaleDeployment({ service: runtime.service, owner, image: runtime.image, creationWatermark: watermark,
       env: runtime.env, attachments: runtime.volumeAttachments, files: runtime.files, extraNetworks: input.extraNetworks, databaseNetworkIdentities: input.databaseNetworkIdentities,
+      network: runtime.network,
       agent: input.agent, client, sealed, checkpoint, log: input.log,
       journal: { begin: spec => beginNodeDeploymentPreparation(input.db, owner, spec), complete: targets => completeNodeDeploymentPreparation(input.db, owner, targets) } });
     return result.runtime;

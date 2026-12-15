@@ -18,6 +18,8 @@ export const nodeAutoscalePrepareId = (owner: DeploymentRuntimeOwner, stage: 'fe
 export async function prepareNodeAutoscaleCapacity(client: PrepareClient, input: {
   service: Service; owner: DeploymentRuntimeOwner; imageId: string; envFile: string; creationWatermark: number;
   attachments?: readonly NodeVolumeAttachment[]; files?: readonly NodeFileMount[]; runtimeOptions?: ServiceRuntimeOptions | null; extraNetworks?: readonly string[];
+  /** X4: the service's own bridge on the node (`nd-svc-<slug>`); absent = the node's shared network. */
+  network?: string;
 }): Promise<{ serving: Array<{ id: string; name: string }>; capacity: Array<{ id: string; name: string }>; replicas: number }> {
   const { service, owner } = input, cfg = autoscaleConfig.parse(service.autoscale);
   if (service.type !== 'docker' || service.orchestrator === 'swarm' || service.serverId !== owner.serverId || service.id !== owner.serviceId ||
@@ -38,7 +40,7 @@ export async function prepareNodeAutoscaleCapacity(client: PrepareClient, input:
   const specs = names.map((name, index) => {
     const spec = runSpecParams(service, { name, image: input.imageId, envFile: input.envFile, envFileName: base, deploymentId: owner.deploymentId,
       volumes, ...(index === 0 && service.publishedPort && service.port ? { publish: `${service.publishedPort}:${service.port}` } : {}),
-      ...(index === 0 ? { ports } : {}), fileMounts: input.files, runtimeOptions: input.runtimeOptions });
+      ...(index === 0 ? { ports } : {}), fileMounts: input.files, runtimeOptions: input.runtimeOptions, network: input.network });
     if (input.extraNetworks?.length) spec.extraNetworks = [...input.extraNetworks];
     parseRunSpec(spec);
     return spec;

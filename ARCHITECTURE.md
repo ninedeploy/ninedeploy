@@ -563,8 +563,9 @@ with tree-kill (SIGTERM → SIGKILL) and a whitelisted environment (never
     preload. What a placement cannot do is refused at save, queue and deploy
     time (lib/remoteDeploy.ts, lib/serviceCapabilities.ts)
  9. BOOT — start the new runtime with secrets through a 0600 temp env-file
-    (deleted after start), its own `nd-svc-<slug>` bridge with Traefik
-    attached, database bridges, volume and file mounts, limits, runtime
+    (deleted after start), its own `nd-svc-<slug>` bridge with the proxy
+    attached (Traefik on the panel host, the node's proxy on a node), database
+    bridges, volume and file mounts, limits, runtime
     options and the restart policy. The previous runtime keeps serving
 10. HEALTHCHECK — modes http (the default), running, http-strict, tcp and
     command; 10–3600 s per service, 300 s by default. On a node the probe
@@ -619,7 +620,12 @@ with tree-kill (SIGTERM → SIGKILL) and a whitelisted environment (never
   the node builders: the panel drives the typed agent protocol (clone,
   build, pull, write env, run, replicas, compose preflight and up). Nixpacks,
   Railpack and Dockerfile builds run on the node when the service allows it;
-  Paketo and Heroku build on the panel and ship the image
+  Paketo and Heroku build on the panel and ship the image. A service on a
+  node starts on its own `nd-svc-<slug>` bridge, as on the panel host
+  (`lib/nodeServiceBridge.ts`: made before anything is built, the node's
+  proxy attached, made again after each proxy recreation, removed when the
+  service leaves the node; a node with no address space left for a bridge
+  keeps the service on the shared network and the deploy log says so)
 - **swarmDeploy.ts, swarmServiceSpec.ts, swarmArtifact.ts, swarmPreload.ts** —
   the Swarm builder: a stateless deployer for services without volumes,
   databases, host ports or fan-out
@@ -636,6 +642,16 @@ mount would pin the inode and never see renames — and Host and Path rule
 operands are strictly sanitized against rule and YAML injection. The panel
 itself is exposed through the proxy (the panel domain, the forward-auth and
 maintenance endpoints, status pages and the wake route).
+
+On a node every Docker service starts on its own `nd-svc-<slug>` bridge, as
+on the panel host, and the node's proxy is attached to it — one customer's
+container cannot reach another's by container name. The proxy is recreated
+only for a static configuration change or when it is down, and the panel
+then puts it back on every bridge a service of that node is on
+(`lib/nodeServiceBridge.ts` `reattachNodeProxy`): its own, or its Compose
+project's default. A node whose Docker has no address space left for
+another bridge (about 30 by default) keeps the service on the shared
+`ninedeploy` network, and the deploy log says so with the remedy.
 
 Per domain: www → apex and custom redirects, response headers, basicAuth,
 `ipAllowList`, `rateLimit`, sticky sessions, panel sign-in (forward auth),
@@ -1898,8 +1914,8 @@ been worse.
   deploy and domain change, directory-mounted; each node runs its own proxy
   that the panel configures
 - **Container-name routing on per-service bridges** — Traefik reaches
-  containers by name over `nd-svc-<slug>` bridges; host ports are an explicit,
-  gated exception
+  containers by name over `nd-svc-<slug>` bridges, on the panel host and on
+  nodes alike; host ports are an explicit, gated exception
 - **Blue-green (Docker) + rollback (PM2, Compose)** — two versions run side
   by side; PM2 cannot (port conflict), so it auto-rolls back. In-flight
   deploys can be cancelled at every stage checkpoint

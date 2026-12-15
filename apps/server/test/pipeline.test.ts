@@ -416,8 +416,18 @@ describe('explicit Stop during primary readiness', () => {
       if (withDatabase && supported) {
         const prepare = h.agentOp.mock.calls.find(call => call[2] === 'docker.prepare')?.[3];
         expect(prepare.specs.map((spec: { extraNetworks: string[] }) => spec.extraNetworks)).toEqual([['nd-dbnet-orders'], ['nd-dbnet-orders']]);
-        expect(h.agentOp.mock.calls.some(call => call[2] === 'docker.networkConnect')).toBe(false);
-      } else if (withDatabase) expect(h.agentOp.mock.calls.some(call => call[2] === 'docker.networkConnect')).toBe(true);
+        expect(h.agentOp.mock.calls.filter(call => call[2] === 'docker.networkConnect' && call[3]?.network === 'nd-dbnet-orders')).toHaveLength(0);
+      } else if (withDatabase) expect(h.agentOp.mock.calls.some(call => call[2] === 'docker.networkConnect' && call[3]?.network === 'nd-dbnet-orders')).toBe(true);
+      // X4: the service's own bridge is made first, the node's proxy is put on it, and every
+      // container of the generation — the spare ones too — starts on it.
+      const bridgeMade = h.agentOp.mock.calls.findIndex(call => call[2] === 'docker.networkCreate');
+      expect(h.agentOp.mock.calls[bridgeMade]?.[3]).toEqual({ name: 'nd-svc-web', driver: 'bridge' });
+      expect(h.agentOp.mock.calls[bridgeMade + 1]?.slice(2, 4)).toEqual(['docker.networkConnect', { network: 'nd-svc-web', container: 'ninedeploy-proxy' }]);
+      const specs = h.agentOp.mock.calls.filter(call => call[2] === 'docker.prepare').flatMap(call => (call[3] as { specs: Array<{ network: string }> }).specs)
+        .concat(h.agentOp.mock.calls.filter(call => call[2] === 'docker.runSpec').map(call => call[3] as { network: string }));
+      expect(specs).toHaveLength(preparesCapacity ? 2 : 1);
+      expect(specs.map(spec => spec.network)).toEqual(specs.map(() => 'nd-svc-web'));
+      expect(h.agentOp.mock.calls.some(call => call[2] === 'docker.runEnv')).toBe(false);
     } finally { h.agentOp.mockReset().mockImplementation(originalAgent); f.close(); }
   });
   it('persists deployment authority before the first node operation', async () => {
@@ -4610,7 +4620,9 @@ describe('0.16 T4: fan-out targets get the primary’s rules and never a differe
     baseSetup(db, { image: 'nginx:1.27' });
     withTarget(db);
     await runDeployment(db as never, 1);
-    expect(targetOps()).toEqual(['agent.ping', 'docker.pull', 'file.writeEnv', 'docker.runEnv', 'file.deleteEnv', 'agent.ping',
+    // X4: the first ping asks whether the target can start a container on its own bridge; this agent names
+    // no `docker.runSpec`, so the target keeps the shared network and the rest is as before.
+    expect(targetOps()).toEqual(['agent.ping', 'agent.ping', 'docker.pull', 'file.writeEnv', 'docker.runEnv', 'file.deleteEnv', 'agent.ping',
       'docker.inspect', 'docker.probe', 'docker.inspect', 'docker.inspect', 'docker.probe', 'docker.inspect', 'docker.inspect', 'docker.probe', 'docker.inspect']);
     expect(targetRow(updates)).toMatchObject({ status: 'running' });
   });
@@ -4664,8 +4676,13 @@ describe('0.16 T4: build placement in the pipeline (design §6.3)', () => {
     await runDeployment(db as never, 1);
     expect(h.buildSourceImage).not.toHaveBeenCalled();
     expect(h.shipImageByStream).not.toHaveBeenCalled();
-    expect(opsOn(4)).toEqual(expect.arrayContaining(['git.ensure', 'docker.build', 'docker.runEnv']));
+    expect(opsOn(4)).toEqual(expect.arrayContaining(['git.ensure', 'docker.build', 'docker.runSpec']));
     expect(buildHostWrite(updates)).toBeUndefined();
+    // X4: the container starts on the service's own bridge, which the node's proxy was put on first.
+    expect(h.agentOp.mock.calls.find((c) => c[1] === 4 && c[2] === 'docker.runSpec')![3]).toMatchObject({ name: 'web-1', network: 'nd-svc-web' });
+    const ops = opsOn(4);
+    expect(ops.indexOf('docker.networkCreate')).toBeLessThan(ops.indexOf('docker.runSpec'));
+    expect(h.agentOp.mock.calls.filter((c) => c[1] === 4 && c[2] === 'docker.networkConnect').map((c) => c[3])).toEqual([{ network: 'nd-svc-web', container: 'ninedeploy-proxy' }]);
   });
 
   it('build_on = panel: built on the panel, shipped to the node, run there as shipped (no clone, no build on the node)', async () => {
@@ -4679,8 +4696,8 @@ describe('0.16 T4: build placement in the pipeline (design §6.3)', () => {
     expect(h.shipImageByStream.mock.calls[0]![1]).toMatchObject({ source: null, target: 4, tag: 'ninedeploy/web:sha-123-b1', imageId: IMG, deploymentId: 1, serviceId: 5 });
     expect(opsOn(4)).not.toContain('git.ensure');
     expect(opsOn(4)).not.toContain('docker.build');
-    const run = h.agentOp.mock.calls.find((c) => c[1] === 4 && c[2] === 'docker.runEnv')![3];
-    expect(run).toMatchObject({ name: 'web-1', image: 'ninedeploy/web:sha-123-b1' });
+    const run = h.agentOp.mock.calls.find((c) => c[1] === 4 && c[2] === 'docker.runSpec')![3];
+    expect(run).toMatchObject({ name: 'web-1', image: 'ninedeploy/web:sha-123-b1', network: 'nd-svc-web' });
     expect(buildHostWrite(updates)).toEqual({ buildHost: 'panel', imageId: IMG });
   });
 
@@ -4795,7 +4812,9 @@ describe('0.16 T4: build placement in the pipeline (design §6.3)', () => {
     expect(h.buildSourceImage).toHaveBeenCalledTimes(1);
     expect(h.shipImageByStream.mock.calls.map((c) => (c[1] as { target: number }).target)).toEqual([4, 9]);
     expect(opsOn(9).filter((op) => op.startsWith('git.') || op === 'docker.build')).toEqual([]);
-    expect(h.agentOp.mock.calls.find((c) => c[1] === 9 && c[2] === 'docker.runEnv')![3]).toMatchObject({ image: 'ninedeploy/web:sha-123-b1' });
+    // X4: the target's container starts on the service's bridge on that node too.
+    expect(h.agentOp.mock.calls.find((c) => c[1] === 9 && c[2] === 'docker.runSpec')![3]).toMatchObject({ image: 'ninedeploy/web:sha-123-b1', network: 'nd-svc-web' });
+    expect(h.agentOp.mock.calls.find((c) => c[1] === 9 && c[2] === 'docker.networkConnect')![3]).toEqual({ network: 'nd-svc-web', container: 'ninedeploy-proxy' });
   });
 
   it('D2 fixed: a static primary’s own image is shipped to the target (never a Dockerfile rebuild)', async () => {
@@ -4818,7 +4837,7 @@ describe('0.16 T4: build placement in the pipeline (design §6.3)', () => {
     await runDeployment(db as never, 1);
     expect(h.shipImageByStream.mock.calls[0]![1]).toMatchObject({ source: null, target: 9, tag: 'ninedeploy/web:sha-123', imageId: IMG });
     expect(opsOn(9)).not.toContain('docker.build');
-    expect(h.agentOp.mock.calls.find((c) => c[1] === 9 && c[2] === 'docker.runEnv')![3]).toMatchObject({ image: 'ninedeploy/web:sha-123' });
+    expect(h.agentOp.mock.calls.find((c) => c[1] === 9 && c[2] === 'docker.runSpec')![3]).toMatchObject({ image: 'ninedeploy/web:sha-123', network: 'nd-svc-web' });
   });
 });
 // ── end 0.16 T4 ──
@@ -4855,7 +4874,7 @@ describe('0.16 T6: attached databases are reachable from the service (D4, O7)', 
     h.agentOp.mockReset().mockImplementation(async (_db: unknown, _serverId: unknown, op: string) =>
       op === 'agent.ping'
         ? { exitCode: 0, lines: [CAPS_ALL_T6] }
-        : op === 'docker.runEnv'
+        : op === 'docker.runEnv' || op === 'docker.runSpec'
         ? { exitCode: 0, lines: ['a'.repeat(64)] }
         : op === 'docker.identity'
         ? { exitCode: 0, lines: [`ND-CONTAINER ${JSON.stringify({ id: 'a'.repeat(64), name: 'web-1', managed: 'service', serviceId: '5', deploymentId: '1' })}`] }
@@ -4868,8 +4887,13 @@ describe('0.16 T6: attached databases are reachable from the service (D4, O7)', 
     await runDeployment(db as never, 1);
     const calls = h.agentOp.mock.calls as unknown as Array<[unknown, unknown, string, Record<string, unknown>]>;
     const ops = calls.map((c) => c[2]);
-    const connect = ops.indexOf('docker.networkConnect');
-    expect(connect).toBeGreaterThan(ops.indexOf('docker.runEnv'));
+    const run = ops.indexOf('docker.runSpec');
+    // X4: the container starts on the service's own bridge, the proxy having been put on it first.
+    expect(calls[run]![3]).toMatchObject({ name: 'web-1', network: 'nd-svc-web' });
+    expect(calls[ops.indexOf('docker.networkConnect')]![3]).toEqual({ network: 'nd-svc-web', container: 'ninedeploy-proxy' });
+    expect(ops.indexOf('docker.networkConnect')).toBeLessThan(run);
+    const connect = ops.indexOf('docker.networkConnect', run);
+    expect(connect).toBeGreaterThan(run);
     expect(calls[connect]![3]).toEqual({ network: 'nd-dbnet-orders', container: 'web-1' });
     expect(ops.lastIndexOf('docker.inspect')).toBeGreaterThan(connect);
     expect(h.builder.buildAndRun).not.toHaveBeenCalledWith(expect.objectContaining({ databaseContainers: ['nd-db-orders'] }), expect.anything());
@@ -4890,7 +4914,7 @@ describe('0.16 T6: attached databases are reachable from the service (D4, O7)', 
         const target = targets.get(String(params.name)) ?? [...targets.values()].find(item => item.id === params.name);
         return { exitCode: 0, lines: ['ND-CONTAINER ' + JSON.stringify(target ? { ...target, managed: 'service', serviceId: '5', deploymentId: '1' } : null)] };
       }
-      if (op === 'docker.runEnv') {
+      if (op === 'docker.runEnv' || op === 'docker.runSpec') {
         const target = { id: immutable[targets.size]!, name: String(params.name) };
         targets.set(target.name, target); return { exitCode: 0, lines: [target.id] };
       }
@@ -4903,7 +4927,10 @@ describe('0.16 T6: attached databases are reachable from the service (D4, O7)', 
     expect(lines, lines.join('\n')).toContain('✓ Deployment successful');
     expect([...targets.keys()]).toEqual(['web-1', 'web-1-r2']);
     const calls = h.agentOp.mock.calls;
-    const joins = calls.filter(call => call[2] === 'docker.networkConnect');
+    // X4: both replicas start on the service's own bridge, the node's proxy having been put on it first.
+    expect(calls.filter(call => call[2] === 'docker.runSpec').map(call => call[3])).toEqual(immutable.map(() => expect.objectContaining({ network: 'nd-svc-web' })));
+    expect(calls.find(call => call[2] === 'docker.networkConnect')![3]).toEqual({ network: 'nd-svc-web', container: 'ninedeploy-proxy' });
+    const joins = calls.filter(call => call[2] === 'docker.networkConnect' && call[3].network === 'nd-dbnet-orders');
     expect(joins.map(call => call[3])).toEqual(immutable.map(container => ({ network: 'nd-dbnet-orders', container })));
     const firstProbe = calls.findIndex(call => call[2] === 'docker.readiness');
     expect(firstProbe).toBeGreaterThan(calls.findLastIndex(call => call[2] === 'docker.networkConnect'));

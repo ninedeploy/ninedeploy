@@ -390,15 +390,21 @@ export function createRemoteDockerBuilder(
      * on the node). No caller sets it yet.
      */
     prebuiltImage?: PrebuiltImage;
-    /** Pipeline-owned, durable preparation for an ordered node generation. */
+    /** Pipeline-owned, durable preparation for an ordered node generation. `network`: the service's own bridge, or the node's shared network (X4). */
     prepareCapacity?: (input: { service: BuildContext['service']; deploymentId: number; image: string; env: Record<string, string>;
-      volumeAttachments: NonNullable<BuildContext['volumeAttachments']>; files: NonNullable<BuildContext['nodeFiles']> }) => Promise<DeployRuntime>;
+      volumeAttachments: NonNullable<BuildContext['volumeAttachments']>; files: NonNullable<BuildContext['nodeFiles']>; network?: string }) => Promise<DeployRuntime>;
     /**
      * P2: runs once the release image is on the node and before any new
      * replica or capacity is created (the node's pre-deploy hook). A throw
      * fails the deploy with the previous release still serving.
      */
-    beforeRun?: (input: { service: BuildContext['service']; image: string; env: Record<string, string> }) => Promise<void>;
+    beforeRun?: (input: { service: BuildContext['service']; image: string; env: Record<string, string>; network?: string }) => Promise<void>;
+    /**
+     * X4: the node network the service's containers start on — what the
+     * pipeline's `ensureNodeServiceBridge` answered. Absent: the node's shared
+     * network, as before.
+     */
+    network?: string;
   } = {},
 ): Builder {
   const pollMs = opts.pollMs ?? 2000;
@@ -534,11 +540,11 @@ export function createRemoteDockerBuilder(
       }
       if (!service.healthCheck && !service.port && runService.port) requireDefaultProbe();
 
-      if (opts.beforeRun) await opts.beforeRun({ service: runService, image: target, env: runEnv });
+      if (opts.beforeRun) await opts.beforeRun({ service: runService, image: target, env: runEnv, ...(opts.network ? { network: opts.network } : {}) });
 
       if (opts.prepareCapacity && runService.port != null) {
         const runtime = await opts.prepareCapacity({ service: runService, deploymentId, image: target, env: runEnv,
-          volumeAttachments: ctx.volumeAttachments ?? [], files: ctx.nodeFiles ?? [] });
+          volumeAttachments: ctx.volumeAttachments ?? [], files: ctx.nodeFiles ?? [], ...(opts.network ? { network: opts.network } : {}) });
         if (runtime.runtimeId !== name || runtime.port !== runService.port || !runtime.nodeDeploymentOwner ||
           runtime.nodeDeploymentOwner.deploymentId !== deploymentId || runtime.nodeDeploymentOwner.serviceId !== service.id ||
           runtime.nodeDeploymentOwner.serverId !== service.serverId || !runtime.nodeTargets?.length || !runtime.nodeCapacityTargets?.length ||
@@ -567,6 +573,8 @@ export function createRemoteDockerBuilder(
         nodeLabel: opts.nodeLabel ?? `#${service.serverId ?? '?'}`,
         // 0.16.5: file mounts, written on the node and mounted through docker.runSpec.
         files: ctx.nodeFiles ?? [],
+        // X4: the service's own bridge on the node, when the pipeline made one.
+        ...(opts.network ? { network: opts.network } : {}),
       });
 
       if (!targets && !containerId) {

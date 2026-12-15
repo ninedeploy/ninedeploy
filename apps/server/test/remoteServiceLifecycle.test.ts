@@ -91,6 +91,8 @@ describe('remote-node service lifecycle (r225)', () => {
 
   const scaled = () => remote({ replicas: 1, runtimeReplicas: 3,
     autoscale: { metric: 'cpu', target: 50, minReplicas: 1, maxReplicas: 4, scaleUpSeconds: 60, scaleDownSeconds: 300 } });
+  // X4: the service's bridge leaves the node with it — the proxy off it first, then the bridge.
+  const bridgeGone = ['4 docker.networkDisconnect {"network":"nd-svc-web","container":"ninedeploy-proxy"}', '4 docker.networkRm {"name":"nd-svc-web"}'];
 
 
 
@@ -100,6 +102,7 @@ describe('remote-node service lifecycle (r225)', () => {
     expect(ops()).toEqual([
       ...['web-1-17', 'web-1-17-r2', 'web-1-17-r3', 'web-1-17-r4'].map(name => `4 docker.rm ${JSON.stringify({ name })}`),
       '4 workspace.remove {"workspace":"web"}',
+      ...bridgeGone,
     ]);
   });
   it('stops all autoscale capacity on the panel host too', async () => {
@@ -149,6 +152,7 @@ describe('remote-node service lifecycle (r225)', () => {
       '4 docker.rm {"name":"web-1-17"}',
       '4 docker.rm {"name":"web-1-17-r2"}',
       '4 workspace.remove {"workspace":"web"}',
+      ...bridgeGone,
     ]);
   });
 
@@ -161,7 +165,7 @@ describe('remote-node service lifecycle (r225)', () => {
     });
     const res = await app.inject({ method: 'DELETE', url: '/1', headers: asUser() });
     expect(res.statusCode).toBe(204);
-    expect(ops().slice(-2)).toEqual(['4 workspace.remove {"workspace":"web"}', '4 file.removeMounts {"service":"web"}']);
+    expect(ops().slice(-4)).toEqual(['4 workspace.remove {"workspace":"web"}', ...bridgeGone, '4 file.removeMounts {"service":"web"}']);
   });
 
   it('0.16.5: a panel-host service without a port proxy has its file copies removed too (they stayed behind in 0.16.3–0.16.4)', async () => {
@@ -192,6 +196,7 @@ describe('remote-node service lifecycle (r225)', () => {
       '5 docker.volumeInspect {"name":"nd-svc-web-data"}',
       '4 docker.rm {"name":"web-1-17"}',
       '4 workspace.remove {"workspace":"web"}',
+      ...bridgeGone,
     ]);
   });
 });

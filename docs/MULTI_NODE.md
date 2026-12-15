@@ -162,6 +162,14 @@ GitHub App repositories work on nodes since 0.13 without any toggle: [GITHUB_APP
 - public access (TLS end to end only, agent 0.18.11 or newer) and PgBouncer (agent 0.18.12 or newer) work on a node ([NODE_OPERATIONS.md](NODE_OPERATIONS.md#public-access-to-a-node-database));
 - a node that hosts databases cannot be deleted, even with `?force=true` (`409 server_hosts_databases`).
 
+**A service's own network on a node (unreleased).** On the panel host every Docker service has its own bridge and cannot reach another over the Docker network. On a node every container used to start on the node's one shared network (`ninedeploy`), so one customer's container reached another's by container name. A node service now starts on its own bridge (`nd-svc-<slug>`) with the node's proxy on it: every container of a deployment, the spare containers the autoscaler keeps, the deploy hooks and the fan-out targets.
+
+- **After a node service's next deploy its container is no longer reachable by name from the node's other services.** A service or a hook that relied on that goes through a domain, or through a database it is attached to (`nd-dbnet-<slug>`), as on the panel host. Containers running now keep the shared network until they are deployed again.
+- A container that publishes a host port stays reachable on that port, by its address, from the node's other networks — as on the panel host.
+- The node's proxy is recreated only when a static proxy setting changed or it was down; the panel then puts it back on every bridge a service of the node is on, its own or its Compose project's default.
+- The bridge is removed when the service leaves the node: deleted, moved, or dropped as a fan-out target.
+- Docker's default address pools have room for about 30 bridges in all, and every service on the node has one. When the node has no address space left, the service starts on the shared network as before and the deploy log says so; to give the node more, set `default-address-pools` in `/etc/docker/daemon.json` and restart Docker, or remove networks the node no longer needs, then deploy the service again.
+
 ## 8. Swarm (0.15.4)
 
 Swarm is opt-in on **both** sides: an operator initialises and enables it on the panel host, which is the only manager, and each node's owner allows its node to join by setting `NINEDEPLOY_AGENT_SWARM_MANAGER=<the panel's advertise address>:2377` on the agent. The agent then joins that manager only. It refuses to join while `NINEDEPLOY_AGENT_DOCKER_SOCKET=off`. The full procedure, what runs on Swarm and what is refused: [DEPLOYMENTS.md §7](./DEPLOYMENTS.md).

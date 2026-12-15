@@ -18,6 +18,7 @@ import {
 import { acquireRegistryLock, registryLockKey } from '../lib/registryLock.js';
 import { hasRuntimeOptions } from '../lib/runtimeOptionArgs.js';
 import { type NodeServiceFile, writeNodeFileMounts } from '../lib/serviceFiles.js';
+import { ensureNodeServiceBridge } from '../lib/nodeServiceBridge.js';
 import { assertCloneTargetAllowed } from '../lib/gitEgress.js';
 import type { NodeGitCredentialSource } from '../lib/nodeGitCredential.js';
 import { createRemoteDockerBuilder, envForAgent } from './builders/remoteDocker.js';
@@ -305,14 +306,14 @@ export async function deployToTargets(
     // `docker.runSpec` (sealed); asked before anything is sent, never dropped.
     const attachments = ctx.volumeAttachments ?? [];
     const files = ctx.files ?? [];
+    const label = await nodeLabel(db, target.serverId);
+    const sealed = await agentTransportSealed(db, target.serverId);
     // 0.16.6: the container options, when this target's agent applies them.
     const runtimeOptions = hasRuntimeOptions(ctx.service.runtimeOptions)
-      ? await nodeRuntimeOptions(agent, await nodeLabel(db, target.serverId), await agentTransportSealed(db, target.serverId), ctx.service, log)
+      ? await nodeRuntimeOptions(agent, label, sealed, ctx.service, log)
       : null;
-    const runSpec = nodeRunNeeds(ctx.service, attachments, files.length).length > 0 || runtimeOptions !== null;
-    if (runSpec) {
-      const label = await nodeLabel(db, target.serverId);
-      const sealed = await agentTransportSealed(db, target.serverId);
+    const needsRunSpec = nodeRunNeeds(ctx.service, attachments, files.length).length > 0 || runtimeOptions !== null;
+    if (needsRunSpec) {
       // 0.16.4: custom labels and the command healthcheck first, each named on its own.
       const checks = [
         ...nodeRunExtrasChecks(ctx.service),
@@ -332,6 +333,12 @@ export async function deployToTargets(
         continue;
       }
     }
+    // X4: the service's own bridge on the target node (`lib/nodeServiceBridge.ts`),
+    // as on the primary's, once no refusal can drop the target — a target that is
+    // refused makes no bridge there. A target that cannot make it keeps the shared
+    // network.
+    const bridge = await ensureNodeServiceBridge(agent, ctx.service.slug, { label, sealed }, log);
+    const runSpec = needsRunSpec || bridge.isolated;
     // ── end 0.16 T4 ──
     try {
       if (routed) {
@@ -507,6 +514,7 @@ export async function deployToTargets(
               publish: runParams['publish'] as string | undefined,
               fileMounts,
               runtimeOptions,
+              network: bridge.network,
             }),
             log,
           ));
