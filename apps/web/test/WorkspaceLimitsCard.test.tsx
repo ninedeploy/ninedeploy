@@ -27,7 +27,21 @@ vi.mock('../src/components/Toast.js', async () => {
  * against each limit, an operator's editor, and the refusals on both sides.
  */
 describe('WorkspaceLimitsCard', () => {
-  const view = { workspaceId: 1, maxServices: 10, maxDatabases: 5, maxConcurrentDeploys: 2, services: 8, databases: 2, deploys: 1 };
+  const view = {
+    workspaceId: 1,
+    maxServices: 10,
+    maxDatabases: 5,
+    maxConcurrentDeploys: 2,
+    services: 8,
+    databases: 2,
+    deploys: 1,
+    maxCpuMilli: 4000,
+    cpuMilli: 2500,
+    cpuUndeclared: 0,
+    maxMemoryMb: 8192,
+    memoryMb: 4096,
+    memoryUndeclared: 1,
+  };
   const member = (isOperator: boolean) =>
     mockOf(useAuth).mockReturnValue({ user: { id: 1, email: 'me@acme.com', name: 'Me', isOperator }, loading: false } as never);
   const render = () => renderWithProviders(<WorkspaceLimitsCard workspaceId={1} />).container;
@@ -59,17 +73,37 @@ describe('WorkspaceLimitsCard', () => {
     expect(screen.getByText('8 of 10')).toBeInTheDocument();
     expect(screen.getByText('2 of 5')).toBeInTheDocument();
     expect(screen.getByText('1 running of 2')).toBeInTheDocument();
+    // The budgets in cores and GB, and a service that declares no limit named under its budget.
+    expect(screen.getByText('2.5 CPU of 4 CPU')).toBeInTheDocument();
+    expect(screen.getByText('4 GB of 8 GB')).toBeInTheDocument();
+    expect(screen.getByText('One service declares no limit — nothing new is added until it has one.')).toBeInTheDocument();
+    expect(screen.getByText(/The CPU and memory budgets count what each Docker service declares/)).toBeInTheDocument();
     expect(screen.getByText('An instance operator sets these limits.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit limits' })).not.toBeInTheDocument();
   });
 
   it('says "no limit" for 0 and flags a workspace over its limit', async () => {
-    mockOf(api.workspaces.limits.get).mockResolvedValue({ ...view, maxDatabases: 0, services: 12 });
+    mockOf(api.workspaces.limits.get).mockResolvedValue({ ...view, maxDatabases: 0, services: 12, maxCpuMilli: 2000 });
     render();
     await screen.findByText('Workspace limits');
     expect(screen.getByText('2 · no limit')).toBeInTheDocument();
     expect(screen.getByText('12 of 10 — over the limit')).toBeInTheDocument();
     expect(screen.getByText('12 of 10 — over the limit').className).toContain('text-rose-300');
+    expect(screen.getByText('2.5 CPU of 2 CPU — over the limit').className).toContain('text-rose-300');
+    expect(screen.getByText('One service declares no limit — nothing new is added until it has one.')).toBeInTheDocument();
+    // Without a budget the undeclared services are not worth a line.
+    cleanup();
+    mockOf(api.workspaces.limits.get).mockResolvedValue({ ...view, maxMemoryMb: 0, memoryUndeclared: 3 });
+    render();
+    await screen.findByText('Workspace limits');
+    expect(screen.getByText('4 GB · no limit')).toBeInTheDocument();
+    expect(screen.queryByText(/declare no limit/)).not.toBeInTheDocument();
+  });
+
+  it('names several services without a limit in one line', async () => {
+    mockOf(api.workspaces.limits.get).mockResolvedValue({ ...view, memoryUndeclared: 3 });
+    render();
+    expect(await screen.findByText('3 services declare no limit — nothing new is added until they have one.')).toBeInTheDocument();
   });
 
   it('draws a bar for a limit and none without one; the bar stops full', async () => {
@@ -77,19 +111,22 @@ describe('WorkspaceLimitsCard', () => {
     const container = render();
     await screen.findByText('Workspace limits');
     const bars = container.querySelectorAll<HTMLElement>('[aria-hidden="true"] > div');
-    expect(bars).toHaveLength(2); // services and deploys; databases have no limit
+    expect(bars).toHaveLength(4); // services, deploys and the two budgets; databases have no limit
     expect(bars[0]!.style.width).toBe('100%');
     expect(bars[0]!.className).toContain('bg-rose-500');
     expect(bars[1]!.style.width).toBe('50%');
+    expect(bars[2]!.style.width).toBe('62.5%');
     cleanup();
-    mockOf(api.workspaces.limits.get).mockResolvedValue({ ...view, maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0 });
+    mockOf(api.workspaces.limits.get).mockResolvedValue({
+      ...view, maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0,
+    });
     render();
     await screen.findByText('Workspace limits');
     expect(screen.getByText('8 · no limit')).toBeInTheDocument();
     expect(document.querySelectorAll('[aria-hidden="true"] > div')).toHaveLength(0);
   });
 
-  it('an operator edits the limits: the form sends the three values and the card shows the answer', async () => {
+  it('an operator edits the limits: the form sends the five values and the card shows the answer', async () => {
     member(true);
     mockOf(api.workspaces.limits.set).mockResolvedValue({ ...view, maxServices: 12 });
     render();
@@ -97,9 +134,14 @@ describe('WorkspaceLimitsCard', () => {
     expect(editorInput('Max services').value).toBe('10');
     expect(editorInput('Max databases').value).toBe('5');
     expect(editorInput('Max deploys at once').value).toBe('2');
+    expect(editorInput('Max CPU').value).toBe('4');
+    expect(editorInput('Max memory').value).toBe('8192');
     fireEvent.change(editorInput('Max services'), { target: { value: '12' } });
+    fireEvent.change(editorInput('Max CPU'), { target: { value: '0.5' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(api.workspaces.limits.set).toHaveBeenCalledWith(1, { maxServices: 12, maxDatabases: 5, maxConcurrentDeploys: 2 }));
+    await waitFor(() =>
+      expect(api.workspaces.limits.set).toHaveBeenCalledWith(1, { maxServices: 12, maxDatabases: 5, maxConcurrentDeploys: 2, maxCpuMilli: 500, maxMemoryMb: 8192 }),
+    );
     await waitFor(() => expect(screen.getByText('8 of 12')).toBeInTheDocument());
     expect(toastSpy.toast).toHaveBeenCalledWith('Workspace limits saved', 'success');
     expect(screen.queryByLabelText('Max services')).not.toBeInTheDocument();
@@ -118,6 +160,18 @@ describe('WorkspaceLimitsCard', () => {
     fireEvent.change(services, { target: { value: '9' } });
     fireEvent.change(editorInput('Max deploys at once'), { target: { value: '65' } });
     expect(save().disabled).toBe(true);
+    // A CPU budget is cores with up to three decimals; a memory budget is whole megabytes.
+    fireEvent.change(editorInput('Max deploys at once'), { target: { value: '2' } });
+    for (const bad of ['-1', '1.2345', 'abc', '100001', '']) {
+      fireEvent.change(editorInput('Max CPU'), { target: { value: bad } });
+      expect(save().disabled).toBe(true);
+    }
+    fireEvent.change(editorInput('Max CPU'), { target: { value: '2.3' } });
+    expect(save().disabled).toBe(false);
+    fireEvent.change(editorInput('Max memory'), { target: { value: '1.5' } });
+    expect(save().disabled).toBe(true);
+    fireEvent.change(editorInput('Max memory'), { target: { value: '1536' } });
+    expect(save().disabled).toBe(false);
     expect(api.workspaces.limits.set).not.toHaveBeenCalled();
 
     mockOf(api.workspaces.limits.set).mockRejectedValue(new Error('Forbidden'));

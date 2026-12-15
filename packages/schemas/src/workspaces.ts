@@ -31,18 +31,23 @@ export type WorkspaceUpdateInput = WorkspaceUpdate;
 
 // ─── Workspace limits (N17) ─────────────────────────────────────────────────
 const resourceLimit = z.number().int().min(0).max(1_000_000);
+/** A budget is a sum over services, so it may be larger than any one service's limit (1,024 cores, 4 TB in a container's limits). */
+const CPU_BUDGET_MAX = 100_000_000;
+const MEMORY_BUDGET_MAX = 4_194_304_000;
 
 /**
  * PATCH /v1/workspaces/:id/limits — instance operators only. A field left
  * out keeps its value; `0` removes the limit (the default). A limit may be
  * set below what the workspace already holds: nothing new is admitted there
- * until the workspace is under it again.
+ * until the workspace is under it again. The budgets are in milli-CPU and MB.
  */
 export const workspaceLimitsPatch = z
   .object({
     maxServices: resourceLimit.optional(),
     maxDatabases: resourceLimit.optional(),
     maxConcurrentDeploys: z.number().int().min(0).max(64).optional(),
+    maxCpuMilli: z.number().int().min(0).max(CPU_BUDGET_MAX).optional(),
+    maxMemoryMb: z.number().int().min(0).max(MEMORY_BUDGET_MAX).optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: 'nothing to update' });
@@ -61,6 +66,16 @@ export interface WorkspaceLimits {
   databases: number;
   /** Deploys of the workspace's services that are running now. */
   deploys: number;
+  /** The CPU budget in milli-CPU (0 = none). */
+  maxCpuMilli: number;
+  /** What the workspace's Docker services hold against it: each declared limit times the most containers the service can run. */
+  cpuMilli: number;
+  /** Docker services in the workspace that declare no CPU limit. Each keeps a CPU-budgeted workspace from taking anything new. */
+  cpuUndeclared: number;
+  /** The memory budget in MB (0 = none). */
+  maxMemoryMb: number;
+  memoryMb: number;
+  memoryUndeclared: number;
 }
 
 /**
@@ -72,6 +87,8 @@ export interface WorkspaceDefaultLimits {
   maxServices: number;
   maxDatabases: number;
   maxConcurrentDeploys: number;
+  maxCpuMilli: number;
+  maxMemoryMb: number;
 }
 
 export const workspaceMemberAdd = z.object({

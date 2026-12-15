@@ -914,9 +914,10 @@ caller belongs to ∪ services an access grant covers, unrestricted for instance
 operators.
 
 **Workspace limits (N17, `lib/workspaceLimits.ts`).** An instance operator
-gives a workspace three limits (`PATCH /v1/workspaces/:id/limits`, migration
-`0137`): the services it holds, the databases in its projects, and how many
-of its deploys run at once. `0` is no limit and the default. They hold for
+gives a workspace its limits (`PATCH /v1/workspaces/:id/limits`; migrations
+`0137` and `0138`): the services it holds, the databases in its projects, how
+many of its deploys run at once, and the CPU and memory its Docker services
+may hold (next paragraph). `0` is no limit and the default. They hold for
 every caller, operators included. What is counted is what the workspace can
 see — its tagged services, its projects' databases, its services'
 `building` / `deploying` deploys — and an ephemeral PR preview, with the
@@ -929,8 +930,28 @@ counted database (a preview copy is none) — so two requests racing for the
 last slot cannot both land. The worker asks `deployHold` at claim time and
 repeats `serviceHasDeployRoom` inside its claim UPDATE: a deploy over the
 limit waits in the queue, oldest first, and its log says why once. Not
-covered there: CPU and memory, storage and backup budgets, and a resource
-outside every workspace (§16).
+covered there: storage and backup budgets, and a resource outside every
+workspace (§16).
+
+**CPU and memory budgets (N17).** A workspace's `max_cpu_milli` and
+`max_memory_mb` (0 = none) bound what its Docker services hold: each service's
+declared limit times its capacity, the most containers it can run at once —
+replicas, running replicas and the autoscaler's ceiling (`runtimeReplicaCounts`),
+which is why the autoscaler needs no gate of its own. A budget counts a Docker
+service that is not a PR preview; a compose stack, a PM2 service and a
+database are outside it, and the limits card says so. The rule is written
+twice like the counts: `serviceCharge` and `assertServiceChargeRoom` answer
+before a row (`chargeChangeGuard` for a change to a service that exists) and
+name the workspace with its figures; `serviceChargeFitsWorkspace` rides in
+`replaceServiceTags`'s guarded INSERT and `serviceChargeFitsSeats` in the
+UPDATE that writes a change — `PATCH /v1/services/:id`, `PATCH
+/v1/services/:id/limits`, a template retry. A join is judged in full; a
+change only on what it raises — a limit kept or lowered fits, and so does one
+declared where there was none. No limit declared could take anything: such a
+service does not join a budgeted workspace and a limit is not cleared in one.
+`readWorkspaceLimits` also answers how many services declare nothing
+(`cpuUndeclared`, `memoryUndeclared`): while there is one, nothing joins or
+grows in that budget.
 
 **Workspace usage (N17, `lib/workspaceUsage.ts`).** `GET /v1/workspaces/:id/usage`
 and its `/download` answer what the services tagged into a workspace used in a
@@ -1335,11 +1356,12 @@ Work that is planned but not implemented, tracked as packages in the
   recorded Compose releases refuse external inputs — N14
 - No application log history across deploys, source maps or traces — N15
 - No rotation an operator does from the credential inventory (one is withdrawn there, never re-issued by an operator), and no guidance for a credential issued outside the panel — N16
-- Workspace limits cover the counts of services and databases and the deploys
-  running at once, set per workspace by an operator and given to every new
-  workspace; a workspace's usage is read and exported as CSV. No CPU or
-  memory quotas, storage or backup budgets, or a limit on a resource outside
-  every workspace — N17
+- Workspace limits cover the counts of services and databases, the deploys
+  running at once, and the CPU and memory the Docker services declare, set
+  per workspace by an operator and given to every new workspace; a workspace's
+  usage is read and exported as CSV. No storage or backup budgets, no budget
+  for a database, a compose stack or a PM2 service, and no limit on a resource
+  outside every workspace — N17
 - Desktop installers are unsigned and Keychain sign-in is unverified on a
   real Mac; cloud provisioning is not accepted on live provider accounts — N18
 - 60 singleton settings keys are read through `lib/settings.ts` with no

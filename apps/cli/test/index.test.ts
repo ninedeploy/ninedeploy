@@ -221,7 +221,9 @@ vi.mock('../src/commands/server.js', () => ({
   serverStatusAction: h.serverStatusAction,
   serverLogsAction: h.serverLogsAction,
 }));
-vi.mock('../src/commands/workspaces.js', () => ({
+vi.mock('../src/commands/workspaces.js', async (importOriginal) => ({
+  // The --cpu parser is the module's own; the commands are the fakes.
+  ...(await importOriginal<typeof import('../src/commands/workspaces.js')>()),
   workspacesList: h.workspacesList,
   workspacesGet: h.workspacesGet,
   workspacesCreate: h.workspacesCreate,
@@ -780,6 +782,19 @@ describe('workspace limits flag wiring', () => {
     expect(h.nonNegativeIntOption).toHaveBeenCalledWith(1_000_000);
     expect(h.nonNegativeIntOption).toHaveBeenCalledWith(64);
   });
+
+  it('registers the two budget flags on both commands', async () => {
+    await loadIndex();
+    const workspaces = findCommand('workspaces');
+    // The fake keeps the last option a command registered: the memory budget, after the CPU one.
+    for (const name of ['limits <id>', 'default-limits']) {
+      expect(workspaces.children.find((c) => c.cmdName === name)!.opts).toEqual({
+        flags: '--memory <mb>',
+        opts: name === 'limits <id>' ? 'Set the memory budget in megabytes (0 = no budget)' : 'Set the memory budget of new workspaces in megabytes (0 = no budget)',
+      });
+    }
+    expect(h.nonNegativeIntOption).toHaveBeenCalledWith(4_194_304_000);
+  });
 });
 
 describe('logout action', () => {
@@ -1101,9 +1116,9 @@ describe('delegating actions', () => {
     expect(h.workspacesCreate).toHaveBeenCalledWith(client, 'Team Beta', { description: 'Desc' });
     await workspaces.children.find((c) => c.cmdName === 'delete <id>')!.actionFn!('1');
     expect(h.workspacesDelete).toHaveBeenCalledWith(client, '1');
-    // N17: the flags are optional and each sets one limit.
-    await workspaces.children.find((c) => c.cmdName === 'limits <id>')!.actionFn!('7', { services: 10, concurrentDeploys: 0 });
-    expect(h.workspacesLimits).toHaveBeenCalledWith(client, '7', { services: 10, concurrentDeploys: 0 });
+    // N17: the flags are optional and each sets one limit; --cpu reaches the action already in milli-CPU (its parser) and the command as cpuMilli.
+    await workspaces.children.find((c) => c.cmdName === 'limits <id>')!.actionFn!('7', { services: 10, concurrentDeploys: 0, cpu: 500, memory: 2048 });
+    expect(h.workspacesLimits).toHaveBeenCalledWith(client, '7', { services: 10, concurrentDeploys: 0, cpuMilli: 500, memoryMb: 2048 });
     await workspaces.children.find((c) => c.cmdName === 'usage <id>')!.actionFn!('7', { days: 7, csv: true });
     expect(h.workspacesUsage).toHaveBeenCalledWith(client, '7', { days: 7, csv: true });
     await workspaces.children.find((c) => c.cmdName === 'default-limits')!.actionFn!({ services: 10 });

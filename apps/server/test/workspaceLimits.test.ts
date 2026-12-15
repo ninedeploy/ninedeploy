@@ -102,8 +102,11 @@ describe('workspace service limit', () => {
     const { ws: other } = await world();
     const [a, b, c] = [await service(), await service(), await service()];
     await replaceServiceTags(db, a.id, [], [ws.id, other.id], []);
-    // No caller ran the check first: the seat write itself refuses.
-    await expect(replaceServiceTags(db, b.id, [], [ws.id], [])).rejects.toSatisfy(isRefusal(409, /^A workspace this service was headed for reached its service limit\./));
+    // No caller ran the check first: the seat write itself refuses, and
+    // names the workspace (the service's row exists by then).
+    await expect(replaceServiceTags(db, b.id, [], [ws.id], [])).rejects.toSatisfy(
+      isRefusal(409, `Workspace "${ws.name}" is at its service limit (1 of 1). Remove a service from it, or ask an operator to raise the limit.`),
+    );
     expect(await seats(ws.id)).toBe(1);
     // The statement is one INSERT: a full workspace among the targets rolls back the whole transaction, the free workspace's seat with it.
     await expect(replaceServiceTags(db, c.id, [], [other.id, ws.id], [])).rejects.toBeInstanceOf(HttpError);

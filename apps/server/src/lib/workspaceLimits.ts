@@ -1,30 +1,36 @@
-import { and, eq, gt, inArray, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
-import { projects, serviceWorkspaces, workspaces, type DB } from '@ninedeploy/db';
+import { and, eq, gt, inArray, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
+import { projects, serviceWorkspaces, services, workspaces, type DB, type Service } from '@ninedeploy/db';
 import type { WorkspaceDefaultLimits, WorkspaceLimits } from '@ninedeploy/schemas';
+import { MAX_REPLICAS } from '../engine/dockerNames.js';
 import { HttpError } from './errors.js';
 import { getSettingJson, setSettingJson } from './settings.js';
+import { runtimeReplicaCounts } from './runtimeReplicaCounts.js';
 
 /**
- * N17: a workspace's limits — the services and databases it holds, and how
- * many of its deploys run at once. An instance operator sets them
- * (`PATCH /v1/workspaces/:id/limits`); `0` is no limit and the default, so an
- * upgrade changes nothing. They hold for every caller, operators included: a
- * workspace never holds more than its limit unless an operator lowers the
- * limit under what it holds, and then nothing new is admitted there.
+ * N17: a workspace's limits — the services and databases it holds, how many
+ * of its deploys run at once, and the CPU and memory its services may hold.
+ * An instance operator sets them (`PATCH /v1/workspaces/:id/limits`); `0` is
+ * no limit and the default, so an upgrade changes nothing. They hold for
+ * every caller, operators included: a workspace never holds more than its
+ * limit unless an operator lowers the limit under what it holds, and then
+ * nothing new is admitted there.
  *
  * What is counted is what the workspace can see:
  *   • services — the services tagged into it (`service_workspaces`);
  *   • databases — the databases filed in its projects;
- *   • deploys — the `building` / `deploying` deploys of its services.
+ *   • deploys — the `building` / `deploying` deploys of its services;
+ *   • CPU and memory — what each Docker service holds against a budget: its
+ *     declared limit times the most containers it can run at once.
  * An ephemeral PR preview, and the database copies made for one, are copies
  * of resources already counted, capped by their parent's preview limit: they
  * are neither counted nor refused. A resource outside every workspace (an
  * untagged service, a database with no project) is charged to no workspace.
  *
- * Each count rule is written twice on purpose. `assert*Room` answers BEFORE a
- * row is made and names the workspace; the `*Fits*` fragments repeat the rule
- * inside the INSERT or UPDATE that takes the resource, where SQLite's single
- * writer makes it binding when two requests race for the last slot.
+ * Each rule is written twice on purpose. `assert*Room` answers BEFORE a row
+ * is made or changed and names the workspace; the `*Fits*` fragments repeat
+ * the rule inside the INSERT or UPDATE that takes the resource, where
+ * SQLite's single writer makes it binding when two requests race for the
+ * last of a limit.
  */
 
 export const WORKSPACE_LIMIT_CODE = 'workspace_limit_reached';
@@ -36,6 +42,9 @@ export const WORKSPACE_LIMIT_CODE = 'workspace_limit_reached';
  * ambiguous inside these joins.
  */
 const WORKSPACE_ID = sql`workspaces.id`;
+
+/** Stands for "no service to leave out of a count": no service has this id. */
+const EXCLUDE_NONE = -1;
 
 /** Services counted against the workspace `workspace` names. */
 const serviceCount = (workspace: number | SQLWrapper): SQL<number> =>
@@ -61,11 +70,118 @@ const runningDeployCount = (workspace: number | SQLWrapper): SQL<number> =>
       and not exists (select 1 from primary_transitions as t where t.deployment_id = d.id and t.interrupted = 1)
       and not exists (select 1 from swarm_transitions as t where t.deployment_id = d.id and t.interrupted = 1))`;
 
+// ── CPU and memory budgets: the rule in SQL ────────────────────────────────
+
+/** `serviceCharge`'s capacity, for a services row aliased `s`: the most containers it can run at once. (SQLite has no `least`; `min` with two arguments is its scalar form.) */
+const CAPACITY = sql`min(${sql.raw(String(MAX_REPLICAS))}, max(1, s.replicas, coalesce(s.runtime_replicas, 0), coalesce(cast(json_extract(s.autoscale, '$.maxReplicas') as integer), 0)))`;
+/** Services a budget counts, for a services row aliased `s`: Docker services that are not PR previews. */
+const CHARGED = sql`s.type = 'docker' and s.is_ephemeral_preview = 0`;
+/** For each budget, the services column whose declared limits it sums. */
+const LIMIT_COLUMN = { cpu: 'cpu_limit_milli', mem: 'mem_limit_mb' } as const;
+type Resource = keyof typeof LIMIT_COLUMN;
+
+/** What the workspace's counted services hold against a budget, the service `exclude` left out of it. */
+const heldSum = (workspace: number | SQLWrapper, exclude: number | SQLWrapper, resource: Resource): SQL<number> =>
+  sql`(select coalesce(sum(s.${sql.raw(LIMIT_COLUMN[resource])} * ${CAPACITY}), 0) from service_workspaces as member
+    join services as s on s.id = member.service_id
+    where member.workspace_id = ${workspace} and member.service_id <> ${exclude} and ${CHARGED})`;
+
+/** The workspace's counted services that declare no limit for a budget — each could take anything. */
+const undeclaredCount = (workspace: number | SQLWrapper, exclude: number | SQLWrapper, resource: Resource): SQL<number> =>
+  sql`(select count(*) from service_workspaces as member
+    join services as s on s.id = member.service_id
+    where member.workspace_id = ${workspace} and member.service_id <> ${exclude} and ${CHARGED}
+      and s.${sql.raw(LIMIT_COLUMN[resource])} = 0)`;
+
+/** What a service holds against a workspace's budgets. `0` is no limit declared. */
+export interface ServiceCharge {
+  cpuMilli: number;
+  memMb: number;
+}
+
+/** The budgets a rule does not judge: the change it is written for did not raise them. */
+export interface ChargeSkip {
+  cpu: boolean;
+  mem: boolean;
+}
+
+/** Whether a workspace budget counts a service: a Docker service that is not a PR preview. A compose stack and a PM2 service keep their limits where the panel cannot read them, so a budget leaves them alone. */
+export const budgetCounts = (s: Pick<Service, 'type' | 'isEphemeralPreview'>): boolean => s.type === 'docker' && !s.isEphemeralPreview;
+
+/**
+ * The budget rule in SQL: TRUE while a service holding `charge` fits the
+ * workspace — its budgets are `budgetCpu` / `budgetMem`, and what it holds
+ * leaves the service out (`exclude`), so a change replaces its charge and a
+ * join adds one. A resource in `skip` is not judged.
+ *
+ * With no limit declared a resource fits no budget: it could take anything.
+ * Nor does it while another service of the workspace declares none: the
+ * budget is already open. An operator who sets a budget on a workspace that
+ * holds such services sees them counted on the limits card, and nothing
+ * joins or grows there until they declare limits that fit.
+ */
+const budgetRule = (args: {
+  workspace: number | SQLWrapper;
+  exclude: number | SQLWrapper;
+  budgetCpu: SQLWrapper;
+  budgetMem: SQLWrapper;
+  charge: { cpuMilli: number | SQLWrapper; memMb: number | SQLWrapper };
+  skip: ChargeSkip;
+}): SQL => {
+  const fits = (resource: Resource): SQL => {
+    const need = resource === 'cpu' ? args.charge.cpuMilli : args.charge.memMb;
+    const budget = resource === 'cpu' ? args.budgetCpu : args.budgetMem;
+    if (args.skip[resource]) return sql`1 = 1`;
+    return sql`(${budget} = 0 or (${need} > 0
+      and ${undeclaredCount(args.workspace, args.exclude, resource)} = 0
+      and ${heldSum(args.workspace, args.exclude, resource)} + ${need} <= ${budget}))`;
+  };
+  return sql`(${fits('cpu')} and ${fits('mem')})`;
+};
+
+/** What the service row `serviceId` holds, read in SQL — `serviceCharge` for a row the statement does not join. */
+const rowCharge = (serviceId: number | SQLWrapper) => ({
+  cpuMilli: sql`(select case when ${CHARGED} then s.cpu_limit_milli * ${CAPACITY} else 0 end from services as s where s.id = ${serviceId})`,
+  memMb: sql`(select case when ${CHARGED} then s.mem_limit_mb * ${CAPACITY} else 0 end from services as s where s.id = ${serviceId})`,
+});
+
+/** The budget half of a join: TRUE while the service row fits the workspace's budgets in full. A service no budget counts always fits. */
+const serviceChargeFitsWorkspace = (serviceId: number | SQLWrapper, workspaceId: number | SQLWrapper): SQL => {
+  const counted = sql`(select ${CHARGED} from services as s where s.id = ${serviceId})`;
+  return sql`(not ${counted} or ${budgetRule({
+    workspace: workspaceId,
+    exclude: serviceId,
+    budgetCpu: sql`(select w.max_cpu_milli from workspaces as w where w.id = ${workspaceId})`,
+    budgetMem: sql`(select w.max_memory_mb from workspaces as w where w.id = ${workspaceId})`,
+    charge: rowCharge(serviceId),
+    skip: { cpu: false, mem: false },
+  })})`;
+};
+
+/**
+ * TRUE while every workspace the service is in has room for the charge
+ * `charge` it is changed to — the rule inside the UPDATE that writes the
+ * change. A resource in `skip` is not judged (`assertServiceChargeRoom`
+ * answers which).
+ */
+export const serviceChargeFitsSeats = (serviceId: number, charge: ServiceCharge, skip: ChargeSkip): SQL =>
+  sql`not exists (select 1 from service_workspaces as seat
+    join workspaces as w on w.id = seat.workspace_id
+    where seat.service_id = ${serviceId} and not ${budgetRule({
+      workspace: sql`w.id`,
+      exclude: serviceId,
+      budgetCpu: sql`w.max_cpu_milli`,
+      budgetMem: sql`w.max_memory_mb`,
+      charge,
+      skip,
+    })})`;
+
 /**
  * TRUE while service `serviceId` may join workspace `workspaceId`: the
  * workspace has no service limit, the service is an ephemeral preview, or a
- * slot is free. The service's own seat is left out of the count, so tagging a
- * service where it already is never needs room.
+ * slot is free — and the service fits the workspace's CPU and memory budgets.
+ * The service's own seat is left out of the count, so tagging a service
+ * where it already is never needs room.
  */
 export const serviceFitsWorkspace = (serviceId: number | SQLWrapper, workspaceId: number | SQLWrapper): SQL =>
   sql`(coalesce((select w.max_services from workspaces as w where w.id = ${workspaceId}), 0) = 0
@@ -73,7 +189,8 @@ export const serviceFitsWorkspace = (serviceId: number | SQLWrapper, workspaceId
     or (select count(*) from service_workspaces as member
       join services as s on s.id = member.service_id
       where member.workspace_id = ${workspaceId} and s.is_ephemeral_preview = 0 and member.service_id <> ${serviceId})
-      < (select w.max_services from workspaces as w where w.id = ${workspaceId}))`;
+      < (select w.max_services from workspaces as w where w.id = ${workspaceId}))
+    and ${serviceChargeFitsWorkspace(serviceId, workspaceId)}`;
 
 /**
  * `value` while a database may be filed in project `projectId` (NULL = no
@@ -164,10 +281,29 @@ const reached = (hold: WorkspaceLimitHold, what: 'service' | 'database', hint?: 
     `Workspace "${hold.workspace}" is at its ${what} limit (${hold.count} of ${hold.limit}). Remove a ${what} from it, or ask an operator to raise the limit.${hint ? ` ${hint}` : ''}`,
   );
 
-/** Throws 409 `workspace_limit_reached` when one of `workspaceIds` has no room for a service. Call it before the service row exists. */
-export async function assertServiceWorkspaceRoom(db: Pick<DB, 'select'>,workspaceIds: number[], opts: { hint?: string } = {}): Promise<void> {
+/**
+ * Throws 409 `workspace_limit_reached` when one of `workspaceIds` has no
+ * room for a service. Call it before the service row exists. With `charge`
+ * — what the service will hold, when its limits are already known — the
+ * CPU and memory budgets are judged too (`assertServiceChargeRoom`).
+ */
+export async function assertServiceWorkspaceRoom(
+  db: Pick<DB, 'select'>,
+  workspaceIds: number[],
+  opts: { hint?: string; charge?: { serviceId?: number; next: ServiceCharge; counted: boolean } } = {},
+): Promise<void> {
   const hold = await serviceLimitHold(db, workspaceIds);
   if (hold) throw reached(hold, 'service', opts.hint);
+  if (opts.charge) {
+    await assertServiceChargeRoom(db, {
+      serviceId: opts.charge.serviceId ?? null,
+      workspaceIds,
+      current: null,
+      next: opts.charge.next,
+      counted: opts.charge.counted,
+      hint: opts.hint,
+    });
+  }
 }
 
 /**
@@ -192,6 +328,213 @@ export async function assertDatabaseWorkspaceRoom(db: Pick<DB, 'select'>,project
 /** The refusal when the limit lost the race inside the INSERT: the caller's own check names the workspace. */
 export const racedLimit = (what: 'service' | 'database'): HttpError =>
   new HttpError(409, WORKSPACE_LIMIT_CODE, `A workspace this ${what} was headed for reached its ${what} limit. Try again, or ask an operator to raise the limit.`);
+
+/**
+ * The precise refusal after `replaceServiceTags`'s guarded INSERT failed:
+ * the service's row exists by then, so the count rule and the budgets are
+ * read once more and the answer names the workspace. Returns when neither
+ * refuses — the limit moved again — and the caller answers with `racedLimit`.
+ */
+export async function seatRefusal(db: Pick<DB, 'select'>, serviceId: number, workspaceIds: number[], hint?: string): Promise<void> {
+  const [row] = await db
+    .select({ type: services.type, isEphemeralPreview: services.isEphemeralPreview, cpuLimitMilli: services.cpuLimitMilli, memLimitMb: services.memLimitMb, replicas: services.replicas, runtimeReplicas: services.runtimeReplicas, autoscale: services.autoscale })
+    .from(services)
+    .where(eq(services.id, serviceId));
+  if (row) {
+    await assertServiceWorkspaceRoom(db, workspaceIds, { hint, charge: { serviceId, next: serviceCharge(row), counted: budgetCounts(row) } });
+  }
+}
+
+// ── CPU and memory budgets: the answer before a row is written ─────────────
+
+type ChargeSource = Pick<Service, 'type' | 'isEphemeralPreview' | 'cpuLimitMilli' | 'memLimitMb'> &
+  Partial<Pick<Service, 'replicas' | 'runtimeReplicas' | 'autoscale'>>;
+
+/**
+ * What a service holds: a Docker service's declared limit times its capacity,
+ * the most containers it can run at once. The autoscaler's ceiling is in the
+ * capacity, which is why the autoscaler needs no gate of its own. A service
+ * no budget counts (`budgetCounts`) holds nothing.
+ */
+export function serviceCharge(s: ChargeSource): ServiceCharge {
+  if (!budgetCounts(s)) return { cpuMilli: 0, memMb: 0 };
+  const { capacity } = runtimeReplicaCounts({ replicas: s.replicas ?? 1, runtimeReplicas: s.runtimeReplicas, autoscale: s.autoscale });
+  return { cpuMilli: (s.cpuLimitMilli ?? 0) * capacity, memMb: (s.memLimitMb ?? 0) * capacity };
+}
+
+/** A workspace with a budget and what it holds against it. */
+interface BudgetRow {
+  workspaceId: number;
+  workspace: string;
+  maxCpuMilli: number;
+  maxMemoryMb: number;
+  cpuMilli: number;
+  memoryMb: number;
+  cpuUndeclared: number;
+  memoryUndeclared: number;
+}
+
+const RESOURCES: Resource[] = ['cpu', 'mem'];
+/** For each budget: the columns of a `BudgetRow` — the budget, what is held, how many services declare no limit. */
+const FIGURES = { cpu: ['maxCpuMilli', 'cpuMilli', 'cpuUndeclared'], mem: ['maxMemoryMb', 'memoryMb', 'memoryUndeclared'] } as const;
+const needOf = (charge: ServiceCharge, resource: Resource): number => (resource === 'cpu' ? charge.cpuMilli : charge.memMb);
+
+interface BudgetRefusal {
+  resource: Resource;
+  kind: 'undeclared' | 'others' | 'room';
+  row: BudgetRow;
+}
+
+/** Why the service does not fit `row` with `charge`, or null when it does. */
+function budgetRefusal(row: BudgetRow, charge: ServiceCharge, skip: ChargeSkip): BudgetRefusal | null {
+  for (const resource of RESOURCES) {
+    if (skip[resource]) continue;
+    const [budget, held, undeclared] = FIGURES[resource];
+    // The `> 0` is repeated in JavaScript: a test double answers a SELECT without its WHERE clause.
+    if (!(Number(row[budget]) > 0)) continue;
+    const need = needOf(charge, resource);
+    if (need <= 0) return { resource, kind: 'undeclared', row };
+    if (Number(row[undeclared]) > 0) return { resource, kind: 'others', row };
+    if (Number(row[held]) + need > Number(row[budget])) return { resource, kind: 'room', row };
+  }
+  return null;
+}
+
+/** The first of `workspaceIds` with a budget the service does not fit; null when none is. An empty list reads nothing. */
+async function firstBudgetRefusal(
+  db: Pick<DB, 'select'>,
+  workspaceIds: number[],
+  exclude: number,
+  charge: ServiceCharge,
+  skip: ChargeSkip,
+): Promise<BudgetRefusal | null> {
+  const ids = [...new Set(workspaceIds)];
+  if (ids.length === 0) return null;
+  const rows = await db
+    .select({
+      workspaceId: workspaces.id,
+      workspace: workspaces.name,
+      maxCpuMilli: workspaces.maxCpuMilli,
+      maxMemoryMb: workspaces.maxMemoryMb,
+      cpuMilli: heldSum(WORKSPACE_ID, exclude, 'cpu'),
+      memoryMb: heldSum(WORKSPACE_ID, exclude, 'mem'),
+      cpuUndeclared: undeclaredCount(WORKSPACE_ID, exclude, 'cpu'),
+      memoryUndeclared: undeclaredCount(WORKSPACE_ID, exclude, 'mem'),
+    })
+    .from(workspaces)
+    .where(and(inArray(workspaces.id, ids), or(gt(workspaces.maxCpuMilli, 0), gt(workspaces.maxMemoryMb, 0))));
+  for (const row of rows) {
+    const refusal = budgetRefusal(row, charge, skip);
+    if (refusal) return refusal;
+  }
+  return null;
+}
+
+const RESOURCE_NAME = { cpu: 'CPU', mem: 'memory' } as const;
+const LIMIT_NAME = { cpu: 'CPU limit', mem: 'memory limit' } as const;
+const milliText = (milli: number): string => `${Math.round(milli) / 1000} CPU`;
+const mbText = (mb: number): string => (mb >= 1024 ? `${Number((mb / 1024).toFixed(2))} GB` : `${mb} MB`);
+const figureText = (resource: Resource, value: number): string => (resource === 'cpu' ? milliText(value) : mbText(value));
+
+function budgetError(refusal: BudgetRefusal, charge: ServiceCharge, joining: boolean, hint?: string): HttpError {
+  const { row, resource, kind } = refusal;
+  const name = RESOURCE_NAME[resource];
+  const [budget, held, undeclared] = FIGURES[resource];
+  const tail = hint ? ` ${hint}` : '';
+  if (kind === 'undeclared') {
+    return joining
+      ? new HttpError(409, WORKSPACE_LIMIT_CODE, `Workspace "${row.workspace}" has a ${name} budget: a Docker service declares a ${LIMIT_NAME[resource]} to join it — its limit times its replicas is charged. Set one on the service first, or ask an operator to remove the budget.${tail}`)
+      : new HttpError(409, WORKSPACE_LIMIT_CODE, `Workspace "${row.workspace}" has a ${name} budget, so a service in it keeps its ${LIMIT_NAME[resource]}: without one it could take anything. Lower the limit instead, or ask an operator to remove the budget.${tail}`);
+  }
+  if (kind === 'others') {
+    const count = Number(row[undeclared]);
+    return new HttpError(
+      409,
+      WORKSPACE_LIMIT_CODE,
+      `Workspace "${row.workspace}" is over its ${name} budget: ${count === 1 ? 'one of its services declares' : `${count} of its services declare`} no ${LIMIT_NAME[resource]}. Declare limits on them first; what they declare must fit the budget.${tail}`,
+    );
+  }
+  return new HttpError(
+    409,
+    WORKSPACE_LIMIT_CODE,
+    `Workspace "${row.workspace}" has no room for this in its ${name} budget: the budget is ${figureText(resource, Number(row[budget]))}, ${joining ? 'its services hold' : 'the rest of its services hold'} ${figureText(resource, Number(row[held]))}, and the service would hold ${figureText(resource, needOf(charge, resource))}. Lower a limit, remove a service, or ask an operator to raise the budget.${tail}`,
+  );
+}
+
+/** What a change raises, per budget. No limit declared is the most a service can hold, so clearing a limit is a raise; declaring one where there was none is not. */
+function raised(current: ServiceCharge | null, next: ServiceCharge): ChargeSkip {
+  if (current === null) return { cpu: false, mem: false };
+  const level = (held: number): number => (held > 0 ? held : Number.POSITIVE_INFINITY);
+  return { cpu: !(level(next.cpuMilli) > level(current.cpuMilli)), mem: !(level(next.memMb) > level(current.memMb)) };
+}
+
+/** What is judged: the service (by id, or only by what it will hold), the workspaces, what it holds now and would hold instead. */
+export interface ChargeRoom {
+  /** The service's id once its row exists; null for one being made. */
+  serviceId: number | null;
+  /** The workspaces judged: a join names the ones it adds, a change the service's seats. */
+  workspaceIds: number[];
+  /** What the service holds now in each of them; null when it joins. */
+  current: ServiceCharge | null;
+  next: ServiceCharge;
+  /** Whether a budget counts the service (`budgetCounts`). */
+  counted: boolean;
+  hint?: string;
+}
+
+/**
+ * The budget rule for a service, answered before anything is written: throws
+ * 409 `workspace_limit_reached` when a workspace has no room for what the
+ * service would hold. A join is judged in full. A change is judged only on
+ * what it raises: a limit kept or lowered fits, and so does one declared on a
+ * service that had none — that only lowers what it could take. Answers the
+ * budgets NOT judged, for `serviceChargeFitsSeats` to repeat the rule inside
+ * the statement that writes the change.
+ */
+export async function assertServiceChargeRoom(db: Pick<DB, 'select'>, room: ChargeRoom): Promise<ChargeSkip> {
+  const skip = raised(room.current, room.next);
+  if (!room.counted || (skip.cpu && skip.mem)) return skip;
+  const refusal = await firstBudgetRefusal(db, room.workspaceIds, room.serviceId ?? EXCLUDE_NONE, room.next, skip);
+  if (refusal) throw budgetError(refusal, room.next, room.current === null, room.hint);
+  return skip;
+}
+
+/** The workspaces a service is tagged into. */
+async function seatsOf(db: Pick<DB, 'select'>, serviceId: number): Promise<number[]> {
+  const rows = await db.select({ workspaceId: serviceWorkspaces.workspaceId }).from(serviceWorkspaces).where(eq(serviceWorkspaces.serviceId, serviceId));
+  // A test double answers a SELECT without its WHERE clause, with whatever rows it has.
+  return rows.map((row) => row.workspaceId).filter((id): id is number => Number.isInteger(id));
+}
+
+/**
+ * The rule for a change to a service that exists — its limits, its replicas,
+ * its autoscale ceiling, its type. `current` is the row as it is and `next`
+ * what the change leaves it holding. Throws 409 before anything is written
+ * and answers the WHERE the UPDATE that writes the change must carry to be
+ * binding (`undefined` when nothing it writes raises a charge, or when the
+ * service is in no workspace). `counted` is judged on the type the service
+ * has after the change.
+ */
+export async function chargeChangeGuard(
+  db: Pick<DB, 'select'>,
+  current: ChargeSource & { id: number },
+  next: ServiceCharge,
+  counted = budgetCounts(current),
+): Promise<SQL | undefined> {
+  const workspaceIds = await seatsOf(db, current.id);
+  const skip = await assertServiceChargeRoom(db, {
+    serviceId: current.id,
+    workspaceIds,
+    current: serviceCharge(current),
+    next,
+    counted,
+  });
+  return workspaceIds.length === 0 || (skip.cpu && skip.mem) ? undefined : serviceChargeFitsSeats(current.id, next, skip);
+}
+
+/** The refusal when a budget was set between the check and the statement: the check names the workspace. */
+export const racedBudget = (): HttpError =>
+  new HttpError(409, WORKSPACE_LIMIT_CODE, 'A workspace this service is in received a CPU or memory budget just now and has no room for this. Try again, or ask an operator to raise the budget.');
 
 // ── deploys running at once ─────────────────────────────────────────────────
 
@@ -239,16 +582,22 @@ export const deployHoldLine = (hold: WorkspaceDeployHold): string =>
 
 // ── the read ────────────────────────────────────────────────────────────────
 
-/** `GET /v1/workspaces/:id/limits`: the limits and what the workspace holds now. Null for no such workspace. */
+/** `GET /v1/workspaces/:id/limits`: the limits and what the workspace holds now — against the budgets, what its Docker services declare, and how many declare nothing. Null for no such workspace. */
 export async function readWorkspaceLimits(db: Pick<DB, 'select'>,workspaceId: number): Promise<WorkspaceLimits | null> {
   const rows = await db
     .select({
       maxServices: workspaces.maxServices,
       maxDatabases: workspaces.maxDatabases,
       maxConcurrentDeploys: workspaces.maxConcurrentDeploys,
+      maxCpuMilli: workspaces.maxCpuMilli,
+      maxMemoryMb: workspaces.maxMemoryMb,
       services: serviceCount(WORKSPACE_ID),
       databases: databaseCount(WORKSPACE_ID),
       deploys: runningDeployCount(WORKSPACE_ID),
+      cpuMilli: heldSum(WORKSPACE_ID, EXCLUDE_NONE, 'cpu'),
+      memoryMb: heldSum(WORKSPACE_ID, EXCLUDE_NONE, 'mem'),
+      cpuUndeclared: undeclaredCount(WORKSPACE_ID, EXCLUDE_NONE, 'cpu'),
+      memoryUndeclared: undeclaredCount(WORKSPACE_ID, EXCLUDE_NONE, 'mem'),
     })
     .from(workspaces)
     .where(eq(workspaces.id, workspaceId));
@@ -259,9 +608,15 @@ export async function readWorkspaceLimits(db: Pick<DB, 'select'>,workspaceId: nu
     maxServices: row.maxServices,
     maxDatabases: row.maxDatabases,
     maxConcurrentDeploys: row.maxConcurrentDeploys,
+    maxCpuMilli: row.maxCpuMilli,
+    maxMemoryMb: row.maxMemoryMb,
     services: Number(row.services),
     databases: Number(row.databases),
     deploys: Number(row.deploys),
+    cpuMilli: Number(row.cpuMilli),
+    memoryMb: Number(row.memoryMb),
+    cpuUndeclared: Number(row.cpuUndeclared),
+    memoryUndeclared: Number(row.memoryUndeclared),
   };
 };
 
@@ -270,6 +625,8 @@ export async function readWorkspaceLimits(db: Pick<DB, 'select'>,workspaceId: nu
 const DEFAULT_LIMITS_KEY = 'workspace_default_limits';
 const COUNT_MAX = 1_000_000;
 const DEPLOYS_MAX = 64;
+const CPU_BUDGET_MAX = 100_000_000;
+const MEMORY_BUDGET_MAX = 4_194_304_000;
 const count = (value: unknown, max: number): number => (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= max ? value : 0);
 /** The settings helpers are typed on the whole `DB` and use one part of it; a maker of a workspace holds that part (a transaction, or a `Pick`). */
 const withSettings = <K extends 'query' | 'insert'>(part: Pick<DB, K>): DB => part as DB;
@@ -288,6 +645,8 @@ export async function readWorkspaceDefaultLimits(db: Pick<DB, 'query'>): Promise
     maxServices: count(stored.maxServices, COUNT_MAX),
     maxDatabases: count(stored.maxDatabases, COUNT_MAX),
     maxConcurrentDeploys: count(stored.maxConcurrentDeploys, DEPLOYS_MAX),
+    maxCpuMilli: count(stored.maxCpuMilli, CPU_BUDGET_MAX),
+    maxMemoryMb: count(stored.maxMemoryMb, MEMORY_BUDGET_MAX),
   };
 }
 
@@ -304,5 +663,7 @@ export function defaultLimitColumns(limits: WorkspaceDefaultLimits): Partial<Wor
     ...(limits.maxServices > 0 && { maxServices: limits.maxServices }),
     ...(limits.maxDatabases > 0 && { maxDatabases: limits.maxDatabases }),
     ...(limits.maxConcurrentDeploys > 0 && { maxConcurrentDeploys: limits.maxConcurrentDeploys }),
+    ...(limits.maxCpuMilli > 0 && { maxCpuMilli: limits.maxCpuMilli }),
+    ...(limits.maxMemoryMb > 0 && { maxMemoryMb: limits.maxMemoryMb }),
   };
 }

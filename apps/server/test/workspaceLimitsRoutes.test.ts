@@ -84,8 +84,8 @@ const OUTSIDER = asUser({ id: 4, isOperator: false });
 let db: DB;
 let client: { close: () => void } | undefined;
 
-/** A workspace (its owner and a viewer seated), one service in it, and its limit set to `limits`. */
-async function seed(limits: { maxServices?: number; maxDatabases?: number } = { maxServices: 1 }) {
+/** A workspace (its owner and a viewer seated), one service in it, and its limits set to `limits`. */
+async function seed(limits: { maxServices?: number; maxDatabases?: number; maxCpuMilli?: number; maxMemoryMb?: number } = { maxServices: 1 }) {
   ({ db, client } = createDb({ url: ':memory:' }));
   await runMigrations(db, MIGRATIONS);
   await db.insert(users).values([
@@ -126,7 +126,22 @@ describe('workspace limits routes', () => {
       await seed();
       const app = await buildTestApp({ db });
       await app.register(workspaceRoutes, { prefix: '/workspaces' });
-      const expected = { workspaceId: 1, maxServices: 1, maxDatabases: 0, maxConcurrentDeploys: 0, services: 1, databases: 0, deploys: 0 };
+      const expected = {
+        workspaceId: 1,
+        maxServices: 1,
+        maxDatabases: 0,
+        maxConcurrentDeploys: 0,
+        services: 1,
+        databases: 0,
+        deploys: 0,
+        maxCpuMilli: 0,
+        cpuMilli: 0,
+        // The seated service is a Docker service that declares no limit.
+        cpuUndeclared: 1,
+        maxMemoryMb: 0,
+        memoryMb: 0,
+        memoryUndeclared: 1,
+      };
       for (const who of [OWNER, VIEWER, OPERATOR]) {
         const res = await app.inject({ method: 'GET', url: '/workspaces/1/limits', headers: who });
         expect(res.statusCode).toBe(200);
@@ -151,7 +166,7 @@ describe('workspace limits routes', () => {
       expect(res.statusCode).toBe(200);
       expect(res.json()).toMatchObject({ maxServices: 1, maxDatabases: 3, maxConcurrentDeploys: 2, services: 1 });
       expect(auditMocks.audit).toHaveBeenCalledWith(db, 1, 'workspace.limits.set', 'Acme', {
-        before: { maxServices: 1, maxDatabases: 0, maxConcurrentDeploys: 0 },
+        before: { maxServices: 1, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0 },
         after: { maxDatabases: 3, maxConcurrentDeploys: 2 },
       });
       // 0 removes a limit, and one may be set under what the workspace holds.
@@ -167,7 +182,19 @@ describe('workspace limits routes', () => {
       await seed();
       const app = await buildTestApp({ db });
       await app.register(workspaceRoutes, { prefix: '/workspaces' });
-      for (const payload of [{}, { maxServices: -1 }, { maxServices: 1.5 }, { maxDatabases: 1_000_001 }, { maxConcurrentDeploys: 65 }, { services: 5 }, { maxServices: '5' }]) {
+      for (const payload of [
+        {},
+        { maxServices: -1 },
+        { maxServices: 1.5 },
+        { maxDatabases: 1_000_001 },
+        { maxConcurrentDeploys: 65 },
+        { maxCpuMilli: -1 },
+        { maxCpuMilli: 0.5 },
+        { maxCpuMilli: 100_000_001 },
+        { maxMemoryMb: 4_194_304_001 },
+        { services: 5 },
+        { maxServices: '5' },
+      ]) {
         const res = await app.inject({ method: 'PATCH', url: '/workspaces/1/limits', headers: OPERATOR, payload });
         expect(res.statusCode).toBe(400);
       }
@@ -242,6 +269,118 @@ describe('workspace limits routes', () => {
       // Naming no workspace is the way out the message offers: the service is created, in no workspace.
       const elsewhere = await app.inject({ method: 'POST', url: '/services', headers: OPERATOR, payload: { ...validCreate, tagWorkspaceIds: [] } });
       expect(elsewhere.statusCode).toBe(200);
+      expect(insert).toHaveBeenCalled();
+    });
+  });
+
+  describe('CPU and memory budgets', () => {
+    const noRoom =
+      'Workspace "Acme" has no room for this in its CPU budget: the budget is 1 CPU, the rest of its services hold 0 CPU, and the service would hold 2 CPU. Lower a limit, remove a service, or ask an operator to raise the budget.';
+
+    it('an operator sets the budgets; the read and the audit carry them, and the figures are what the services declare', async () => {
+      await seed({ maxServices: 0, maxCpuMilli: 4000, maxMemoryMb: 2048 });
+      await db.update(servicesTable).set({ cpuLimitMilli: 1000, memLimitMb: 512, replicas: 2 }).where(eq(servicesTable.id, 5));
+      const app = await buildTestApp({ db });
+      await app.register(workspaceRoutes, { prefix: '/workspaces' });
+      const res = await app.inject({ method: 'PATCH', url: '/workspaces/1/limits', headers: OPERATOR, payload: { maxMemoryMb: 1024 } });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ maxCpuMilli: 4000, cpuMilli: 2000, cpuUndeclared: 0, maxMemoryMb: 1024, memoryMb: 1024, memoryUndeclared: 0 });
+      expect(auditMocks.audit).toHaveBeenCalledWith(db, 1, 'workspace.limits.set', 'Acme', {
+        before: { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 4000, maxMemoryMb: 2048 },
+        after: { maxMemoryMb: 1024 },
+      });
+      for (const who of [OWNER, VIEWER]) {
+        const refused = await app.inject({ method: 'PATCH', url: '/workspaces/1/limits', headers: who, payload: { maxCpuMilli: 8 } });
+        expect(refused.statusCode).toBe(403);
+      }
+    });
+
+    it('PATCH /services/:id/limits does not raise a charge past a budget, does with room, keeps a service in a budgeted workspace limited, and asks nothing of a service outside every workspace', async () => {
+      await seed({ maxServices: 0, maxCpuMilli: 1000 });
+      await db.update(servicesTable).set({ cpuLimitMilli: 500 }).where(eq(servicesTable.id, 5));
+      const app = await buildTestApp({ db });
+      await app.register(servicesRoutes, { prefix: '/services' });
+      const refused = await app.inject({ method: 'PATCH', url: '/services/5/limits', headers: OWNER, payload: { cpuLimitMilli: 2000 } });
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().error).toMatchObject({ code: 'workspace_limit_reached', message: noRoom });
+      expect((await db.select().from(servicesTable).where(eq(servicesTable.id, 5)))[0]!.cpuLimitMilli).toBe(500);
+      const fits = await app.inject({ method: 'PATCH', url: '/services/5/limits', headers: OWNER, payload: { cpuLimitMilli: 750 } });
+      expect(fits.statusCode).toBe(200);
+      expect(fits.json()).toMatchObject({ cpuLimitMilli: 750 });
+      // Clearing the limit would let the service take anything.
+      const cleared = await app.inject({ method: 'PATCH', url: '/services/5/limits', headers: OWNER, payload: { cpuLimitMilli: 0 } });
+      expect(cleared.statusCode).toBe(409);
+      expect(cleared.json().error.message).toBe(
+        'Workspace "Acme" has a CPU budget, so a service in it keeps its CPU limit: without one it could take anything. Lower the limit instead, or ask an operator to remove the budget.',
+      );
+      const outside = await app.inject({ method: 'PATCH', url: '/services/6/limits', headers: OWNER, payload: { cpuLimitMilli: 9000 } });
+      expect(outside.statusCode).toBe(200);
+    });
+
+    it('PATCH /services/:id judges replicas too, and never refuses a change that lowers a charge or touches none', async () => {
+      await seed({ maxServices: 0, maxCpuMilli: 1000 });
+      await db.update(servicesTable).set({ cpuLimitMilli: 500 }).where(eq(servicesTable.id, 5));
+      const app = await buildTestApp({ db });
+      await app.register(servicesRoutes, { prefix: '/services' });
+      const raised = await app.inject({ method: 'PATCH', url: '/services/5', headers: OWNER, payload: { replicas: 3 } });
+      expect(raised.statusCode).toBe(409);
+      expect(raised.json().error.message).toBe(
+        'Workspace "Acme" has no room for this in its CPU budget: the budget is 1 CPU, the rest of its services hold 0 CPU, and the service would hold 1.5 CPU. Lower a limit, remove a service, or ask an operator to raise the budget.',
+      );
+      expect((await db.select().from(servicesTable).where(eq(servicesTable.id, 5)))[0]!.replicas).toBe(1);
+      const kept = await app.inject({ method: 'PATCH', url: '/services/5', headers: OWNER, payload: { replicas: 2 } });
+      expect(kept.statusCode).toBe(200);
+      const lowered = await app.inject({ method: 'PATCH', url: '/services/5', headers: OWNER, payload: { cpuLimitMilli: 250, memLimitMb: 0 } });
+      expect(lowered.statusCode).toBe(200);
+      // A change to no charge at all reads no budget: the operator may have set one under what is held.
+      await db.update(servicesTable).set({ cpuLimitMilli: 5000 }).where(eq(servicesTable.id, 5));
+      const renamed = await app.inject({ method: 'PATCH', url: '/services/5', headers: OWNER, payload: { name: 'web two' } });
+      expect(renamed.statusCode).toBe(200);
+    });
+
+    it('PUT /services/:id/tags judges what the service holds, and writes nothing', async () => {
+      await seed({ maxServices: 0, maxCpuMilli: 1000 });
+      await db.update(servicesTable).set({ cpuLimitMilli: 500 }).where(eq(servicesTable.id, 5));
+      await db.update(servicesTable).set({ cpuLimitMilli: 1500 }).where(eq(servicesTable.id, 6));
+      const app = await buildTestApp({ db });
+      await app.register(serviceTagRoutes, { prefix: '/services' });
+      const res = await app.inject({ method: 'PUT', url: '/services/6/tags', headers: OWNER, payload: { workspaceIds: [1], projectIds: [], labelIds: [] } });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error.message).toBe(
+        'Workspace "Acme" has no room for this in its CPU budget: the budget is 1 CPU, its services hold 0.5 CPU, and the service would hold 1.5 CPU. Lower a limit, remove a service, or ask an operator to raise the budget.',
+      );
+      expect(await db.select().from(serviceWorkspaces).where(eq(serviceWorkspaces.serviceId, 6))).toHaveLength(0);
+      // Free has no budget: the same service goes in.
+      const free = await app.inject({ method: 'PUT', url: '/services/6/tags', headers: OWNER, payload: { workspaceIds: [2], projectIds: [], labelIds: [] } });
+      expect(free.statusCode).toBe(200);
+    });
+
+    it('POST /services refuses, before its row exists, a service that declares no limit for a budget', async () => {
+      const db = createFakeDb({
+        findMany: { workspace_members: [{ id: 1, workspaceId: 1, userId: 1, role: 'owner', createdAt: new Date(0), updatedAt: new Date(0) }] },
+        select: { workspaces: [{ workspaceId: 1, workspace: 'Acme', limit: 5, count: 0, maxCpuMilli: 4000, maxMemoryMb: 0, cpuMilli: 0, memoryMb: 0, cpuUndeclared: 0, memoryUndeclared: 0 }] },
+        insert: { services: [svcRow({ id: 4, name: 'My App', slug: 'my-app' })] },
+      });
+      const insert = vi.spyOn(db, 'insert');
+      const app = await buildTestApp({ db });
+      await app.register(servicesRoutes, { prefix: '/services' });
+      const validCreate = {
+        name: 'My App',
+        type: 'docker',
+        repoUrl: 'https://github.com/acme/app.git',
+        branch: 'main',
+        port: 8080,
+        build: { buildPack: 'auto', baseDir: '/' },
+      };
+      const res = await app.inject({ method: 'POST', url: '/services', headers: OPERATOR, payload: validCreate });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error.message).toBe(
+        'Workspace "Acme" has a CPU budget: a Docker service declares a CPU limit to join it — its limit times its replicas is charged. Set one on the service first, or ask an operator to remove the budget. To create it elsewhere, name the workspaces it belongs to (tagWorkspaceIds).',
+      );
+      expect(insert).not.toHaveBeenCalled();
+      // Declaring one that fits is the way out the message offers.
+      const declared = await app.inject({ method: 'POST', url: '/services', headers: OPERATOR, payload: { ...validCreate, cpuLimitMilli: 1000 } });
+      expect(declared.statusCode).toBe(200);
       expect(insert).toHaveBeenCalled();
     });
   });

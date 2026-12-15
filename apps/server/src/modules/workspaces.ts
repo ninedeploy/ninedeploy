@@ -320,10 +320,11 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // ── N17: limits ──
-  // What a workspace may hold — services, databases, deploys running at once
-  // (0 = no limit) — and what it holds now. Whoever may read the workspace may
-  // read these; only an instance operator changes them, since a limit is the
-  // instance's allocation and not something a workspace lifts for itself.
+  // What a workspace may hold — services, databases, deploys running at once,
+  // and the CPU and memory its Docker services may hold (0 = no limit) — and
+  // what it holds now. Whoever may read the workspace may read these; only an
+  // instance operator changes them, since a limit is the instance's
+  // allocation and not something a workspace lifts for itself.
   // The rules are enforced where the rows are made (lib/workspaceLimits.ts).
   app.get('/:id/limits', async (req) => {
     const id = parseId((req.params as { id: string }).id);
@@ -350,12 +351,20 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
         ...(input.maxServices !== undefined && { maxServices: input.maxServices }),
         ...(input.maxDatabases !== undefined && { maxDatabases: input.maxDatabases }),
         ...(input.maxConcurrentDeploys !== undefined && { maxConcurrentDeploys: input.maxConcurrentDeploys }),
+        ...(input.maxCpuMilli !== undefined && { maxCpuMilli: input.maxCpuMilli }),
+        ...(input.maxMemoryMb !== undefined && { maxMemoryMb: input.maxMemoryMb }),
       })
       .where(eq(workspaces.id, id))
       .returning({ name: workspaces.name });
     if (!updated) throw badRequest('Could not update workspace');
     void audit(app.db, req.user!.id, 'workspace.limits.set', updated.name, {
-      before: { maxServices: before.maxServices, maxDatabases: before.maxDatabases, maxConcurrentDeploys: before.maxConcurrentDeploys },
+      before: {
+        maxServices: before.maxServices,
+        maxDatabases: before.maxDatabases,
+        maxConcurrentDeploys: before.maxConcurrentDeploys,
+        maxCpuMilli: before.maxCpuMilli,
+        maxMemoryMb: before.maxMemoryMb,
+      },
       after: input,
     });
     return readWorkspaceLimits(app.db, id);
@@ -375,6 +384,8 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
       maxServices: input.maxServices ?? before.maxServices,
       maxDatabases: input.maxDatabases ?? before.maxDatabases,
       maxConcurrentDeploys: input.maxConcurrentDeploys ?? before.maxConcurrentDeploys,
+      maxCpuMilli: input.maxCpuMilli ?? before.maxCpuMilli,
+      maxMemoryMb: input.maxMemoryMb ?? before.maxMemoryMb,
     };
     await saveWorkspaceDefaultLimits(app.db, after);
     void audit(app.db, req.user!.id, 'workspace.default_limits.set', 'new workspaces', { before, after: input });

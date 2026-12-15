@@ -27,7 +27,7 @@ import { slugify } from '../lib/slug.js';
 import { assertPrimaryVolumeNotAttachedElsewhere, assertSlugVolumeNotRetained } from '../lib/retainedSlugVolume.js';
 import { visibleProjectIds } from './projects.js';
 import { applyDefaultTags, defaultWorkspaceIdsForUser, replaceServiceTags } from './serviceTags.js';
-import { assertServiceWorkspaceRoom } from '../lib/workspaceLimits.js';
+import { assertServiceWorkspaceRoom, budgetCounts, chargeChangeGuard, serviceCharge } from '../lib/workspaceLimits.js';
 import { prepareComposeStack } from './composeStacks.js';
 
 const summary = (t: Template) => ({
@@ -209,7 +209,10 @@ async function prepareTemplateService(
       templateId: template.id,
       templateDatabaseEnv: template.databaseEnv ?? null,
     };
-    await app.db.update(services).set(trusted).where(eq(services.id, service.id));
+    // N17: a retry may set or raise the limits of a service that already sits
+    // in workspaces — each with a budget needs room for what it would hold.
+    const chargeGuard = await chargeChangeGuard(app.db, service, serviceCharge({ ...service, ...trusted }));
+    await app.db.update(services).set(trusted).where(chargeGuard ? and(eq(services.id, service.id), chargeGuard) : eq(services.id, service.id));
     service = { ...service, ...trusted };
     stages.push({ id: 'service', status: 'success', message: 'Existing interrupted service reconciled' });
   } else {
@@ -220,8 +223,12 @@ async function prepareTemplateService(
     // F552 (r648): nor one another service already attaches as an extra volume.
     if (template.volumeMount) await assertPrimaryVolumeNotAttachedElsewhere(app.db, slug, null);
     // N17: the service joins the caller's workspaces below, so each needs
-    // room — answered before the row exists, as a create's is.
-    await assertServiceWorkspaceRoom(app.db, await defaultWorkspaceIdsForUser(app.db, user));
+    // room — for one more service, and in its budgets for the limits the
+    // request gives it. Answered before the row exists, as a create's is.
+    const limits = { type: 'docker', isEphemeralPreview: false, cpuLimitMilli: input.cpuLimitMilli ?? 0, memLimitMb: input.memLimitMb ?? 0, replicas: 1 } as const;
+    await assertServiceWorkspaceRoom(app.db, await defaultWorkspaceIdsForUser(app.db, user), {
+      charge: { next: serviceCharge(limits), counted: budgetCounts(limits) },
+    });
     const [created] = await app.db.insert(services).values({
       ownerUserId,
       name,

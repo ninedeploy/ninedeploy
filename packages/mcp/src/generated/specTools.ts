@@ -79,7 +79,7 @@ export const SPEC_TOOLS: ToolDef[] = [
   },
   {
     name: 'get_workspace_default_limits',
-    description: 'The limits (services, databases, deploys at once; 0 = none) that every new workspace starts with. Read-only: an operator sets them from the panel or the CLI.',
+    description: 'The limits (services, databases, deploys at once, and the CPU and memory budgets; 0 = none) that every new workspace starts with. Read-only: an operator sets them from the panel or the CLI.',
     input: z.object({}),
     // GET /v1/workspaces/default-limits
     coarseTokenOnly: true,
@@ -87,7 +87,7 @@ export const SPEC_TOOLS: ToolDef[] = [
   },
   {
     name: 'get_workspace_limits',
-    description: 'Workspace limits (services, databases, deploys at once; 0 = none) and what the workspace holds now. Read-only: an operator sets them from the panel or the CLI.',
+    description: 'Workspace limits (services, databases, deploys at once, and the CPU and memory budgets; 0 = none) and what the workspace holds against each, with how many Docker services declare no limit. Read-only: an operator sets them from the panel or the CLI.',
     input: z.object({ id: z.number().int().positive() }),
     // GET /v1/workspaces/:id/limits
     coarseTokenOnly: true,

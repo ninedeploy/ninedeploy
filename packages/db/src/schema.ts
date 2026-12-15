@@ -211,6 +211,12 @@ export const workspaces = sqliteTable('workspaces', {
   maxServices: integer('max_services').notNull().default(0),
   maxDatabases: integer('max_databases').notNull().default(0),
   maxConcurrentDeploys: integer('max_concurrent_deploys').notNull().default(0),
+  // ── N17: the workspace's CPU and memory budgets in milli-CPU and MB (0 = no
+  // budget). What a Docker service holds against them is its declared limit
+  // times the most containers it can run at once; lib/workspaceLimits.ts
+  // refuses a join or a change that needs more than the budget has.
+  maxCpuMilli: integer('max_cpu_milli').notNull().default(0),
+  maxMemoryMb: integer('max_memory_mb').notNull().default(0),
   createdAt: ts('created_at'),
   updatedAt: tsUpdatable('updated_at'),
 });

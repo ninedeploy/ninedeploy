@@ -1742,13 +1742,15 @@ Delete a workspace
 ninedeploy workspaces limits [options] <id>
 ```
 
-Show a workspace's limits and what it holds now (services, databases, deploys at once)
+Show a workspace's limits and what it holds now (services, databases, deploys at once, CPU and memory budgets)
 
 | Option | Description |
 |---|---|
 | `--services <n>` | Set the service limit (0 = no limit) |
 | `--databases <n>` | Set the database limit (0 = no limit) |
 | `--concurrent-deploys <n>` | Set how many of its deploys may run at once (0 = no limit) |
+| `--cpu <cores>` | Set the CPU budget in cores, up to three decimals (0 = no budget); each service's limit times its replicas is charged |
+| `--memory <mb>` | Set the memory budget in megabytes (0 = no budget) |
 
 ### `workspaces default-limits`
 
@@ -1763,6 +1765,8 @@ Show the limits every new workspace starts with, and set them with a flag
 | `--services <n>` | Set the service limit of new workspaces (0 = no limit) |
 | `--databases <n>` | Set the database limit of new workspaces (0 = no limit) |
 | `--concurrent-deploys <n>` | Set how many of a new workspace's deploys may run at once (0 = no limit) |
+| `--cpu <cores>` | Set the CPU budget of new workspaces in cores, up to three decimals (0 = no budget) |
+| `--memory <mb>` | Set the memory budget of new workspaces in megabytes (0 = no budget) |
 
 ### `workspaces usage`
 

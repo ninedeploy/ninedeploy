@@ -89,7 +89,7 @@ import { writeDynamicConfig } from '../engine/proxy.js';
 import { removeServiceBridgeIfEmpty, serviceBridgeName } from '../lib/serviceBridge.js';
 import { removeSwarmStack, restartSwarmService, scaleSwarmService, swarmRuntimeOf } from '../lib/swarm.js';
 import { applyDefaultTags, defaultWorkspaceIdsForUser, replaceServiceTags } from './serviceTags.js';
-import { assertServiceWorkspaceRoom } from '../lib/workspaceLimits.js';
+import { assertServiceWorkspaceRoom, budgetCounts, chargeChangeGuard, racedBudget, serviceCharge } from '../lib/workspaceLimits.js';
 import { analyseComposeContent, stackEnvSeeds, stackPublicUrl } from './composeStacks.js';
 import { materialiseComposeFile } from '../lib/composeWorkspace.js';
 import { reconcileEnvironment } from './templates.js';
@@ -541,12 +541,18 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
       }
       throw badRequest(`A service with slug '${slug}' already exists`, 'slug_taken');
     }
-    // N17: a workspace at its service limit takes no new service. Answered
+    // N17: a workspace at its service limit takes no new service, and one
+    // with a CPU or memory budget takes none that does not fit it. Answered
     // here, before the row exists (r692: a refused request leaves nothing
-    // behind); `replaceServiceTags` repeats the rule when the seat is written.
+    // behind); `replaceServiceTags` repeats both rules when the seats are
+    // written.
     const seatWorkspaceIds = explicitTags ? input.tagWorkspaceIds ?? [] : await defaultWorkspaceIdsForUser(app.db, req.user!);
     await assertServiceWorkspaceRoom(app.db, seatWorkspaceIds, {
       hint: explicitTags ? undefined : 'To create it elsewhere, name the workspaces it belongs to (tagWorkspaceIds).',
+      charge: {
+        next: serviceCharge({ type: input.type, isEphemeralPreview: false, cpuLimitMilli: input.cpuLimitMilli ?? 0, memLimitMb: input.memLimitMb ?? 0, replicas: input.replicas ?? 1 }),
+        counted: budgetCounts({ type: input.type, isEphemeralPreview: false }),
+      },
     });
     // r351: no live row holds the slug — but a deleted service's
     // `nd-svc-<slug>-data` may still be on the host, and the new row would
@@ -993,6 +999,22 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
         throw badRequest('Auto-update applies only to image-based docker services');
       }
     }
+    // N17: a workspace with a CPU or memory budget has room for what the
+    // change leaves the service holding. Only a charge the change raises is
+    // judged (a limit kept or lowered fits), before anything is retired below;
+    // the same rule rides in the UPDATE that writes the change.
+    const CHARGE_KEYS = ['replicas', 'autoscale', 'cpuLimitMilli', 'memLimitMb', 'type'] as const;
+    const after = {
+      ...existing,
+      type: patch.type ?? existing.type,
+      ...(patch.cpuLimitMilli !== undefined && { cpuLimitMilli: patch.cpuLimitMilli }),
+      ...(patch.memLimitMb !== undefined && { memLimitMb: patch.memLimitMb }),
+      ...(patch.replicas !== undefined && { replicas: patch.replicas }),
+      ...(patch.autoscale !== undefined && { autoscale: patch.autoscale }),
+    };
+    const chargeGuard = CHARGE_KEYS.some((k) => patch[k] !== undefined)
+      ? await chargeChangeGuard(app.db, existing, serviceCharge(after), budgetCounts(after))
+      : undefined;
     // Build-config keys are optional; null out omitted-but-cleared ones via `set` semantics.
     // Disabling the watch also clears the stored baseline digest, so a later
     // re-enable starts from a fresh first observation instead of a stale one.
@@ -1052,8 +1074,10 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
         ownerCreatedAt: existing.createdAt ?? null,
       });
     }
+    let retiredRuntime = false;
     if (moving && existing.runtimeId) {
       await retireRuntime(existing, (msg) => req.log.warn({ serviceId: id }, msg));
+      retiredRuntime = true;
       Object.assign(servicePatch, { runtimeId: null, status: 'idle' });
       void audit(app.db, req.user!.id, 'service.move', `${existing.name}: node ${existing.serverId ?? 'local'} → ${patch.serverId ?? 'local'}`);
     }
@@ -1063,8 +1087,19 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
     }
     // updatedAt is always set: a PATCH carrying only `build` leaves the service
     // patch empty, and drizzle refuses an empty SET ("No values to set", a 500).
-    const [svc] = await app.db.update(services).set({ ...servicePatch, updatedAt: new Date() }).where(eq(services.id, id)).returning();
-    if (!svc) throw notFound('Service not found');
+    const [svc] = await app.db
+      .update(services)
+      .set({ ...servicePatch, updatedAt: new Date() })
+      .where(chargeGuard ? and(eq(services.id, id), chargeGuard) : eq(services.id, id))
+      .returning();
+    if (!svc) {
+      if (!chargeGuard) throw notFound('Service not found');
+      // A budget was set between the check and the statement. A runtime
+      // retired above for a move is gone for good: the row must not keep
+      // claiming the service runs.
+      if (retiredRuntime) await app.db.update(services).set({ runtimeId: null, status: 'idle' }).where(eq(services.id, id));
+      throw racedBudget();
+    }
     // r512: an OPERATOR attaching a registry source or changing the image of
     // a service that uses one binds the credential to that registry host.
     if (req.user!.isOperator && (patch.image !== undefined || patch.sourceId !== undefined) && svc.sourceId != null && svc.image) {
@@ -1324,8 +1359,18 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
     if (input.memLimitMb !== undefined) {
       updateData.memLimitMb = input.memLimitMb && input.memLimitMb > 0 ? input.memLimitMb : 0;
     }
-    const [svc] = await app.db.update(services).set(updateData).where(eq(services.id, id)).returning();
-    if (!svc) throw notFound('Service not found');
+    // N17: a workspace with a CPU or memory budget has room for what the new
+    // limits leave the service holding — answered here, and again inside the
+    // UPDATE. A limit lowered or kept is never refused.
+    const chargeGuard = 'cpuLimitMilli' in updateData || 'memLimitMb' in updateData
+      ? await chargeChangeGuard(app.db, limitTarget, serviceCharge({ ...limitTarget, ...updateData }))
+      : undefined;
+    const [svc] = await app.db
+      .update(services)
+      .set(updateData)
+      .where(chargeGuard ? and(eq(services.id, id), chargeGuard) : eq(services.id, id))
+      .returning();
+    if (!svc) throw chargeGuard ? racedBudget() : notFound('Service not found');
     let liveApplied = false;
     // Swarm services apply saved limits on the next deploy. Node limits use
     // the selected agents, never the panel host's Docker daemon.
@@ -1917,10 +1962,18 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
     await assertSlugVolumeNotRetained(newSlug, svc.type);
     // F841: and, like create (r648), not a name another service attaches.
     if (svc.volumeMount) await assertPrimaryVolumeNotAttachedElsewhere(app.db, newSlug, null);
-    // N17: the clone joins the source's workspaces (below), so each needs room.
+    // N17: the clone joins the source's workspaces (below), so each needs
+    // room — for one more service, and in its budgets for what the clone
+    // holds (the limits and the replica count travel with it).
     await assertServiceWorkspaceRoom(
       app.db,
       (await tagIdsOf(app.db, svc.id)).workspaceIds,
+      {
+        charge: {
+          next: serviceCharge({ type: svc.type, isEphemeralPreview: false, cpuLimitMilli: svc.cpuLimitMilli, memLimitMb: svc.memLimitMb, replicas: svc.replicas }),
+          counted: budgetCounts({ type: svc.type, isEphemeralPreview: false }),
+        },
+      },
     );
 
     const [created] = await app.db

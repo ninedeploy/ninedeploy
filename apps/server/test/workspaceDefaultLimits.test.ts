@@ -19,7 +19,7 @@ import {
   workspaces as workspacesTable,
 } from '@ninedeploy/db';
 import { audit } from '../src/lib/audit.js';
-import { assertServiceWorkspaceRoom, defaultLimitColumns, readWorkspaceDefaultLimits, saveWorkspaceDefaultLimits } from '../src/lib/workspaceLimits.js';
+import { assertServiceWorkspaceRoom, defaultLimitColumns, readWorkspaceDefaultLimits, saveWorkspaceDefaultLimits, serviceCharge } from '../src/lib/workspaceLimits.js';
 import { ensureDefaultWorkspace, workspaceRoutes } from '../src/modules/workspaces.js';
 import { asUser, buildTestApp } from './helpers.js';
 
@@ -38,7 +38,7 @@ const MIGRATIONS = fileURLToPath(new URL('../../../packages/db/src/migrations', 
 const OPERATOR = asUser({ id: 1, isOperator: true });
 const MEMBER = asUser({ id: 2, isOperator: false });
 const OUTSIDER = asUser({ id: 3, isOperator: false });
-const none = { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0 };
+const none = { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0 };
 const KEY = 'workspace_default_limits';
 
 let db: DB;
@@ -68,10 +68,10 @@ async function app() {
 describe('the default for new workspaces', () => {
   it('is none until an operator sets it, and a stored value that does not parse is none', async () => {
     expect(await readWorkspaceDefaultLimits(db)).toEqual(none);
-    await db.insert(settings).values({ key: KEY, value: JSON.stringify({ maxServices: 'ten', maxDatabases: -1, maxConcurrentDeploys: 65 }) });
+    await db.insert(settings).values({ key: KEY, value: JSON.stringify({ maxServices: 'ten', maxDatabases: -1, maxConcurrentDeploys: 65, maxCpuMilli: -5, maxMemoryMb: 'lots' }) });
     expect(await readWorkspaceDefaultLimits(db)).toEqual(none);
-    await db.update(settings).set({ value: JSON.stringify({ maxServices: 5, maxDatabases: 2.5 }) }).where(eq(settings.key, KEY));
-    expect(await readWorkspaceDefaultLimits(db)).toEqual({ maxServices: 5, maxDatabases: 0, maxConcurrentDeploys: 0 });
+    await db.update(settings).set({ value: JSON.stringify({ maxServices: 5, maxDatabases: 2.5, maxCpuMilli: 4000 }) }).where(eq(settings.key, KEY));
+    expect(await readWorkspaceDefaultLimits(db)).toEqual({ ...none, maxServices: 5, maxCpuMilli: 4000 });
   });
 
   it('is read by anyone signed in and set by an operator only; a field left out keeps its value and 0 removes the limit', async () => {
@@ -82,14 +82,14 @@ describe('the default for new workspaces', () => {
     expect((await server.inject({ method: 'PATCH', url: '/workspaces/default-limits', headers: MEMBER, payload: { maxServices: 5 } })).statusCode).toBe(403);
     expect((await server.inject({ method: 'PATCH', url: '/workspaces/default-limits', headers: OPERATOR, payload: {} })).statusCode).toBe(400);
     const patch = (payload: object) => server.inject({ method: 'PATCH', url: '/workspaces/default-limits', headers: OPERATOR, payload });
-    expect((await patch({ maxServices: 5, maxConcurrentDeploys: 2 })).json()).toEqual({ maxServices: 5, maxDatabases: 0, maxConcurrentDeploys: 2 });
-    expect((await patch({ maxDatabases: 3 })).json()).toEqual({ maxServices: 5, maxDatabases: 3, maxConcurrentDeploys: 2 });
-    expect((await patch({ maxServices: 0 })).json()).toEqual({ maxServices: 0, maxDatabases: 3, maxConcurrentDeploys: 2 });
+    expect((await patch({ maxServices: 5, maxConcurrentDeploys: 2 })).json()).toEqual({ ...none, maxServices: 5, maxConcurrentDeploys: 2 });
+    expect((await patch({ maxDatabases: 3, maxCpuMilli: 4000 })).json()).toEqual({ ...none, maxServices: 5, maxDatabases: 3, maxConcurrentDeploys: 2, maxCpuMilli: 4000 });
+    expect((await patch({ maxServices: 0, maxCpuMilli: 0 })).json()).toEqual({ ...none, maxServices: 0, maxDatabases: 3, maxConcurrentDeploys: 2 });
     expect(audit).toHaveBeenLastCalledWith(db, 1, 'workspace.default_limits.set', 'new workspaces', {
-      before: { maxServices: 5, maxDatabases: 3, maxConcurrentDeploys: 2 },
-      after: { maxServices: 0 },
+      before: { maxServices: 5, maxDatabases: 3, maxConcurrentDeploys: 2, maxCpuMilli: 4000, maxMemoryMb: 0 },
+      after: { maxServices: 0, maxCpuMilli: 0 },
     });
-    expect((await server.inject({ url: '/workspaces/default-limits', headers: OUTSIDER })).json()).toEqual({ maxServices: 0, maxDatabases: 3, maxConcurrentDeploys: 2 });
+    expect((await server.inject({ url: '/workspaces/default-limits', headers: OUTSIDER })).json()).toEqual({ ...none, maxDatabases: 3, maxConcurrentDeploys: 2 });
     await server.close();
   });
 
@@ -97,7 +97,7 @@ describe('the default for new workspaces', () => {
     const server = await app();
     await db.insert(workspacesTable).values({ id: 50, name: 'Old', slug: 'old', ownerId: 2 });
     expect(
-      (await server.inject({ method: 'PATCH', url: '/workspaces/default-limits', headers: OPERATOR, payload: { maxServices: 1, maxDatabases: 2, maxConcurrentDeploys: 1 } })).statusCode,
+      (await server.inject({ method: 'PATCH', url: '/workspaces/default-limits', headers: OPERATOR, payload: { maxServices: 1, maxDatabases: 2, maxConcurrentDeploys: 1, maxMemoryMb: 2048 } })).statusCode,
     ).toBe(200);
     const made = await server.inject({ method: 'POST', url: '/workspaces', headers: MEMBER, payload: { name: 'Fresh' } });
     expect(made.statusCode, made.body).toBe(200);
@@ -107,33 +107,40 @@ describe('the default for new workspaces', () => {
       maxServices: 1,
       maxDatabases: 2,
       maxConcurrentDeploys: 1,
+      maxMemoryMb: 2048,
       services: 0,
     });
     expect((await server.inject({ url: '/workspaces/50/limits', headers: OPERATOR })).json()).toMatchObject(none);
     await server.close();
 
-    // The check every route asks before a service joins reads the new workspace's limit.
+    // The check every route asks before a service joins reads the new workspace's limit — and its budget.
     await db.insert(servicesTable).values([
       { id: 60, name: 'one', slug: 'one', type: 'docker', ownerUserId: 2 },
       { id: 61, name: 'two', slug: 'two', type: 'docker', ownerUserId: 2 },
     ] as never);
     await expect(assertServiceWorkspaceRoom(db, [id])).resolves.toBeUndefined();
+    // Its budget too, asked in the same check: service 61 declares no memory limit.
+    const bare = (await db.select().from(servicesTable).where(eq(servicesTable.id, 61)))[0]!;
+    await expect(assertServiceWorkspaceRoom(db, [id], { charge: { next: serviceCharge(bare), counted: true } })).rejects.toThrow(
+      /has a memory budget: a Docker service declares a memory limit to join it/,
+    );
     await db.insert(serviceWorkspaces).values({ serviceId: 60, workspaceId: id });
     await expect(assertServiceWorkspaceRoom(db, [id])).rejects.toThrow(/at its service limit \(1 of 1\)/);
     await expect(assertServiceWorkspaceRoom(db, [50])).resolves.toBeUndefined();
   });
 
   it('is what the personal workspace of a first sign-in starts with', async () => {
-    await saveWorkspaceDefaultLimits(db, { maxServices: 4, maxDatabases: 0, maxConcurrentDeploys: 0 });
+    await saveWorkspaceDefaultLimits(db, { maxServices: 4, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 4096 });
     const made = await ensureDefaultWorkspace(db, { id: 3, name: 'Out', email: 'outsider@example.com' });
-    expect(made).toMatchObject({ ownerId: 3, maxServices: 4, maxDatabases: 0, maxConcurrentDeploys: 0 });
+    expect(made).toMatchObject({ ownerId: 3, maxServices: 4, maxDatabases: 0, maxConcurrentDeploys: 0, maxMemoryMb: 4096 });
     // The second call finds it and makes nothing.
     expect((await ensureDefaultWorkspace(db, { id: 3, name: 'Out' })).id).toBe(made.id);
   });
 
   it('adds no limit column while the default is none', () => {
     expect(defaultLimitColumns(none)).toEqual({});
-    expect(defaultLimitColumns({ maxServices: 3, maxDatabases: 0, maxConcurrentDeploys: 0 })).toEqual({ maxServices: 3 });
-    expect(defaultLimitColumns({ maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 2 })).toEqual({ maxConcurrentDeploys: 2 });
+    expect(defaultLimitColumns({ maxServices: 3, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0 })).toEqual({ maxServices: 3 });
+    expect(defaultLimitColumns({ maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 2, maxCpuMilli: 0, maxMemoryMb: 0 })).toEqual({ maxConcurrentDeploys: 2 });
+    expect(defaultLimitColumns({ ...none, maxCpuMilli: 4000, maxMemoryMb: 2048 })).toEqual({ maxCpuMilli: 4000, maxMemoryMb: 2048 });
   });
 });

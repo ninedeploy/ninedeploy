@@ -7,25 +7,51 @@ import { useAuth } from '../../lib/auth.js';
 import { useT } from '../../lib/i18n.js';
 import { useToast } from '../../components/Toast.js';
 import { Button, Card, CardBody } from '../../components/ui.js';
+import { cpuText, memText } from './budgetText.js';
 import { LimitsEditorModal, type LimitsInput } from './LimitsEditorModal.js';
 
-/** One limit against what the workspace holds: a label, the figures, and a bar where there is a limit. */
-function Meter({ label, held, limit, running }: { label: string; held: number; limit: number; running?: boolean }) {
+/**
+ * One limit against what the workspace holds: a label, the figures, a bar
+ * where there is a limit, and — for a budget — a line for the services that
+ * declare no limit. `format` turns a figure into what is shown.
+ */
+function Meter({
+  label,
+  held,
+  limit,
+  running,
+  format = String,
+  undeclared = 0,
+}: {
+  label: string;
+  held: number;
+  limit: number;
+  running?: boolean;
+  format?: (value: number) => string;
+  /** Services of a budgeted workspace that declare no limit; each keeps the workspace from taking anything new. */
+  undeclared?: number;
+}) {
   const t = useT();
   const over = limit > 0 && held > limit;
   // Each figure is one translated sentence, so a translated word order survives.
   const summary =
     limit > 0
-      ? held > limit
+      ? over
         ? running
-          ? t('{held} running of {limit} — over the limit', { held, limit })
-          : t('{held} of {limit} — over the limit', { held, limit })
+          ? t('{held} running of {limit} — over the limit', { held: format(held), limit: format(limit) })
+          : t('{held} of {limit} — over the limit', { held: format(held), limit: format(limit) })
         : running
-          ? t('{held} running of {limit}', { held, limit })
-          : t('{held} of {limit}', { held, limit })
+          ? t('{held} running of {limit}', { held: format(held), limit: format(limit) })
+          : t('{held} of {limit}', { held: format(held), limit: format(limit) })
       : running
-        ? t('{held} running · no limit', { held })
-        : t('{held} · no limit', { held });
+        ? t('{held} running · no limit', { held: format(held) })
+        : t('{held} · no limit', { held: format(held) });
+  const declared =
+    limit > 0 && undeclared > 0
+      ? undeclared === 1
+        ? t('One service declares no limit — nothing new is added until it has one.')
+        : t('{count} services declare no limit — nothing new is added until they have one.', { count: undeclared })
+      : null;
   return (
     <div className="space-y-1.5">
       <dl>
@@ -40,14 +66,16 @@ function Meter({ label, held, limit, running }: { label: string; held: number; l
           <div className={`h-full rounded-full ${over ? 'bg-rose-500' : 'bg-indigo-500'}`} style={{ width: `${Math.min(100, (held / limit) * 100)}%` }} />
         </div>
       )}
+      {declared && <p className="text-right text-xs text-amber-300">{declared}</p>}
     </div>
   );
 }
 
 /**
- * N17 (workspaces): what the workspace may hold — services, databases, and
- * the deploys it may run at once — against what it holds now. An instance
- * operator edits the limits; everyone else reads them. A limit of 0 is none.
+ * N17 (workspaces): what the workspace may hold — services, databases, the
+ * deploys it may run at once, and the CPU and memory its Docker services may
+ * hold — against what it holds now. An instance operator edits the limits;
+ * everyone else reads them. A limit of 0 is none.
  */
 export function WorkspaceLimitsCard({ workspaceId }: { workspaceId: number }) {
   const t = useT();
@@ -86,8 +114,13 @@ export function WorkspaceLimitsCard({ workspaceId }: { workspaceId: number }) {
         <Meter label={t('Services')} held={view.services} limit={view.maxServices} />
         <Meter label={t('Databases')} held={view.databases} limit={view.maxDatabases} />
         <Meter label={t('Deploys at once')} held={view.deploys} limit={view.maxConcurrentDeploys} running />
+        <Meter label={t('CPU budget')} held={view.cpuMilli} limit={view.maxCpuMilli} format={cpuText} undeclared={view.cpuUndeclared} />
+        <Meter label={t('Memory budget')} held={view.memoryMb} limit={view.maxMemoryMb} format={memText} undeclared={view.memoryUndeclared} />
         <p className="text-xs text-slate-500">
           {t('How many services and databases this workspace may hold, and how many of its deploys may run at once. Ephemeral pull-request previews are not counted.')}
+          <span className="block">
+            {t('The CPU and memory budgets count what each Docker service declares, times the most containers it can run. Compose stacks, PM2 services and databases are not counted.')}
+          </span>
           {!operator && <span className="block">{t('An instance operator sets these limits.')}</span>}
         </p>
       </CardBody>

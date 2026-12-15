@@ -87,7 +87,7 @@ import {
 } from './commands/configCenter.js';
 import { demoSeed } from './commands/demo.js';
 import {
-  workspacesList, workspacesGet, workspacesCreate, workspacesDelete, workspacesLimits, workspacesDefaultLimits, workspacesUsage,
+  workspacesList, workspacesGet, workspacesCreate, workspacesDelete, workspacesLimits, workspacesDefaultLimits, workspacesUsage, cpuBudgetOption,
 } from './commands/workspaces.js';
 import { housekeepingPrune, imagesList, imagesPrune, nonNegativeIntOption, positiveIntOption } from './commands/housekeeping.js';
 import {
@@ -995,17 +995,32 @@ workspaces.command('create <name>').description('Create a new workspace')
   .action((name: string, opts: { desc?: string }) => workspacesCreate(getClient(), name, { description: opts.desc }));
 workspaces.command('delete <id>').description('Delete a workspace').action((id: string) => workspacesDelete(getClient(), id));
 // N17: read with no flag; each flag sets that limit (0 = none). Setting is an instance operator's call.
-workspaces.command('limits <id>').description('Show a workspace\'s limits and what it holds now (services, databases, deploys at once)')
+// --cpu takes cores (up to three decimals) and --memory megabytes: what the workspace's Docker services may hold.
+/** The flags both limits commands take; a flag left out is left out here too. */
+type LimitFlags = { services?: number; databases?: number; concurrentDeploys?: number; cpu?: number; memory?: number };
+/** `--cpu` is given in cores; the commands hand the API milli-CPU. */
+const limitFlags = (opts: LimitFlags) => ({
+  ...(opts.services !== undefined && { services: opts.services }),
+  ...(opts.databases !== undefined && { databases: opts.databases }),
+  ...(opts.concurrentDeploys !== undefined && { concurrentDeploys: opts.concurrentDeploys }),
+  ...(opts.cpu !== undefined && { cpuMilli: opts.cpu }),
+  ...(opts.memory !== undefined && { memoryMb: opts.memory }),
+});
+workspaces.command('limits <id>').description('Show a workspace\'s limits and what it holds now (services, databases, deploys at once, CPU and memory budgets)')
   .option('--services <n>', 'Set the service limit (0 = no limit)', nonNegativeIntOption(1_000_000))
   .option('--databases <n>', 'Set the database limit (0 = no limit)', nonNegativeIntOption(1_000_000))
   .option('--concurrent-deploys <n>', 'Set how many of its deploys may run at once (0 = no limit)', nonNegativeIntOption(64))
-  .action((id: string, opts: { services?: number; databases?: number; concurrentDeploys?: number }) => workspacesLimits(getClient(), id, opts));
-// N17: what a new workspace starts with; each flag sets that default (0 = none), and no workspace that exists changes.
+  .option('--cpu <cores>', 'Set the CPU budget in cores, up to three decimals (0 = no budget); each service\'s limit times its replicas is charged', cpuBudgetOption(100_000))
+  .option('--memory <mb>', 'Set the memory budget in megabytes (0 = no budget)', nonNegativeIntOption(4_194_304_000))
+  .action((id: string, opts: LimitFlags) => workspacesLimits(getClient(), id, limitFlags(opts)));
+  // N17: what a new workspace starts with; each flag sets that default (0 = none), and no workspace that exists changes.
 workspaces.command('default-limits').description('Show the limits every new workspace starts with, and set them with a flag')
   .option('--services <n>', 'Set the service limit of new workspaces (0 = no limit)', nonNegativeIntOption(1_000_000))
   .option('--databases <n>', 'Set the database limit of new workspaces (0 = no limit)', nonNegativeIntOption(1_000_000))
   .option('--concurrent-deploys <n>', 'Set how many of a new workspace\'s deploys may run at once (0 = no limit)', nonNegativeIntOption(64))
-  .action((opts: { services?: number; databases?: number; concurrentDeploys?: number }) => workspacesDefaultLimits(getClient(), opts));
+  .option('--cpu <cores>', 'Set the CPU budget of new workspaces in cores, up to three decimals (0 = no budget)', cpuBudgetOption(100_000))
+  .option('--memory <mb>', 'Set the memory budget of new workspaces in megabytes (0 = no budget)', nonNegativeIntOption(4_194_304_000))
+  .action((opts: LimitFlags) => workspacesDefaultLimits(getClient(), limitFlags(opts)));
 // N17: the usage report for one workspace; --csv writes the spreadsheet file to stdout as it is.
 workspaces.command('usage <id>').description('Show what a workspace\'s services used in a window (CPU, memory, disk, egress, requests, deploys)')
   .option('--days <n>', 'Window in days, 1 to 90 (default 30)', positiveIntOption(90))

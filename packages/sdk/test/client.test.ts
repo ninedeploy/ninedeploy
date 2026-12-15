@@ -1999,10 +1999,11 @@ describe('createClient', () => {
       await client.workspaces.limits.get(7);
       expect(last(calls)).toMatchObject({ url: '/v1/workspaces/7/limits', init: { method: 'GET' } });
 
-      await client.workspaces.limits.set(7, { maxServices: 0, maxConcurrentDeploys: 2 });
+      // The CPU and memory budgets go through as they are: milli-CPU and MB.
+      await client.workspaces.limits.set(7, { maxServices: 0, maxConcurrentDeploys: 2, maxCpuMilli: 4000, maxMemoryMb: 8192 });
       expect(last(calls)).toMatchObject({
         url: '/v1/workspaces/7/limits',
-        init: { method: 'PATCH', body: JSON.stringify({ maxServices: 0, maxConcurrentDeploys: 2 }) },
+        init: { method: 'PATCH', body: JSON.stringify({ maxServices: 0, maxConcurrentDeploys: 2, maxCpuMilli: 4000, maxMemoryMb: 8192 }) },
       });
     });
 
@@ -2013,10 +2014,10 @@ describe('createClient', () => {
       await client.workspaces.defaultLimits.get();
       expect(last(calls)).toMatchObject({ url: '/v1/workspaces/default-limits', init: { method: 'GET' } });
 
-      await client.workspaces.defaultLimits.set({ maxServices: 10 });
+      await client.workspaces.defaultLimits.set({ maxServices: 10, maxMemoryMb: 2048 });
       expect(last(calls)).toMatchObject({
         url: '/v1/workspaces/default-limits',
-        init: { method: 'PATCH', body: JSON.stringify({ maxServices: 10 }) },
+        init: { method: 'PATCH', body: JSON.stringify({ maxServices: 10, maxMemoryMb: 2048 }) },
       });
     });
 

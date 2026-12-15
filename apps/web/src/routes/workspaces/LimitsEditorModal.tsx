@@ -5,16 +5,22 @@ import { Button, Field, Input, Modal } from '../../components/ui.js';
 /** The largest value the server accepts for a count limit; deploys at once go up to 64. */
 const MAX_COUNT = 1_000_000;
 const MAX_DEPLOYS = 64;
+/** The largest budgets the server accepts: CPU in cores (the form's unit, the API's is milli-CPU) and memory in MB. */
+const MAX_CPU = 100_000;
+const MAX_MEMORY = 4_194_304_000;
 
 export interface LimitsInput {
   maxServices: number;
   maxDatabases: number;
   maxConcurrentDeploys: number;
+  maxCpuMilli: number;
+  maxMemoryMb: number;
 }
 
 /**
- * N17: the three limits as fields — the same form sets a workspace's limits
- * and the limits new workspaces start with. Whole numbers; 0 is no limit.
+ * N17: the limits as fields — the same form sets a workspace's limits and
+ * the limits new workspaces start with. Whole numbers; 0 is no limit. A CPU
+ * budget is typed in cores with up to three decimals.
  */
 export function LimitsEditorModal({
   title,
@@ -35,12 +41,23 @@ export function LimitsEditorModal({
   const [maxServices, setMaxServices] = useState(String(initial.maxServices));
   const [maxDatabases, setMaxDatabases] = useState(String(initial.maxDatabases));
   const [maxConcurrentDeploys, setMaxConcurrentDeploys] = useState(String(initial.maxConcurrentDeploys));
+  const [maxCpu, setMaxCpu] = useState(String(initial.maxCpuMilli / 1000));
+  const [maxMemory, setMaxMemory] = useState(String(initial.maxMemoryMb));
 
   const whole = (value: string, max: number) => /^\d+$/.test(value) && Number(value) <= max;
-  const valid = whole(maxServices, MAX_COUNT) && whole(maxDatabases, MAX_COUNT) && whole(maxConcurrentDeploys, MAX_DEPLOYS);
+  const cores = (value: string) => /^\d+(\.\d{1,3})?$/.test(value) && Number(value) <= MAX_CPU;
+  const valid =
+    whole(maxServices, MAX_COUNT) && whole(maxDatabases, MAX_COUNT) && whole(maxConcurrentDeploys, MAX_DEPLOYS) && cores(maxCpu) && whole(maxMemory, MAX_MEMORY);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (valid) onSubmit({ maxServices: Number(maxServices), maxDatabases: Number(maxDatabases), maxConcurrentDeploys: Number(maxConcurrentDeploys) });
+    if (!valid) return;
+    onSubmit({
+      maxServices: Number(maxServices),
+      maxDatabases: Number(maxDatabases),
+      maxConcurrentDeploys: Number(maxConcurrentDeploys),
+      maxCpuMilli: Math.round(Number(maxCpu) * 1000),
+      maxMemoryMb: Number(maxMemory),
+    });
   };
 
   return (
@@ -61,6 +78,12 @@ export function LimitsEditorModal({
             onChange={(e) => setMaxConcurrentDeploys(e.target.value)}
             aria-label={t('Max deploys at once')}
           />
+        </Field>
+        <Field label={t('Max CPU')} hint={t('Cores, up to three decimals; 0 for no budget.')}>
+          <Input type="number" min={0} max={MAX_CPU} step={0.001} value={maxCpu} onChange={(e) => setMaxCpu(e.target.value)} aria-label={t('Max CPU')} />
+        </Field>
+        <Field label={t('Max memory')} hint={t('Megabytes; 0 for no budget.')}>
+          <Input type="number" min={0} max={MAX_MEMORY} value={maxMemory} onChange={(e) => setMaxMemory(e.target.value)} aria-label={t('Max memory')} />
         </Field>
         {hint && <p className="text-xs text-slate-500">{hint}</p>}
         <div className="flex justify-end gap-2">

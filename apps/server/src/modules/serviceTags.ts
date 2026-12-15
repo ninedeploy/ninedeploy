@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, notInArray, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, notInArray, or, sql } from 'drizzle-orm';
 import {
   labels,
   projects,
@@ -15,8 +15,11 @@ import { assertServiceRole, loadServiceForUser, roleAtLeast } from '../lib/resou
 import { forbidden, parseId } from '../lib/errors.js';
 import {
   assertServiceWorkspaceRoom,
+  budgetCounts,
   isServiceSeatLimitRefusal,
   racedLimit,
+  seatRefusal,
+  serviceCharge,
   serviceFitsWorkspace,
 } from '../lib/workspaceLimits.js';
 import { visibleLabelIds } from './labels.js';
@@ -63,10 +66,12 @@ export const serviceTagRoutes: FastifyPluginAsync = async (app) => {
     // Validate every target id is one the caller is allowed to assign.
     // Operators skip these checks.
     const current = await getServiceTags(app.db, id);
-    // N17: every workspace the service is newly tagged into needs room for it.
-    // Answered before anything is written; `replaceServiceTags` repeats the
-    // rule when the seats are written.
-    await assertServiceWorkspaceRoom(app.db, input.workspaceIds.filter((w) => !current.workspaces.some((seat) => seat.id === w)));
+    // N17: every workspace the service is newly tagged into needs room for it
+    // — a slot, and room in its CPU and memory budgets for what the service
+    // holds. Answered before anything is written; `replaceServiceTags` repeats
+    // the rules when the seats are written.
+    const added = input.workspaceIds.filter((w) => !current.workspaces.some((seat) => seat.id === w));
+    await assertServiceWorkspaceRoom(app.db, added, { charge: { serviceId: id, next: serviceCharge(svc), counted: budgetCounts(svc) } });
     let workspaceIds = input.workspaceIds;
     let projectIds = input.projectIds;
     let labelIds = input.labelIds;
@@ -195,19 +200,25 @@ export async function replaceServiceTags(
       and(eq(serviceWorkspaces.serviceId, serviceId), notInArray(serviceWorkspaces.workspaceId, workspaceIds)),
     );
     if (workspaceIds.length > 0) {
-      // N17: a workspace at its service limit takes no new member. Only the
-      // target workspaces that have a limit are read — after the DELETE
-      // above, so this transaction holds the database's write lock — and the
-      // rule is then part of the INSERT: `service_id` is NULL when the
-      // workspace is full, its NOT NULL constraint refuses the statement, and
-      // the transaction with it. Two services joining one last slot cannot
-      // both pass. (The filter is repeated in JavaScript: a test double
-      // answers a SELECT without its WHERE clause.)
+      // N17: a workspace at its service limit takes no new member, and one
+      // with a CPU or memory budget takes none that does not fit it. Only the
+      // target workspaces that have a limit or a budget are read — after the
+      // DELETE above, so this transaction holds the database's write lock —
+      // and the rule is then part of the INSERT: `service_id` is NULL when
+      // the workspace is full, its NOT NULL constraint refuses the
+      // statement, and the transaction with it. Two services joining one
+      // last slot cannot both pass. (The filter is repeated in JavaScript: a
+      // test double answers a SELECT without its WHERE clause.)
       const withLimit = await tx
-        .select({ id: workspaces.id, maxServices: workspaces.maxServices })
+        .select({ id: workspaces.id, maxServices: workspaces.maxServices, maxCpuMilli: workspaces.maxCpuMilli, maxMemoryMb: workspaces.maxMemoryMb })
         .from(workspaces)
-        .where(and(inArray(workspaces.id, workspaceIds), gt(workspaces.maxServices, 0)));
-      const limited = new Set(withLimit.filter((w) => w.maxServices > 0).map((w) => w.id));
+        .where(
+          and(
+            inArray(workspaces.id, workspaceIds),
+            or(gt(workspaces.maxServices, 0), gt(workspaces.maxCpuMilli, 0), gt(workspaces.maxMemoryMb, 0)),
+          ),
+        );
+      const limited = new Set(withLimit.filter((w) => w.maxServices > 0 || w.maxCpuMilli > 0 || w.maxMemoryMb > 0).map((w) => w.id));
       await tx
         .insert(serviceWorkspaces)
         .values(
@@ -219,9 +230,13 @@ export async function replaceServiceTags(
           })),
         )
         .onConflictDoNothing()
-        .catch((err: unknown) => {
-          if (isServiceSeatLimitRefusal(err)) throw racedLimit('service');
-          throw err;
+        .catch(async (err: unknown) => {
+          if (!isServiceSeatLimitRefusal(err)) throw err;
+          // The service's row exists by now: read once more which workspace
+          // refused, and name it. When none does — the limit moved again —
+          // the answer stays the generic one.
+          await seatRefusal(db, serviceId, workspaceIds);
+          throw racedLimit('service');
         });
     }
 

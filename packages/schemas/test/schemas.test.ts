@@ -1267,10 +1267,17 @@ describe('service', () => {
       expect(ok(workspaceLimitsPatch, { maxServices: 25 })).toEqual({ maxServices: 25 });
       expect(ok(workspaceLimitsPatch, { maxDatabases: 0 })).toEqual({ maxDatabases: 0 });
       ok(workspaceLimitsPatch, { maxServices: 1_000_000, maxDatabases: 3, maxConcurrentDeploys: 64 });
+      expect(ok(workspaceLimitsPatch, { maxCpuMilli: 4_000, maxMemoryMb: 8_192 })).toEqual({ maxCpuMilli: 4_000, maxMemoryMb: 8_192 });
+      expect(ok(workspaceLimitsPatch, { maxMemoryMb: 0 })).toEqual({ maxMemoryMb: 0 });
+      ok(workspaceLimitsPatch, { maxCpuMilli: 100_000_000, maxMemoryMb: 4_194_304_000 });
       bad(workspaceLimitsPatch, { maxServices: -1 });
       bad(workspaceLimitsPatch, { maxDatabases: 2.5 });
       bad(workspaceLimitsPatch, { maxServices: 1_000_001 });
       bad(workspaceLimitsPatch, { maxConcurrentDeploys: 65 });
+      bad(workspaceLimitsPatch, { maxCpuMilli: 100_000_001 });
+      bad(workspaceLimitsPatch, { maxCpuMilli: 0.5 });
+      bad(workspaceLimitsPatch, { maxCpuMilli: -5 });
+      bad(workspaceLimitsPatch, { maxMemoryMb: 4_194_304_001 });
       bad(workspaceLimitsPatch, { maxServices: 5, other: 1 });
       const empty = workspaceLimitsPatch.safeParse({});
       expect(empty.success ? 'parsed' : empty.error.issues[0]?.message).toBe('nothing to update');

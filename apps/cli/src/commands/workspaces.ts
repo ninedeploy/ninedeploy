@@ -1,3 +1,4 @@
+import { InvalidOptionArgumentError } from 'commander';
 import type { NineDeployClient } from '@ninedeploy/sdk';
 import { c, spinner, table } from '../lib/format.js';
 
@@ -68,28 +69,52 @@ const ceiling = (max: number): string => (max > 0 ? String(max) : 'none');
 /** What `ninedeploy workspaces limits` prints for each limit. */
 const limit = (held: number, max: number): string => `${held} held, limit ${ceiling(max)}`;
 
+/** A CPU budget in cores with up to three decimals; a memory budget in MB below a GB and in GB from one up. */
+export const cpuText = (milli: number): string => `${Math.round(milli) / 1000} CPU`;
+export const memText = (mb: number): string => (mb >= 1024 ? `${Number((mb / 1024).toFixed(2))} GB` : `${mb} MB`);
+
+/** What `ninedeploy workspaces limits` prints for a budget: what the Docker services declare, the budget, and how many of them declare nothing. */
+const budget = (held: number, max: number, undeclared: number, text: (value: number) => string): string =>
+  `${text(held)} held, budget ${max > 0 ? text(max) : 'none'}${undeclared > 0 ? ` (${undeclared} ${undeclared === 1 ? 'service' : 'services'} without a limit)` : ''}`;
+
+/** Commander's parser for `--cpu <cores>`: a budget in CPU cores with up to three decimals, 0 for none. The API takes milli-CPU. */
+export function cpuBudgetOption(maxCores: number): (value: string) => number {
+  return (value: string): number => {
+    const cores = Number(value);
+    if (value.trim() === '' || !Number.isFinite(cores) || cores < 0 || cores > maxCores || Math.abs(cores * 1000 - Math.round(cores * 1000)) > 1e-6) {
+      throw new InvalidOptionArgumentError(`Not a number of CPU cores with up to three decimals, from 0 to ${maxCores}`);
+    }
+    return Math.round(cores * 1000);
+  };
+}
+
 /**
  * N17: a workspace's limits and what it holds now. With a `--services`,
- * `--databases` or `--concurrent-deploys` flag the limits are set first — an
- * instance operator's call; a flag left out keeps its value and 0 removes the
- * limit — and what is printed is the result.
+ * `--databases`, `--concurrent-deploys`, `--cpu` or `--memory` flag the limits
+ * are set first — an instance operator's call; a flag left out keeps its value
+ * and 0 removes the limit — and what is printed is the result. The CPU and
+ * memory budgets are what the workspace's Docker services may hold: each
+ * declared limit times the most containers the service can run.
  */
 export async function workspacesLimits(
   client: NineDeployClient,
   id: string,
-  opts: { services?: number; databases?: number; concurrentDeploys?: number } = {},
+  opts: { services?: number; databases?: number; concurrentDeploys?: number; cpuMilli?: number; memoryMb?: number } = {},
 ): Promise<void> {
   const wsId = Number.parseInt(id, 10);
   if (Number.isNaN(wsId)) {
     throw new Error('Workspace ID must be an integer');
   }
-  const setting = opts.services !== undefined || opts.databases !== undefined || opts.concurrentDeploys !== undefined;
+  const setting =
+    opts.services !== undefined || opts.databases !== undefined || opts.concurrentDeploys !== undefined || opts.cpuMilli !== undefined || opts.memoryMb !== undefined;
   const limits = await spinner(setting ? 'Setting workspace limits' : 'Fetching workspace limits', () =>
     setting
       ? client.workspaces.limits.set(wsId, {
           ...(opts.services !== undefined && { maxServices: opts.services }),
           ...(opts.databases !== undefined && { maxDatabases: opts.databases }),
           ...(opts.concurrentDeploys !== undefined && { maxConcurrentDeploys: opts.concurrentDeploys }),
+          ...(opts.cpuMilli !== undefined && { maxCpuMilli: opts.cpuMilli }),
+          ...(opts.memoryMb !== undefined && { maxMemoryMb: opts.memoryMb }),
         })
       : client.workspaces.limits.get(wsId),
   );
@@ -97,26 +122,31 @@ export async function workspacesLimits(
   console.log(`  Services:          ${limit(limits.services, limits.maxServices)}`);
   console.log(`  Databases:         ${limit(limits.databases, limits.maxDatabases)}`);
   console.log(`  Deploys at once:   ${limits.deploys} running, limit ${ceiling(limits.maxConcurrentDeploys)}`);
+  console.log(`  CPU budget:        ${budget(limits.cpuMilli, limits.maxCpuMilli, limits.cpuUndeclared, cpuText)}`);
+  console.log(`  Memory budget:     ${budget(limits.memoryMb, limits.maxMemoryMb, limits.memoryUndeclared, memText)}`);
 }
 
 /**
  * N17: the limits every workspace made afterwards starts with. With a
- * `--services`, `--databases` or `--concurrent-deploys` flag they are set
- * first — an instance operator's call; a flag left out keeps its value and 0
- * removes the limit — and what is printed is the result. No workspace that
- * exists changes.
+ * `--services`, `--databases`, `--concurrent-deploys`, `--cpu` or `--memory`
+ * flag they are set first — an instance operator's call; a flag left out keeps
+ * its value and 0 removes the limit — and what is printed is the result. No
+ * workspace that exists changes.
  */
 export async function workspacesDefaultLimits(
   client: NineDeployClient,
-  opts: { services?: number; databases?: number; concurrentDeploys?: number } = {},
+  opts: { services?: number; databases?: number; concurrentDeploys?: number; cpuMilli?: number; memoryMb?: number } = {},
 ): Promise<void> {
-  const setting = opts.services !== undefined || opts.databases !== undefined || opts.concurrentDeploys !== undefined;
+  const setting =
+    opts.services !== undefined || opts.databases !== undefined || opts.concurrentDeploys !== undefined || opts.cpuMilli !== undefined || opts.memoryMb !== undefined;
   const limits = await spinner(setting ? 'Setting the limits of new workspaces' : 'Fetching the limits of new workspaces', () =>
     setting
       ? client.workspaces.defaultLimits.set({
           ...(opts.services !== undefined && { maxServices: opts.services }),
           ...(opts.databases !== undefined && { maxDatabases: opts.databases }),
           ...(opts.concurrentDeploys !== undefined && { maxConcurrentDeploys: opts.concurrentDeploys }),
+          ...(opts.cpuMilli !== undefined && { maxCpuMilli: opts.cpuMilli }),
+          ...(opts.memoryMb !== undefined && { maxMemoryMb: opts.memoryMb }),
         })
       : client.workspaces.defaultLimits.get(),
   );
@@ -124,6 +154,8 @@ export async function workspacesDefaultLimits(
   console.log(`  Services:          limit ${ceiling(limits.maxServices)}`);
   console.log(`  Databases:         limit ${ceiling(limits.maxDatabases)}`);
   console.log(`  Deploys at once:   limit ${ceiling(limits.maxConcurrentDeploys)}`);
+  console.log(`  CPU budget:        budget ${limits.maxCpuMilli > 0 ? cpuText(limits.maxCpuMilli) : 'none'}`);
+  console.log(`  Memory budget:     budget ${limits.maxMemoryMb > 0 ? memText(limits.maxMemoryMb) : 'none'}`);
 }
 
 const USAGE_COLUMNS = ['id', 'name', 'deploys', 'cpuHours', 'memGbHours', 'diskGbHours', 'egressGb', 'requests'];

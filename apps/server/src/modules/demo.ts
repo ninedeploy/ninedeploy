@@ -15,7 +15,7 @@ import { audit } from '../lib/audit.js';
 import { decrypt } from '../lib/crypto.js';
 import { purgeProjectEnvVars } from './projects.js';
 import { defaultWorkspaceIdsForUser } from './serviceTags.js';
-import { assertServiceWorkspaceRoom } from '../lib/workspaceLimits.js';
+import { assertServiceWorkspaceRoom, serviceCharge } from '../lib/workspaceLimits.js';
 
 /**
  * The single demo payload: one real, deployable service built from a pinned
@@ -163,15 +163,19 @@ export const demoRoutes: FastifyPluginAsync = async (app) => {
             publishedPort: DEMO.publishedPort,
             status: 'idle',
             cpuShares: 512,
+            // The demo declares both limits, so it fits a workspace that has a
+            // CPU or a memory budget (N17) without asking anything of its user.
+            cpuLimitMilli: 500,
             memLimitMb: 512,
           })
           .returning();
         service = inserted!;
-        // N17: a workspace at its service limit takes no demo service either.
+        // N17: a workspace at its service limit takes no demo service either,
+        // and one with a CPU or memory budget takes it only while it fits.
         // Asked after the INSERT: it holds the database's write lock for this
-        // transaction, so the count cannot move before the seats are written,
-        // and a refusal rolls the service back with everything else.
-        await assertServiceWorkspaceRoom(tx, wsIds);
+        // transaction, so neither can move before the seats are written, and
+        // a refusal rolls the service back with everything else.
+        await assertServiceWorkspaceRoom(tx, wsIds, { charge: { serviceId: service.id, next: serviceCharge(service), counted: true } });
 
         // The repo ships a root Dockerfile (multi-stage, EXPOSE 3000, its own
         // /api/health healthcheck) — build exactly that.

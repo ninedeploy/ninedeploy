@@ -7,15 +7,16 @@ import { useAuth } from '../../lib/auth.js';
 import { useT } from '../../lib/i18n.js';
 import { useToast } from '../../components/Toast.js';
 import { Button, Card, CardBody } from '../../components/ui.js';
+import { cpuText, memText } from './budgetText.js';
 import { LimitsEditorModal, type LimitsInput } from './LimitsEditorModal.js';
 
-/** One limit of a workspace that does not exist yet: a label and the ceiling, or that there is none. */
-function Ceiling({ label, max }: { label: string; max: number }) {
+/** One limit of a workspace that does not exist yet: a label and the ceiling, or that there is none. `text` turns a budget into what is shown. */
+function Ceiling({ label, max, text = String }: { label: string; max: number; text?: (value: number) => string }) {
   const t = useT();
   return (
     <div className="flex items-center justify-between gap-3 text-xs">
       <dt className="text-slate-400">{label}</dt>
-      <dd className="font-medium text-slate-200">{max > 0 ? t('Up to {max}', { max }) : t('No limit')}</dd>
+      <dd className="font-medium text-slate-200">{max > 0 ? t('Up to {max}', { max: text(max) }) : t('No limit')}</dd>
     </div>
   );
 }
@@ -61,6 +62,8 @@ export function WorkspaceDefaultLimitsCard() {
           <Ceiling label={t('Services')} max={view.maxServices} />
           <Ceiling label={t('Databases')} max={view.maxDatabases} />
           <Ceiling label={t('Deploys at once')} max={view.maxConcurrentDeploys} />
+          <Ceiling label={t('CPU budget')} max={view.maxCpuMilli} text={cpuText} />
+          <Ceiling label={t('Memory budget')} max={view.maxMemoryMb} text={memText} />
         </dl>
         <p className="text-xs text-slate-500">
           {t('Every workspace made from now on starts with these limits, the personal one of a new sign-in included. Workspaces that exist keep their own.')}

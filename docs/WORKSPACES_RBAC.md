@@ -195,11 +195,12 @@ seat role. Tell guests before you roll back. See [ROLLBACK.md](./ROLLBACK.md).
 
 ### 2.4 Workspace limits
 
-An instance operator may give a workspace three limits (**Workspaces →
+An instance operator may give a workspace limits (**Workspaces →
 Workspace limits** on the page, or `ninedeploy workspaces limits <id>`): the
-**services** it holds, the **databases** in its projects, and how many of its
-**deploys** run at once. A limit of `0` — the default — means none, so an
-upgrade changes nothing until an operator sets one.
+**services** it holds, the **databases** in its projects, how many of its
+**deploys** run at once, and the **CPU** and **memory** its Docker services
+may hold. A limit of `0` — the default — means none, so an upgrade changes
+nothing until an operator sets one.
 
 - The limits hold for everyone, operators included. A workspace never holds
   more than its limit, unless an operator lowers a limit under what it already
@@ -230,6 +231,29 @@ upgrade changes nothing until an operator sets one.
   in reads the default (`GET /v1/workspaces/default-limits`); a workspace
   that exists keeps its own limits.
 
+**CPU and memory budgets** are two more limits of the same kind, in cores and
+megabytes on the page and the CLI (`--cpu <cores>`, `--memory <mb>`), in
+milli-CPU and MB in the API (`maxCpuMilli`, `maxMemoryMb`). What a workspace
+holds against one is what each Docker service tagged into it declares — its
+limit — times the most containers it can run at once (its replicas, and the
+autoscaler's ceiling).
+
+- A service joins a workspace that has a budget only while it fits, and a
+  change that raises what a service holds — a limit, its replicas, its
+  autoscale ceiling — only while there is room: 409 `workspace_limit_reached`
+  before anything is written, with the figures in the message. A change that
+  lowers or keeps a charge is never refused.
+- A service with no limit declared could take anything. It does not join a
+  workspace that has a budget for it, and a limit is not cleared in one.
+  Declaring a limit where there was none is never refused: it only lowers
+  what the service could take.
+- An operator may set a budget on a workspace whose services declare none.
+  The card then counts them ("2 services declare no limit"), and nothing joins
+  or grows in that budget until they declare limits that fit.
+- Not counted: ephemeral pull-request previews, compose stacks, PM2 services
+  (the panel cannot read their limits) and databases (they cannot declare
+  limits at creation). The card says so.
+
 **A workspace's usage** (**Workspaces → Usage** on the page, or `ninedeploy
 workspaces usage <id>`; `GET /v1/workspaces/:id/usage?days=N`) is what the
 services tagged into the workspace used in the window — CPU in core-hours,
@@ -243,7 +267,7 @@ cost is the instance's, not the workspace's: only an instance operator gets
 `--csv`) carries a `cost` column.
 
 Not covered: a service tagged into no workspace, a database with no project,
-CPU and memory, storage and backups. These are the
+databases in the CPU and memory budgets, storage and backups. These are the
 next slices of N17 in
 [the November work plan](plans/PROJECT_REVIEW_2026-11-16.md).
 

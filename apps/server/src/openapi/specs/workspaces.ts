@@ -51,12 +51,13 @@ export const workspacesSpecs: RouteSpecMap = {
     summary: "The workspace's limits and what it holds now",
     tag: 'workspaces',
     description:
-      'N17. Each limit is 0 = none. `services` counts the services tagged into the workspace and `databases` those in its projects — ephemeral PR previews and their database copies are not counted — and `deploys` the building or deploying deploys of its services right now.',
+      'N17. Each limit is 0 = none. `services` counts the services tagged into the workspace and `databases` those in its projects — ephemeral PR previews and their database copies are not counted — and `deploys` the building or deploying deploys of its services right now. `maxCpuMilli` and `maxMemoryMb` are budgets: `cpuMilli` and `memoryMb` are what the Docker services in the workspace hold against them (each declared limit times the most containers the service can run), and `cpuUndeclared` and `memoryUndeclared` count the Docker services that declare no limit — while there is one, nothing joins or grows in that budget.',
     floor: 'viewer',
     responseType: 'WorkspaceLimits',
     mcp: {
       name: 'get_workspace_limits',
-      description: 'Workspace limits (services, databases, deploys at once; 0 = none) and what the workspace holds now. Read-only: an operator sets them from the panel or the CLI.',
+      description:
+        'Workspace limits (services, databases, deploys at once, and the CPU and memory budgets; 0 = none) and what the workspace holds against each, with how many Docker services declare no limit. Read-only: an operator sets them from the panel or the CLI.',
       readOnly: true,
     },
   },
@@ -64,7 +65,7 @@ export const workspacesSpecs: RouteSpecMap = {
     summary: "Set a workspace's limits",
     tag: 'workspaces',
     description:
-      'N17. A field left out keeps its value; 0 removes the limit. The limits hold for every caller, operators included: a service joins the workspace, a database is filed in one of its projects and a deploy of its services starts only while the workspace is under them (409 `workspace_limit_reached`). A limit may be set below what the workspace holds; nothing new is admitted there until it is under the limit again. Audited workspace.limits.set.',
+      'N17. A field left out keeps its value; 0 removes the limit. The limits hold for every caller, operators included: a service joins the workspace, a database is filed in one of its projects and a deploy of its services starts only while the workspace is under them (409 `workspace_limit_reached`). The budgets are in milli-CPU and MB: a Docker service holds its declared limit times the most containers it can run, a service with no limit declared joins no workspace that has a budget for it, and a change that raises a charge needs room. A limit may be set below what the workspace holds; nothing new is admitted there until it is under the limit again. Audited workspace.limits.set.',
     floor: 'operator',
     body: workspaceLimitsPatch,
     responseType: 'WorkspaceLimits',
@@ -79,7 +80,8 @@ export const workspacesSpecs: RouteSpecMap = {
     responseType: 'WorkspaceDefaultLimits',
     mcp: {
       name: 'get_workspace_default_limits',
-      description: 'The limits (services, databases, deploys at once; 0 = none) that every new workspace starts with. Read-only: an operator sets them from the panel or the CLI.',
+      description:
+        'The limits (services, databases, deploys at once, and the CPU and memory budgets; 0 = none) that every new workspace starts with. Read-only: an operator sets them from the panel or the CLI.',
       readOnly: true,
     },
   },

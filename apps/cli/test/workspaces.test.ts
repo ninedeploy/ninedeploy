@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NineDeployClient } from '@ninedeploy/sdk';
 import {
-  workspacesList, workspacesGet, workspacesCreate, workspacesDelete, workspacesLimits, workspacesDefaultLimits, workspacesUsage,
+  workspacesList, workspacesGet, workspacesCreate, workspacesDelete, workspacesLimits, workspacesDefaultLimits, workspacesUsage, cpuBudgetOption,
 } from '../src/commands/workspaces.js';
 
 describe('CLI workspaces commands', () => {
@@ -33,6 +33,12 @@ describe('CLI workspaces commands', () => {
       services: 8,
       databases: 1,
       deploys: 2,
+      maxCpuMilli: 4000,
+      cpuMilli: 2500,
+      cpuUndeclared: 1,
+      maxMemoryMb: 0,
+      memoryMb: 0,
+      memoryUndeclared: 1,
     };
 
     it('reads the limits and what the workspace holds, and says "none" for a limit of 0', async () => {
@@ -43,14 +49,26 @@ describe('CLI workspaces commands', () => {
       expect(logSpy).toHaveBeenCalledWith('  Services:          8 held, limit 10');
       expect(logSpy).toHaveBeenCalledWith('  Databases:         1 held, limit none');
       expect(logSpy).toHaveBeenCalledWith('  Deploys at once:   2 running, limit 2');
+      expect(logSpy).toHaveBeenCalledWith('  CPU budget:        2.5 CPU held, budget 4 CPU (1 service without a limit)');
+      expect(logSpy).toHaveBeenCalledWith('  Memory budget:     0 MB held, budget none (1 service without a limit)');
     });
 
     it('sets only the limits whose flag was given, and prints the result', async () => {
-      vi.mocked(fakeClient.workspaces.limits.set).mockResolvedValueOnce({ ...view, maxServices: 12, maxDatabases: 3 });
-      await workspacesLimits(fakeClient, '7', { services: 12, databases: 3 });
-      expect(fakeClient.workspaces.limits.set).toHaveBeenCalledWith(7, { maxServices: 12, maxDatabases: 3 });
+      vi.mocked(fakeClient.workspaces.limits.set).mockResolvedValueOnce({ ...view, maxServices: 12, maxDatabases: 3, maxCpuMilli: 4000, cpuUndeclared: 0, maxMemoryMb: 8192, memoryUndeclared: 2 });
+      await workspacesLimits(fakeClient, '7', { services: 12, databases: 3, cpuMilli: 4000, memoryMb: 8192 });
+      expect(fakeClient.workspaces.limits.set).toHaveBeenCalledWith(7, { maxServices: 12, maxDatabases: 3, maxCpuMilli: 4000, maxMemoryMb: 8192 });
       expect(logSpy).toHaveBeenCalledWith('  Services:          8 held, limit 12');
       expect(logSpy).toHaveBeenCalledWith('  Databases:         1 held, limit 3');
+      expect(logSpy).toHaveBeenCalledWith('  CPU budget:        2.5 CPU held, budget 4 CPU');
+      expect(logSpy).toHaveBeenCalledWith('  Memory budget:     0 MB held, budget 8 GB (2 services without a limit)');
+    });
+
+    it('--cpu takes cores with up to three decimals and refuses anything else', () => {
+      const parse = cpuBudgetOption(100_000);
+      expect(['0', '0.5', '2', '2.3', '12.345', '100000'].map(parse)).toEqual([0, 500, 2000, 2300, 12345, 100_000_000]);
+      for (const bad of ['x', '-1', '1.2345', '100001', '']) {
+        expect(() => parse(bad)).toThrow('Not a number of CPU cores with up to three decimals, from 0 to 100000');
+      }
     });
 
     it('rejects an invalid workspace id before any request', async () => {
@@ -60,7 +78,7 @@ describe('CLI workspaces commands', () => {
   });
 
   describe('default-limits', () => {
-    const none = { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0 };
+    const none = { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0 };
 
     it('reads the limits a new workspace starts with, and says "none" for 0', async () => {
       vi.mocked(fakeClient.workspaces.defaultLimits.get).mockResolvedValueOnce({ ...none, maxServices: 10 });
@@ -71,15 +89,19 @@ describe('CLI workspaces commands', () => {
       expect(logSpy).toHaveBeenCalledWith('  Services:          limit 10');
       expect(logSpy).toHaveBeenCalledWith('  Databases:         limit none');
       expect(logSpy).toHaveBeenCalledWith('  Deploys at once:   limit none');
+      expect(logSpy).toHaveBeenCalledWith('  CPU budget:        budget none');
+      expect(logSpy).toHaveBeenCalledWith('  Memory budget:     budget none');
     });
 
     it('sets only the limits whose flag was given, and prints the result', async () => {
-      vi.mocked(fakeClient.workspaces.defaultLimits.set).mockResolvedValueOnce({ ...none, maxDatabases: 3, maxConcurrentDeploys: 2 });
-      await workspacesDefaultLimits(fakeClient, { databases: 3, concurrentDeploys: 2 });
-      expect(fakeClient.workspaces.defaultLimits.set).toHaveBeenCalledWith({ maxDatabases: 3, maxConcurrentDeploys: 2 });
+      vi.mocked(fakeClient.workspaces.defaultLimits.set).mockResolvedValueOnce({ ...none, maxDatabases: 3, maxConcurrentDeploys: 2, maxCpuMilli: 4000, maxMemoryMb: 2048 });
+      await workspacesDefaultLimits(fakeClient, { databases: 3, concurrentDeploys: 2, cpuMilli: 4000, memoryMb: 2048 });
+      expect(fakeClient.workspaces.defaultLimits.set).toHaveBeenCalledWith({ maxDatabases: 3, maxConcurrentDeploys: 2, maxCpuMilli: 4000, maxMemoryMb: 2048 });
       expect(fakeClient.workspaces.defaultLimits.get).not.toHaveBeenCalled();
       expect(logSpy).toHaveBeenCalledWith('  Databases:         limit 3');
       expect(logSpy).toHaveBeenCalledWith('  Deploys at once:   limit 2');
+      expect(logSpy).toHaveBeenCalledWith('  CPU budget:        budget 4 CPU');
+      expect(logSpy).toHaveBeenCalledWith('  Memory budget:     budget 2 GB');
     });
   });
 

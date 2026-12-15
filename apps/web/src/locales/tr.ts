@@ -6728,6 +6728,16 @@ export const TR: Readonly<Record<string, string>> = {
   'Whole number; 0 for no limit.': 'Tam sayı; sınır yok için 0.',
   'Whole number from 0 to {max}.': '0 ile {max} arasında tam sayı.',
   'A limit below what the workspace already holds is allowed: nothing new is added until the workspace is under it.': 'Workspace\'in elinde olandan düşük bir sınır kabul edilir: workspace altına inene kadar yenisi eklenmez.',
+  // Workspaces — CPU and memory budgets (N17)
+  'Max CPU': 'En fazla CPU',
+  'Cores, up to three decimals; 0 for no budget.': 'Çekirdek; en fazla üç ondalık basamak; bütçe yok için 0.',
+  'Max memory': 'En fazla bellek',
+  'Megabytes; 0 for no budget.': 'Megabayt; bütçe yok için 0.',
+  'CPU budget': 'CPU bütçesi',
+  'Memory budget': 'Bellek bütçesi',
+  'One service declares no limit — nothing new is added until it has one.': 'Bir servis sınır bildirmemiş — sınır bildirene kadar yeni bir şey eklenmez.',
+  '{count} services declare no limit — nothing new is added until they have one.': '{count} servis sınır bildirmemiş — sınır bildirene kadar yeni bir şey eklenmez.',
+  'The CPU and memory budgets count what each Docker service declares, times the most containers it can run. Compose stacks, PM2 services and databases are not counted.': 'CPU ve bellek bütçeleri her Docker servisinin bildirdiği sınırı, çalışabileceği en fazla kapsayıcı sayısıyla çarparak sayar. Compose yığınları, PM2 servisleri ve veritabanları sayılmaz.',
   // Workspaces — usage (N17)
   'Usage': 'Kullanım',
   'No service is in this workspace yet.': 'Bu workspace\'te henüz servis yok.',
