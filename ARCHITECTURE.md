@@ -660,7 +660,12 @@ is joined, between its creation and its start, to the project's own bridge
 services reach it as `http://<slug>:<port>` and nothing else can. Its own
 bridge stays its door to the proxy, the databases and the internet: the join
 carries a lower gateway priority, so the container's default route does not
-move. A preview never joins, and a service on a node does not join yet.
+move. A preview never joins.
+On a node (`lib/nodeProjectNetwork.ts`) the pipeline makes each project's bridge
+there, and the agent joins every container of the generation under the service's
+slug before it starts (`docker.runSpec` carries the named join; capability
+`docker.networkAlias`); a node whose agent is older joins nothing, and the deploy
+log says to update the agent.
 
 Per domain: www → apex and custom redirects, response headers, basicAuth,
 `ipAllowList`, `rateLimit`, sticky sessions, panel sign-in (forward auth),

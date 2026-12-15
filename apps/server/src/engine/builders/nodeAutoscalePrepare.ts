@@ -7,6 +7,7 @@ import type { NodeFileMount } from '../../lib/serviceFiles.js';
 import type { NodeVolumeAttachment } from '../../lib/remoteVolumes.js';
 import { replicaNames } from '../dockerNames.js';
 import { runSpecParams } from './remoteRun.js';
+import type { NodeProjectJoin } from '../../lib/nodeProjectNetwork.js';
 
 type PrepareClient = {
   fence(input: { requestId: string; serviceId: number; revision: number; timeoutMs: number; deploymentWatermark: number }): Promise<unknown>;
@@ -20,6 +21,8 @@ export async function prepareNodeAutoscaleCapacity(client: PrepareClient, input:
   attachments?: readonly NodeVolumeAttachment[]; files?: readonly NodeFileMount[]; runtimeOptions?: ServiceRuntimeOptions | null; extraNetworks?: readonly string[];
   /** X4: the service's own bridge on the node (`nd-svc-<slug>`); absent = the node's shared network. */
   network?: string;
+  /** X4: the project's private networks, joined under the service's slug before the start — spare capacity too, so a replica the autoscaler starts later is on them. */
+  projectNetworks?: readonly NodeProjectJoin[];
 }): Promise<{ serving: Array<{ id: string; name: string }>; capacity: Array<{ id: string; name: string }>; replicas: number }> {
   const { service, owner } = input, cfg = autoscaleConfig.parse(service.autoscale);
   if (service.type !== 'docker' || service.orchestrator === 'swarm' || service.serverId !== owner.serverId || service.id !== owner.serviceId ||
@@ -41,7 +44,8 @@ export async function prepareNodeAutoscaleCapacity(client: PrepareClient, input:
     const spec = runSpecParams(service, { name, image: input.imageId, envFile: input.envFile, envFileName: base, deploymentId: owner.deploymentId,
       volumes, ...(index === 0 && service.publishedPort && service.port ? { publish: `${service.publishedPort}:${service.port}` } : {}),
       ...(index === 0 ? { ports } : {}), fileMounts: input.files, runtimeOptions: input.runtimeOptions, network: input.network });
-    if (input.extraNetworks?.length) spec.extraNetworks = [...input.extraNetworks];
+    const extraNetworks: unknown[] = [...(input.extraNetworks ?? []), ...(input.projectNetworks ?? []).map(join => ({ network: join.network, alias: join.alias }))];
+    if (extraNetworks.length) spec.extraNetworks = extraNetworks;
     parseRunSpec(spec);
     return spec;
   });

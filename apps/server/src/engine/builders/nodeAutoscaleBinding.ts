@@ -5,6 +5,7 @@ import { beginNodeDeploymentPreparation, completeNodeDeploymentPreparation } fro
 import { prepareNodeAutoscaleDeployment } from './nodeAutoscaleDeployment.js';
 import type { AgentCall } from './remoteDocker.js';
 import type { BuildContext } from '../types.js';
+import type { NodeProjectJoin } from '../../lib/nodeProjectNetwork.js';
 
 /** Bind the ordered builder seam to its durable deployment owner and journal. */
 export function bindNodeAutoscalePreparation(input: { db: DB; owner: DeploymentRuntimeOwner; agent: AgentCall;
@@ -15,7 +16,7 @@ export function bindNodeAutoscalePreparation(input: { db: DB; owner: DeploymentR
     await authority.check(); input.signal?.throwIfAborted(); };
   const client = createNodeRuntimeMutationClient(input.db, owner.serverId, { checkpoint, signal: input.signal, onLine: input.log });
   return async (runtime: { service: BuildContext['service']; deploymentId: number; image: string; env: Record<string, string>;
-    volumeAttachments: NonNullable<BuildContext['volumeAttachments']>; files: NonNullable<BuildContext['nodeFiles']>; network?: string }) => {
+    volumeAttachments: NonNullable<BuildContext['volumeAttachments']>; files: NonNullable<BuildContext['nodeFiles']>; network?: string; projectNetworks?: readonly NodeProjectJoin[] }) => {
     await checkpoint();
     if (runtime.deploymentId !== owner.deploymentId || runtime.service.id !== owner.serviceId || runtime.service.serverId !== owner.serverId) {
       throw new Error('Node preparation binding owner changed');
@@ -28,7 +29,7 @@ export function bindNodeAutoscalePreparation(input: { db: DB; owner: DeploymentR
     await checkpoint();
     const result = await prepareNodeAutoscaleDeployment({ service: runtime.service, owner, image: runtime.image, creationWatermark: watermark,
       env: runtime.env, attachments: runtime.volumeAttachments, files: runtime.files, extraNetworks: input.extraNetworks, databaseNetworkIdentities: input.databaseNetworkIdentities,
-      network: runtime.network,
+      network: runtime.network, projectNetworks: runtime.projectNetworks,
       agent: input.agent, client, sealed, checkpoint, log: input.log,
       journal: { begin: spec => beginNodeDeploymentPreparation(input.db, owner, spec), complete: targets => completeNodeDeploymentPreparation(input.db, owner, targets) } });
     return result.runtime;

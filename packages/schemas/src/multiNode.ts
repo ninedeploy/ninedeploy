@@ -101,6 +101,8 @@ export const MULTI_NODE_CAPABILITIES = [
   'db.standby',
   // N13: a dump of the application database alone over `db.dump` (`scope: 'application'`), for a preview copy of a MySQL or MariaDB database that runs on a node
   'db.dump.scope',
+  // X4: `docker.runSpec` takes an `{ network, alias }` in its `extraNetworks` — a project's private network on a node, joined under the service's slug.
+  'docker.networkAlias',
 ] as const;
 export const multiNodeCapability = z.enum(MULTI_NODE_CAPABILITIES);
 export type MultiNodeCapability = z.infer<typeof multiNodeCapability>;

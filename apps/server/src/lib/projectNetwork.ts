@@ -1,8 +1,8 @@
 /**
  * A project's private network (X4).
  *
- * Off by default. On, every Docker service of the project on the panel host
- * joins a second bridge, `nd-proj-<project slug>`, where its process starts,
+ * Off by default. On, every Docker service of the project joins a second
+ * bridge, `nd-proj-<project slug>`, where its process starts,
  * under an alias that is the service's slug — so `http://<service slug>:<port>`
  * reaches it from the project's other services, and from nowhere else. The
  * service's own bridge (`nd-svc-<slug>`, `lib/serviceBridge.ts`) stays its
@@ -22,8 +22,8 @@
  * service of the project is deleted and nothing else runs on it, and the
  * Doctor names one whose project is gone or has the network off.
  *
- * Services on a node do not join yet: only `docker.runSpec` names a network
- * there and its extra networks carry no alias.
+ * Services on a node join too, through the agent that starts them
+ * (`lib/nodeProjectNetwork.ts`): only `docker.runSpec` names a network there.
  */
 import { and, eq } from 'drizzle-orm';
 import { type DB, projects, serviceProjects } from '@ninedeploy/db';
@@ -49,15 +49,18 @@ export async function privateNetworkProjects(db: DB, serviceId: number): Promise
 }
 
 /**
- * The bridges a deployment joins. Never a preview's — an ephemeral one or a
- * kept fork: it must not reach the parent's services — nor a node service's,
- * nor a service another builder than the local docker one runs.
+ * The project slugs a deployment joins the networks of. Never a preview's —
+ * an ephemeral one or a kept fork: it must not reach the parent's services —
+ * nor a service another builder than the docker one runs. On the panel host
+ * the docker builder joins each bridge as it starts a container; on a node
+ * the pipeline makes each bridge there and the agent joins the container
+ * (`lib/nodeProjectNetwork.ts`).
  */
 export async function deploymentProjectNetworks(
   db: DB,
-  service: { id: number; type: string; serverId: number | null; isEphemeralPreview: boolean | null; previewParentServiceId: number | null },
+  service: { id: number; type: string; isEphemeralPreview: boolean | null; previewParentServiceId: number | null },
 ): Promise<string[]> {
-  if (service.serverId != null || service.type !== 'docker' || service.isEphemeralPreview === true || service.previewParentServiceId != null) return [];
+  if (service.type !== 'docker' || service.isEphemeralPreview === true || service.previewParentServiceId != null) return [];
   return privateNetworkProjects(db, service.id);
 }
 

@@ -621,6 +621,26 @@ describe('0.16 T4: fan-out runs what the primary runs (D1) and ships what it bui
     expect(agentMocks.agentOp.mock.calls.find((c) => c[1] === 5 && c[2] === 'docker.runSpec')![3]).toMatchObject({ image: 'ninedeploy/web:abc1234-b9', network: 'nd-svc-web' });
   });
 
+  it("X4: a target joins the project's private network on its node too, under the service's slug; a node that cannot join under a name starts as before and says so", async () => {
+    const log = vi.fn(), target = () => dbWithTargets([{ serverId: 5, runtimeId: null }]);
+    const context = { service: svc, deploymentId: 9, image: 'nginx:1.25', env: {}, primaryServerId: null, projectNetworks: ['shop'] };
+
+    answer(CAPS_ALL.replace('"image.manage"', '"image.manage","docker.networkAlias"'));
+    const joined = await deployToTargets(target() as never, context as never, log);
+    expect(joined[0]).toMatchObject({ ok: true });
+    expect(agentMocks.agentOp.mock.calls.filter((c) => c[2] === 'docker.networkCreate').map((c) => c[3])).toEqual(expect.arrayContaining([{ name: 'nd-proj-shop', driver: 'bridge' }]));
+    expect(agentMocks.agentOp.mock.calls.find((c) => c[2] === 'docker.runSpec')![3]).toMatchObject({ name: 'web-t5-9', network: 'nd-svc-web', extraNetworks: [{ network: 'nd-proj-shop', alias: 'web' }] });
+
+    vi.clearAllMocks();
+    log.mockClear();
+    answer(CAPS_ALL);
+    const older = await deployToTargets(target() as never, context as never, log);
+    expect(older[0]).toMatchObject({ ok: true });
+    expect(agentMocks.agentOp.mock.calls.filter((c) => c[2] === 'docker.networkCreate').map((c) => (c[3] as { name: string }).name)).not.toContain('nd-proj-shop');
+    expect(agentMocks.agentOp.mock.calls.find((c) => c[2] === 'docker.runSpec')![3]).not.toHaveProperty('extraNetworks');
+    expect(log.mock.calls.map((c) => String(c[0]))).toContainEqual(expect.stringContaining("the service is not joined to its project's private network"));
+  });
+
   it("X4: a target starts on the service's own bridge on its node, the proxy having been put on it; a target that cannot make the bridge keeps the shared network", async () => {
     answer(CAPS_ALL);
     let poolsFull = false;

@@ -9,7 +9,7 @@
  * row may touch it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDb, runMigrations, users, servers, services, serviceTargets } from '@ninedeploy/db';
+import { createDb, runMigrations, users, servers, services, serviceTargets, projects, serviceProjects, workspaces } from '@ninedeploy/db';
 import { asUser, buildTestApp } from './helpers.js';
 import { servicesRoutes } from '../src/modules/services.js';
 
@@ -105,6 +105,80 @@ describe("a node service's bridge leaves the node with the service", () => {
 
   it('a node that does not answer keeps the delete from failing', async () => {
     vi.clearAllMocks(); asked = [];
+    node.agentOp.mockRejectedValue(new Error('connect ECONNREFUSED'));
+
+    const response = await (await app()).inject({ method: 'DELETE', url: '/1', headers: asUser() });
+
+    expect(response.statusCode).toBe(204);
+  });
+});
+
+/**
+ * X4: a project's bridge leaves the node with the service too
+ * (lib/nodeProjectNetwork.ts `removeNodeProjectBridges`) — after the service's
+ * own bridge, on the nodes the service leaves, and only for a service of a
+ * project with its private network on.
+ */
+describe("a project's bridge leaves the node with the service", () => {
+  /** A project with its private network on, the service in it. */
+  const privateProject = async () => {
+    await c.db.insert(workspaces).values({ name: 'W', slug: 'w', ownerId: 1 });
+    await c.db.insert(projects).values({ id: 3, workspaceId: 1, name: 'Shop', slug: 'shop', privateNetwork: true });
+    await c.db.insert(serviceProjects).values({ projectId: 3, serviceId: 1 });
+  };
+  const projectRms = () => asked.filter(([, op, params]) => op === 'docker.networkRm' && (params as { name: string }).name === 'nd-proj-shop');
+
+  it('deleting the service takes it off every node it ran on, after each service bridge', async () => {
+    await privateProject();
+    await c.db.insert(serviceTargets).values({ serviceId: 1, serverId: 5, runtimeId: null });
+
+    const response = await (await app()).inject({ method: 'DELETE', url: '/1', headers: asUser() });
+
+    expect(response.statusCode).toBe(204);
+    expect(projectRms()).toEqual([[4, 'docker.networkRm', { name: 'nd-proj-shop' }], [5, 'docker.networkRm', { name: 'nd-proj-shop' }]]);
+    for (const serverId of [4, 5]) {
+      const rms = asked.filter(([id, op]) => id === serverId && op === 'docker.networkRm').map(([, , params]) => (params as { name: string }).name);
+      expect(rms).toEqual(['nd-svc-web', 'nd-proj-shop']);
+    }
+    expect(opsOn(6)).toEqual([]);
+  });
+
+  it('moving the service to another node takes it off the node it leaves, and asks nothing of the node it moves to', async () => {
+    await privateProject();
+
+    const response = await (await app()).inject({ method: 'PATCH', url: '/1', headers: asUser(), payload: { serverId: 5 } });
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(projectRms()).toEqual([[4, 'docker.networkRm', { name: 'nd-proj-shop' }]]);
+    expect(opsOn(4).filter((op) => op === 'docker.networkRm')).toHaveLength(2);
+    expect(opsOn(5)).not.toContain('docker.networkRm');
+  });
+
+  it('dropping a fan-out target takes it off that node; a target that stays keeps it', async () => {
+    await privateProject();
+    await c.db.insert(serviceTargets).values([{ serviceId: 1, serverId: 5, runtimeId: null }, { serviceId: 1, serverId: 6, runtimeId: null }]);
+
+    const response = await (await app()).inject({ method: 'PATCH', url: '/1/targets', headers: asUser(), payload: { serverIds: [6] } });
+
+    expect(response.statusCode).toBe(200);
+    expect(projectRms()).toEqual([[5, 'docker.networkRm', { name: 'nd-proj-shop' }]]);
+    expect(opsOn(6)).not.toContain('docker.networkRm');
+    expect(opsOn(4)).not.toContain('docker.networkRm');
+  });
+
+  it('a project with its network off names no bridge, on any exit', async () => {
+    await c.db.insert(workspaces).values({ name: 'W', slug: 'w', ownerId: 1 });
+    await c.db.insert(projects).values({ id: 3, workspaceId: 1, name: 'Shop', slug: 'shop', privateNetwork: false });
+    await c.db.insert(serviceProjects).values({ projectId: 3, serviceId: 1 });
+
+    const response = await (await app()).inject({ method: 'DELETE', url: '/1', headers: asUser() });
+
+    expect(response.statusCode).toBe(204);
+    expect(projectRms()).toEqual([]);
+  });
+
+  it('a node that does not answer keeps the delete from failing', async () => {
+    await privateProject();
     node.agentOp.mockRejectedValue(new Error('connect ECONNREFUSED'));
 
     const response = await (await app()).inject({ method: 'DELETE', url: '/1', headers: asUser() });

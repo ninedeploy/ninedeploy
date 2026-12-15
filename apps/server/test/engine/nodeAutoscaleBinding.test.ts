@@ -79,3 +79,37 @@ it('passes the builder image through the real bound preparation without legacy c
   expect(agent.mock.calls.map(call => call[0])).not.toContain('docker.runEnv');
   expect(agent.mock.calls.map(call => call[0])).not.toContain('docker.runSpec');
 });
+
+it("X4: the generation's project joins reach the node's prepare request", async () => {
+  const service = (await c.db.query.services.findFirst())!;
+  const admission = await claimNodeDeploymentAttempt(c.db, 9, service, '{}');
+  if (!admission.claimed) throw Error('Missing deployment owner');
+  const imageId = `sha256:${'f'.repeat(64)}`;
+  const agent = vi.fn(async (op: string, params: Record<string, unknown>) => {
+    if (op === 'agent.ping') return { exitCode: 0, lines: [`ND-AGENT ${JSON.stringify({ version: '0.24.0', caps: [...caps, 'docker.networkAlias'] })}`] };
+    if (op === 'docker.imageInspect') return { exitCode: 0, lines: [`${imageId}|42`] };
+    if (op === 'file.writeEnv') return { exitCode: 0, lines: [`wrote .agent-env/${params.name}.env`] };
+    if (op === 'file.deleteEnv') return { exitCode: 0, lines: [] };
+    throw Error(`Unexpected agent op ${op}`);
+  });
+  const prepare = bindNodeAutoscalePreparation({ db: c.db, owner: admission.owner, agent, sealed: async () => true, checkpoint: async () => {}, log: () => {} });
+  await prepare({ service, deploymentId: 9, image: 'fixture:latest', env: {}, volumeAttachments: [], files: [], projectNetworks: [{ network: 'nd-proj-shop', alias: 'web' }] });
+  const request = h.agent.mock.calls.find(call => call[2] === 'docker.prepare')![3] as { specs: Array<{ extraNetworks?: unknown }> };
+  expect(request.specs).toHaveLength(2);
+  for (const spec of request.specs) expect(spec.extraNetworks).toEqual([{ network: 'nd-proj-shop', alias: 'web' }]);
+});
+
+it('X4: a node whose agent cannot join under a name is refused before anything reaches its journal', async () => {
+  const service = (await c.db.query.services.findFirst())!;
+  const admission = await claimNodeDeploymentAttempt(c.db, 9, service, '{}');
+  if (!admission.claimed) throw Error('Missing deployment owner');
+  const agent = vi.fn(async (op: string) => {
+    if (op === 'agent.ping') return { exitCode: 0, lines: [`ND-AGENT ${JSON.stringify({ version: '0.23.0', caps })}`] };
+    throw Error(`Unexpected agent op ${op}`);
+  });
+  const prepare = bindNodeAutoscalePreparation({ db: c.db, owner: admission.owner, agent, sealed: async () => true, checkpoint: async () => {}, log: () => {} });
+  await expect(prepare({ service, deploymentId: 9, image: 'fixture:latest', env: {}, volumeAttachments: [], files: [], projectNetworks: [{ network: 'nd-proj-shop', alias: 'web' }] }))
+    .rejects.toThrow(/cannot join a service to its project's private network under its own name\. Update the node agent/);
+  expect(h.agent).not.toHaveBeenCalled();
+  expect([...new Set(agent.mock.calls.map(call => call[0]))]).toEqual(['agent.ping']);
+});

@@ -728,6 +728,42 @@ describe('docker.runSpec (§1.6): a validated spec, never an argv', () => {
     expect((await sealedOp('docker.runSpec', { ...base, extraNetworks: ['nd-dbnet-pg'] })).exitCode).toBe(1);
     expect(argvs().at(-1)).toEqual(['rm', '-f', 'web-7']);
   });
+
+  it('X4: a named network runs as create → connect --alias … --gw-priority -1 → start; a Docker that refuses the flag is joined without it', async () => {
+    const named = { ...base, extraNetworks: [{ network: 'nd-proj-shop', alias: 'web' }] };
+    expect((await sealedOp('docker.runSpec', named)).exitCode).toBe(0);
+    expect(argvs().map((a) => a[0])).toEqual(['create', 'network', 'start']);
+    expect(argvs()[1]).toEqual(['network', 'connect', '--alias', 'web', '--gw-priority', '-1', 'nd-proj-shop', 'web-7']);
+    spawnMock.mockClear();
+    dockerFake((argv) => (argv.includes('--gw-priority') ? [1, ['unknown flag: --gw-priority']] : undefined));
+    expect((await sealedOp('docker.runSpec', named)).exitCode).toBe(0);
+    expect(argvs().map((a) => a[0])).toEqual(['create', 'network', 'network', 'start']);
+    expect(argvs()[2]).toEqual(['network', 'connect', '--alias', 'web', 'nd-proj-shop', 'web-7']);
+    // Any other refusal of the join is the join's failure, as before: no second attempt.
+    spawnMock.mockClear();
+    dockerFake((argv) => (argv[0] === 'network' ? [1, ['Error response from daemon: network nd-proj-shop not found']] : undefined));
+    expect((await sealedOp('docker.runSpec', named)).exitCode).toBe(1);
+    expect(argvs().map((a) => a[0])).toEqual(['create', 'network', 'rm']);
+  });
+
+  it.each([
+    ['an alias with a dot inside', { network: 'nd-proj-shop', alias: 'a.b' }],
+    ['an empty alias', { network: 'nd-proj-shop', alias: '' }],
+    ['an alias that is not a string', { network: 'nd-proj-shop', alias: 7 }],
+    ['an unknown key', { network: 'nd-proj-shop', alias: 'web', gw: -1 }],
+    ['a network outside nd-*', { network: 'bridge', alias: 'web' }],
+    ['a bare array', ['nd-proj-shop']],
+  ])('X4: refuses a named join with %s', (_what, entry) => {
+    expect(() => parseRunSpec({ ...base, extraNetworks: [entry] })).toThrow(/extra network/);
+  });
+
+  it('X4: refuses the same network named twice, as a name and as a named join', () => {
+    expect(() => parseRunSpec({ ...base, extraNetworks: ['nd-proj-shop', { network: 'nd-proj-shop', alias: 'web' }] })).toThrow(/duplicate/);
+    expect(parseRunSpec({ ...base, extraNetworks: ['nd-dbnet-pg', { network: 'nd-proj-shop', alias: 'web' }] }).extraNetworks).toEqual([
+      { network: 'nd-dbnet-pg', alias: null },
+      { network: 'nd-proj-shop', alias: 'web' },
+    ]);
+  });
 });
 
 describe('volume.manage and image.manage ops', () => {

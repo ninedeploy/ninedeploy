@@ -79,16 +79,19 @@ describe('deploymentProjectNetworks', () => {
     expect(await deploymentProjectNetworks(asked, local)).toEqual(['shop']);
   });
 
-  it('a preview never joins — ephemeral or kept — nor a node service, nor another type', async () => {
+  it('a preview never joins — ephemeral or kept — nor another type', async () => {
     const none = createFakeDb({ select: { service_projects: [{ slug: 'shop' }] } });
     for (const service of [
       { ...local, isEphemeralPreview: true, previewParentServiceId: 3 },
       { ...local, previewParentServiceId: 3 },
-      { ...local, serverId: 4 },
       { ...local, type: 'compose' },
     ]) {
       expect(await deploymentProjectNetworks(none, service)).toEqual([]);
     }
+  });
+
+  it('a node service carries its projects too — there the agent joins each bridge (lib/nodeProjectNetwork.ts)', async () => {
+    expect(await deploymentProjectNetworks(asked, { ...local, serverId: 4 })).toEqual(['shop']);
   });
 });
 

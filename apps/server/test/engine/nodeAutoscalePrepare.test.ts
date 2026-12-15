@@ -31,6 +31,19 @@ it('prepares all immutable capacity while exposing only the configured serving s
   expect(request.specs[0].publish).toBe('8080:3000'); expect(request.specs[1].publish).toBeUndefined();
   expect(agent.fence.mock.calls[0]![0].revision).toBeLessThan(request.revision);
 });
+it("X4: every container of the generation — the spare capacity too — carries the project's joins beside the database networks", async () => {
+  const agent = client();
+  await prepareNodeAutoscaleCapacity(agent, { service: await service(), owner, imageId: `sha256:${'f'.repeat(64)}`,
+    envFile: '.agent-env/web-9.env', creationWatermark: 9, extraNetworks: ['nd-dbnet-main'], projectNetworks: [{ network: 'nd-proj-shop', alias: 'web' }] });
+  const request = agent.prepare.mock.calls[0]![0];
+  expect(request.specs).toHaveLength(3);
+  for (const spec of request.specs) expect(spec.extraNetworks).toEqual(['nd-dbnet-main', { network: 'nd-proj-shop', alias: 'web' }]);
+});
+it('X4: a generation of a service of no such project names no extra network it did not before', async () => {
+  const agent = client();
+  await prepareNodeAutoscaleCapacity(agent, { service: await service(), owner, imageId: `sha256:${'f'.repeat(64)}`, envFile: '.agent-env/web-9.env', creationWatermark: 9 });
+  for (const spec of agent.prepare.mock.calls[0]![0].specs) expect(spec).not.toHaveProperty('extraNetworks');
+});
 it('rejects an incomplete receipt and invalid inputs before preparing containers', async () => {
   const agent = client(), base = { service: await service(), owner, imageId: `sha256:${'f'.repeat(64)}`, envFile: '.agent-env/web-9.env', creationWatermark: 9 };
   await expect(prepareNodeAutoscaleCapacity(agent, { ...base, envFile: '.agent-env/other.env' })).rejects.toThrow(/environment/);

@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { containerInventoryRequest, containerInventoryReply, containerStopSetRequest, containerStopSetReply, type ContainerInventoryReply, type ContainerStopSetReply, containerLifecycleRequest, containerLifecycleReply, containerPrepareReply, containerPrepareRequest, containerRetireSetReply, containerRetireSetRequest,
   runtimeFenceReply, runtimeFenceRequest, containerNetworkSetRequest, containerNetworkSetReply, type ContainerNetworkSetReply, type ContainerPrepareReply, type ContainerRetireSetReply, type RuntimeFenceReply } from '@ninedeploy/schemas';
-import { parseRunSpec, runSpecArgv, type RunSpec } from '../agentOps/runSpec.js';
+import { connectSpecNetwork, parseRunSpec, runSpecArgv, type RunSpec } from '../agentOps/runSpec.js';
 import { containerLimitsRequest, containerLimitsReply, type ContainerLimitsReply } from '@ninedeploy/schemas';
 import { containerStartSetRequest, containerStartSetReply, type ContainerStartSetReply } from '@ninedeploy/schemas';
 import { assertFileMountsWritten } from '../agentOps/fileMounts.js';
@@ -316,11 +316,11 @@ export function createNodeRuntimeMutation(root: string) {
               row = await io.inspect(id); if (!row) throw new Error('Managed creation identity disappeared'); attest(row, index);
             }
             if (!['created', 'running', 'exited'].includes(row.status)) throw new Error('Managed creation state cannot be started');
-            for (const network of spec.extraNetworks) {
-              if (!Object.hasOwn(row.networks, network)) {
-                await io.call(['network', 'connect', network, row.id]);
+            for (const target of spec.extraNetworks) {
+              if (!Object.hasOwn(row.networks, target.network)) {
+                await connectSpecNetwork(io.call, target, row.id, onLine);
                 const connected = await io.inspect(row.id); if (!connected) throw new Error('Managed network identity disappeared'); attest(connected, index);
-                if (!Object.hasOwn(connected.networks, network)) throw new Error('Managed network attachment unconfirmed'); row = connected;
+                if (!Object.hasOwn(connected.networks, target.network)) throw new Error('Managed network attachment unconfirmed'); row = connected;
               }
             }
             if (serving.has(spec.name)) {
@@ -328,7 +328,7 @@ export function createNodeRuntimeMutation(root: string) {
             } else if (row.running) throw new Error('Spare capacity is unexpectedly running; retained for review');
             const after = await io.inspect(row.id); if (!after) throw new Error('Managed Start identity disappeared'); attest(after, index);
             if ((serving.has(spec.name) ? !after.running || after.status !== 'running' : after.running || !['created', 'exited'].includes(after.status)) ||
-              ![spec.network, ...spec.extraNetworks].every(network => Object.hasOwn(after.networks, network))) throw new Error('Managed serving state or networks unconfirmed');
+              ![spec.network, ...spec.extraNetworks.map(target => target.network)].every(network => Object.hasOwn(after.networks, network))) throw new Error('Managed serving state or networks unconfirmed');
             items.push({ id: after.id, name: after.name, deploymentId: input.deploymentId, running: after.running });
           }
           return containerPrepareReply.parse({ requestId: input.requestId, serviceId: input.serviceId, deploymentId: input.deploymentId, revision: input.revision, complete: true, items });

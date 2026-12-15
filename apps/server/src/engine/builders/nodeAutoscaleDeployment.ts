@@ -11,6 +11,7 @@ import { writeNodeFileMounts, type NodeServiceFile } from '../../lib/serviceFile
 import { hasRuntimeOptions } from '../../lib/runtimeOptionArgs.js';
 import { envForAgent } from './remoteRun.js';
 import { nodeAutoscalePrepareId, prepareNodeAutoscaleCapacity } from './nodeAutoscalePrepare.js';
+import { NODE_PROJECT_NETWORK_FEATURE, type NodeProjectJoin } from '../../lib/nodeProjectNetwork.js';
 
 type CapacityClient = Parameters<typeof prepareNodeAutoscaleCapacity>[0];
 /** Prepare dependencies and one ordered generation. The caller owns placement, cleanup and promotion. */
@@ -19,6 +20,8 @@ export async function prepareNodeAutoscaleDeployment(input: {
   attachments?: readonly NodeVolumeAttachment[]; files?: readonly NodeServiceFile[]; extraNetworks?: readonly string[]; databaseNetworkIdentities?: readonly string[];
   /** X4: the network every replica of the generation starts on — the service's own bridge, or the node's shared network. */
   network?: string;
+  /** X4: the project's private networks every container of the generation joins before it starts, under the service's slug. */
+  projectNetworks?: readonly NodeProjectJoin[];
   agent: AgentCall; client: CapacityClient; sealed: boolean; checkpoint: () => Promise<void>; log: (line: string) => void;
   journal: { begin: (spec: { runtimeId: string; imageId: string; serving: number; capacity: number; databaseNetworks: string[] }) => Promise<unknown>;
     complete: (targets: Array<{ id: string; name: string }>) => Promise<unknown> };
@@ -47,6 +50,8 @@ export async function prepareNodeAutoscaleDeployment(input: {
     ...(scale.data.metric === 'rps' ? [{ cap: ['proxy.servingTraffic' as const], feature: 'measure node request rate' }] : []),
     ...nodeRunExtrasChecks(service), ...nodeFileMountChecks(files.length),
     ...(service.portMappings?.length ? [{ cap: ['docker.ports' as const], feature: 'publish node port mappings' }] : []),
+    // X4: an older agent refuses the named join; the pipeline then sends none, and this guards the seam.
+    ...(input.projectNetworks?.length ? [{ cap: ['docker.networkAlias' as const], feature: NODE_PROJECT_NETWORK_FEATURE }] : []),
   ];
   for (const check of checks) {
     const refusal = await capabilityRefusal(call, label, input.sealed, { cap: [...check.cap], feature: check.feature, sealedRequired: true });
@@ -80,7 +85,8 @@ export async function prepareNodeAutoscaleDeployment(input: {
   let result: Awaited<ReturnType<typeof prepareNodeAutoscaleCapacity>>;
   try {
     result = await prepareNodeAutoscaleCapacity(guarded, { service, owner, imageId: match[1]!, envFile,
-      creationWatermark: input.creationWatermark, attachments, files: fileMounts, runtimeOptions, extraNetworks: input.extraNetworks, network: input.network });
+      creationWatermark: input.creationWatermark, attachments, files: fileMounts, runtimeOptions, extraNetworks: input.extraNetworks, network: input.network,
+      projectNetworks: input.projectNetworks });
     await input.checkpoint();
     await input.journal.complete(result.capacity); await input.checkpoint();
     prepareConfirmed = true;

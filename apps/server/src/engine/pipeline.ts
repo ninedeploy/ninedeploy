@@ -1,6 +1,7 @@
 import { splitHookCommand } from '../lib/hookCommand.js';
 import { nodeRuntimeImage, runNodeHook } from '../lib/nodeDeployHooks.js';
 import { ensureNodeServiceBridge, type NodeServiceNetwork } from '../lib/nodeServiceBridge.js';
+import { nodeProjectJoins, type NodeProjectJoin } from '../lib/nodeProjectNetwork.js';
 import path from 'node:path';
 import { existsSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -964,6 +965,8 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
   let remoteNodeCall: AgentCall | undefined;
   /** X4: the network this deployment's containers start on at the node — the service's own bridge, or the shared one; null off a node. */
   let nodeNetwork: NodeServiceNetwork | null = null;
+  /** X4: the project's private networks made on the node, joined under the service's slug. */
+  let nodeProjectNetworks: NodeProjectJoin[] = [];
   /** P2: the node database bridges a node hook joins, as the replicas do (set with the runtime environment). */
   let nodeHookNetworks: string[] = [];
   let orderedDatabaseCheck: (() => Promise<void>) | undefined;
@@ -1058,6 +1061,14 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
     nodeNetwork = service.type === 'docker'
       ? await ensureNodeServiceBridge(call, service.slug, { label, sealed: await isSealed() }, log)
       : null;
+    // X4: the project's private networks on this node (`lib/nodeProjectNetwork.ts`)
+    // — each bridge made here, and every container of this generation joined
+    // to it under the service's slug before it starts, as on the panel host.
+    // A node whose agent cannot (one older than 0.24.0) joins nothing and says so.
+    if (service.type === 'docker') {
+      nodeProjectNetworks = await nodeProjectJoins(call, await deploymentProjectNetworks(db, service), service.slug, { label, sealed: await isSealed() }, log);
+      if (nodeProjectNetworks.length > 0) log(`The service's containers join ${nodeProjectNetworks.map((join) => join.network).join(', ')} on ${label} under "${service.slug}"`);
+    }
     // P2: the node's pre-deploy hook, in a one-off container from the release
     // image, once that image is on the node and before any replica exists.
     const preDeployCmd = buildConfig?.preDeployCmd?.trim() ? buildConfig.preDeployCmd : null;
@@ -1077,7 +1088,8 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
       return service.type === 'compose'
         ? createRemoteComposeBuilder(call, { nodeLabel: label, gitCredential })
         : createRemoteDockerBuilder(call, { nodeLabel: label, gitCredential, ...(nodePreDeploy ? { beforeRun: nodePreDeploy } : {}), isSealed,
-          ...(nodeNetwork ? { network: nodeNetwork.network } : {}), ...(prebuiltImage ? { prebuiltImage } : {}), ...(orderedCapacity && admission?.claimed && nodeAuthority ? {
+          ...(nodeNetwork ? { network: nodeNetwork.network } : {}), ...(nodeProjectNetworks.length > 0 ? { projectNetworks: nodeProjectNetworks } : {}),
+          ...(prebuiltImage ? { prebuiltImage } : {}), ...(orderedCapacity && admission?.claimed && nodeAuthority ? {
           prepareCapacity: bindNodeAutoscalePreparation({ db, owner: admission.owner, agent: call, signal: deployAbortSignal(), log,
             extraNetworks: orderedDatabaseNetworks, databaseNetworkIdentities: orderedDatabaseIdentities,
             sealed: () => agentTransportSealed(db, serverId, deployAbortSignal()), checkpoint: candidateCheckpoint }),

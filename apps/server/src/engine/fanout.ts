@@ -19,6 +19,7 @@ import { acquireRegistryLock, registryLockKey } from '../lib/registryLock.js';
 import { hasRuntimeOptions } from '../lib/runtimeOptionArgs.js';
 import { type NodeServiceFile, writeNodeFileMounts } from '../lib/serviceFiles.js';
 import { ensureNodeServiceBridge } from '../lib/nodeServiceBridge.js';
+import { nodeProjectJoins } from '../lib/nodeProjectNetwork.js';
 import { assertCloneTargetAllowed } from '../lib/gitEgress.js';
 import type { NodeGitCredentialSource } from '../lib/nodeGitCredential.js';
 import { createRemoteDockerBuilder, envForAgent } from './builders/remoteDocker.js';
@@ -143,6 +144,8 @@ export interface FanoutContext {
   volumeAttachments?: readonly NodeVolumeAttachment[];
   /** 0.16.5: the service's file mounts; each target writes them (`file.writeMount`) and mounts them through `docker.runSpec`. */
   files?: readonly NodeServiceFile[];
+  /** X4: the slugs of the service's projects whose private network is on; each target joins their bridges on its node under the service's slug. */
+  projectNetworks?: readonly string[];
   /**
    * 0.16 T4 (design §6.5, D2): the release is SHIPPED to each target rather
    * than pulled or rebuilt — the image the panel or a build server built, or
@@ -338,7 +341,10 @@ export async function deployToTargets(
     // refused makes no bridge there. A target that cannot make it keeps the shared
     // network.
     const bridge = await ensureNodeServiceBridge(agent, ctx.service.slug, { label, sealed }, log);
-    const runSpec = needsRunSpec || bridge.isolated;
+    // X4: the project's private networks on the target node too (`lib/nodeProjectNetwork.ts`),
+    // each joined under the service's slug before the container starts, as the primary's.
+    const projectJoins = await nodeProjectJoins(agent, ctx.projectNetworks ?? [], ctx.service.slug, { label, sealed }, log);
+    const runSpec = needsRunSpec || bridge.isolated || projectJoins.length > 0;
     // ── end 0.16 T4 ──
     try {
       if (routed) {
@@ -515,6 +521,7 @@ export async function deployToTargets(
               fileMounts,
               runtimeOptions,
               network: bridge.network,
+              ...(projectJoins.length > 0 ? { projectNetworks: projectJoins } : {}),
             }),
             log,
           ));

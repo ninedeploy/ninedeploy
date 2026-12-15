@@ -107,6 +107,7 @@ const FEATURES: Record<MultiNodeCapability, string> = {
   'db.standby': 'build a standby replica of a database',
   'db.dump.extra': 'back up and restore clickhouse on a node',
   'db.dump.scope': 'dump the application database alone of a MySQL or MariaDB database on a node',
+  'docker.networkAlias': 'join a service to its project\'s private network under its own name',
   'image.scan': 'scan images for vulnerabilities',
   'volume.compose': 'move a compose stack with its volumes',
   'tunnel.tcp': 'open tunnels to node services',

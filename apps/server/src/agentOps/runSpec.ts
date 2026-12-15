@@ -70,8 +70,46 @@ const name = (value: unknown, what: string): string => {
   return value;
 };
 
+const extraNetworkName = (value: unknown): string => {
+  const net = name(value, 'extra network');
+  if (!net.startsWith('nd-')) throw new Error('Invalid extra network: must be nd-*');
+  return net;
+};
+
+/** The name a container answers on a network: one DNS label, as a service slug is. */
+const MAX_ALIAS = 63;
+const RE_ALIAS = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+
+/**
+ * Connect a container to one more network before it starts, under its alias
+ * when it has one. The alias join asks Docker to keep the container's default
+ * route where it is (a lower gateway priority): a container's route moves to
+ * the second bridge it joins, and the service's own bridge must stay its door
+ * to the proxy, its databases and the internet. A Docker without the flag
+ * refuses it by name; the join is then made without it.
+ */
+export async function connectSpecNetwork(
+  call: (args: string[], sink: (line: string) => void) => Promise<number>,
+  target: SpecNetwork,
+  container: string,
+  onLine: (line: string) => void,
+): Promise<number> {
+  if (target.alias === null) return call(['network', 'connect', target.network, container], onLine);
+  const seen: string[] = [];
+  const code = await call(['network', 'connect', '--alias', target.alias, '--gw-priority', '-1', target.network, container], (line) => { seen.push(line); onLine(line); });
+  if (code === 0 || !/unknown flag|unknown shorthand|gw-priority/i.test(seen.join(' '))) return code;
+  return call(['network', 'connect', '--alias', target.alias, target.network, container], onLine);
+}
+
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
+
+/** One more network a container is on before it starts (`extraNetworks`). */
+export interface SpecNetwork {
+  network: string;
+  /** X4 (`docker.networkAlias`): the name it answers on that network; null: under its container name only. */
+  alias: string | null;
+}
 
 /** A validated spec, as the argv builder reads it. */
 export interface RunSpec {
@@ -80,7 +118,7 @@ export interface RunSpec {
   envFile: string | null;
   restart: (typeof RESTART)[number];
   network: string;
-  extraNetworks: string[];
+  extraNetworks: SpecNetwork[];
   volumes: Array<{ name: string; mount: string; readOnly: boolean }>;
   dockerSocket: boolean;
   cmd: string[];
@@ -121,12 +159,15 @@ export function parseRunSpec(p: Params, env: NodeJS.ProcessEnv = process.env): R
   if (!network.startsWith('ninedeploy') && !network.startsWith('nd-')) throw new Error('Invalid network: must be ninedeploy* or nd-*');
   const rawExtra = p['extraNetworks'] ?? [];
   if (!Array.isArray(rawExtra) || rawExtra.length > MAX_EXTRA_NETWORKS) throw new Error('Invalid extraNetworks');
-  const extraNetworks = rawExtra.map((n) => {
-    const net = name(n, 'extra network');
-    if (!net.startsWith('nd-')) throw new Error('Invalid extra network: must be nd-*');
-    return net;
+  const extraNetworks = rawExtra.map((entry): SpecNetwork => {
+    // A name alone joins under the container's name; `{ network, alias }` (X4, `docker.networkAlias`) under a name of the panel's choosing.
+    if (typeof entry === 'string') return { network: extraNetworkName(entry), alias: null };
+    if (!isPlainObject(entry) || Object.keys(entry).some((key) => key !== 'network' && key !== 'alias')) throw new Error('Invalid extra network');
+    const alias = entry['alias'];
+    if (typeof alias !== 'string' || alias.length > MAX_ALIAS || !RE_ALIAS.test(alias)) throw new Error('Invalid extra network alias');
+    return { network: extraNetworkName(entry['network']), alias };
   });
-  if (new Set([network, ...extraNetworks]).size !== extraNetworks.length + 1) throw new Error('Invalid extraNetworks: duplicate network');
+  if (new Set([network, ...extraNetworks.map((n) => n.network)]).size !== extraNetworks.length + 1) throw new Error('Invalid extraNetworks: duplicate network');
 
   const rawVolumes = p['volumes'] ?? [];
   if (!Array.isArray(rawVolumes) || rawVolumes.length > MAX_VOLUMES) throw new Error('Invalid volumes');
@@ -290,8 +331,8 @@ async function runSpecOp(params: Params, onLine: (line: string) => void): Promis
     // the same service lock; Stop must drain this whole admitted sequence.
     const created = await docker(runSpecArgv(spec, 'create'), onLine);
     if (created !== 0) return created;
-    for (const net of spec.extraNetworks) {
-      const connected = await docker(['network', 'connect', net, spec.name], onLine);
+    for (const target of spec.extraNetworks) {
+      const connected = await connectSpecNetwork(docker, target, spec.name, onLine);
       if (connected !== 0) { await docker(['rm', '-f', spec.name], () => undefined); return connected; }
     }
     const started = await docker(['start', spec.name], onLine);
@@ -310,8 +351,8 @@ export const runSpecOps: AgentOpModule = {
   // Parameter-level capabilities: `docker.ports` is the `ports` field of
   // docker.runSpec, `docker.userLabels` its `userLabels`, `docker.healthCmd` its `healthCmd`.
   // `docker.fileMounts` (its `fileMounts` field and file ops) is declared by agentOps/fileMounts.ts;
-  // `docker.runtimeOptions` is its `runtimeOptions` field (0.16.6).
-  caps: ['docker.runSpec', 'docker.ports', 'docker.userLabels', 'docker.healthCmd', 'docker.runtimeOptions'],
+    // `docker.runtimeOptions` is its `runtimeOptions` field (0.16.6); `docker.networkAlias` (X4) an `{ network, alias }` in its `extraNetworks`.
+    caps: ['docker.runSpec', 'docker.ports', 'docker.userLabels', 'docker.healthCmd', 'docker.runtimeOptions', 'docker.networkAlias'],
   ops: {
     'docker.runSpec': { cap: 'docker.runSpec', sealedOnly: true, run: (p, onLine) => runSpecOp(p, onLine) },
   },

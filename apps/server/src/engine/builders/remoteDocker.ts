@@ -10,6 +10,7 @@ import type { NodeGitCredentialSource } from '../../lib/nodeGitCredential.js';
 import { generateNixpacksToml } from '../../lib/ninedeployToNixpacks.js';
 import { repoRelative, resolveInRepo } from '../../lib/repoPath.js';
 import { runRemoteContainer } from './remoteRun.js';
+import type { NodeProjectJoin } from '../../lib/nodeProjectNetwork.js';
 import { verifyNodeReadiness } from '../../lib/nodeReadiness.js';
 import { confirmedNodeProbe } from '../../lib/nodeProbeReceipt.js';
 import { discoverRemoteReplicas, retireRemoteReplicas } from './remoteReplicas.js';
@@ -392,7 +393,7 @@ export function createRemoteDockerBuilder(
     prebuiltImage?: PrebuiltImage;
     /** Pipeline-owned, durable preparation for an ordered node generation. `network`: the service's own bridge, or the node's shared network (X4). */
     prepareCapacity?: (input: { service: BuildContext['service']; deploymentId: number; image: string; env: Record<string, string>;
-      volumeAttachments: NonNullable<BuildContext['volumeAttachments']>; files: NonNullable<BuildContext['nodeFiles']>; network?: string }) => Promise<DeployRuntime>;
+      volumeAttachments: NonNullable<BuildContext['volumeAttachments']>; files: NonNullable<BuildContext['nodeFiles']>; network?: string; projectNetworks?: readonly NodeProjectJoin[] }) => Promise<DeployRuntime>;
     /**
      * P2: runs once the release image is on the node and before any new
      * replica or capacity is created (the node's pre-deploy hook). A throw
@@ -405,6 +406,12 @@ export function createRemoteDockerBuilder(
      * network, as before.
      */
     network?: string;
+    /**
+     * X4: the project's private networks the service's containers join before
+     * they start, each under the service's slug — what the pipeline's
+     * `nodeProjectJoins` made on the node. Absent: none.
+     */
+    projectNetworks?: readonly NodeProjectJoin[];
   } = {},
 ): Builder {
   const pollMs = opts.pollMs ?? 2000;
@@ -544,7 +551,8 @@ export function createRemoteDockerBuilder(
 
       if (opts.prepareCapacity && runService.port != null) {
         const runtime = await opts.prepareCapacity({ service: runService, deploymentId, image: target, env: runEnv,
-          volumeAttachments: ctx.volumeAttachments ?? [], files: ctx.nodeFiles ?? [], ...(opts.network ? { network: opts.network } : {}) });
+          volumeAttachments: ctx.volumeAttachments ?? [], files: ctx.nodeFiles ?? [], ...(opts.network ? { network: opts.network } : {}),
+          ...(opts.projectNetworks?.length ? { projectNetworks: opts.projectNetworks } : {}) });
         if (runtime.runtimeId !== name || runtime.port !== runService.port || !runtime.nodeDeploymentOwner ||
           runtime.nodeDeploymentOwner.deploymentId !== deploymentId || runtime.nodeDeploymentOwner.serviceId !== service.id ||
           runtime.nodeDeploymentOwner.serverId !== service.serverId || !runtime.nodeTargets?.length || !runtime.nodeCapacityTargets?.length ||
@@ -575,6 +583,7 @@ export function createRemoteDockerBuilder(
         files: ctx.nodeFiles ?? [],
         // X4: the service's own bridge on the node, when the pipeline made one.
         ...(opts.network ? { network: opts.network } : {}),
+        ...(opts.projectNetworks?.length ? { projectNetworks: opts.projectNetworks } : {}),
       });
 
       if (!targets && !containerId) {

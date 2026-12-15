@@ -76,6 +76,7 @@ The panel keeps the last answer in memory for up to 5 minutes, so after an agent
 | Command healthcheck (as the container's Docker healthcheck) | `docker.runSpec` + `docker.healthCmd` | 0.16.4 | — |
 | File mounts (Service → Volumes → Files) | `docker.runSpec` + `docker.fileMounts` | 0.16.5 | — (only files the agent wrote under `.agent-files/` are mounted, read-only) |
 | Container options (GPUs, shared memory, init, ulimit, capabilities) | `docker.runSpec` + `docker.runtimeOptions` | 0.16.6 | `NINEDEPLOY_AGENT_RUNTIME_OPTIONS=off`. Not a refusal: without it the container starts without them, as before, and the log says why |
+| A project's private network on a node (a container joins the project's bridge under the service's slug; ARCHITECTURE.md, X4) | `docker.runSpec` + `docker.networkAlias` | 0.24.0 | — (without it the service is not joined, and its deploy log says to update the agent) |
 | OS security updates (read pending updates, automatic security updates on/off) | `host.packages` | 0.18.6 | `NINEDEPLOY_AGENT_HOST_PACKAGES=off` |
 | ClickHouse, Meilisearch and RabbitMQ backups and restores of node databases | `db.manage` + `db.dump.extra` | 0.18.7 | `NINEDEPLOY_AGENT_DATABASES=off` |
 | A preview copy of a MySQL or MariaDB database that runs on a node (DEPLOYMENTS.md, "A database copy per preview": the application database alone over the `db.dump` stream) | `db.manage`, `stream` + `db.dump.scope`, sealed transport | 0.22.0 | `NINEDEPLOY_AGENT_DATABASES=off` |
@@ -169,7 +170,7 @@ GitHub App repositories work on nodes since 0.13 without any toggle: [GITHUB_APP
 - The node's proxy is recreated only when a static proxy setting changed or it was down; the panel then puts it back on every bridge a service of the node is on, its own or its Compose project's default.
 - The bridge is removed when the service leaves the node: deleted, moved, or dropped as a fan-out target.
 - Docker's default address pools have room for about 30 bridges in all, and every service on the node has one. When the node has no address space left, the service starts on the shared network as before and the deploy log says so; to give the node more, set `default-address-pools` in `/etc/docker/daemon.json` and restart Docker, or remove networks the node no longer needs, then deploy the service again.
-- A project's private network (**Private network** on a project, for the panel host) does not reach a node yet: a service of such a project that runs on a node does not join it.
+- A project's private network reaches a node too (**Private network** on a project): the pipeline makes the project's bridge `nd-proj-<project slug>` on the node, and every container of a service of that project — the primary, a replica, the ordered capacity, a fan-out target on its own node — joins it under the service's slug before it starts, so the project's services reach it as `http://<service slug>:<port>` and nothing else can. It takes an agent of 0.24.0 or newer (capability `docker.networkAlias`): with an older one the service starts as before, nothing is joined there, and its deploy log says to update the agent. The node's proxy never joins it.
 
 ## 8. Swarm (0.15.4)
 

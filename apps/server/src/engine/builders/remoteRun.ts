@@ -19,6 +19,7 @@ import {
 import type { ServiceRuntimeOptions } from '@ninedeploy/db';
 import { type NodeFileMount, type NodeServiceFile, writeNodeFileMounts } from '../../lib/serviceFiles.js';
 import { runRemoteReplicas } from './remoteReplicas.js';
+import { NODE_PROJECT_NETWORK_FEATURE, type NodeProjectJoin } from '../../lib/nodeProjectNetwork.js';
 
 /**
  * The RUN phase of a remote docker deploy: write the env-file on the node,
@@ -92,6 +93,12 @@ export interface RemoteRunInput {
    * a service on its own bridge takes that op even when it needs nothing else.
    */
   network?: string;
+  /**
+   * X4: the project's bridges the container joins before it starts, under the
+   * service's slug (`nodeProjectJoins` made each of them on the node). Absent:
+   * none.
+   */
+  projectNetworks?: readonly NodeProjectJoin[];
 }
 
 /** One volume a `docker.runSpec` container mounts. */
@@ -139,7 +146,8 @@ export async function runRemoteContainer(agent: AgentCall, input: RemoteRunInput
   // 0.16.6: applied when the agent can; otherwise the container starts without them, as before.
   const runtimeOptions = await nodeRuntimeOptions(agent, input.nodeLabel ?? `#${service.serverId ?? '?'}`, input.sealed ?? true, service, log);
   const ownBridge = input.network !== undefined && input.network !== 'ninedeploy';
-  const runSpec = nodeRunNeeds(service, attachments, files.length).length > 0 || runtimeOptions !== null || ownBridge;
+  const projectNetworks = input.projectNetworks ?? [];
+  const runSpec = nodeRunNeeds(service, attachments, files.length).length > 0 || runtimeOptions !== null || ownBridge || projectNetworks.length > 0;
   const specVolumes: SpecVolume[] = [];
   let fileMounts: NodeFileMount[] = [];
   if (runSpec) {
@@ -155,6 +163,12 @@ export async function runRemoteContainer(agent: AgentCall, input: RemoteRunInput
       sealedRequired: true,
     });
     if (refusal) throw new Error(refusal.message);
+    // X4: a named join is refused by an agent without `docker.networkAlias`; the pipeline sends none to such a node,
+    // and this guards the seam.
+    if (projectNetworks.length > 0) {
+      const named = await capabilityRefusal(agent, label, input.sealed ?? true, { cap: 'docker.networkAlias', feature: NODE_PROJECT_NETWORK_FEATURE, sealedRequired: true });
+      if (named) throw new Error(named.message);
+    }
     if (service.volumeMount) specVolumes.push({ name: `nd-svc-${service.slug}-data`, mount: service.volumeMount, readOnly: false });
     for (const a of attachments) specVolumes.push({ name: a.volumeName, mount: a.containerPath, readOnly: a.readOnly === true });
     if (specVolumes.length > 0) {
@@ -239,6 +253,7 @@ export async function runRemoteContainer(agent: AgentCall, input: RemoteRunInput
           fileMounts,
           runtimeOptions,
           ...(ownBridge ? { network: input.network } : {}),
+          ...(projectNetworks.length > 0 ? { projectNetworks } : {}),
         }),
         sink,
       );
@@ -290,6 +305,8 @@ export function runSpecParams(
     runtimeOptions?: ServiceRuntimeOptions | null;
     /** X4: the service's own bridge on the node (`nd-svc-<slug>`); absent = the node's shared network. */
     network?: string;
+    /** X4 (`docker.networkAlias`): the project's bridges joined before the start, each under the service's slug. */
+    projectNetworks?: readonly NodeProjectJoin[];
   },
 ): Record<string, unknown> {
   // runSpec accepts only the agent's own env-file shape, which is what
@@ -313,6 +330,8 @@ export function runSpecParams(
   if (run.ports?.length) spec['ports'] = [...run.ports];
   if (run.fileMounts?.length) spec['fileMounts'] = run.fileMounts.map((f) => ({ file: f.file, mount: f.mount }));
   if (run.runtimeOptions) spec['runtimeOptions'] = { ...run.runtimeOptions };
+  // X4: sent only when the service is of a project with its private network on.
+  if (run.projectNetworks?.length) spec['extraNetworks'] = run.projectNetworks.map((join) => ({ network: join.network, alias: join.alias }));
   // 0.16.4 (`docker.userLabels`, `docker.healthCmd`): sent only when set, so
   // an older agent never sees a field it would refuse.
   Object.assign(spec, nodeRunExtras(service));

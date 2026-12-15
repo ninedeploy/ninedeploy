@@ -924,3 +924,54 @@ describe('X4: the service\'s own bridge on the node', () => {
     expect(ops()).not.toContain('file.writeEnv');
   });
 });
+
+/**
+ * X4: a project's private network on the node. The pipeline makes each
+ * project's bridge there (`lib/nodeProjectNetwork.ts`) and hands this builder
+ * the joins; every container carries them in `extraNetworks`, so the agent
+ * joins it under the service's slug before it starts.
+ */
+describe("X4: the project's private network on the node", () => {
+  const CAPS = 'ND-AGENT {"version":"0.24.0","caps":["build-path-guard","workspace.remove","docker.recovery","docker.probe","docker.runSpec","docker.networkAlias"]}';
+  const NO_ALIAS = 'ND-AGENT {"version":"0.23.0","caps":["build-path-guard","workspace.remove","docker.recovery","docker.probe","docker.runSpec"]}';
+  const joins = [{ network: 'nd-proj-shop', alias: 'web' }];
+  const runOf = (calls: Array<{ op: string; params: Record<string, unknown> }>) => calls.find(call => call.op === 'docker.runEnv' || call.op === 'docker.runSpec');
+
+  it('a plain image service carries the named joins in extraNetworks, beside its own bridge', async () => {
+    const { agent, calls, ops } = fakeAgent({ 'agent.ping': { exitCode: 0, lines: [CAPS] } });
+    await createRemoteDockerBuilder(agent, { network: 'nd-svc-web', projectNetworks: joins }).buildAndRun(ctx({ service: svc({ image: 'nginx:1.27' }) }));
+    expect(ops()).toContain('docker.runSpec');
+    expect(runOf(calls)).toMatchObject({ op: 'docker.runSpec', params: { network: 'nd-svc-web', extraNetworks: [{ network: 'nd-proj-shop', alias: 'web' }] } });
+  });
+
+  it('on the shared network too: a service that needs nothing else takes the op for the joins alone', async () => {
+    const { agent, calls } = fakeAgent({ 'agent.ping': { exitCode: 0, lines: [CAPS] } });
+    await createRemoteDockerBuilder(agent, { projectNetworks: joins }).buildAndRun(ctx({ service: svc({ image: 'nginx:1.27' }) }));
+    expect(runOf(calls)).toMatchObject({ op: 'docker.runSpec', params: { network: 'ninedeploy', extraNetworks: joins } });
+  });
+
+  it('hands the joins to ordered capacity preparation', async () => {
+    const imageId = `sha256:${'a'.repeat(64)}`, node = fakeAgent({ 'agent.ping': { exitCode: 0, lines: [CAPS] }, 'docker.inspect': { exitCode: 0, lines: [imageId] } });
+    const prepareCapacity = vi.fn(async (_input: { network?: string }) => ({ runtimeId: 'web-7', port: 3000,
+      healthPath: '/', imageDigest: imageId, nodeDeploymentOwner: { serviceId: 1, serverId: 4, deploymentId: 7, epoch: 1, requestId: 'b'.repeat(32) },
+      nodeTargets: [{ id: 'c'.repeat(64), name: 'web-7' }], nodeCapacityTargets: [{ id: 'c'.repeat(64), name: 'web-7' }], replicas: 1 }));
+    await createRemoteDockerBuilder(node.agent, { prebuiltImage: { tag: imageId, imageId, builtWithNixpacks: true }, prepareCapacity, network: 'nd-svc-web', projectNetworks: joins })
+      .buildAndRun(ctx({ service: svc({ port: null, repoUrl: 'https://example.test/repo.git' }) }));
+    expect(prepareCapacity).toHaveBeenCalledWith(expect.objectContaining({ network: 'nd-svc-web', projectNetworks: joins }));
+  });
+
+  it('joins named to an agent without docker.networkAlias are refused before anything starts', async () => {
+    const { agent, ops } = fakeAgent({ 'agent.ping': { exitCode: 0, lines: [NO_ALIAS] } });
+    const lines: string[] = [];
+    await expect(createRemoteDockerBuilder(agent, { network: 'nd-svc-web', projectNetworks: joins }).buildAndRun(ctx({ service: svc({ image: 'nginx:1.27' }), log: (l) => lines.push(l) })))
+      .rejects.toThrow(/cannot join a service to its project's private network under its own name\. Update the node agent to v0\.24\.0/);
+    expect(ops()).not.toContain('docker.runSpec');
+    expect(ops()).not.toContain('file.writeEnv');
+  });
+
+  it('control: a service of no such project sends no extraNetworks at all', async () => {
+    const { agent, calls } = fakeAgent({ 'agent.ping': { exitCode: 0, lines: [CAPS] } });
+    await createRemoteDockerBuilder(agent, { network: 'nd-svc-web' }).buildAndRun(ctx({ service: svc({ image: 'nginx:1.27' }) }));
+    expect(runOf(calls)?.params).not.toHaveProperty('extraNetworks');
+  });
+});

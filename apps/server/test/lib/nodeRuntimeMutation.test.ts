@@ -46,7 +46,7 @@ beforeEach(() => {
         running: args[0] === 'run', status: args[0] === 'run' ? 'running' : 'created', networks: { ninedeploy: {} } };
       rows.push(row); sink(row.id); return 0;
     }
-    if (args[0] === 'network') { if (failNetwork) return 1; const row = find(args.at(-1)!)!; if (args[1] === 'disconnect') delete row.networks[args[2]!]; else row.networks[args[2]!] = {}; return 0; }
+    if (args[0] === 'network') { if (failNetwork) return 1; const row = find(args.at(-1)!)!; if (args[1] === 'disconnect') delete row.networks[args.at(-2)!]; else row.networks[args.at(-2)!] = {}; return 0; }
     if (args[0] === 'start' || args[0] === 'stop') { for (const id of args.slice(args[0] === 'start' ? 1 : 3)) { const row = find(id)!; row.running = args[0] === 'start'; row.status = row.running ? 'running' : 'exited'; } return 0; }
     if (args[0] === 'rm') { rows = rows.filter(row => !args.slice(2).some(reference => reference === row.id || reference === row.name)); return 0; }
     throw Error('Unexpected Docker command ' + args[0]);
@@ -241,6 +241,12 @@ describe('persistent runtime request admission', () => {
     expect(effects().filter(args => args[0] === 'start')).toEqual(result.items.map(item => ['start', item.id]));
     expect(effects()).toContainEqual(['network', 'connect', 'nd-extra', result.items[1]!.id]);
     expect(rows.every(row => row.nonce === nonce(5) && /^[a-f0-9]{64}$/.test(row.specHash!))).toBe(true);
+  });
+  it('X4: a named network is connected under its alias with a lower gateway priority, before the start', async () => {
+    const result = await runtime().prepare(prepare(5, 10, [spec(), { ...spec(10, 'web-10-r2'), extraNetworks: [{ network: 'nd-proj-shop', alias: 'web' }] }]));
+    expect(result.items).toHaveLength(2);
+    expect(effects()).toContainEqual(['network', 'connect', '--alias', 'web', '--gw-priority', '-1', 'nd-proj-shop', result.items[1]!.id]);
+    expect(effects().filter(args => args[0] === 'start')).toEqual(result.items.map(item => ['start', item.id]));
   });
   it('retires an observed previous generation as one fenced batch without touching the selected generation', async () => {
     const previous = await runtime().prepare(prepare(5, 10, [spec(10), spec(10, 'web-10-r2')]));

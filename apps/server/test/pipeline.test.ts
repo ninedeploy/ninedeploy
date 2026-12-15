@@ -4896,13 +4896,45 @@ describe('0.16 T6: attached databases are reachable from the service (D4, O7)', 
     expect((h.builder.buildAndRun.mock.calls.at(-1)![0] as { projectNetworks?: string[] }).projectNetworks).toEqual([]);
   });
 
-  it('X4: a node service is never asked for projects', async () => {
+  /** A node's agent answering as the O7 test's does, with the ping given. */
+  const nodeAgent = (ping: string) =>
+    h.agentOp.mockReset().mockImplementation(async (_db: unknown, _serverId: unknown, op: string) =>
+      op === 'agent.ping'
+        ? { exitCode: 0, lines: [ping] }
+        : op === 'docker.runEnv' || op === 'docker.runSpec'
+        ? { exitCode: 0, lines: ['a'.repeat(64)] }
+        : op === 'docker.identity'
+        ? { exitCode: 0, lines: [`ND-CONTAINER ${JSON.stringify({ id: 'a'.repeat(64), name: 'web-1', managed: 'service', serviceId: '5', deploymentId: '1' })}`] }
+        : op === 'docker.probe'
+        ? { exitCode: 0, lines: ['ND-PROBE {"ready":true,"protocol":"tcp"}'] }
+        : op === 'docker.inspect'
+        ? { exitCode: 0, lines: ['running|none|0|0'] }
+        : { exitCode: 0, lines: op === 'file.writeEnv' ? ['wrote .agent-env/web-1.env'] : [] },
+    );
+  const PING_WITH_ALIAS = `ND-AGENT ${JSON.stringify({ version: '0.24.0', caps: [...(JSON.parse(CAPS_ALL_T6.slice('ND-AGENT '.length)) as { caps: string[] }).caps, 'docker.networkAlias'] })}`;
+
+  it("X4: a node service of a project with its private network on has the bridge made on its node and joins it by name", async () => {
     const { db } = makeDb();
     baseSetup(db, { image: 'nginx:latest', serverId: 4 });
-    const asked = withProjectNetworks(db, ['shop']);
+    withProjectNetworks(db, ['shop']);
+    nodeAgent(PING_WITH_ALIAS);
+    const lines = collectLogs(1);
     await runDeployment(db as never, 1);
-    expect(h.agentOp.mock.calls.map((c) => c[2])).toContain('docker.runSpec');
-    expect(asked).not.toHaveBeenCalled();
+    expect(h.agentOp.mock.calls.filter((c) => c[2] === 'docker.networkCreate').map((c) => c[3])).toEqual(expect.arrayContaining([{ name: 'nd-proj-shop', driver: 'bridge' }]));
+    expect(h.agentOp.mock.calls.find((c) => c[1] === 4 && c[2] === 'docker.runSpec')![3]).toMatchObject({ name: 'web-1', network: 'nd-svc-web', extraNetworks: [{ network: 'nd-proj-shop', alias: 'web' }] });
+    expect(lines).toContainEqual(expect.stringContaining('under "web"'));
+  });
+
+  it('X4: a node whose agent cannot join under a name makes no project bridge, starts as before, and the log says to update', async () => {
+    const { db } = makeDb();
+    baseSetup(db, { image: 'nginx:latest', serverId: 4 });
+    withProjectNetworks(db, ['shop']);
+    nodeAgent(CAPS_ALL_T6);
+    const lines = collectLogs(1);
+    await runDeployment(db as never, 1);
+    expect(h.agentOp.mock.calls.filter((c) => c[2] === 'docker.networkCreate').map((c) => (c[3] as { name: string }).name)).not.toContain('nd-proj-shop');
+    expect(h.agentOp.mock.calls.find((c) => c[1] === 4 && c[2] === 'docker.runSpec')![3]).not.toHaveProperty('extraNetworks');
+    expect(lines).toContainEqual(expect.stringContaining("the service is not joined to its project's private network"));
   });
 
   it('O7: a node service joins its same-node database bridge after the container starts and before the healthcheck', async () => {
