@@ -89,6 +89,17 @@ export const SPEC_TOOLS: ToolDef[] = [
     },
   },
   {
+    name: 'get_workspace_usage',
+    description: 'What a workspace’s services used in a window (CPU core-hours, memory and disk GB-hours, egress, requests, deploys started) and the workspace total — the figures of the usage report. Cost only for an instance operator. Read-only.',
+    input: z.object({ id: z.number().int().positive(), days: z.number().int().optional() }),
+    // GET /v1/workspaces/:id/usage
+    coarseTokenOnly: true,
+    handler: (c, input) => {
+      const i = input as { id: number; days?: number };
+      return c.api.get(`/v1/workspaces/${i.id}/usage`, { days: i.days });
+    },
+  },
+  {
     name: 'instance_traffic_summary',
     description: 'Instance-wide request counts, status classes, bytes and latency percentiles over a range (operator).',
     input: z.object({ range: z.enum(['1h', '24h', '7d', '30d']).optional(), top: z.number().int().optional() }),
@@ -248,6 +259,7 @@ export const SPEC_READ_ONLY_TOOL_NAMES: readonly string[] = [
   'get_service_swarm',
   'get_swarm_status',
   'get_workspace_limits',
+  'get_workspace_usage',
   'instance_traffic_summary',
   'list_access_grants',
   'list_backups',

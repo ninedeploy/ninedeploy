@@ -1750,6 +1750,19 @@ Show a workspace's limits and what it holds now (services, databases, deploys at
 | `--databases <n>` | Set the database limit (0 = no limit) |
 | `--concurrent-deploys <n>` | Set how many of its deploys may run at once (0 = no limit) |
 
+### `workspaces usage`
+
+```
+ninedeploy workspaces usage [options] <id>
+```
+
+Show what a workspace's services used in a window (CPU, memory, disk, egress, requests, deploys)
+
+| Option | Description |
+|---|---|
+| `--days <n>` | Window in days, 1 to 90 (default 30) |
+| `--csv` | Write the usage as the CSV file the panel downloads, to stdout, and nothing else |
+
 ## `images`
 
 ```

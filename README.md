@@ -650,8 +650,8 @@ with.
 }
 ```
 
-**65 tools** over stdio or HTTP: 42 hand-written ones, each mapping 1:1 onto the typed SDK so the MCP wire can
-never express anything the HTTP API could not, and 23 read-only ones generated from the OpenAPI document: inspection (`list_services`, `service_logs`, `list_deploys`,
+**66 tools** over stdio or HTTP: 42 hand-written ones, each mapping 1:1 onto the typed SDK so the MCP wire can
+never express anything the HTTP API could not, and 24 read-only ones generated from the OpenAPI document: inspection (`list_services`, `service_logs`, `list_deploys`,
 `inspect_container`, `topology`, `system_stats`, `activity_log`, …), guarded actions
 (`deploy_service`, `restart_service`, `rollback_deploy`, `update_service`, `system_autoprune`), and
 configuration writes (`set_config`, `install_plugin`, `enable_plugin`, …).
@@ -691,7 +691,7 @@ NineDeploy/                    pnpm 11 workspace + Turborepo
 │   ├── db/                    Drizzle schema (100 tables) + 132 SQL migrations
 │   ├── schemas/               Zod v4 DTOs shared by server, web, CLI, SDK and MCP
 │   ├── sdk/                   typed API client over an injectable fetch
-│   ├── mcp/                   Model Context Protocol server (65 tools, stdio and HTTP)
+│   ├── mcp/                   Model Context Protocol server (66 tools, stdio and HTTP)
 │   └── plugin-sdk/            definePlugin + scoped config helpers
 ├── desktop/                   Electron desktop client (own lockfile)
 ├── e2e/                       Playwright browser journeys (own lockfile)

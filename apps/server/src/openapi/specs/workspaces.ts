@@ -9,6 +9,7 @@ import {
   workspaceMemberRoleUpdate,
   workspaceTwoFactorInput,
   workspaceUpdate,
+  usageQuery,
 } from '@ninedeploy/schemas';
 import type { RouteSpecMap } from '../types.js';
 
@@ -67,6 +68,32 @@ export const workspacesSpecs: RouteSpecMap = {
     floor: 'operator',
     body: workspaceLimitsPatch,
     responseType: 'WorkspaceLimits',
+    validation: 'zod',
+  },
+  'GET /v1/workspaces/:id/usage': {
+    summary: "What the workspace's services used in a window",
+    tag: 'workspaces',
+    description:
+      'N17. The figures of `GET /v1/usage` for the services tagged into the workspace, each with the deploys started in the window, and their total. A service in two workspaces is in both. `cost` and `currency` are filled for an instance operator only: the cost is the instance’s, not the workspace’s. A window longer than `historyDays` under-counts CPU and memory.',
+    floor: 'viewer',
+    query: usageQuery,
+    responseType: 'WorkspaceUsage',
+    validation: 'zod',
+    mcp: {
+      name: 'get_workspace_usage',
+      description:
+        'What a workspace’s services used in a window (CPU core-hours, memory and disk GB-hours, egress, requests, deploys started) and the workspace total — the figures of the usage report. Cost only for an instance operator. Read-only.',
+      readOnly: true,
+    },
+  },
+  'GET /v1/workspaces/:id/usage/download': {
+    summary: "Download the workspace's usage as CSV",
+    tag: 'workspaces',
+    description:
+      'N17. The rows of `GET /v1/workspaces/:id/usage` as a UTF-8 CSV, opened by a byte order mark: one row per service, then `Total`. The `cost` column is there for an instance operator only. A cell that would run as a formula in a spreadsheet (it starts with `=`, `+`, `-` or `@`) is prefixed with an apostrophe.',
+    floor: 'viewer',
+    query: usageQuery,
+    responseType: 'string',
     validation: 'zod',
   },
   'GET /v1/workspaces/:id/two-factor': {

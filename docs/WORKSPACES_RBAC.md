@@ -221,6 +221,18 @@ upgrade changes nothing until an operator sets one.
   (`GET /v1/workspaces/:id/limits`). Each change is audited as
   `workspace.limits.set`.
 
+**A workspace's usage** (**Workspaces → Usage** on the page, or `ninedeploy
+workspaces usage <id>`; `GET /v1/workspaces/:id/usage?days=N`) is what the
+services tagged into the workspace used in the window — CPU in core-hours,
+memory and disk in GB-hours, egress, requests, and the deploys each service
+started — with the workspace's total. It is read by every member, and by an
+instance operator who is not one; anyone else gets a 404. The figures are the
+ones of the operator's Usage page for that workspace, so the two agree. The
+cost is the instance's, not the workspace's: only an instance operator gets
+`cost` and `currency`, and only the operator's CSV
+(`GET /v1/workspaces/:id/usage/download`, the page's **Export CSV**, the CLI's
+`--csv`) carries a `cost` column.
+
 Not covered: a service tagged into no workspace, a database with no project, a
 workspace created later, CPU and memory, storage and backups. These are the
 next slices of N17 in

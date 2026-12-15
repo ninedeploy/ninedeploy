@@ -2006,6 +2006,26 @@ describe('createClient', () => {
       });
     });
 
+    it('reads a workspace’s usage as JSON and as the CSV text, with the window in the query; a refusal of the text path is typed', async () => {
+      const csv = '\uFEFFservice_id,service_name\r\n5,api\r\n';
+      const { fetchMock, calls } = makeFetch((url) => (url.includes('/download') ? ok(csv) : ok({ workspaceId: 7 })));
+      const client = createClient({ baseUrl: 'http://api.test', fetch: fetchMock });
+
+      expect(await client.workspaces.usage.get(7, { days: 7 })).toEqual({ workspaceId: 7 });
+      expect(last(calls)).toMatchObject({ url: '/v1/workspaces/7/usage?days=7', init: { method: 'GET' } });
+      await client.workspaces.usage.get(7);
+      expect(last(calls)).toMatchObject({ url: '/v1/workspaces/7/usage?days=30', init: { method: 'GET' } });
+      expect(await client.workspaces.usage.csv(7)).toBe(csv);
+      expect(last(calls)).toMatchObject({ url: '/v1/workspaces/7/usage/download?days=30', init: { method: 'GET' } });
+      await client.workspaces.usage.csv(7, { days: 7 });
+      expect(last(calls)).toMatchObject({ url: '/v1/workspaces/7/usage/download?days=7', init: { method: 'GET' } });
+
+      const gone = createClient({ baseUrl: 'http://api.test', fetch: makeFetch(() => err(404, { error: { code: 'not_found', message: 'Workspace not found' } })).fetchMock });
+      await expect(gone.workspaces.usage.csv(9)).rejects.toMatchObject({ status: 404, code: 'not_found', message: 'Workspace not found' });
+      const proxy = createClient({ baseUrl: 'http://api.test', fetch: makeFetch(() => err(502, '<html>bad gateway</html>')).fetchMock });
+      await expect(proxy.workspaces.usage.csv(9)).rejects.toMatchObject({ status: 502, code: 'http_error' });
+    });
+
     it('exercises list, get, create, update, delete, addMember, updateMemberRole, and removeMember', async () => {
       const { fetchMock, calls } = makeFetch(() => ok({}));
       const client = createClient({ baseUrl: 'http://api.test', fetch: fetchMock });

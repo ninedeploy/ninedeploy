@@ -43,6 +43,7 @@ import type {
   WorkspaceLimitsPatchInput,
   WorkspaceTwoFactorInput,
   WorkspaceTwoFactorView,
+  WorkspaceUsage,
 } from '@ninedeploy/schemas';
 import { apiGetUrl } from '../apiPath.js';
 import type { TokenIntrospection } from '../types.js';
@@ -156,6 +157,16 @@ export interface AuthApi {
     limits: {
       get: (id: number) => Promise<WorkspaceLimits>;
       set: (id: number, input: WorkspaceLimitsPatchInput) => Promise<WorkspaceLimits>;
+    };
+    /**
+     * N17: what the workspace's services used in a window (`days`, 1–90; 30
+     * without it) — the figures of `system.usage.report`. The cost inside is an
+     * instance operator's; everyone else reads usage without it.
+     */
+    usage: {
+      get: (id: number, opts?: { days?: number }) => Promise<WorkspaceUsage>;
+      /** The same rows as the CSV file the panel downloads. */
+      csv: (id: number, opts?: { days?: number }) => Promise<string>;
     };
     /**
      * Add a member by email. r604: only an instance operator gets a direct
@@ -338,6 +349,10 @@ export function authApi(t: Transport): AuthApi {
       limits: {
         get: (id) => get<WorkspaceLimits>(`/v1/workspaces/${id}/limits`),
         set: (id, input) => send<WorkspaceLimits>('PATCH', `/v1/workspaces/${id}/limits`, input),
+      },
+      usage: {
+        get: (id, opts) => get<WorkspaceUsage>(`/v1/workspaces/${id}/usage?days=${opts?.days ?? 30}`),
+        csv: (id, opts) => t.text(`/v1/workspaces/${id}/usage/download?days=${opts?.days ?? 30}`),
       },
       delete: (id) => send<{ ok: boolean }>('DELETE', `/v1/workspaces/${id}`),
       addMember: (id, input) =>

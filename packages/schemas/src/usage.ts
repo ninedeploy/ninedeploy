@@ -67,6 +67,37 @@ export interface UsageServerRow {
   memoryGbHours: number;
 }
 
+/** One service of a workspace in GET /v1/workspaces/:id/usage. */
+export interface WorkspaceUsageServiceRow extends UsageFigures {
+  serviceId: number;
+  name: string;
+  /** Deploys of the service started in the window, however each ended. */
+  deploys: number;
+}
+
+/**
+ * GET /v1/workspaces/:id/usage?days=N — the figures of `/v1/usage` for the
+ * services tagged into the workspace, and their total. A service tagged into
+ * two workspaces is in both, so workspace totals do not add up to the
+ * instance's.
+ */
+export interface WorkspaceUsage {
+  workspaceId: number;
+  name: string;
+  slug: string;
+  from: string;
+  to: string;
+  days: number;
+  /** The currency of `cost`. Null for a caller who is not an instance operator: the cost is the instance's, not the workspace's. */
+  currency: string | null;
+  /** Resource history kept (days). CPU and memory older than this are gone, so a longer window under-counts them. */
+  historyDays: number;
+  /** Whether traffic analytics is on; bandwidth and requests are zero without it. */
+  trafficAnalytics: boolean;
+  services: WorkspaceUsageServiceRow[];
+  totals: UsageFigures;
+}
+
 /** GET /v1/usage. */
 export interface UsageReport {
   from: string;

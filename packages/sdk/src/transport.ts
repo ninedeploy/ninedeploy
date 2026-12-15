@@ -62,6 +62,8 @@ export interface Transport {
   request<T>(path: string, init?: RequestInit, minTimeoutMs?: number): Promise<T>;
   get<T>(path: string): Promise<T>;
   send<T>(method: string, path: string, body?: unknown): Promise<T>;
+  /** A body that is not JSON — a CSV export — as text. */
+  text(path: string): Promise<string>;
 }
 
 export function createTransport(opts: NineDeployClientOptions): Transport {
@@ -70,12 +72,8 @@ export function createTransport(opts: NineDeployClientOptions): Transport {
   /** Default per-request budget when the caller does not configure one. */
   const DEFAULT_TIMEOUT_MS = 30_000;
 
-  /** A call's parsed body plus read access to its response headers (F1010). */
-  async function requestWithHeaders<T>(
-    path: string,
-    init: RequestInit = {},
-    minTimeoutMs?: number,
-  ): Promise<{ data: T; header: (name: string) => string | null }> {
+  /** One request and its answer: the status, the body as text and, when it parses, as JSON. */
+  async function perform(path: string, init: RequestInit, minTimeoutMs?: number) {
     const token = opts.getToken?.();
     const headers: Record<string, string> = { ...(init.headers ?? {}) };
     if (token) headers['Authorization'] = `Bearer ${token}`;
@@ -118,19 +116,31 @@ export function createTransport(opts: NineDeployClientOptions): Transport {
     } catch {
       parsed = undefined;
     }
+    return { ok: res.ok, status: res.status, text, parsed, header };
+  }
 
-    if (!res.ok) {
-      if (parsed === undefined) throw new NineDeployError(res.status, 'http_error', `Request failed (${res.status})`);
-      const failure = NineDeployError.fromBody(res.status, parsed);
-      const findings = parsed as { errors?: unknown; warnings?: unknown };
-      if (init.findings && Array.isArray(findings.errors)) {
-        throw new NineDeployError(failure.status, failure.code, failure.message, {
-          errors: findings.errors,
-          warnings: Array.isArray(findings.warnings) ? findings.warnings : [],
-        });
-      }
-      throw failure;
+  /** The typed error a refusal becomes — the same on the JSON path and the text path. */
+  const refusal = (status: number, parsed: unknown, init: RequestInit): NineDeployError => {
+    if (parsed === undefined) return new NineDeployError(status, 'http_error', `Request failed (${status})`);
+    const failure = NineDeployError.fromBody(status, parsed);
+    const findings = parsed as { errors?: unknown; warnings?: unknown };
+    if (init.findings && Array.isArray(findings.errors)) {
+      return new NineDeployError(failure.status, failure.code, failure.message, {
+        errors: findings.errors,
+        warnings: Array.isArray(findings.warnings) ? findings.warnings : [],
+      });
     }
+    return failure;
+  };
+
+  /** A call's parsed body plus read access to its response headers (F1010). */
+  async function requestWithHeaders<T>(
+    path: string,
+    init: RequestInit = {},
+    minTimeoutMs?: number,
+  ): Promise<{ data: T; header: (name: string) => string | null }> {
+    const { ok, status, text, parsed, header } = await perform(path, init, minTimeoutMs);
+    if (!ok) throw refusal(status, parsed, init);
     // An ok response with an empty/unparseable body (204s, HTML pages from a
     // misconfigured proxy) must never resolve to `undefined` — query functions
     // built on this client would crash TanStack Query ("Query data cannot be
@@ -138,9 +148,19 @@ export function createTransport(opts: NineDeployClientOptions): Transport {
     // a typed error so callers see the real problem instead of a crash.
     if (parsed === undefined) {
       if (text === '') return { data: {} as T, header };
-      throw new NineDeployError(res.status, 'invalid_response', `Expected JSON but received a non-JSON body (status ${res.status})`);
+      throw new NineDeployError(status, 'invalid_response', `Expected JSON but received a non-JSON body (status ${status})`);
     }
     return { data: parsed as T, header };
+  }
+
+  /**
+   * A body that is not JSON — a CSV export — as text. A refusal is the typed
+   * error `request` would throw for it.
+   */
+  async function text(path: string): Promise<string> {
+    const answer = await perform(path, {});
+    if (!answer.ok) throw refusal(answer.status, answer.parsed, {});
+    return answer.text;
   }
 
   async function request<T>(path: string, init: RequestInit = {}, minTimeoutMs?: number): Promise<T> {
@@ -150,5 +170,5 @@ export function createTransport(opts: NineDeployClientOptions): Transport {
   const get = <T>(path: string) => request<T>(path);
   const send = <T>(method: string, path: string, body?: unknown) => request<T>(path, { method, body });
 
-  return { baseUrl, requestWithHeaders, request, get, send };
+  return { baseUrl, requestWithHeaders, request, get, send, text };
 }

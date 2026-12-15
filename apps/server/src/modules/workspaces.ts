@@ -13,7 +13,7 @@ import {
   type Workspace,
   type WorkspaceMember,
 } from '@ninedeploy/db';
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import {
   workspaceCreate,
   workspaceLimitsPatch,
@@ -24,6 +24,7 @@ import {
   type WorkspaceEntry,
   type WorkspaceMemberEntry,
   type WorkspaceRole,
+  usageQuery,
 } from '@ninedeploy/schemas';
 import { audit } from '../lib/audit.js';
 import { deleteGrantsForMember } from '../lib/accessGrants.js';
@@ -34,6 +35,7 @@ import { createOrRefreshInvitation, buildAcceptUrl, renderInviteEmail } from './
 import { sendSystemEmail } from '../lib/notifier.js';
 import { purgeProjectEnvVars } from './projects.js';
 import { readWorkspaceLimits } from '../lib/workspaceLimits.js';
+import { buildWorkspaceUsage, workspaceUsageCsv } from '../lib/workspaceUsage.js';
 
 function serializeMember(m: WorkspaceMember, u: Pick<User, 'email' | 'name'>): WorkspaceMemberEntry {
   return {
@@ -353,6 +355,41 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
       after: input,
     });
     return readWorkspaceLimits(app.db, id);
+  });
+
+  // ── N17: usage ──
+  // What the workspace's services used in a window — the figures of
+  // /v1/usage — as JSON, or as the CSV an agency bills by. Whoever may read
+  // the workspace may read its usage. The cost is the instance's, not the
+  // workspace's: only an instance operator gets it.
+  const usageFor = async (req: FastifyRequest, days: number) => {
+    const id = parseId((req.params as { id: string }).id);
+    const operator = !!req.user!.isOperator;
+    if (!operator) {
+      const membership = await app.db.query.workspaceMembers.findFirst({
+        where: and(eq(workspaceMembers.workspaceId, id), eq(workspaceMembers.userId, req.user!.id)),
+      });
+      // The same 404 a missing row gets — no id oracle (as GET /:id).
+      if (!membership) throw notFound('Workspace not found');
+    }
+    const usage = await buildWorkspaceUsage(app.db, id, days, new Date(), { costs: operator });
+    if (!usage) throw notFound('Workspace not found');
+    return usage;
+  };
+  // A report reads every sample kept, so it is not a route to poll.
+  const reportLimit = { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } };
+
+  app.get('/:id/usage', reportLimit, async (req) => {
+    const { days } = usageQuery.parse(req.query ?? {});
+    return usageFor(req, days);
+  });
+
+  app.get('/:id/usage/download', reportLimit, async (req, reply) => {
+    const { days } = usageQuery.parse(req.query ?? {});
+    const usage = await usageFor(req, days);
+    reply.header('Content-Disposition', `attachment; filename="workspace-${usage.slug}-usage-${usage.days}d.csv"`);
+    reply.type('text/csv; charset=utf-8');
+    return workspaceUsageCsv(usage);
   });
 
   // Delete workspace

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NineDeployClient } from '@ninedeploy/sdk';
 import {
-  workspacesList, workspacesGet, workspacesCreate, workspacesDelete, workspacesLimits,
+  workspacesList, workspacesGet, workspacesCreate, workspacesDelete, workspacesLimits, workspacesUsage,
 } from '../src/commands/workspaces.js';
 
 describe('CLI workspaces commands', () => {
@@ -14,6 +14,7 @@ describe('CLI workspaces commands', () => {
       create: vi.fn(),
       delete: vi.fn(),
       limits: { get: vi.fn(), set: vi.fn() },
+      usage: { get: vi.fn(), csv: vi.fn() },
     },
   } as unknown as NineDeployClient;
 
@@ -54,6 +55,70 @@ describe('CLI workspaces commands', () => {
     it('rejects an invalid workspace id before any request', async () => {
       await expect(workspacesLimits(fakeClient, 'abc', { services: 1 })).rejects.toThrow('Workspace ID must be an integer');
       expect(fakeClient.workspaces.limits.set).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('usage', () => {
+    const row = { serviceId: 5, name: 'api', deploys: 2, cpuCoreHours: 1.5, memoryGbHours: 2, diskGbHours: 0, egressGb: 3, requests: 400, cost: null };
+    const figures = { cpuCoreHours: 1.5, memoryGbHours: 2, diskGbHours: 0, egressGb: 3, requests: 400, cost: null };
+    const view = {
+      workspaceId: 7,
+      name: 'Acme',
+      slug: 'acme',
+      from: '2026-12-08T00:00:00.000Z',
+      to: '2026-12-15T00:00:00.000Z',
+      days: 7,
+      currency: null,
+      historyDays: 30,
+      trafficAnalytics: true,
+      services: [row],
+      totals: figures,
+    };
+
+    it('prints each service and the total of the window, without a cost for a member', async () => {
+      vi.mocked(fakeClient.workspaces.usage.get).mockResolvedValueOnce(view);
+      await workspacesUsage(fakeClient, '7', { days: 7 });
+      expect(fakeClient.workspaces.usage.get).toHaveBeenCalledWith(7, { days: 7 });
+      expect(logSpy).toHaveBeenCalledWith('\n  Workspace #7: Acme — last 7 day(s)');
+      expect(logSpy).toHaveBeenCalledWith('  Total: 1.5 CPU hours, 2 GiB-hours of memory, 0 GB-hours of disk, 3 GB out, 400 requests');
+      expect(logSpy.mock.calls.some(([line]) => /^  5\s+api\s+2\s+1\.5\s+2\s+0\s+3\s+400\s*$/.test(line))).toBe(true);
+      // Nothing is under-counted and traffic is counted: neither note is printed.
+      expect(logSpy.mock.calls.some(([line]) => /under-count|Traffic analytics/.test(line))).toBe(false);
+    });
+
+    it('adds the cost for an operator, and says what the window leaves out', async () => {
+      vi.mocked(fakeClient.workspaces.usage.get).mockResolvedValueOnce({
+        ...view,
+        days: 30,
+        currency: 'EUR',
+        historyDays: 1,
+        trafficAnalytics: false,
+        services: [{ ...row, cost: 9 }],
+        totals: { ...figures, cost: 9 },
+      });
+      await workspacesUsage(fakeClient, '7');
+      expect(fakeClient.workspaces.usage.get).toHaveBeenCalledWith(7, { days: undefined });
+      expect(logSpy).toHaveBeenCalledWith('  Total: 1.5 CPU hours, 2 GiB-hours of memory, 0 GB-hours of disk, 3 GB out, 400 requests, 9 EUR');
+      expect(logSpy.mock.calls.some(([line]) => /^  5\s+api\s+2\s+1\.5\s+2\s+0\s+3\s+400\s+9\s*$/.test(line))).toBe(true);
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('kept for 1 day(s)'));
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('Traffic analytics is off'));
+    });
+
+    it('writes the CSV to stdout as it is, and nothing else', async () => {
+      const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      vi.mocked(fakeClient.workspaces.usage.csv).mockResolvedValueOnce('\uFEFFservice_id,service_name\r\n5,api\r\n');
+      await workspacesUsage(fakeClient, '7', { csv: true, days: 30 });
+      expect(fakeClient.workspaces.usage.csv).toHaveBeenCalledWith(7, { days: 30 });
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(write).toHaveBeenCalledWith('\uFEFFservice_id,service_name\r\n5,api\r\n');
+      expect(logSpy).not.toHaveBeenCalled();
+      expect(fakeClient.workspaces.usage.get).not.toHaveBeenCalled();
+      write.mockRestore();
+    });
+
+    it('rejects an invalid workspace id before any request', async () => {
+      await expect(workspacesUsage(fakeClient, 'abc', { csv: true })).rejects.toThrow('Workspace ID must be an integer');
+      expect(fakeClient.workspaces.usage.csv).not.toHaveBeenCalled();
     });
   });
 

@@ -144,9 +144,9 @@ async function trafficSums(db: DB, from: Date, into: Map<number, Raw>): Promise<
   }
 }
 
-const zero = (): UsageFigures => ({ cpuCoreHours: 0, memoryGbHours: 0, diskGbHours: 0, egressGb: 0, requests: 0, cost: null });
+export const zero = (): UsageFigures => ({ cpuCoreHours: 0, memoryGbHours: 0, diskGbHours: 0, egressGb: 0, requests: 0, cost: null });
 
-function addInto(target: UsageFigures, f: UsageFigures): void {
+export function addInto(target: UsageFigures, f: UsageFigures): void {
   target.cpuCoreHours += f.cpuCoreHours;
   target.memoryGbHours += f.memoryGbHours;
   target.diskGbHours += f.diskGbHours;
@@ -155,7 +155,7 @@ function addInto(target: UsageFigures, f: UsageFigures): void {
   if (f.cost !== null) target.cost = (target.cost ?? 0) + f.cost;
 }
 
-const rounded = <T extends UsageFigures>(f: T): T => ({
+export const rounded = <T extends UsageFigures>(f: T): T => ({
   ...f,
   cpuCoreHours: round(f.cpuCoreHours, 4),
   memoryGbHours: round(f.memoryGbHours, 4),
@@ -164,7 +164,30 @@ const rounded = <T extends UsageFigures>(f: T): T => ({
   cost: f.cost === null ? null : round(f.cost, 2),
 });
 
-export async function buildUsageReport(db: DB, days: number, now = new Date()): Promise<UsageReport> {
+/** Everything a usage report is cut from: every service at once, priced. */
+export interface UsageCollection {
+  from: Date;
+  to: Date;
+  days: number;
+  historyDays: number;
+  trafficAnalytics: boolean;
+  costs: UsageCosts;
+  /** Each service's figures, with its share of its server's cost already in `cost`. */
+  figures: Map<number, UsageFigures>;
+  serviceRows: Array<{ id: number; name: string; serverId: number | null }>;
+  serverName: Map<number | null, string>;
+  projectLinks: Array<{ serviceId: number; id: number; name: string }>;
+  workspaceLinks: Array<{ serviceId: number; id: number; name: string }>;
+  servers: UsageServerRow[];
+}
+
+/**
+ * Read what every service used in the window ending `now`, and price it. The
+ * instance's report (`buildUsageReport`) and a workspace's
+ * (lib/workspaceUsage.ts) are cut from this one collection, so a workspace's
+ * figures are the ones the operator's report holds for it.
+ */
+export async function collectUsage(db: DB, days: number, now = new Date()): Promise<UsageCollection> {
   const from = new Date(now.getTime() - days * DAY_MS);
   let retentionDays = 1;
   try {
@@ -236,6 +259,29 @@ export async function buildUsageReport(db: DB, days: number, now = new Date()): 
     };
   });
 
+  return {
+    from,
+    to: now,
+    days,
+    historyDays: retentionDays,
+    trafficAnalytics: traffic,
+    costs,
+    figures,
+    serviceRows,
+    serverName,
+    projectLinks,
+    workspaceLinks,
+    servers: serverOut,
+  };
+}
+
+export async function buildUsageReport(db: DB, days: number, now = new Date()): Promise<UsageReport> {
+  const { from, to, historyDays, trafficAnalytics, costs, figures, serviceRows, serverName, projectLinks, workspaceLinks, servers } = await collectUsage(
+    db,
+    days,
+    now,
+  );
+
   const linksOf = <L extends { serviceId: number; id: number; name: string }>(links: L[], serviceId: number) =>
     links.filter((l) => l.serviceId === serviceId).map((l) => ({ id: l.id, name: l.name }));
   const serviceOut: UsageServiceRow[] = serviceRows.map((s) => ({
@@ -266,15 +312,15 @@ export async function buildUsageReport(db: DB, days: number, now = new Date()): 
 
   return {
     from: from.toISOString(),
-    to: now.toISOString(),
+    to: to.toISOString(),
     days,
     currency: costs.currency,
-    historyDays: retentionDays,
-    trafficAnalytics: traffic,
+    historyDays,
+    trafficAnalytics,
     services: serviceOut.sort((a, b) => b.cpuCoreHours - a.cpuCoreHours || a.name.localeCompare(b.name)),
     projects: group(projectLinks),
     workspaces: group(workspaceLinks),
-    servers: serverOut,
+    servers,
     totals: rounded(totals),
   };
 }

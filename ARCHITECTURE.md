@@ -107,7 +107,7 @@ ninedeploy/                         pnpm 11.23 workspace + Turborepo
 │   ├── schemas/     Zod v4 DTOs shared by server, web, CLI, SDK and MCP (65 files)
 │   ├── sdk/         typed API client: 19 resource namespaces, terminal, manifest
 │   │                and import helpers
-│   ├── mcp/         `ninedeploy-mcp` server package (65 tools)
+│   ├── mcp/         `ninedeploy-mcp` server package (66 tools)
 │   └── plugin-sdk/  definePlugin + scopedConfig helpers for kernel plugins
 ├── desktop/         Electron 44 desktop client (outside the pnpm workspace, own lockfile)
 ├── e2e/             Playwright 1.64 browser journeys (own lockfile)
@@ -154,8 +154,8 @@ Five clients consume the same REST API (`/v1`):
   templates and system tooling — see [docs/AI_MCP_CLI.md](docs/AI_MCP_CLI.md)
 - **MCP** (`packages/mcp`) — Model Context Protocol server over stdio and
   over Streamable HTTP served by the panel itself (`/v1/mcp`, with OAuth 2.1
-  authorization and an operator policy). 65 tools: 42 hand-written ones that
-  map onto the typed SDK, and 23 read-only ones generated from the OpenAPI
+  authorization and an operator policy). 66 tools: 42 hand-written ones that
+  map onto the typed SDK, and 24 read-only ones generated from the OpenAPI
   route specs (`mcpSpecToolsDrift.test.ts` fails on drift). Read-only
   inspection, guarded actions (deploy, restart, cancel, rollback, prune) and
   configuration writes are all present; `NINEDEPLOY_MCP_READONLY=1` exposes
@@ -929,8 +929,18 @@ counted database (a preview copy is none) — so two requests racing for the
 last slot cannot both land. The worker asks `deployHold` at claim time and
 repeats `serviceHasDeployRoom` inside its claim UPDATE: a deploy over the
 limit waits in the queue, oldest first, and its log says why once. Not
-covered: CPU and memory, storage and backup budgets, a resource outside
-every workspace, workspaces created later, and the usage export (§16).
+covered there: CPU and memory, storage and backup budgets, a resource outside
+every workspace, and workspaces created later (§16).
+
+**Workspace usage (N17, `lib/workspaceUsage.ts`).** `GET /v1/workspaces/:id/usage`
+and its `/download` answer what the services tagged into a workspace used in a
+window, with each service's deploys started in the window.
+`lib/usageReport.ts`'s `collectUsage` reads and prices every service once, for
+the instance's report and for a workspace's, so the two agree. Any seat reads
+it, and an instance operator; the cost — `cost`, `currency`, the CSV's `cost`
+column — is an operator's only, since it is what the instance pays. The CSV
+is RFC 4180 with a UTF-8 byte order mark, and a cell that would open a
+spreadsheet formula gets an apostrophe. Both routes take 120 calls a minute.
 
 ## 11. Web UI
 
@@ -1317,9 +1327,10 @@ Work that is planned but not implemented, tracked as packages in the
 - No application log history across deploys, source maps or traces — N15
 - No rotation an operator does from the credential inventory (one is withdrawn there, never re-issued by an operator), and no guidance for a credential issued outside the panel — N16
 - Workspace limits cover the counts of services and databases and the deploys
-  running at once, set per workspace by an operator. No CPU or memory quotas,
-  storage or backup budgets, a default for new workspaces, a limit on a
-  resource outside every workspace, or a usage export for billing — N17
+  running at once, set per workspace by an operator, and a workspace's usage
+  is read and exported as CSV. No CPU or memory quotas, storage or backup
+  budgets, a default for new workspaces, or a limit on a resource outside
+  every workspace — N17
 - Desktop installers are unsigned and Keychain sign-in is unverified on a
   real Mac; cloud provisioning is not accepted on live provider accounts — N18
 - 60 singleton settings keys are read through `lib/settings.ts` with no

@@ -1,5 +1,5 @@
 import type { NineDeployClient } from '@ninedeploy/sdk';
-import { spinner, table } from '../lib/format.js';
+import { c, spinner, table } from '../lib/format.js';
 
 export async function workspacesList(client: NineDeployClient): Promise<void> {
   const list = await spinner('Fetching workspaces', () => client.workspaces.list());
@@ -94,4 +94,52 @@ export async function workspacesLimits(
   console.log(`  Services:          ${limit(limits.services, limits.maxServices)}`);
   console.log(`  Databases:         ${limit(limits.databases, limits.maxDatabases)}`);
   console.log(`  Deploys at once:   ${limits.deploys} running, limit ${limits.maxConcurrentDeploys > 0 ? limits.maxConcurrentDeploys : 'none'}`);
+}
+
+const USAGE_COLUMNS = ['id', 'name', 'deploys', 'cpuHours', 'memGbHours', 'diskGbHours', 'egressGb', 'requests'];
+
+/**
+ * N17: what a workspace's services used in a window (`--days`, 1–90; 30
+ * without it) — the usage report's figures for that workspace. The cost is an
+ * instance operator's; it is printed and exported for one. With `--csv` the
+ * spreadsheet file the server makes is written to stdout as it is, and
+ * nothing else is, so it can be redirected into a file.
+ */
+export async function workspacesUsage(client: NineDeployClient, id: string, opts: { days?: number; csv?: boolean } = {}): Promise<void> {
+  const wsId = Number.parseInt(id, 10);
+  if (Number.isNaN(wsId)) {
+    throw new Error('Workspace ID must be an integer');
+  }
+  if (opts.csv) {
+    process.stdout.write(await client.workspaces.usage.csv(wsId, { days: opts.days }));
+    return;
+  }
+  const usage = await spinner('Fetching workspace usage', () => client.workspaces.usage.get(wsId, { days: opts.days }));
+  const costs = usage.currency !== null;
+  console.log(`\n  Workspace #${usage.workspaceId}: ${usage.name} — last ${usage.days} day(s)`);
+  table(
+    usage.services.map((s) => ({
+      id: s.serviceId,
+      name: s.name,
+      deploys: s.deploys,
+      cpuHours: s.cpuCoreHours,
+      memGbHours: s.memoryGbHours,
+      diskGbHours: s.diskGbHours,
+      egressGb: s.egressGb,
+      requests: s.requests,
+      ...(costs && { cost: s.cost ?? '—' }),
+    })),
+    costs ? [...USAGE_COLUMNS, 'cost'] : USAGE_COLUMNS,
+  );
+  const total = usage.totals;
+  console.log(
+    `  Total: ${total.cpuCoreHours} CPU hours, ${total.memoryGbHours} GiB-hours of memory, ${total.diskGbHours} GB-hours of disk, ${total.egressGb} GB out, ${total.requests} requests` +
+      (costs ? `, ${total.cost ?? '—'} ${usage.currency}` : ''),
+  );
+  if (usage.days > usage.historyDays) {
+    console.log(c.gray(`  CPU and memory are kept for ${usage.historyDays} day(s): the rest of the window under-counts them.`));
+  }
+  if (!usage.trafficAnalytics) {
+    console.log(c.gray('  Traffic analytics is off: bandwidth and requests are not counted.'));
+  }
 }

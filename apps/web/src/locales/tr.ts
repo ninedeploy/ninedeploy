@@ -6728,4 +6728,10 @@ export const TR: Readonly<Record<string, string>> = {
   'Whole number; 0 for no limit.': 'Tam sayı; sınır yok için 0.',
   'Whole number from 0 to {max}.': '0 ile {max} arasında tam sayı.',
   'A limit below what the workspace already holds is allowed: nothing new is added until the workspace is under it.': 'Workspace\'in elinde olandan düşük bir sınır kabul edilir: workspace altına inene kadar yenisi eklenmez.',
+  // Workspaces — usage (N17)
+  'Usage': 'Kullanım',
+  'No service is in this workspace yet.': 'Bu workspace\'te henüz servis yok.',
+  'A service in several workspaces counts in each.': 'Birden fazla workspace\'te olan servis her birinde sayılır.',
+  'Costs are shown to instance operators only.': 'Maliyetler yalnız instance operatörlerine gösterilir.',
+  'CPU and memory are kept for {kept} days, so the rest of this window does not count them.': 'CPU ve bellek {kept} gün saklanır; bu pencerenin geri kalanı bunları saymaz.',
 };
