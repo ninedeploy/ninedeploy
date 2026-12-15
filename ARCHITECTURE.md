@@ -1075,10 +1075,16 @@ ok → breaching (first breach, breach_since = now)
 - **Metrics history**: raw samples for a day, 5-minute rollups for up to 7
   days, 1-hour rollups for the configured retention (1–90 days); Prometheus
   and OTLP export are opt-in
-- **Logs**: the runtime log tail, a durable drain queue with cursors and
-  batches feeding 11 drain types (syslog, Loki, Vector, Datadog, HTTP,
-  Elasticsearch, Splunk, Better Stack, New Relic, Axiom, CloudWatch), and
-  cluster log search through the Loki drain
+- **Logs**: the runtime log tail, the last runtime lines of a deployment
+  that is no longer running (N15: `lib/runtimeLogHistory.ts` keeps a
+  generation's last 5000 lines, cut to 256 KiB, just before the pipeline
+  removes it — the previous generation at a successful deploy, the candidate
+  at a failed, cancelled or rolled-back one — in `<deploymentId>.runtime.log`
+  beside its build log, ten deployments back per service and 30 days; read by
+  `GET /v1/services/:id/logs?deployment=<id>`), a durable drain queue with
+  cursors and batches feeding 11 drain types (syslog, Loki, Vector, Datadog,
+  HTTP, Elasticsearch, Splunk, Better Stack, New Relic, Axiom, CloudWatch),
+  and cluster log search through the Loki drain
 - **Autoscaling** (0.16.10): every 30 s, between a minimum and a maximum
   number of replicas, driven by CPU, memory or requests per second, with
   optional scheduled floors. Idle until a service has a configuration
@@ -1376,7 +1382,7 @@ Work that is planned but not implemented, tracked as packages in the
   MariaDB and MongoDB, on the panel host and on a node — N13
 - GitOps covers projects, services, domains and grants and never deletes;
   recorded Compose releases refuse external inputs — N14
-- No application log history across deploys, source maps or traces — N15
+- No source maps or traces, and no kept log history for a Swarm service, a Compose stack or a PM2 service (a Docker service's generations keep their last lines since December 15, 2026) — N15
 - No rotation an operator does from the credential inventory (one is withdrawn there, never re-issued by an operator), and no guidance for a credential issued outside the panel — N16
 - Workspace limits cover the counts of services and databases, the deploys
   running at once, and the CPU and memory the Docker services declare, set

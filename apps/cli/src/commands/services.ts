@@ -118,18 +118,20 @@ export async function servicesDeploy(client: NineDeployClient, idStr: string): P
 }
 
 /**
- * `ninedeploy services logs <id> [--tail N] [--grep text]`: the newest N lines
- * (default 50, at most 5000), optionally only those containing `text`
- * (case-insensitive). 0.16.3: it used to print the OLDEST 50 of 300.
+ * `ninedeploy services logs <id> [--tail N] [--grep text] [--deployment <id>]`: the
+ * newest N lines (default 50, at most 5000), optionally only those containing
+ * `text` (case-insensitive). 0.16.3: it used to print the OLDEST 50 of 300.
+ * N15: `--deployment` reads the runtime logs kept of a past deployment — the
+ * ones the panel kept when a later deploy removed it.
  */
-export async function servicesLogs(client: NineDeployClient, idStr: string, opts: { tail?: string; grep?: string } = {}): Promise<void> {
+export async function servicesLogs(client: NineDeployClient, idStr: string, opts: { tail?: string; grep?: string; deployment?: number } = {}): Promise<void> {
   const id = Number(idStr);
-  if (!id) return error('Usage: ninedeploy services logs <id> [--tail N] [--grep text]');
+  if (!id) return error('Usage: ninedeploy services logs <id> [--tail N] [--grep text] [--deployment <id>]');
   const tail = opts.tail === undefined ? 50 : Number(opts.tail);
   if (!Number.isInteger(tail) || tail < 1 || tail > 5000) return error('--tail takes a number of lines from 1 to 5000');
-  header('Runtime Logs');
+  header(opts.deployment ? `Runtime Logs — deployment #${opts.deployment} (kept)` : 'Runtime Logs');
   try {
-    const { lines } = await client.services.logs(id, { tail });
+    const { lines } = await client.services.logs(id, opts.deployment ? { tail, deployment: opts.deployment } : { tail });
     const needle = opts.grep?.toLowerCase();
     // An older panel ignores `tail` and sends 300 lines: keep the newest.
     const shown = lines.split('\n').filter((l) => l.trim() && (!needle || l.toLowerCase().includes(needle))).slice(-tail);

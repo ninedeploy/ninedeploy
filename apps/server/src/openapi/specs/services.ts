@@ -144,13 +144,24 @@ export const servicesSpecs: RouteSpecMap = {
     summary: 'Retry a held node lifecycle command without changing its revision', tag: 'services', floor: 'member', response: serviceLifecycleRetry, successStatuses: [202],
   },
   'GET /v1/services/:id/logs': {
-    summary: 'Recent runtime logs of a service',
-    description: 'The last `tail` lines (default 300, at most 5000) with timestamps. A node on an agent older than 0.16.3 returns the last 300.',
+    summary: 'Recent runtime logs of a service, or of one of its past deployments',
+    description:
+      'The last `tail` lines (default 300, at most 5000) with timestamps, read from the running container. A node on an agent older than 0.16.3 returns the last 300. ' +
+      'N15: `deployment=<id>` reads the runtime logs kept when that deployment — one that is no longer the live one — was removed by a later deploy: ' +
+      'the last 5000 lines cut to 256 KiB, kept for a Docker service on the panel host or on a node, ten deployments back and 30 days. ' +
+      '404 when that deployment is not the service\'s, or its logs were not kept (the message names the ones that are).',
     tag: 'services',
     floor: 'viewer',
     query: runtimeLogsQuery,
     validation: 'zod',
-    responseType: '{ lines: string }',
+    responseType: '{ lines: string; deployment?: number }',
+  },
+  'GET /v1/services/:id/log-history': {
+    summary: 'The past deployments of a service whose runtime logs are kept',
+    description: 'N15: newest first, with each kept log\'s size in bytes. Empty until a deploy has replaced or removed a generation of a Docker service.',
+    tag: 'services',
+    floor: 'viewer',
+    responseType: '{ deployments: RuntimeLogHistoryEntry[] }',
   },
   'GET /v1/services/:id/metrics': {
     summary: 'CPU and memory history of a service',

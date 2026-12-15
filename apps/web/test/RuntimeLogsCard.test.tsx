@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 /** 0.16.3 runtime logs: search with highlights, line count, pause and download. */
 
 const apiMock = vi.hoisted(() => ({
-  api: { services: { logs: vi.fn() }, ai: { getConfig: vi.fn(), analyzeLogs: vi.fn() } },
+  api: { services: { logs: vi.fn(), logHistory: vi.fn() }, ai: { getConfig: vi.fn(), analyzeLogs: vi.fn() } },
 }));
 vi.mock('../src/lib/api.js', () => apiMock);
 const toastSpy = vi.hoisted(() => ({ toast: vi.fn() }));
@@ -17,6 +17,7 @@ vi.mock('../src/lib/format.js', async (importOriginal) => ({
   downloadBlob: formatMock.downloadBlob,
 }));
 
+import { formatDateTime } from '../src/lib/format.js';
 import { RuntimeLogsCard } from '../src/routes/service/RuntimeLogsCard.js';
 
 const LINES = '2026-10-18T10:00:00Z GET /health 200\n2026-10-18T10:00:01Z ERROR db timeout\n2026-10-18T10:00:02Z error: retry db';
@@ -34,10 +35,62 @@ const pre = () => document.querySelector('pre')!;
 beforeEach(() => {
   vi.clearAllMocks();
   apiMock.api.services.logs.mockResolvedValue({ lines: LINES });
+  apiMock.api.services.logHistory.mockResolvedValue({ deployments: [] });
   apiMock.api.ai.getConfig.mockResolvedValue({ configured: false, baseUrl: null, model: null, hasApiKey: false });
 });
 
 describe('RuntimeLogsCard', () => {
+  it('N15: offers no past deployment until a deploy has replaced one', async () => {
+    renderCard();
+    await waitFor(() => expect(apiMock.api.services.logHistory).toHaveBeenCalledWith(4));
+    await waitFor(() => expect(pre().textContent).toBe(LINES));
+    expect(screen.queryByLabelText('Deployment')).not.toBeInTheDocument();
+  });
+
+  it('N15: reads the lines kept of a past deployment when it is chosen, once, and says they are kept', async () => {
+    apiMock.api.services.logHistory.mockResolvedValue({
+      deployments: [
+        { id: 13, status: 'failed', createdAt: '2026-12-15T14:02:00.000Z', bytes: 4096 },
+        { id: 12, status: 'success', createdAt: '2026-12-14T09:30:00.000Z', bytes: 262144 },
+      ],
+    });
+    apiMock.api.services.logs.mockImplementation(async (_id: number, opts?: { tail?: number; deployment?: number }) =>
+      opts?.deployment === 12 ? { lines: '2026-12-14T09:00:00Z the old version spoke here', deployment: 12 } : { lines: LINES },
+    );
+    renderCard();
+    const picker = await screen.findByLabelText('Deployment');
+    // The date is the browser's own format: read it from the same formatter.
+    expect([...picker.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
+      'Live',
+      `#13 · failed · ${formatDateTime('2026-12-15T14:02:00.000Z')}`,
+      `#12 · success · ${formatDateTime('2026-12-14T09:30:00.000Z')}`,
+    ]);
+
+    fireEvent.change(picker, { target: { value: '12' } });
+
+    await waitFor(() => expect(pre().textContent).toBe('2026-12-14T09:00:00Z the old version spoke here'));
+    expect(apiMock.api.services.logs).toHaveBeenCalledWith(4, { tail: 300, deployment: 12 });
+    expect(screen.getByText(/kept · the last lines before deployment #12 was removed/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Pause live logs' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Download logs' }));
+    expect(formatMock.downloadBlob).toHaveBeenLastCalledWith('2026-12-14T09:00:00Z the old version spoke here', 'api-deployment-12.log', 'text/plain');
+
+    // Back to the running container: live again, and asked for as before.
+    fireEvent.change(picker, { target: { value: '' } });
+    await waitFor(() => expect(pre().textContent).toBe(LINES));
+    expect(screen.getByRole('button', { name: 'Pause live logs' })).toBeInTheDocument();
+    expect(apiMock.api.services.logs).toHaveBeenLastCalledWith(4, undefined);
+  });
+
+  it('N15: offers no analysis of a past deployment’s lines — the provider reads the running container', async () => {
+    apiMock.api.ai.getConfig.mockResolvedValue({ configured: true, baseUrl: null, model: 'm', hasApiKey: true });
+    apiMock.api.services.logHistory.mockResolvedValue({ deployments: [{ id: 12, status: 'success', createdAt: '2026-12-14T09:30:00.000Z', bytes: 10 }] });
+    renderCard();
+    const picker = await screen.findByLabelText('Deployment');
+    fireEvent.change(picker, { target: { value: '12' } });
+    await waitFor(() => expect(apiMock.api.services.logs).toHaveBeenCalledWith(4, { tail: 300, deployment: 12 }));
+    expect(screen.queryByLabelText('Analyze logs with AI')).not.toBeInTheDocument();
+  });
   it('shows every line, then only the lines that match the search (case-insensitive), with the matches marked', async () => {
     renderCard();
     await waitFor(() => expect(pre().textContent).toBe(LINES));

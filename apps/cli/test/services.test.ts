@@ -362,6 +362,17 @@ describe('servicesLogs', () => {
     expect(client.services.logs).toHaveBeenCalledWith(9, { tail: 50 });
   });
 
+  it('reads the logs kept of a past deployment with --deployment, and says so', async () => {
+    const logs = vi.fn().mockResolvedValue({ lines: '2026-12-15T10:00:00Z old line', deployment: 12 });
+    const text = () => logSpy.mock.calls.map((call) => call[0]).join('\n');
+
+    await servicesLogs(makeClient({ services: { logs } }), '9', { deployment: 12 });
+
+    expect(logs).toHaveBeenCalledWith(9, { tail: 50, deployment: 12 });
+    expect(text()).toContain('deployment #12 (kept)');
+    expect(text()).toContain('old line');
+  });
+
   it('prints the NEWEST lines, filtered by --grep, and checks --tail', async () => {
     // An older panel ignores tail and sends more lines than asked.
     const lines = Array.from({ length: 300 }, (_, i) => `l${i}${i % 2 ? ' ERROR' : ''}`).join('\n');

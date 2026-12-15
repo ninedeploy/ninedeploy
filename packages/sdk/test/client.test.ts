@@ -286,6 +286,11 @@ describe('createClient', () => {
       expect(last(calls)).toMatchObject({ url: '/v1/services/1/logs', init: { method: 'GET' } });
       await client.services.logs(1, { tail: 2000 });
       expect(last(calls).url).toBe('/v1/services/1/logs?tail=2000');
+      // N15: the kept runtime logs of a past deployment, and the deployments that have some.
+      await client.services.logs(1, { tail: 500, deployment: 12 });
+      expect(last(calls).url).toBe('/v1/services/1/logs?tail=500&deployment=12');
+      await client.services.logHistory(1);
+      expect(last(calls)).toMatchObject({ url: '/v1/services/1/log-history', init: { method: 'GET' } });
 
       await client.services.clone(1, { name: 'clone-app' });
       expect(last(calls).url).toBe('/v1/services/1/clone');

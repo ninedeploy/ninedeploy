@@ -276,6 +276,7 @@ GET /v1/services/:id/insights viewer nd://scope/read/manifests
 GET /v1/services/:id/jobs viewer nd://scope/read/services
 GET /v1/services/:id/jobs/:jobId/runs viewer nd://scope/read/services
 GET /v1/services/:id/lifecycle viewer nd://scope/read/services
+GET /v1/services/:id/log-history viewer nd://scope/read/services
 GET /v1/services/:id/logs viewer nd://scope/read/services
 GET /v1/services/:id/maintenance viewer nd://scope/read/services
 GET /v1/services/:id/metrics viewer nd://scope/read/services

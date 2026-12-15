@@ -735,6 +735,10 @@ export const TR: Readonly<Record<string, string>> = {
   'Waiting for this measured step to finish and pass…': 'Bu ölçülen adımın tamamlanıp geçmesi bekleniyor…',
   'hide': 'gizle',
   'live · refreshed every 3 s': 'canlı · 3 sn’de bir yenilenir',
+  // Runtime logs — the lines kept of a past deployment (N15)
+  'Deployment': 'Dağıtım',
+  '#{id} · {status} · {when}': '#{id} · {status} · {when}',
+  'kept · the last lines before deployment #{id} was removed': 'saklandı · dağıtım #{id} kaldırılmadan önceki son satırlar',
   'no commit message': 'commit mesajı yok',
   'no commit': 'commit yok',
   'off': 'kapalı',

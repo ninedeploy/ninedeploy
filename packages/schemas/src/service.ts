@@ -38,7 +38,34 @@ export const runtimeLogsQuery = z.object({
     .unknown()
     .optional()
     .transform((v) => Math.min(Math.max(Math.trunc(Number(v ?? RUNTIME_LOG_TAIL_DEFAULT)) || RUNTIME_LOG_TAIL_DEFAULT, 1), RUNTIME_LOG_TAIL_MAX)),
+  /**
+   * N15: a deployment of the service that is no longer the live one, to read
+   * the runtime logs kept when it was removed. Left out, or naming the
+   * deployment that is live, the logs are read from the running container. An
+   * unusable value reads as left out.
+   */
+  deployment: z
+    .unknown()
+    .optional()
+    .transform((v) => {
+      if (v === undefined || v === null || v === '') return undefined;
+      const n = Math.trunc(Number(v));
+      return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+    }),
 });
+
+/**
+ * N15: one deployment of `GET /v1/services/:id/log-history` — a deployment of
+ * the service whose runtime logs were kept when a later deploy removed it.
+ */
+export interface RuntimeLogHistoryEntry {
+  id: number;
+  status: string;
+  /** When the deployment was made (ISO 8601). */
+  createdAt: string | null;
+  /** The size of the kept log in bytes. */
+  bytes: number;
+}
 
 /**
  * 0.16.2: the stage of a multi-stage Dockerfile to build (`docker build

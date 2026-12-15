@@ -121,6 +121,14 @@ describe('MCP tools', () => {
     expect(await byName('restart_service').handler(c, { serviceId: 7 })).toBe('RESTART');
   });
 
+  it('service_logs names a past deployment, whose kept runtime logs are read', async () => {
+    const c = fakeClient();
+    expect(await byName('service_logs').handler(c, { serviceId: 7, deployment: 12 })).toBe('LOGS');
+    expect(c.services.logs).toHaveBeenCalledWith(7, { deployment: 12 });
+    await byName('service_logs').handler(c, { serviceId: 7 });
+    expect(c.services.logs).toHaveBeenLastCalledWith(7, undefined);
+  });
+
   it('rollback passes both ids', async () => {
     const c = fakeClient();
     await byName('rollback_deploy').handler(c, { serviceId: 4, deploymentId: 9 });

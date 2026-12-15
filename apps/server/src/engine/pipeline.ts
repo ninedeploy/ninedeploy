@@ -49,6 +49,7 @@ import { shipImageByStream } from '../lib/imageTransfer.js';
 import { remoteVolumeRefusal } from '../lib/remoteVolumes.js';
 import { createSwarmBuilder, isSwarmService, swarmDeployRefusal, withSwarmRetirement } from './swarmDeploy.js';
 import { swarmRuntimeOf } from '../lib/swarm.js';
+import { keepRuntimeLogHistory } from '../lib/runtimeLogHistory.js';
 import { fileMountRefusal, fileMountsSupported, loadNodeServiceFiles, prepareFileMounts } from '../lib/serviceFiles.js';
 import { fetchLfsObjects, GIT_LFS_PANEL_ONLY } from '../lib/gitLfs.js';
 
@@ -1093,6 +1094,20 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
     ? { runtimeId: service.runtimeId, port: service.port ?? null, healthPath: service.healthPath ?? '/' }
     : undefined;
 
+  // N15: the last runtime lines of a generation are kept before it is removed
+  // (lib/runtimeLogHistory.ts) — the previous generation when a deploy
+  // succeeds, the candidate when one fails, is cancelled or is rolled back.
+  // Keeping is best effort by contract: nothing it does can keep a container
+  // alive. (The one retirement that keeps nothing is a service deleted while
+  // its deploy ran: there is no service left to keep the logs for.)
+  const retire = async (runtimeId: string, opts?: { graceSeconds?: number }): Promise<void> => {
+    const kept = await keepRuntimeLogHistory(db, service, runtimeId).catch(() => undefined);
+    if (kept?.kept) log(`Kept the last ${kept.lines} runtime log lines of deployment #${kept.deploymentId}`);
+    // The call is made exactly as it was at each site: one argument unless a grace was given.
+    if (opts === undefined) await builder!.stop(runtimeId);
+    else await builder!.stop(runtimeId, opts);
+  };
+
   let runtime: DeployRuntime | undefined;
   let primaryRecovery: PrimaryRecoveryLease | undefined;
   let swarmRecovery: SwarmRecoveryLease | undefined;
@@ -1868,7 +1883,7 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
     }
     if (retainCandidate) log(`⚠ Routing rollback was not confirmed; both runtime generations are kept running (candidate ${runtime?.runtimeId ?? 'unknown'})`);
     if (!retainCandidate && runtime && runtime.runtimeId !== previous?.runtimeId) {
-      await builder.stop(runtime.runtimeId).catch(() => undefined);
+      await retire(runtime.runtimeId).catch(() => undefined);
     }
 
     // Rollback: if the PREVIOUS runtime is still alive, the service keeps
@@ -2018,7 +2033,7 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
         try { await writeDynamicConfig(db, { confirmServiceId: service.id }); }
         catch { canRetire = false; log(`⚠ Canary rollback was not confirmed; both runtime generations are kept running (candidate ${newRuntimeId})`); }
       }
-      if (canRetire) await builder.stop(newRuntimeId).catch(() => undefined);
+      if (canRetire) await retire(newRuntimeId).catch(() => undefined);
       // A host-port deploy stopped the previous generation; with the candidate
       // gone it can take its ports back.
       if (canRetire && previous && builder.revive && await outsideDeployScope(() => builder!.revive!(previous.runtimeId)).catch(() => false)) {
@@ -2145,7 +2160,7 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
           try { await flipRouting(); canRetire = true; }
           catch { log(`⚠ Routing rollback was not confirmed; both runtime generations are kept running (candidate ${newRuntimeId})`); }
         }
-        if (canRetire) await builder.stop(newRuntimeId).catch((stopErr) => log(`revert warning (new container stop): ${msg(stopErr)}`));
+        if (canRetire) await retire(newRuntimeId).catch((stopErr) => log(`revert warning (new container stop): ${msg(stopErr)}`));
         if (service.serverId != null && !uncertain) {
           // r521: a partial node sync may have pushed a route at the container
           // just stopped — re-render from the reverted row, best-effort (the
@@ -2160,7 +2175,7 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
         const cleared = await db.update(services).set({ status: 'error', runtimeId: null })
           .where(and(eq(services.id, service.id), eq(services.runtimeId, newRuntimeId), eq(services.status, 'running'), runtimeFence()))
           .returning({ id: services.id });
-        if (cleared.length > 0) await builder.stop(newRuntimeId).catch(() => undefined);
+        if (cleared.length > 0) await retire(newRuntimeId).catch(() => undefined);
       }
       await auditOutcome(db, service, deploymentId, outcome, `proxy config write failed: ${msg(err)}`);
       return;
@@ -2195,7 +2210,7 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
       }
       try {
         await flipRouting();
-        await builder.stop(newRuntimeId).catch(err => log(`cancel cleanup warning: ${msg(err)}`));
+        await retire(newRuntimeId).catch(err => log(`cancel cleanup warning: ${msg(err)}`));
       } catch {
         log(`⚠ Cancellation rollback was not confirmed; both runtime generations are kept running (candidate ${newRuntimeId})`);
       }
@@ -2251,8 +2266,7 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
       // Routed HTTP/TLS handlers were acknowledged above. Allow a short drain
       // for in-flight requests before retiring the previous generation.
       await sleep(2000);
-      await builder
-        .stop(previous.runtimeId, { graceSeconds: buildConfig?.stopGraceSeconds })
+      await retire(previous.runtimeId, { graceSeconds: buildConfig?.stopGraceSeconds })
         .catch((err) => log(`finalize warning (previous stop): ${msg(err)}`));
       log('##[stage:CLEANUP:success]');
     } else {

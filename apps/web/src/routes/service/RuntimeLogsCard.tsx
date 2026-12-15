@@ -2,7 +2,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Bot, Download, Pause, Play, Search, Terminal, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../lib/api.js';
-import { downloadBlob } from '../../lib/format.js';
+import { downloadBlob, formatDateTime } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
 import { Button, Card, CardBody, Input, Select, Spinner } from '../../components/ui.js';
 import { useT } from '../../lib/i18n.js';
@@ -17,16 +17,26 @@ const TAILS = [300, 1000, 5000] as const;
  * 0.16.15: and, when the operator configured an AI provider, analyzed —
  * the newest lines go (sanitized) to the provider, which answers with the
  * service's health, the problems it sees and what to do.
+ * N15: a past deployment can be chosen instead — the lines the panel kept of
+ * it when a later deploy removed it (read once, not refreshed).
  */
 export function RuntimeLogsCard({ serviceId, slug }: { serviceId: number; slug: string }) {
   const t = useT();
   const [tail, setTail] = useState<number>(300);
   const [paused, setPaused] = useState(false);
   const [query, setQuery] = useState('');
+  // N15: '' reads the running container; a deployment id reads what was kept of it.
+  const [deployment, setDeployment] = useState<string>('');
+  const live = deployment === '';
+  const history = useQuery({ queryKey: ['runtime-log-history', serviceId], queryFn: () => api.services.logHistory(serviceId), staleTime: 30_000 });
   const logs = useQuery({
-    queryKey: ['runtime-logs', serviceId, tail],
-    queryFn: () => api.services.logs(serviceId, tail === 300 ? undefined : { tail }),
-    refetchInterval: paused ? false : 3000,
+    queryKey: ['runtime-logs', serviceId, tail, deployment],
+    queryFn: () =>
+      api.services.logs(
+        serviceId,
+        live ? (tail === 300 ? undefined : { tail }) : { tail, deployment: Number(deployment) },
+      ),
+    refetchInterval: paused || !live ? false : 3000,
   });
 
   const text = logs.data?.lines ?? '';
@@ -43,7 +53,7 @@ export function RuntimeLogsCard({ serviceId, slug }: { serviceId: number; slug: 
     if (el && follow.current) el.scrollTop = el.scrollHeight;
   }, [shown]);
 
-  const download = () => downloadBlob(text, `${slug}-runtime.log`, 'text/plain');
+  const download = () => downloadBlob(text, live ? `${slug}-runtime.log` : `${slug}-deployment-${deployment}.log`, 'text/plain');
 
   const { toast } = useToast();
   const aiConfig = useQuery({ queryKey: ['ai-config'], queryFn: () => api.ai.getConfig(), staleTime: 60_000 });
@@ -62,6 +72,21 @@ export function RuntimeLogsCard({ serviceId, slug }: { serviceId: number; slug: 
             <Terminal size={15} className="text-slate-500" /> {t('Runtime logs')}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {/* N15: shown once a deploy has replaced or removed a generation of this service. */}
+            {(history.data?.deployments.length ?? 0) > 0 && (
+              <Select value={deployment} onChange={(e) => setDeployment(e.target.value)} aria-label={t('Deployment')} className="h-8 w-auto min-w-36 text-xs">
+                <option value="">{t('Live')}</option>
+                {history.data!.deployments.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {t('#{id} · {status} · {when}', {
+                      id: entry.id,
+                      status: entry.status,
+                      when: entry.createdAt ? formatDateTime(entry.createdAt) : '',
+                    })}
+                  </option>
+                ))}
+              </Select>
+            )}
             <div className="relative">
               <Search size={13} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-slate-500" />
               <Input
@@ -72,20 +97,22 @@ export function RuntimeLogsCard({ serviceId, slug }: { serviceId: number; slug: 
                 className="h-8 w-48 pl-7 text-xs"
               />
             </div>
-            <Select value={String(tail)} onChange={(e) => setTail(Number(e.target.value))} aria-label={t('Lines')} className="h-8 text-xs">
+            <Select value={String(tail)} onChange={(e) => setTail(Number(e.target.value))} aria-label={t('Lines')} className="h-8 w-auto text-xs">
               {TAILS.map((n) => (
                 <option key={n} value={n}>
                   {t('Last {n} lines', { n })}
                 </option>
               ))}
             </Select>
-            <Button size="sm" variant="ghost" onClick={() => setPaused((p) => !p)} aria-label={paused ? t('Resume live logs') : t('Pause live logs')}>
-              {paused ? <Play size={13} /> : <Pause size={13} />} {paused ? t('Resume') : t('Pause')}
-            </Button>
+            {live && (
+              <Button size="sm" variant="ghost" onClick={() => setPaused((p) => !p)} aria-label={paused ? t('Resume live logs') : t('Pause live logs')}>
+                {paused ? <Play size={13} /> : <Pause size={13} />} {paused ? t('Resume') : t('Pause')}
+              </Button>
+            )}
             <Button size="sm" variant="secondary" onClick={download} disabled={!text} aria-label={t('Download logs')}>
               <Download size={13} /> {t('Download')}
             </Button>
-            {aiConfig.data?.configured && (
+            {live && aiConfig.data?.configured && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -127,7 +154,12 @@ export function RuntimeLogsCard({ serviceId, slug }: { serviceId: number; slug: 
           {all.length === 0 ? t('No logs yet.') : shown.length === 0 ? t('No line matches.') : shown.map((line, i) => <LogLine key={i} line={line} needle={needle} eol={i < shown.length - 1} />)}
         </pre>
         <div className="mt-2 text-[11px] text-slate-600">
-          {needle ? t('{shown} of {all} lines match', { shown: shown.length, all: all.length }) : t('{n} lines', { n: all.length })} · {paused ? t('paused') : t('live · refreshed every 3 s')}
+          {needle ? t('{shown} of {all} lines match', { shown: shown.length, all: all.length }) : t('{n} lines', { n: all.length })} ·{' '}
+          {live
+            ? paused
+              ? t('paused')
+              : t('live · refreshed every 3 s')
+            : t('kept · the last lines before deployment #{id} was removed', { id: deployment })}
         </div>
       </CardBody>
     </Card>

@@ -51,6 +51,7 @@ import { assertServiceCapability } from '../lib/serviceCapabilities.js';
 import { badRequest, conflict, forbidden, HttpError, isUniqueViolation, notFound, parseId as num } from '../lib/errors.js';
 import { assertMayLeaveLane, assertMaySeeLaneSecrets } from '../lib/protectedLanes.js';
 import { readRuntimeLogs } from '../lib/runtimeLogs.js';
+import { deploymentIdOfRuntime, readRuntimeLogHistory, RUNTIME_HISTORY_LINES, RUNTIME_HISTORY_PER_SERVICE, runtimeLogHistory } from '../lib/runtimeLogHistory.js';
 import { loadServiceForUser } from '../lib/serviceAccess.js';
 import { autoscaleStatus, resetAutoscaleState } from '../lib/autoscaler.js';
 import { sizingHints } from '../lib/sizingHints.js';
@@ -1921,12 +1922,33 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
 
   // Runtime logs: PM2 reads the daemon's log files; Docker reads container logs.
   // 0.16.3: `?tail=N` (1..5000, default 300) for search and download in the panel.
+  // N15: `?deployment=<id>` reads the runtime logs kept when a deployment that
+  // is no longer the live one was removed (lib/runtimeLogHistory.ts).
   app.get('/:id/logs', async (req) => {
     const svc = await loadServiceForUser(app.db, num((req.params as { id: string }).id), req.user!);
-    if (!svc?.runtimeId) throw notFound('Service not found or not deployed');
+    if (!svc) throw notFound('Service not found or not deployed');
     // 0.16.13: runtime logs echo secrets as readily as build logs.
     await assertMaySeeLaneSecrets(app.db, svc, req.user!, 'logs');
-    const { tail } = runtimeLogsQuery.parse(req.query ?? {});
+    const { tail, deployment } = runtimeLogsQuery.parse(req.query ?? {});
+    if (deployment !== undefined && deploymentIdOfRuntime(svc.slug, svc.runtimeId ?? '') !== deployment) {
+      // A deployment that is not the live one: only what was kept of it. A
+      // service with no live runtime (a failed first deploy) can still have some.
+      const own = await app.db.query.deployments.findFirst({
+        where: and(eq(deployments.id, deployment), eq(deployments.serviceId, svc.id)),
+        columns: { id: true },
+      });
+      if (!own) throw notFound('Deployment not found');
+      const lines = readRuntimeLogHistory(deployment, tail);
+      if (lines === null) {
+        const kept = await runtimeLogHistory(app.db, svc.id);
+        throw notFound(
+          `The runtime logs of deployment #${deployment} were not kept. They are kept for a Docker service when a later deploy removes it, on the panel host or on a node: its last ${RUNTIME_HISTORY_LINES} lines, ${RUNTIME_HISTORY_PER_SERVICE} deployments back, for 30 days.` +
+            (kept.length > 0 ? ` Kept here: ${kept.map((entry) => `#${entry.id}`).join(', ')}.` : ''),
+        );
+      }
+      return { lines, deployment };
+    }
+    if (!svc.runtimeId) throw notFound('Service not found or not deployed');
     // 0.16.15: one reader for this route and the AI log analysis (PM2,
     // Swarm, a node's agent or the panel host's container).
     try {
@@ -1934,6 +1956,14 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
     } catch {
       return { lines: '' };
     }
+  });
+
+  // N15: the deployments of a service whose runtime logs are kept, newest first.
+  app.get('/:id/log-history', async (req) => {
+    const svc = await loadServiceForUser(app.db, num((req.params as { id: string }).id), req.user!);
+    if (!svc) throw notFound('Service not found');
+    await assertMaySeeLaneSecrets(app.db, svc, req.user!, 'logs');
+    return { deployments: await runtimeLogHistory(app.db, svc.id) };
   });
 
   app.post('/:id/clone', async (req) => {

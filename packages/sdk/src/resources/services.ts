@@ -9,6 +9,7 @@ import type {
   GitPollView,
   RestartLimitConfig,
   RestartLimitView,
+  RuntimeLogHistoryEntry,
   ServiceCapabilitiesView,
   PendingChangesView,
   PendingApplyInput,
@@ -109,8 +110,15 @@ export interface ServicesApi {
     restart: (id: number) => Promise<ServiceLifecycleResult>;
     lifecycle: (id: number) => Promise<ServiceLifecycleView>;
     retryLifecycle: (id: number) => Promise<ServiceLifecycleRetry>;
-    /** The last `tail` runtime-log lines (default 300, at most 5000; 0.16.3). */
-    logs: (id: number, opts?: { tail?: number }) => Promise<{ lines: string }>;
+    /**
+     * The last `tail` runtime-log lines (default 300, at most 5000; 0.16.3).
+     * N15: `deployment` names a past deployment of the service, to read the
+     * runtime logs kept when a later deploy removed it; left out, or naming the
+     * live one, the running container is read.
+     */
+    logs: (id: number, opts?: { tail?: number; deployment?: number }) => Promise<{ lines: string; deployment?: number }>;
+    /** N15: the past deployments of the service whose runtime logs are kept, newest first. */
+    logHistory: (id: number) => Promise<{ deployments: RuntimeLogHistoryEntry[] }>;
     clone: (id: number, input?: { name?: string; slug?: string }) => Promise<Service>;
     exportUrl: (id: number) => string;
     /**
@@ -390,7 +398,14 @@ export function servicesApi(t: Transport): ServicesApi {
       restart: (id) => send<ServiceLifecycleResult>('POST', `/v1/services/${id}/restart`),
       lifecycle: id => get<ServiceLifecycleView>(`/v1/services/${id}/lifecycle`),
       retryLifecycle: id => send<ServiceLifecycleRetry>('POST', `/v1/services/${id}/lifecycle/retry`),
-      logs: (id, opts) => get<{ lines: string }>(`/v1/services/${id}/logs${opts?.tail ? `?tail=${opts.tail}` : ''}`),
+      logs: (id, opts) => {
+        const query = [
+          opts?.tail ? `tail=${opts.tail}` : '',
+          opts?.deployment ? `deployment=${opts.deployment}` : '',
+        ].filter(Boolean).join('&');
+        return get<{ lines: string; deployment?: number }>(`/v1/services/${id}/logs${query ? `?${query}` : ''}`);
+      },
+      logHistory: (id) => get<{ deployments: RuntimeLogHistoryEntry[] }>(`/v1/services/${id}/log-history`),
       clone: (id, input) => send<Service>('POST', `/v1/services/${id}/clone`, input ?? {}),
       exportUrl: (id) => `/v1/services/${id}/export`,
       uploadSource: (id, archive, opts) =>

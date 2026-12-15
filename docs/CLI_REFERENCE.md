@@ -182,12 +182,13 @@ Trigger a new deployment
 ninedeploy services logs [options] <id>
 ```
 
-View runtime container logs (the newest lines)
+View runtime container logs (the newest lines), or those kept of a past deployment
 
 | Option | Description |
 |---|---|
 | `--tail <n>` | Number of lines, 1 to 5000 (default 50) |
 | `--grep <text>` | Only lines containing this text (case-insensitive) |
+| `--deployment <id>` | Read the runtime logs kept of this past deployment (not the running container) |
 
 ### `services stop`
 

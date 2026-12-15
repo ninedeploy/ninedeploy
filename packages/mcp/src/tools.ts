@@ -79,10 +79,14 @@ const HAND_WRITTEN: ToolDef[] = [
   },
   {
     name: 'service_logs',
-    description: 'Read the recent runtime logs of a service.',
-    input: serviceId,
+    description:
+      'Read the recent runtime logs of a running service. With `deployment` — the id of one of its past deployments — read the runtime logs kept when a later deploy removed that one.',
+    input: z.object({ serviceId: z.number().int().positive(), deployment: z.number().int().positive().optional() }),
     requiredScopes: ['nd://scope/read/services'],
-    handler: (c, input) => c.services.logs((input as { serviceId: number }).serviceId),
+    handler: (c, input) => {
+      const { serviceId, deployment } = input as { serviceId: number; deployment?: number };
+      return c.services.logs(serviceId, deployment ? { deployment } : undefined);
+    },
   },
   {
     name: 'list_deploys',

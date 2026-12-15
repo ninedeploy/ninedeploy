@@ -159,8 +159,9 @@ class LogBus extends EventEmitter {
 export const logBus = new LogBus();
 
 /**
- * Delete one deployment's log file. Used when a deployment row is removed from
- * history — leaving the file behind would keep the largest artefact of the
+ * Delete one deployment's log files — its build log and (N15) the runtime log
+ * kept when it was removed. Used when a deployment row is removed from
+ * history — leaving the files behind would keep the largest artefact of the
  * deploy on disk while the record that explains it is gone.
  *
  * Returns true when a file was actually removed. Never throws: a missing file
@@ -168,14 +169,18 @@ export const logBus = new LogBus();
  * that fails must not abort the row deletion it accompanies.
  */
 export function deleteLog(deploymentId: number): boolean {
-  const file = path.join(config.paths.logsDir, `${deploymentId}.log`);
-  try {
-    if (!existsSync(file)) return false;
-    rmSync(file, { force: true });
-    return true;
-  } catch {
-    return false;
+  const base = path.join(config.paths.logsDir, String(deploymentId));
+  let removed = false;
+  for (const file of [`${base}.log`, `${base}.runtime.log`]) {
+    try {
+      if (!existsSync(file)) continue;
+      rmSync(file, { force: true });
+      removed = true;
+    } catch {
+      /* best effort */
+    }
   }
+  return removed;
 }
 
 /**

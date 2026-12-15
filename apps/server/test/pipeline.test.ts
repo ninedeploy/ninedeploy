@@ -50,7 +50,9 @@ const h = vi.hoisted(() => {
   const buildSourceImage = vi.fn<(...args: any[]) => Promise<{ builtWithNixpacks: boolean; builtStatic: boolean }>>(async () => ({ builtWithNixpacks: false, builtStatic: false }));
   const shipImageByStream = vi.fn<(...args: any[]) => Promise<unknown>>(async (_db: unknown, spec: { tag: string }) => ({ method: 'stream', ref: spec.tag, bytes: 10, sha256: 'ab', durationMs: 1 }));
   const panelImageInfo = vi.fn(async (_ref: string) => ({ id: `sha256:${'a'.repeat(64)}`, size: 1000 }));
-  return { builder, checkoutCommit, decrypt, connectionString, ENGINES, writeDynamicConfig, getAcmeEmail, config, agentOp, reconcileTemplateDependencies, railpackUnavailableReason, installationToken, agentTransportSealed, revokeInstallationToken, buildSourceImage, shipImageByStream, panelImageInfo };
+  // N15: the keeping itself is test/runtimeLogHistory.test.ts; here only that a generation is offered before it is stopped.
+  const keepRuntimeLogHistory = vi.fn<(...args: any[]) => Promise<unknown>>(async () => ({ kept: false, reason: 'not-a-generation' }));
+  return { builder, checkoutCommit, decrypt, connectionString, ENGINES, writeDynamicConfig, getAcmeEmail, config, agentOp, reconcileTemplateDependencies, railpackUnavailableReason, installationToken, agentTransportSealed, revokeInstallationToken, buildSourceImage, shipImageByStream, panelImageInfo, keepRuntimeLogHistory };
 });
 
 // These node-built artifact fixtures use a public GitHub URL while the node and
@@ -146,6 +148,7 @@ vi.mock('../src/engine/canary.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/engine/canary.js')>()),
   runCanary: canaryMock.runCanary,
 }));
+vi.mock('../src/lib/runtimeLogHistory.js', () => ({ keepRuntimeLogHistory: h.keepRuntimeLogHistory }));
 
 const base = mkdtempSync(path.join(os.tmpdir(), 'nd-pipeline-'));
 const reposDir = path.join(base, 'repos');
@@ -1556,6 +1559,77 @@ describe('runDeployment', () => {
     expect(h.writeDynamicConfig).toHaveBeenCalledWith(db, { confirmServiceId: 5 });
     expect(sleepMock.sleep).toHaveBeenCalledWith(2000);
     expect(h.builder.stop).toHaveBeenCalledWith('old-c', { graceSeconds: undefined });
+  });
+
+  describe('N15: a generation keeps its last runtime lines before it is removed', () => {
+    const nothing = { kept: false, reason: 'not-a-generation' };
+    beforeEach(() => {
+      h.keepRuntimeLogHistory.mockImplementation(async () => nothing);
+    });
+
+    it('the previous generation at a successful finalize, and before it is stopped', async () => {
+      const { db } = makeDb();
+      baseSetup(db, { runtimeId: 'web-4', port: 8080, healthPath: '/health' });
+      h.builder.buildAndRun.mockResolvedValue({ runtimeId: 'web-1', port: 3000, healthPath: '/' });
+
+      await runDeployment(db as never, 1);
+
+      expect(h.keepRuntimeLogHistory).toHaveBeenCalledTimes(1);
+      expect(h.keepRuntimeLogHistory).toHaveBeenCalledWith(db, expect.objectContaining({ id: 5, slug: 'web', type: 'docker' }), 'web-4');
+      expect(h.keepRuntimeLogHistory.mock.invocationCallOrder[0]).toBeLessThan(h.builder.stop.mock.invocationCallOrder[0]);
+      expect(h.builder.stop).toHaveBeenCalledWith('web-4', { graceSeconds: undefined });
+    });
+
+    it('the candidate when a first deploy is not routed and its container is removed', async () => {
+      const { db } = makeDb();
+      baseSetup(db, { runtimeId: null });
+      h.builder.buildAndRun.mockResolvedValue({ runtimeId: 'web-1', port: 3000, healthPath: '/' });
+      h.writeDynamicConfig.mockRejectedValue(new Error('EACCES'));
+
+      await runDeployment(db as never, 1);
+
+      expect(h.keepRuntimeLogHistory).toHaveBeenCalledWith(db, expect.objectContaining({ id: 5 }), 'web-1');
+      expect(h.keepRuntimeLogHistory.mock.invocationCallOrder[0]).toBeLessThan(h.builder.stop.mock.invocationCallOrder[0]);
+      expect(h.builder.stop).toHaveBeenCalledWith('web-1');
+    });
+
+    it('says in the deploy log what it kept', async () => {
+      const { db } = makeDb();
+      baseSetup(db, { runtimeId: 'web-4', port: 8080, healthPath: '/health' });
+      h.builder.buildAndRun.mockResolvedValue({ runtimeId: 'web-1', port: 3000, healthPath: '/' });
+      h.keepRuntimeLogHistory.mockResolvedValue({ kept: true, deploymentId: 4, lines: 12, omittedLines: 0 });
+      const lines = collectLogs(1);
+
+      await runDeployment(db as never, 1);
+
+      expect(lines).toContain('Kept the last 12 runtime log lines of deployment #4');
+    });
+
+    it('a generation that is no deployment of the service keeps nothing, and is stopped all the same', async () => {
+      const { db } = makeDb();
+      baseSetup(db, { runtimeId: 'old-c', port: 8080, healthPath: '/health' });
+      h.builder.buildAndRun.mockResolvedValue({ runtimeId: 'c-2', port: 3000, healthPath: '/' });
+      const lines = collectLogs(1);
+
+      await runDeployment(db as never, 1);
+
+      expect(lines).toContain('✓ Deployment successful');
+      expect(lines.some((line) => line.startsWith('Kept the last'))).toBe(false);
+      expect(h.builder.stop).toHaveBeenCalledWith('old-c', { graceSeconds: undefined });
+    });
+
+    it('stops the generation even when keeping throws, which the keeper never does', async () => {
+      const { db } = makeDb();
+      baseSetup(db, { runtimeId: 'web-4', port: 8080, healthPath: '/health' });
+      h.builder.buildAndRun.mockResolvedValue({ runtimeId: 'web-1', port: 3000, healthPath: '/' });
+      h.keepRuntimeLogHistory.mockRejectedValue(new Error('disk full'));
+      const lines = collectLogs(1);
+
+      await runDeployment(db as never, 1);
+
+      expect(lines).toContain('✓ Deployment successful');
+      expect(h.builder.stop).toHaveBeenCalledWith('web-4', { graceSeconds: undefined });
+    });
   });
 
   it('r398: a proxy-write failure after two attempts fails the deploy and reverts to the previous runtime', async () => {

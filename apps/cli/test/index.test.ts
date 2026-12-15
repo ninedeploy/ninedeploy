@@ -804,6 +804,16 @@ describe('workspace limits flag wiring', () => {
       opts: 'Allow a resource outside every workspace again',
     });
   });
+
+  it('registers --deployment on `services logs`', async () => {
+    await loadIndex();
+    const services = findCommand('services');
+    // The fake keeps the last option registered: on `logs` that is the past deployment whose kept logs are read.
+    expect(services.children.find((c) => c.cmdName === 'logs <id>')!.opts).toEqual({
+      flags: '--deployment <id>',
+      opts: 'Read the runtime logs kept of this past deployment (not the running container)',
+    });
+  });
 });
 
 describe('logout action', () => {

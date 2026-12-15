@@ -161,6 +161,20 @@ describe('pruneOldLogs', () => {
     h.config.paths.logsDir = path.join(dir, 'does-not-exist');
     expect(pruneOldLogs(60_000)).toBe(0);
   });
+
+  it('N15: takes a kept runtime log by its age too, build log or none (the third bound)', () => {
+    // A generation's runtime log is written once, when it is removed; 30 days later the sweep takes it.
+    const oldKept = path.join(dir, '9.runtime.log');
+    const newKept = path.join(dir, '10.runtime.log');
+    writeFileSync(oldKept, 'old version');
+    writeFileSync(newKept, 'recent version');
+    const old = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000);
+    utimesSync(oldKept, old, old);
+
+    expect(pruneOldLogs(30 * 24 * 60 * 60 * 1000)).toBe(1);
+    expect(existsSync(oldKept)).toBe(false);
+    expect(existsSync(newKept)).toBe(true);
+  });
 });
 
 /**
@@ -193,6 +207,24 @@ describe('deleteLog', () => {
     // The normal case for a deploy that failed before producing output — not
     // an error, and it must not abort the row deletion it accompanies.
     expect(deleteLog(999)).toBe(false);
+  });
+
+  it('N15: takes the kept runtime log of the deployment with its build log, and only that deployment’s', () => {
+    writeFileSync(path.join(dir, '77.log'), 'build output');
+    writeFileSync(path.join(dir, '77.runtime.log'), 'runtime output');
+    writeFileSync(path.join(dir, '78.runtime.log'), 'other');
+
+    expect(deleteLog(77)).toBe(true);
+    expect(existsSync(path.join(dir, '77.log'))).toBe(false);
+    expect(existsSync(path.join(dir, '77.runtime.log'))).toBe(false);
+    expect(existsSync(path.join(dir, '78.runtime.log'))).toBe(true);
+  });
+
+  it('N15: a deployment with a kept runtime log and no build log still has a file to remove', () => {
+    writeFileSync(path.join(dir, '80.runtime.log'), 'runtime output');
+
+    expect(deleteLog(80)).toBe(true);
+    expect(existsSync(path.join(dir, '80.runtime.log'))).toBe(false);
   });
 
   it('swallows a filesystem failure rather than aborting the caller', () => {

@@ -836,6 +836,8 @@ export const MATRIX: Record<string, Rule> = {
   'GET /v1/services/:id/lifecycle': R('viewer'),
   'POST /v1/services/:id/lifecycle/retry': R('member'),
   'GET /v1/services/:id/logs': R('viewer'),
+  // N15: the past deployments whose runtime logs are kept — the same floor as the logs themselves.
+  'GET /v1/services/:id/log-history': R('viewer'),
   'POST /v1/log-drains/search': R('member', { body: (r) => ({ query: 'error', serviceId: r.service }) }),
   'GET /v1/services/:id/metrics': R('viewer'),
   'POST /v1/services/:id/sticky-session': R('admin', { body: () => ({ enabled: true }) }),

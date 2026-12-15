@@ -460,6 +460,15 @@ describe('service', () => {
       expect(runtimeLogsQuery.parse({ tail: '12.7' })).toEqual({ tail: 12 });
     });
 
+    it('runtimeLogsQuery: N15 `deployment` names a past deployment; absent, empty or unusable it reads as left out', () => {
+      expect(runtimeLogsQuery.parse({ deployment: '12' })).toEqual({ tail: 300, deployment: 12 });
+      expect(runtimeLogsQuery.parse({ deployment: 7, tail: '50' })).toEqual({ tail: 50, deployment: 7 });
+      expect(runtimeLogsQuery.parse({ deployment: '12.9' })).toEqual({ tail: 300, deployment: 12 });
+      for (const value of [undefined, null, '', 'abc', '0', '-3', '1e21']) {
+        expect(runtimeLogsQuery.parse({ deployment: value })).toEqual({ tail: 300 });
+      }
+    });
+
     it('takes a Dockerfile build stage by Docker stage-name rules; an update may clear it', () => {
       expect(ok(createService, { name: 'Web', build: { buildTarget: 'runtime' } }).build.buildTarget).toBe('runtime');
       ok(createService, { name: 'Web', build: { buildTarget: 'prod.v2_final-stage' } });
