@@ -1750,6 +1750,20 @@ Show a workspace's limits and what it holds now (services, databases, deploys at
 | `--databases <n>` | Set the database limit (0 = no limit) |
 | `--concurrent-deploys <n>` | Set how many of its deploys may run at once (0 = no limit) |
 
+### `workspaces default-limits`
+
+```
+ninedeploy workspaces default-limits [options]
+```
+
+Show the limits every new workspace starts with, and set them with a flag
+
+| Option | Description |
+|---|---|
+| `--services <n>` | Set the service limit of new workspaces (0 = no limit) |
+| `--databases <n>` | Set the database limit of new workspaces (0 = no limit) |
+| `--concurrent-deploys <n>` | Set how many of a new workspace's deploys may run at once (0 = no limit) |
+
 ### `workspaces usage`
 
 ```

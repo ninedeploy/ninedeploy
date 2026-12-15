@@ -70,6 +70,29 @@ export const workspacesSpecs: RouteSpecMap = {
     responseType: 'WorkspaceLimits',
     validation: 'zod',
   },
+  'GET /v1/workspaces/default-limits': {
+    summary: 'The limits every new workspace starts with',
+    tag: 'workspaces',
+    description:
+      'N17. `0` is none. Every workspace made after the default is set starts with these limits — one a member creates, and the personal one a sign-in makes — so a new workspace is not a way around the limits. It changes no workspace that exists.',
+    floor: 'authed',
+    responseType: 'WorkspaceDefaultLimits',
+    mcp: {
+      name: 'get_workspace_default_limits',
+      description: 'The limits (services, databases, deploys at once; 0 = none) that every new workspace starts with. Read-only: an operator sets them from the panel or the CLI.',
+      readOnly: true,
+    },
+  },
+  'PATCH /v1/workspaces/default-limits': {
+    summary: 'Set the limits new workspaces start with',
+    tag: 'workspaces',
+    description:
+      'N17. A field left out keeps its value; 0 removes the limit. It changes no workspace that exists: a workspace’s own limits are set with `PATCH /v1/workspaces/:id/limits`. Audited workspace.default_limits.set.',
+    floor: 'operator',
+    body: workspaceLimitsPatch,
+    responseType: 'WorkspaceDefaultLimits',
+    validation: 'zod',
+  },
   'GET /v1/workspaces/:id/usage': {
     summary: "What the workspace's services used in a window",
     tag: 'workspaces',

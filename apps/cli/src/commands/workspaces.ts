@@ -62,8 +62,11 @@ export async function workspacesDelete(client: NineDeployClient, id: string): Pr
   console.log(`  ✓ Workspace #${wsId} deleted.`);
 }
 
+/** A limit as the commands print it: the number, or `none` for 0. */
+const ceiling = (max: number): string => (max > 0 ? String(max) : 'none');
+
 /** What `ninedeploy workspaces limits` prints for each limit. */
-const limit = (held: number, max: number): string => `${held} held, limit ${max > 0 ? max : 'none'}`;
+const limit = (held: number, max: number): string => `${held} held, limit ${ceiling(max)}`;
 
 /**
  * N17: a workspace's limits and what it holds now. With a `--services`,
@@ -93,7 +96,34 @@ export async function workspacesLimits(
   console.log(`\n  Workspace #${limits.workspaceId} — limits`);
   console.log(`  Services:          ${limit(limits.services, limits.maxServices)}`);
   console.log(`  Databases:         ${limit(limits.databases, limits.maxDatabases)}`);
-  console.log(`  Deploys at once:   ${limits.deploys} running, limit ${limits.maxConcurrentDeploys > 0 ? limits.maxConcurrentDeploys : 'none'}`);
+  console.log(`  Deploys at once:   ${limits.deploys} running, limit ${ceiling(limits.maxConcurrentDeploys)}`);
+}
+
+/**
+ * N17: the limits every workspace made afterwards starts with. With a
+ * `--services`, `--databases` or `--concurrent-deploys` flag they are set
+ * first — an instance operator's call; a flag left out keeps its value and 0
+ * removes the limit — and what is printed is the result. No workspace that
+ * exists changes.
+ */
+export async function workspacesDefaultLimits(
+  client: NineDeployClient,
+  opts: { services?: number; databases?: number; concurrentDeploys?: number } = {},
+): Promise<void> {
+  const setting = opts.services !== undefined || opts.databases !== undefined || opts.concurrentDeploys !== undefined;
+  const limits = await spinner(setting ? 'Setting the limits of new workspaces' : 'Fetching the limits of new workspaces', () =>
+    setting
+      ? client.workspaces.defaultLimits.set({
+          ...(opts.services !== undefined && { maxServices: opts.services }),
+          ...(opts.databases !== undefined && { maxDatabases: opts.databases }),
+          ...(opts.concurrentDeploys !== undefined && { maxConcurrentDeploys: opts.concurrentDeploys }),
+        })
+      : client.workspaces.defaultLimits.get(),
+  );
+  console.log('\n  Limits of a new workspace');
+  console.log(`  Services:          limit ${ceiling(limits.maxServices)}`);
+  console.log(`  Databases:         limit ${ceiling(limits.maxDatabases)}`);
+  console.log(`  Deploys at once:   limit ${ceiling(limits.maxConcurrentDeploys)}`);
 }
 
 const USAGE_COLUMNS = ['id', 'name', 'deploys', 'cpuHours', 'memGbHours', 'diskGbHours', 'egressGb', 'requests'];

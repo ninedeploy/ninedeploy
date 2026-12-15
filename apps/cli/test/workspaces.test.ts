@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NineDeployClient } from '@ninedeploy/sdk';
 import {
-  workspacesList, workspacesGet, workspacesCreate, workspacesDelete, workspacesLimits, workspacesUsage,
+  workspacesList, workspacesGet, workspacesCreate, workspacesDelete, workspacesLimits, workspacesDefaultLimits, workspacesUsage,
 } from '../src/commands/workspaces.js';
 
 describe('CLI workspaces commands', () => {
@@ -14,6 +14,7 @@ describe('CLI workspaces commands', () => {
       create: vi.fn(),
       delete: vi.fn(),
       limits: { get: vi.fn(), set: vi.fn() },
+      defaultLimits: { get: vi.fn(), set: vi.fn() },
       usage: { get: vi.fn(), csv: vi.fn() },
     },
   } as unknown as NineDeployClient;
@@ -55,6 +56,30 @@ describe('CLI workspaces commands', () => {
     it('rejects an invalid workspace id before any request', async () => {
       await expect(workspacesLimits(fakeClient, 'abc', { services: 1 })).rejects.toThrow('Workspace ID must be an integer');
       expect(fakeClient.workspaces.limits.set).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('default-limits', () => {
+    const none = { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0 };
+
+    it('reads the limits a new workspace starts with, and says "none" for 0', async () => {
+      vi.mocked(fakeClient.workspaces.defaultLimits.get).mockResolvedValueOnce({ ...none, maxServices: 10 });
+      await workspacesDefaultLimits(fakeClient);
+      expect(fakeClient.workspaces.defaultLimits.get).toHaveBeenCalledTimes(1);
+      expect(fakeClient.workspaces.defaultLimits.set).not.toHaveBeenCalled();
+      expect(logSpy).toHaveBeenCalledWith('\n  Limits of a new workspace');
+      expect(logSpy).toHaveBeenCalledWith('  Services:          limit 10');
+      expect(logSpy).toHaveBeenCalledWith('  Databases:         limit none');
+      expect(logSpy).toHaveBeenCalledWith('  Deploys at once:   limit none');
+    });
+
+    it('sets only the limits whose flag was given, and prints the result', async () => {
+      vi.mocked(fakeClient.workspaces.defaultLimits.set).mockResolvedValueOnce({ ...none, maxDatabases: 3, maxConcurrentDeploys: 2 });
+      await workspacesDefaultLimits(fakeClient, { databases: 3, concurrentDeploys: 2 });
+      expect(fakeClient.workspaces.defaultLimits.set).toHaveBeenCalledWith({ maxDatabases: 3, maxConcurrentDeploys: 2 });
+      expect(fakeClient.workspaces.defaultLimits.get).not.toHaveBeenCalled();
+      expect(logSpy).toHaveBeenCalledWith('  Databases:         limit 3');
+      expect(logSpy).toHaveBeenCalledWith('  Deploys at once:   limit 2');
     });
   });
 

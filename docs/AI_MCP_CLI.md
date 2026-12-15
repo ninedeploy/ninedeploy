@@ -95,8 +95,9 @@ checked-in file differs from a fresh run). Each one is a plain `GET` through
 `client.api.get`; the generator refuses non-GET, sensitive and WebSocket routes,
 so there is no generated write tool and no "call any endpoint" tool. At 0.19.0
 this table had 22 tools; `get_workspace_limits` (workspace limits, N17)
-made it 23 and `get_workspace_usage` (a workspace's usage, N17) 24, so with
-the 42 hand-written ones the server lists 66.
+made it 23, `get_workspace_usage` (a workspace's usage, N17) 24 and
+`get_workspace_default_limits` (the limits new workspaces start with, N17)
+25, so with the 42 hand-written ones the server lists 67.
 
 | Tool | Route | Who |
 |---|---|---|
@@ -110,6 +111,7 @@ the 42 hand-written ones the server lists 66.
 | `list_access_grants` | `GET /v1/workspaces/:wid/access-grants` | workspace admin or operator, coarse token only |
 | `my_access` | `GET /v1/access/me` | the caller (their own grants and guest workspaces), coarse token only |
 | `get_workspace_limits` | `GET /v1/workspaces/:id/limits` | any seat in the workspace or an operator, coarse token only: the limits (services, databases, deploys at once) and what the workspace holds. Setting them has no MCP tool — the panel or `ninedeploy workspaces limits <id> --services <n>` |
+| `get_workspace_default_limits` | `GET /v1/workspaces/default-limits` | anyone signed in, coarse token only: the limits every new workspace starts with (0 = none). Setting them has no MCP tool — the panel or `ninedeploy workspaces default-limits --services <n>` |
 | `get_workspace_usage` | `GET /v1/workspaces/:id/usage?days=N` | any seat in the workspace or an operator, coarse token only: what the workspace's services used in the window (CPU core-hours, memory and disk GB-hours, egress, requests, deploys started) and the total. `cost` and `currency` are filled for an operator only. The CSV is not an MCP tool — the panel's **Export CSV** or `ninedeploy workspaces usage <id> --csv` |
 | `get_service_placement`, `list_image_transfers`, `get_service_swarm` | `GET /v1/services/:id/placement`, `…/image-transfers`, `…/swarm` | seat on the service (`read/services`) |
 | `get_swarm_status` | `GET /v1/swarm` | operator, coarse token only. Never a join token |

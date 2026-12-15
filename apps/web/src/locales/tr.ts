@@ -6734,4 +6734,12 @@ export const TR: Readonly<Record<string, string>> = {
   'A service in several workspaces counts in each.': 'Birden fazla workspace\'te olan servis her birinde sayılır.',
   'Costs are shown to instance operators only.': 'Maliyetler yalnız instance operatörlerine gösterilir.',
   'CPU and memory are kept for {kept} days, so the rest of this window does not count them.': 'CPU ve bellek {kept} gün saklanır; bu pencerenin geri kalanı bunları saymaz.',
+  // Workspaces — the limits of a new workspace (N17)
+  'New workspaces': 'Yeni workspace\'ler',
+  'Edit defaults': 'Varsayılanları düzenle',
+  'Set the limits of new workspaces': 'Yeni workspace\'lerin sınırlarını belirle',
+  'Default limits saved': 'Varsayılan sınırlar kaydedildi',
+  'Up to {max}': 'En fazla {max}',
+  'No limit': 'Sınır yok',
+  'Every workspace made from now on starts with these limits, the personal one of a new sign-in included. Workspaces that exist keep their own.': 'Bugünden sonra oluşturulan her workspace bu sınırlarla başlar; yeni bir kaydın kişisel workspace\'i dahil. Var olan workspace\'ler kendi sınırlarını korur.',
 };

@@ -140,6 +140,7 @@ const h = vi.hoisted(() => {
   workspacesCreate: vi.fn(),
   workspacesDelete: vi.fn(),
   workspacesLimits: vi.fn(),
+  workspacesDefaultLimits: vi.fn(),
   workspacesUsage: vi.fn(),
   housekeepingPrune: vi.fn(),
   positiveIntOption: vi.fn((_max: number) => (v: string) => Number(v)),
@@ -226,6 +227,7 @@ vi.mock('../src/commands/workspaces.js', () => ({
   workspacesCreate: h.workspacesCreate,
   workspacesDelete: h.workspacesDelete,
   workspacesLimits: h.workspacesLimits,
+  workspacesDefaultLimits: h.workspacesDefaultLimits,
   workspacesUsage: h.workspacesUsage,
 }));
 // 0.16.8: uptime.ts loads the @ninedeploy/schemas runtime (zod); transforming it
@@ -443,8 +445,8 @@ describe('program registration', () => {
     expect(findCommand('token').children).toHaveLength(2);
     // 0.12: + `panel-backup` (status / set / now / list / decrypt).
     expect(findCommand('system').children).toHaveLength(8);
-    // N17: `limits`, then `usage`.
-    expect(findCommand('workspaces').children).toHaveLength(6);
+    // N17: `limits`, `usage`, then `default-limits`.
+    expect(findCommand('workspaces').children).toHaveLength(7);
     expect(findCommand('env').children).toHaveLength(3);
     expect(findCommand('domains').children).toHaveLength(9);
     // Inventory/create/remove and five explicit-host file commands.
@@ -489,7 +491,7 @@ describe('program registration', () => {
     // N12: `databases version` with show and set; `databases standby` with status, create, auto-failover, sync, waits, remove, promote, finalize and rewind.
     // N16: `credentials` with `list` and `revoke`.
     // N17: `workspaces limits`, then `workspaces usage`.
-    expect(h.FakeCommand.instances).toHaveLength(376);
+    expect(h.FakeCommand.instances).toHaveLength(377);
     expect(findCommand('credentials').children.map((c) => c.cmdName)).toEqual(['list', 'revoke <kind> <id>']);
     expect(findCommand('ci').children.map((c) => c.cmdName)).toEqual([
       'runners', 'pipeline <service>', 'set <service> <file>', 'jobs <service>', 'run <service>', 'log <service> <job>', 'approve <service> <job>', 'cancel <service> <job>',
@@ -1104,6 +1106,8 @@ describe('delegating actions', () => {
     expect(h.workspacesLimits).toHaveBeenCalledWith(client, '7', { services: 10, concurrentDeploys: 0 });
     await workspaces.children.find((c) => c.cmdName === 'usage <id>')!.actionFn!('7', { days: 7, csv: true });
     expect(h.workspacesUsage).toHaveBeenCalledWith(client, '7', { days: 7, csv: true });
+    await workspaces.children.find((c) => c.cmdName === 'default-limits')!.actionFn!({ services: 10 });
+    expect(h.workspacesDefaultLimits).toHaveBeenCalledWith(client, { services: 10 });
 
     await findCommand('system').children.find((c) => c.cmdName === 'prune')!.actionFn!();
     expect(h.housekeepingPrune).toHaveBeenCalledWith(client);

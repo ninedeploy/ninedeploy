@@ -2006,6 +2006,20 @@ describe('createClient', () => {
       });
     });
 
+    it('reads the limits new workspaces start with, and sets them with PATCH and only the fields given', async () => {
+      const { fetchMock, calls } = makeFetch(() => ok({}));
+      const client = createClient({ baseUrl: 'http://api.test', fetch: fetchMock });
+
+      await client.workspaces.defaultLimits.get();
+      expect(last(calls)).toMatchObject({ url: '/v1/workspaces/default-limits', init: { method: 'GET' } });
+
+      await client.workspaces.defaultLimits.set({ maxServices: 10 });
+      expect(last(calls)).toMatchObject({
+        url: '/v1/workspaces/default-limits',
+        init: { method: 'PATCH', body: JSON.stringify({ maxServices: 10 }) },
+      });
+    });
+
     it('reads a workspace’s usage as JSON and as the CSV text, with the window in the query; a refusal of the text path is typed', async () => {
       const csv = '\uFEFFservice_id,service_name\r\n5,api\r\n';
       const { fetchMock, calls } = makeFetch((url) => (url.includes('/download') ? ok(csv) : ok({ workspaceId: 7 })));

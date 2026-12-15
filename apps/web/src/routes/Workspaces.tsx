@@ -32,6 +32,7 @@ import { AccessGrantsCard } from '../components/access/AccessGrantsCard.js';
 import { EmailTemplatesCard } from './workspaces/EmailTemplatesCard.js';
 import { TwoFactorPolicyCard } from './workspaces/TwoFactorPolicyCard.js';
 import { WorkspaceLimitsCard } from './workspaces/WorkspaceLimitsCard.js';
+import { WorkspaceDefaultLimitsCard } from './workspaces/WorkspaceDefaultLimitsCard.js';
 import { WorkspaceUsageCard } from './workspaces/WorkspaceUsageCard.js';
 import type {
   WorkspaceInvitationEntry,
@@ -321,6 +322,8 @@ export function Workspaces() {
       {/* N17: limits and usage — read by everyone; an operator edits the limits and sees the cost. */}
       {workspaceId !== undefined && <WorkspaceLimitsCard workspaceId={workspaceId} />}
       {workspaceId !== undefined && <WorkspaceUsageCard workspaceId={workspaceId} />}
+      {/* N17: what a workspace made later starts with — an operator's setting, so an operator's card. */}
+      <WorkspaceDefaultLimitsCard />
 
       {/* Team Members Management */}
       <Card className="p-6">

@@ -220,6 +220,15 @@ upgrade changes nothing until an operator sets one.
   member reads the limits and what the workspace holds
   (`GET /v1/workspaces/:id/limits`). Each change is audited as
   `workspace.limits.set`.
+- A member who reached a limit could once make a new workspace and start
+  over. An instance operator now sets the limits every workspace made
+  afterwards starts with (**Workspaces → New workspaces**, or
+  `ninedeploy workspaces default-limits`; `PATCH /v1/workspaces/default-limits`,
+  audited as `workspace.default_limits.set`). They are `0` — none — until
+  set. Both makers of a workspace give the row these limits: the one a
+  member creates and the personal one a first sign-in makes. Anyone signed
+  in reads the default (`GET /v1/workspaces/default-limits`); a workspace
+  that exists keeps its own limits.
 
 **A workspace's usage** (**Workspaces → Usage** on the page, or `ninedeploy
 workspaces usage <id>`; `GET /v1/workspaces/:id/usage?days=N`) is what the
@@ -233,8 +242,8 @@ cost is the instance's, not the workspace's: only an instance operator gets
 (`GET /v1/workspaces/:id/usage/download`, the page's **Export CSV**, the CLI's
 `--csv`) carries a `cost` column.
 
-Not covered: a service tagged into no workspace, a database with no project, a
-workspace created later, CPU and memory, storage and backups. These are the
+Not covered: a service tagged into no workspace, a database with no project,
+CPU and memory, storage and backups. These are the
 next slices of N17 in
 [the November work plan](plans/PROJECT_REVIEW_2026-11-16.md).
 

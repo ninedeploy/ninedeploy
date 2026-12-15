@@ -63,6 +63,17 @@ export interface WorkspaceLimits {
   deploys: number;
 }
 
+/**
+ * GET and PATCH /v1/workspaces/default-limits — the limits every workspace
+ * made afterwards starts with (0 = none, the default). One workspace's own
+ * limits are read and set on `/v1/workspaces/:id/limits`.
+ */
+export interface WorkspaceDefaultLimits {
+  maxServices: number;
+  maxDatabases: number;
+  maxConcurrentDeploys: number;
+}
+
 export const workspaceMemberAdd = z.object({
   email: z.string().email(),
   role: assignableWorkspaceRoleEnum.default('member'),

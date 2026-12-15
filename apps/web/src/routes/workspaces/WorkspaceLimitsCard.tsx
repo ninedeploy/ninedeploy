@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Gauge } from 'lucide-react';
 import type { WorkspaceLimits } from '@ninedeploy/sdk';
@@ -6,11 +6,8 @@ import { api } from '../../lib/api.js';
 import { useAuth } from '../../lib/auth.js';
 import { useT } from '../../lib/i18n.js';
 import { useToast } from '../../components/Toast.js';
-import { Button, Card, CardBody, Field, Input, Modal } from '../../components/ui.js';
-
-/** The largest value the server accepts for a count limit; deploys at once go up to 64. */
-const MAX_COUNT = 1_000_000;
-const MAX_DEPLOYS = 64;
+import { Button, Card, CardBody } from '../../components/ui.js';
+import { LimitsEditorModal, type LimitsInput } from './LimitsEditorModal.js';
 
 /** One limit against what the workspace holds: a label, the figures, and a bar where there is a limit. */
 function Meter({ label, held, limit, running }: { label: string; held: number; limit: number; running?: boolean }) {
@@ -58,13 +55,10 @@ export function WorkspaceLimitsCard({ workspaceId }: { workspaceId: number }) {
   const { toast } = useToast();
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
-  const [maxServices, setMaxServices] = useState('');
-  const [maxDatabases, setMaxDatabases] = useState('');
-  const [maxConcurrentDeploys, setMaxConcurrentDeploys] = useState('');
 
   const q = useQuery({ queryKey: ['workspace-limits', workspaceId], queryFn: () => api.workspaces.limits.get(workspaceId), retry: false });
   const save = useMutation({
-    mutationFn: (input: { maxServices: number; maxDatabases: number; maxConcurrentDeploys: number }) => api.workspaces.limits.set(workspaceId, input),
+    mutationFn: (input: LimitsInput) => api.workspaces.limits.set(workspaceId, input),
     onSuccess: (view: WorkspaceLimits) => {
       qc.setQueryData(['workspace-limits', workspaceId], view);
       setOpen(false);
@@ -76,19 +70,6 @@ export function WorkspaceLimitsCard({ workspaceId }: { workspaceId: number }) {
   const view = q.data;
   const operator = user?.isOperator === true;
 
-  const openEditor = () => {
-    setMaxServices(String(view.maxServices));
-    setMaxDatabases(String(view.maxDatabases));
-    setMaxConcurrentDeploys(String(view.maxConcurrentDeploys));
-    setOpen(true);
-  };
-  const whole = (value: string, max: number) => /^\d+$/.test(value) && Number(value) <= max;
-  const valid = whole(maxServices, MAX_COUNT) && whole(maxDatabases, MAX_COUNT) && whole(maxConcurrentDeploys, MAX_DEPLOYS);
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (valid) save.mutate({ maxServices: Number(maxServices), maxDatabases: Number(maxDatabases), maxConcurrentDeploys: Number(maxConcurrentDeploys) });
-  };
-
   return (
     <Card className="mt-6">
       <CardBody className="space-y-4 text-sm">
@@ -97,7 +78,7 @@ export function WorkspaceLimitsCard({ workspaceId }: { workspaceId: number }) {
             <Gauge size={14} /> {t('Workspace limits')}
           </h2>
           {operator && (
-            <Button variant="secondary" size="sm" onClick={openEditor}>
+            <Button variant="secondary" size="sm" onClick={() => setOpen(true)}>
               {t('Edit limits')}
             </Button>
           )}
@@ -112,37 +93,14 @@ export function WorkspaceLimitsCard({ workspaceId }: { workspaceId: number }) {
       </CardBody>
 
       {open && (
-        <Modal onClose={() => setOpen(false)} title={t('Set workspace limits')}>
-          <form onSubmit={submit} className="space-y-4">
-            <Field label={t('Max services')} hint={t('Whole number; 0 for no limit.')}>
-              <Input type="number" min={0} max={MAX_COUNT} value={maxServices} onChange={(e) => setMaxServices(e.target.value)} aria-label={t('Max services')} />
-            </Field>
-            <Field label={t('Max databases')} hint={t('Whole number; 0 for no limit.')}>
-              <Input type="number" min={0} max={MAX_COUNT} value={maxDatabases} onChange={(e) => setMaxDatabases(e.target.value)} aria-label={t('Max databases')} />
-            </Field>
-            <Field label={t('Max deploys at once')} hint={t('Whole number from 0 to {max}.', { max: MAX_DEPLOYS })}>
-              <Input
-                type="number"
-                min={0}
-                max={MAX_DEPLOYS}
-                value={maxConcurrentDeploys}
-                onChange={(e) => setMaxConcurrentDeploys(e.target.value)}
-                aria-label={t('Max deploys at once')}
-              />
-            </Field>
-            <p className="text-xs text-slate-500">
-              {t('A limit below what the workspace already holds is allowed: nothing new is added until the workspace is under it.')}
-            </p>
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
-                {t('Cancel')}
-              </Button>
-              <Button type="submit" disabled={!valid || save.isPending}>
-                {save.isPending ? t('Saving…') : t('Save')}
-              </Button>
-            </div>
-          </form>
-        </Modal>
+        <LimitsEditorModal
+          title={t('Set workspace limits')}
+          initial={view}
+          hint={t('A limit below what the workspace already holds is allowed: nothing new is added until the workspace is under it.')}
+          busy={save.isPending}
+          onSubmit={(input) => save.mutate(input)}
+          onClose={() => setOpen(false)}
+        />
       )}
     </Card>
   );

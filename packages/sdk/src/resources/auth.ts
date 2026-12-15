@@ -43,6 +43,7 @@ import type {
   WorkspaceLimitsPatchInput,
   WorkspaceTwoFactorInput,
   WorkspaceTwoFactorView,
+  WorkspaceDefaultLimits,
   WorkspaceUsage,
 } from '@ninedeploy/schemas';
 import { apiGetUrl } from '../apiPath.js';
@@ -157,6 +158,15 @@ export interface AuthApi {
     limits: {
       get: (id: number) => Promise<WorkspaceLimits>;
       set: (id: number, input: WorkspaceLimitsPatchInput) => Promise<WorkspaceLimits>;
+    };
+    /**
+     * N17: the limits every workspace made afterwards starts with (0 = none).
+     * Anyone reads them; only an instance operator sets them, and it changes
+     * no workspace that exists.
+     */
+    defaultLimits: {
+      get: () => Promise<WorkspaceDefaultLimits>;
+      set: (input: WorkspaceLimitsPatchInput) => Promise<WorkspaceDefaultLimits>;
     };
     /**
      * N17: what the workspace's services used in a window (`days`, 1–90; 30
@@ -349,6 +359,10 @@ export function authApi(t: Transport): AuthApi {
       limits: {
         get: (id) => get<WorkspaceLimits>(`/v1/workspaces/${id}/limits`),
         set: (id, input) => send<WorkspaceLimits>('PATCH', `/v1/workspaces/${id}/limits`, input),
+      },
+      defaultLimits: {
+        get: () => get<WorkspaceDefaultLimits>('/v1/workspaces/default-limits'),
+        set: (input) => send<WorkspaceDefaultLimits>('PATCH', '/v1/workspaces/default-limits', input),
       },
       usage: {
         get: (id, opts) => get<WorkspaceUsage>(`/v1/workspaces/${id}/usage?days=${opts?.days ?? 30}`),

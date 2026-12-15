@@ -84,6 +84,8 @@ export function createFakeApiModule() {
       twoFactor: { get: vi.fn().mockResolvedValue({ required: false, ssoExemptProviders: [], membersWithout: 0 }), set: vi.fn() },
       // N17: no answer by default, so the limits and usage cards render nothing in the page's other tests.
       limits: { get: vi.fn().mockResolvedValue(null), set: vi.fn() },
+      // N17: no answer by default, so the default-limits card renders nothing in the page's other tests.
+      defaultLimits: { get: vi.fn().mockResolvedValue(null), set: vi.fn() },
       usage: { get: vi.fn().mockResolvedValue(null), csv: vi.fn() },
       addMember: vi.fn(),
       updateMemberRole: vi.fn(),

@@ -776,6 +776,9 @@ export const MATRIX: Record<string, Rule> = {
   // N17: any seat reads the usage (and its CSV); the cost inside is an operator's — test/lib/workspaceUsage.test.ts.
   'GET /v1/workspaces/:id/usage': R('viewer'),
   'GET /v1/workspaces/:id/usage/download': R('viewer'),
+  // N17: anyone reads what a new workspace starts with; only an operator sets it — test/workspaceDefaultLimits.test.ts.
+  'GET /v1/workspaces/default-limits': R('authed'),
+  'PATCH /v1/workspaces/default-limits': R('operator', { body: () => ({ maxServices: 25 }) }),
   'DELETE /v1/workspaces/:id': R('owner', {
     note: "its services lose their tags and become their creators' personal services; its projects' databases likewise",
   }),

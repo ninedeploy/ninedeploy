@@ -368,6 +368,7 @@ GET /v1/workspaces/:id/two-factor viewer -
 GET /v1/workspaces/:id/usage viewer -
 GET /v1/workspaces/:id/usage/download viewer -
 GET /v1/workspaces/:wid/email-templates member -
+GET /v1/workspaces/default-limits authed -
 PATCH /scim/v2/Users/:id scim -
 PATCH /v1/alerts/:id operator nd://scope/write/alerts
 PATCH /v1/auth/oidc/providers/:id operator -
@@ -403,6 +404,7 @@ PATCH /v1/users/:id/password operator nd://scope/write/users
 PATCH /v1/workspaces/:id admin -
 PATCH /v1/workspaces/:id/limits operator -
 PATCH /v1/workspaces/:id/members/:memberId admin -
+PATCH /v1/workspaces/default-limits operator -
 POST /api/:serviceId/envelope/ public -
 POST /api/:serviceId/store/ public -
 POST /scim/v2/Users scim -

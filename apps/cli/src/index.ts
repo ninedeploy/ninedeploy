@@ -87,7 +87,7 @@ import {
 } from './commands/configCenter.js';
 import { demoSeed } from './commands/demo.js';
 import {
-  workspacesList, workspacesGet, workspacesCreate, workspacesDelete, workspacesLimits, workspacesUsage,
+  workspacesList, workspacesGet, workspacesCreate, workspacesDelete, workspacesLimits, workspacesDefaultLimits, workspacesUsage,
 } from './commands/workspaces.js';
 import { housekeepingPrune, imagesList, imagesPrune, nonNegativeIntOption, positiveIntOption } from './commands/housekeeping.js';
 import {
@@ -1000,6 +1000,12 @@ workspaces.command('limits <id>').description('Show a workspace\'s limits and wh
   .option('--databases <n>', 'Set the database limit (0 = no limit)', nonNegativeIntOption(1_000_000))
   .option('--concurrent-deploys <n>', 'Set how many of its deploys may run at once (0 = no limit)', nonNegativeIntOption(64))
   .action((id: string, opts: { services?: number; databases?: number; concurrentDeploys?: number }) => workspacesLimits(getClient(), id, opts));
+// N17: what a new workspace starts with; each flag sets that default (0 = none), and no workspace that exists changes.
+workspaces.command('default-limits').description('Show the limits every new workspace starts with, and set them with a flag')
+  .option('--services <n>', 'Set the service limit of new workspaces (0 = no limit)', nonNegativeIntOption(1_000_000))
+  .option('--databases <n>', 'Set the database limit of new workspaces (0 = no limit)', nonNegativeIntOption(1_000_000))
+  .option('--concurrent-deploys <n>', 'Set how many of a new workspace\'s deploys may run at once (0 = no limit)', nonNegativeIntOption(64))
+  .action((opts: { services?: number; databases?: number; concurrentDeploys?: number }) => workspacesDefaultLimits(getClient(), opts));
 // N17: the usage report for one workspace; --csv writes the spreadsheet file to stdout as it is.
 workspaces.command('usage <id>').description('Show what a workspace\'s services used in a window (CPU, memory, disk, egress, requests, deploys)')
   .option('--days <n>', 'Window in days, 1 to 90 (default 30)', positiveIntOption(90))

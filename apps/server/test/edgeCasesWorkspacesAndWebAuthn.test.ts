@@ -25,6 +25,10 @@ describe('Edge Cases — Workspaces Multi-tenancy & Auto-provisioning', () => {
         users: {
           findFirst: vi.fn(async () => ({ id: 5, name: null, email: 'john@example.com' })),
         },
+        // N17: the limits a new workspace starts with; none stored.
+        settings: {
+          findFirst: vi.fn(async () => undefined),
+        },
       },
       insert: vi.fn(() => ({
         values: vi.fn((data: any) => ({

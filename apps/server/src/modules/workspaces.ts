@@ -15,6 +15,7 @@ import {
 } from '@ninedeploy/db';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import {
+  usageQuery,
   workspaceCreate,
   workspaceLimitsPatch,
   workspaceMemberAdd,
@@ -24,7 +25,6 @@ import {
   type WorkspaceEntry,
   type WorkspaceMemberEntry,
   type WorkspaceRole,
-  usageQuery,
 } from '@ninedeploy/schemas';
 import { audit } from '../lib/audit.js';
 import { deleteGrantsForMember } from '../lib/accessGrants.js';
@@ -34,7 +34,7 @@ import { slugify, slugifyWithSuffix } from '../lib/slug.js';
 import { createOrRefreshInvitation, buildAcceptUrl, renderInviteEmail } from './invitations.js';
 import { sendSystemEmail } from '../lib/notifier.js';
 import { purgeProjectEnvVars } from './projects.js';
-import { readWorkspaceLimits } from '../lib/workspaceLimits.js';
+import { defaultLimitColumns, readWorkspaceDefaultLimits, readWorkspaceLimits, saveWorkspaceDefaultLimits } from '../lib/workspaceLimits.js';
 import { buildWorkspaceUsage, workspaceUsageCsv } from '../lib/workspaceUsage.js';
 
 function serializeMember(m: WorkspaceMember, u: Pick<User, 'email' | 'name'>): WorkspaceMemberEntry {
@@ -111,6 +111,8 @@ export async function ensureDefaultWorkspace(
       slug,
       description: 'Default personal workspace',
       ownerId: user.id,
+      // N17: the limits an operator gives every new workspace (none until set).
+      ...defaultLimitColumns(await readWorkspaceDefaultLimits(db)),
     })
     .returning();
 
@@ -215,6 +217,8 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
         slug,
         description: input.description,
         ownerId: req.user!.id,
+        // N17: a new workspace is not a way around the limits.
+        ...defaultLimitColumns(await readWorkspaceDefaultLimits(app.db)),
       })
       .returning();
 
@@ -355,6 +359,26 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
       after: input,
     });
     return readWorkspaceLimits(app.db, id);
+  });
+
+  // ── N17: the default for new workspaces ──
+  // What every workspace made afterwards starts with. Anyone may read it —
+  // a member about to make a workspace sees what it will get — and only an
+  // instance operator sets it, like a workspace's own limits. It changes no
+  // workspace that exists.
+  app.get('/default-limits', async () => readWorkspaceDefaultLimits(app.db));
+
+  app.patch('/default-limits', { preHandler: app.requireOperator }, async (req) => {
+    const input = workspaceLimitsPatch.parse(req.body);
+    const before = await readWorkspaceDefaultLimits(app.db);
+    const after = {
+      maxServices: input.maxServices ?? before.maxServices,
+      maxDatabases: input.maxDatabases ?? before.maxDatabases,
+      maxConcurrentDeploys: input.maxConcurrentDeploys ?? before.maxConcurrentDeploys,
+    };
+    await saveWorkspaceDefaultLimits(app.db, after);
+    void audit(app.db, req.user!.id, 'workspace.default_limits.set', 'new workspaces', { before, after: input });
+    return after;
   });
 
   // ── N17: usage ──

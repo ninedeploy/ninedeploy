@@ -1,7 +1,8 @@
 import { and, eq, gt, inArray, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { projects, serviceWorkspaces, workspaces, type DB } from '@ninedeploy/db';
-import type { WorkspaceLimits } from '@ninedeploy/schemas';
+import type { WorkspaceDefaultLimits, WorkspaceLimits } from '@ninedeploy/schemas';
 import { HttpError } from './errors.js';
+import { getSettingJson, setSettingJson } from './settings.js';
 
 /**
  * N17: a workspace's limits — the services and databases it holds, and how
@@ -263,3 +264,45 @@ export async function readWorkspaceLimits(db: Pick<DB, 'select'>,workspaceId: nu
     deploys: Number(row.deploys),
   };
 };
+
+// ── the default for a workspace made later ─────────────────────────────────
+
+const DEFAULT_LIMITS_KEY = 'workspace_default_limits';
+const COUNT_MAX = 1_000_000;
+const DEPLOYS_MAX = 64;
+const count = (value: unknown, max: number): number => (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= max ? value : 0);
+/** The settings helpers are typed on the whole `DB` and use one part of it; a maker of a workspace holds that part (a transaction, or a `Pick`). */
+const withSettings = <K extends 'query' | 'insert'>(part: Pick<DB, K>): DB => part as DB;
+
+/**
+ * The limits every workspace made afterwards starts with — `0` (none) until
+ * an instance operator sets others (`PATCH /v1/workspaces/default-limits`).
+ * They close the way around the limits that a new workspace was: a member
+ * who can make one could always start over unlimited. One settings row, so
+ * there is no migration; a stored value that does not parse is no limit.
+ */
+export async function readWorkspaceDefaultLimits(db: Pick<DB, 'query'>): Promise<WorkspaceDefaultLimits> {
+  type Stored = Partial<Record<keyof WorkspaceDefaultLimits, unknown>>;
+  const stored = (await getSettingJson<Stored>(withSettings(db), DEFAULT_LIMITS_KEY, null)) ?? {};
+  return {
+    maxServices: count(stored.maxServices, COUNT_MAX),
+    maxDatabases: count(stored.maxDatabases, COUNT_MAX),
+    maxConcurrentDeploys: count(stored.maxConcurrentDeploys, DEPLOYS_MAX),
+  };
+}
+
+export function saveWorkspaceDefaultLimits(db: Pick<DB, 'insert'>, limits: WorkspaceDefaultLimits): Promise<void> {
+  return setSettingJson(withSettings(db), DEFAULT_LIMITS_KEY, limits);
+}
+
+/**
+ * The limit columns a new workspace row is given. A limit that is none is
+ * left out, so a row is made exactly as it was while no default is set.
+ */
+export function defaultLimitColumns(limits: WorkspaceDefaultLimits): Partial<WorkspaceDefaultLimits> {
+  return {
+    ...(limits.maxServices > 0 && { maxServices: limits.maxServices }),
+    ...(limits.maxDatabases > 0 && { maxDatabases: limits.maxDatabases }),
+    ...(limits.maxConcurrentDeploys > 0 && { maxConcurrentDeploys: limits.maxConcurrentDeploys }),
+  };
+}
