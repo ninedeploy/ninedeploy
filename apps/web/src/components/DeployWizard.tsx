@@ -157,7 +157,16 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
   const [environmentId, setEnvironmentId] = useState('');
   // A domain of the user's own, added right after the service is created.
   const [customDomain, setCustomDomain] = useState('');
-  const projects = useQuery({ queryKey: ['projects'], queryFn: () => api.projects.list(), enabled: !template });
+  const projects = useQuery({ queryKey: ['projects'], queryFn: () => api.projects.list(), enabled: !template || !!template.dbEngine });
+  // N17: a template's database is filed in the service's project, in none when the service has none. Where the
+  // instance requires a workspace, a member has to name a project for a template that makes a database.
+  const workspaceDefaults = useQuery({
+    queryKey: ['workspace-default-limits'],
+    queryFn: () => api.workspaces.defaultLimits.get(),
+    retry: false,
+    enabled: !!template?.dbEngine,
+  });
+  const templateProjectRequired = !!template?.dbEngine && workspaceDefaults.data?.requireWorkspace === true && !isAdmin;
   // 0.16.1: the operator's primary address, named in the DNS hint (null until one is picked).
   const primaryIp = useQuery({ queryKey: ['host-ip-primary'], queryFn: () => api.hostIps.primary(), retry: false, staleTime: 300_000 });
   const environments = useQuery({ queryKey: ['environments'], queryFn: () => api.environments.list(), enabled: !template });
@@ -416,6 +425,8 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
             .filter((entry) => !(entry.secret && entry.value === '' && template.env?.some((preset) => preset.key === entry.key && preset.secret)))
             .map((entry) => ({ key: entry.key.trim(), value: entry.value, isSecret: entry.secret })),
           reuseExisting: true,
+          // N17: where the instance requires a workspace, the project the template's database is filed in.
+          ...(toInt(projectId) ? { projectId: toInt(projectId)! } : {}),
         };
         // Preparing is itself the durable queue operation. The worker owns all
         // dependency provisioning, so navigation/network loss cannot strand it.
@@ -560,7 +571,7 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
         )
       // A node that certainly cannot run the service is not a place to deploy to.
       : step === 1
-        ? !chosenNodeRefusal
+        ? !chosenNodeRefusal && (!templateProjectRequired || projectId !== '')
         : true;
 
   // H-3: a template that mounts the Docker socket is admin-only server-side —
@@ -1333,6 +1344,25 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
               </div>
               <L label={template ? t('Registry-managed volume mount') : t('Persistent Volume Mount')}><Input value={volumeMount} disabled={!!template} onChange={(e) => setVolumeMount(e.target.value)} placeholder="/app/data" className="font-mono text-xs" /></L>
               <L label={t('Healthcheck Path')}><Input value={healthPath} onChange={(e) => setHealthPath(e.target.value)} placeholder="/" className="font-mono text-xs" /></L>
+
+              {/* N17: the project a template's database is filed in. */}
+              {template?.dbEngine && (
+                <L label={templateProjectRequired ? t('Project') : t('Project (optional)')}>
+                  <Select aria-label={t('Project')} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+                    <option value="">{templateProjectRequired ? t('Choose a project') : t('No project')}</option>
+                    {(projects.data ?? []).map((p) => (
+                      <option key={p.id} value={String(p.id)}>{p.name}</option>
+                    ))}
+                  </Select>
+                  <p className={`mt-1.5 text-[11px] leading-relaxed ${templateProjectRequired ? 'text-amber-300' : 'text-slate-500'}`}>
+                    {templateProjectRequired
+                      ? projects.data && projects.data.length === 0
+                        ? t('This instance requires a database to belong to a project, and you can see none. Ask a workspace owner for access to one.')
+                        : t('This instance requires the database this template makes to belong to a project, so that a workspace can count it.')
+                      : t('The database this template makes is filed in this project, and counted in its workspace.')}
+                  </p>
+                </L>
+              )}
 
               {/* 0.16.1: where the service lands and how it is reached —
                   asked up front, like Coolify's project/environment step. */}

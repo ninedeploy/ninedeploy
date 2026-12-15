@@ -1287,6 +1287,12 @@ export type CommunityTemplateListResult = z.infer<typeof communityTemplateListRe
  */
 export const deployTemplate = z.object({
   name: z.string().trim().min(1).max(100).optional(),
+  /**
+   * The project the service is filed in — and, with it, the database the
+   * template makes. Required of a caller who is not an instance operator where
+   * the instance requires a workspace and the template makes a database (403
+   * `workspace_required`); operators are not bound.
+   */
   projectId: z.number().int().positive().optional(),
   serverId: z.number().int().positive().nullable().optional(),
   publishedPort: z.number().int().min(1).max(65535).nullable().optional(),

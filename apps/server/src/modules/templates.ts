@@ -232,6 +232,13 @@ async function prepareTemplateService(
     if (!user.isOperator && seats.length === 0 && (await workspaceRequired(app.db))) {
       throw workspaceRequiredError('service');
     }
+    // The database a template makes is filed in the service's first project
+    // (`templateDependencies.ts`), so where a workspace is required the
+    // service has one. Asked here, before the row: the deploy that makes the
+    // database knows no caller. A retry of an existing service is not asked.
+    if (template.dbEngine && inputProjectIds.length === 0 && !user.isOperator && (await workspaceRequired(app.db))) {
+      throw workspaceRequiredError('template.database', template.name);
+    }
     await assertServiceWorkspaceRoom(app.db, seats, {
       charge: { next: serviceCharge(limits), counted: budgetCounts(limits) },
     });

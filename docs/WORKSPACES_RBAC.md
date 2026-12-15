@@ -243,7 +243,11 @@ nothing until an operator sets one.
   service named into no workspace (`tagWorkspaceIds: []`), a clone of a
   service that is in none, a change that would leave a service in none, and a
   database with no project — the panel's **New database** then asks for one.
-  Operators are not bound.
+  Operators are not bound. A template's database is made at the deploy and
+  filed in the service's first project, so a member installs a template that
+  makes one (WordPress, Ghost, Directus…) with a project named; the Hub's
+  wizard asks for it, and `ninedeploy templates deploy <id> --project <id>`
+  takes it.
 
 **CPU and memory budgets** are two more limits of the same kind, in cores and
 megabytes on the page and the CLI (`--cpu <cores>`, `--memory <mb>`), in
@@ -280,10 +284,11 @@ cost is the instance's, not the workspace's: only an instance operator gets
 (`GET /v1/workspaces/:id/usage/download`, the page's **Export CSV**, the CLI's
 `--csv`) carries a `cost` column.
 
-Not covered: a template's database — made at the deploy, filed where the
-service's first project is, in none when the service has none — databases in
-the CPU and memory budgets, storage and backups. These are the next slices of
-N17 in
+Not covered: the database a template makes for a service that already existed
+when the requirement was turned on, or on a retry of an interrupted install —
+filed where the service's first project is, in none when the service has none
+— databases in the CPU and memory budgets, storage and backups. These are the
+next slices of N17 in
 [the November work plan](plans/PROJECT_REVIEW_2026-11-16.md).
 
 ---

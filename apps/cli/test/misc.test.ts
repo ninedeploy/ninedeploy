@@ -204,6 +204,16 @@ describe('tplDeploy', () => {
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('ninedeploy services logs 42'));
   });
 
+  // N17: where the instance requires a workspace, a member names a project for a template that makes a database.
+  it('files the service, and the database the template makes, in the project it is given', async () => {
+    const deploy = vi.fn().mockResolvedValue({ serviceId: 42 });
+    const client = { templates: { deploy } };
+
+    await tplDeploy(client as never, 'wordpress', { project: 7 });
+
+    expect(deploy).toHaveBeenCalledWith('wordpress', { projectId: 7 });
+  });
+
   it('reports a failure', async () => {
     const client = { templates: { deploy: vi.fn().mockRejectedValue(new Error('denied')) } };
 

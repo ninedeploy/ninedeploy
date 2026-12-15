@@ -1050,8 +1050,12 @@ describe('delegating actions', () => {
     const templates = findCommand('templates');
     await templates.children.find((c) => c.cmdName === 'list')!.actionFn!();
     expect(h.tplList).toHaveBeenCalledWith(client);
-    await templates.children.find((c) => c.cmdName === 'deploy <id>')!.actionFn!('nextjs');
-    expect(h.tplDeploy).toHaveBeenCalledWith(client, 'nextjs');
+    // N17: `--project <id>` reaches the command as `project`; without the flag the key is absent.
+    const tplDeployCmd = templates.children.find((c) => c.cmdName === 'deploy <id>')!;
+    await tplDeployCmd.actionFn!('nextjs', {});
+    expect(h.tplDeploy).toHaveBeenCalledWith(client, 'nextjs', {});
+    await tplDeployCmd.actionFn!('wordpress', { project: 7 });
+    expect(h.tplDeploy).toHaveBeenCalledWith(client, 'wordpress', { project: 7 });
 
     const deploys = findCommand('deploys');
     await deploys.children.find((c) => c.cmdName === 'list <serviceId>')!.actionFn!('21');

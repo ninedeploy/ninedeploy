@@ -85,6 +85,10 @@ export const extensionsSpecs: RouteSpecMap = {
   },
   'POST /v1/templates/:id/prepare': {
     summary: 'Deploy a template (alias of deploy)',
+    description:
+      'A template that makes a database (dbEngine) files the database in the project named as projectId, so a workspace counts it. ' +
+      'Where the instance requires a workspace (GET /v1/workspaces/default-limits, requireWorkspace), a caller who is not an ' +
+      'operator names a projectId for such a template, and belongs to a workspace for any template — otherwise 403 workspace_required.',
     tag: 'templates',
     floor: 'member',
     body: deployTemplate,
@@ -93,6 +97,10 @@ export const extensionsSpecs: RouteSpecMap = {
   },
   'POST /v1/templates/:id/deploy': {
     summary: 'Deploy a template',
+    description:
+      'A template that makes a database (dbEngine) files the database in the project named as projectId, so a workspace counts it. ' +
+      'Where the instance requires a workspace (GET /v1/workspaces/default-limits, requireWorkspace), a caller who is not an ' +
+      'operator names a projectId for such a template, and belongs to a workspace for any template — otherwise 403 workspace_required.',
     tag: 'templates',
     floor: 'member',
     body: deployTemplate,

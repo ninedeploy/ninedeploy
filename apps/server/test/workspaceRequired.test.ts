@@ -18,6 +18,7 @@ import {
   type DB,
   projects,
   runMigrations,
+  serviceProjects,
   serviceWorkspaces,
   services as servicesTable,
   users,
@@ -27,6 +28,7 @@ import {
 import { databasesRoutes } from '../src/modules/databases.js';
 import { servicesRoutes } from '../src/modules/services.js';
 import { serviceTagRoutes } from '../src/modules/serviceTags.js';
+import { templateRoutes } from '../src/modules/templates.js';
 import { workspaceRoutes } from '../src/modules/workspaces.js';
 import { readWorkspaceDefaultLimits, WORKSPACE_REQUIRED_CODE } from '../src/lib/workspaceLimits.js';
 import { setSettingJson } from '../src/lib/settings.js';
@@ -133,6 +135,7 @@ async function app() {
   await built.register(servicesRoutes, { prefix: '/services' });
   await built.register(serviceTagRoutes, { prefix: '/services' });
   await built.register(databasesRoutes, { prefix: '/databases' });
+  await built.register(templateRoutes);
   return built;
 }
 
@@ -308,6 +311,52 @@ describe('while it is on', () => {
     await requireWorkspace(false);
     const allowed = await server.inject({ method: 'POST', url: '/services', headers: OWNER, payload: { ...create, tagWorkspaceIds: [] } });
     expect(await seatsOf(await created(allowed))).toEqual([]);
+  });
+});
+
+describe('a template that makes a database', () => {
+  const wordPress =
+    'This instance requires a database to belong to a project, and template "WordPress" makes one. Name a project for the service (projectId).';
+  /** The service rows a template made, with the projects they are filed in. */
+  const templateServices = async () =>
+    db
+      .select({ id: servicesTable.id, templateId: servicesTable.templateId, projectId: serviceProjects.projectId })
+      .from(servicesTable)
+      .leftJoin(serviceProjects, eq(serviceProjects.serviceId, servicesTable.id))
+      .where(eq(servicesTable.templateId, 'wordpress'));
+
+  it('is refused to a member with no project while the switch is on, before its row exists', async () => {
+    await seed();
+    await requireWorkspace(true);
+    const server = await app();
+    const refused = await server.inject({ method: 'POST', url: '/wordpress/prepare', headers: OWNER, payload: { name: 'blog' } });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().error).toMatchObject({ code: WORKSPACE_REQUIRED_CODE, message: wordPress });
+    expect(await templateServices()).toEqual([]);
+    // A template that makes no database is not asked.
+    const plain = await server.inject({ method: 'POST', url: '/excalidraw/prepare', headers: OWNER, payload: { name: 'board' } });
+    expect(plain.statusCode, plain.body).toBe(200);
+  });
+
+  it('goes through with a project named, and the service is filed in it', async () => {
+    await seed();
+    await requireWorkspace(true);
+    const server = await app();
+    const res = await server.inject({ method: 'POST', url: '/wordpress/prepare', headers: OWNER, payload: { name: 'blog', projectId: 1 } });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await templateServices()).toEqual([{ id: expect.any(Number), templateId: 'wordpress', projectId: 1 }]);
+  });
+
+  it('is not asked of an operator, nor while the switch is off', async () => {
+    await seed();
+    await requireWorkspace(true);
+    const server = await app();
+    const asOperator = await server.inject({ method: 'POST', url: '/wordpress/prepare', headers: OPERATOR, payload: { name: 'ops-blog' } });
+    expect(asOperator.statusCode, asOperator.body).toBe(200);
+    await requireWorkspace(false);
+    const off = await server.inject({ method: 'POST', url: '/wordpress/prepare', headers: OWNER, payload: { name: 'blog' } });
+    expect(off.statusCode, off.body).toBe(200);
+    expect(await templateServices()).toHaveLength(2);
   });
 });
 

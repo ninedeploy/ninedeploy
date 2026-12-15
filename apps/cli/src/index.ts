@@ -514,7 +514,9 @@ const templates = program.command('templates').description('Browse the template 
 
 templates.command('list').description('List all templates').action(() => tplList(getClient()));
 
-templates.command('deploy <id>').description('Deploy a template by ID').action((id: string) => tplDeploy(getClient(), id));
+templates.command('deploy <id>').description('Deploy a template by ID')
+  .option('--project <id>', 'File the service, and the database the template makes, in this project', positiveIntOption(Number.MAX_SAFE_INTEGER))
+  .action((id: string, opts: { project?: number }) => tplDeploy(getClient(), id, opts));
 
 // ── Community templates (G-13) ───────────────────────────────────────────
 const community = templates.command('community').description('Manage per-instance community template contributions');

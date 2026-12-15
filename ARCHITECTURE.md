@@ -980,7 +980,13 @@ instance operator gets 403 `workspace_required` (`workspaceRequired` in
 `lib/workspaceLimits.ts`) for a service named into no workspace
 (`tagWorkspaceIds: []`), a clone of a service in none, a tags change that
 would leave a service in none, and a database with no project; operators are
-not bound. The check is read before the row is made and not repeated inside
+not bound. A template's database is made at its deploy, where no caller is
+known (`templateDependencies.ts` files it in the service's first project), so
+the question is asked once, where the service is made:
+`prepareTemplateService` refuses a template that makes a database to a
+member who names no project. A retry of an existing service, and a service
+that predates the switch, are not asked. The switch's check is read before
+the row is made and not repeated inside
 it — an operator turning it on while a request is in flight lets that one
 through. A service's `tagWorkspaceIds` left out is every workspace the caller
 holds a seat in, a project or a label named or not: the documented default,
@@ -1376,9 +1382,8 @@ Work that is planned but not implemented, tracked as packages in the
   running at once, and the CPU and memory the Docker services declare, set
   per workspace by an operator and given to every new workspace; a workspace's
   usage is read and exported as CSV, and an operator can require that no
-  resource be made outside every workspace. No storage or backup budgets, no
-  budget for a database, a compose stack or a PM2 service, and a template's
-  database is filed where the service's first project is — N17
+  resource be made outside every workspace. No storage or backup budgets, and
+  no budget for a database, a compose stack or a PM2 service — N17
 - Desktop installers are unsigned and Keychain sign-in is unverified on a
   real Mac; cloud provisioning is not accepted on live provider accounts — N18
 - 60 singleton settings keys are read through `lib/settings.ts` with no

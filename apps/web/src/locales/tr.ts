@@ -6747,6 +6747,9 @@ export const TR: Readonly<Record<string, string>> = {
   'Choose a project': 'Bir proje seçin',
   'This instance requires a database to belong to a project, so that a workspace can count it.': 'Bu instance, bir workspace\'in sayabilmesi için veritabanının bir projeye ait olmasını istiyor.',
   'This instance requires a database to belong to a project, and you can see none. Ask a workspace owner for access to one.': 'Bu instance veritabanının bir projeye ait olmasını istiyor; görebildiğiniz proje yok. Bir workspace sahibinden erişim isteyin.',
+  // Hub — the project a template's database is filed in (N17)
+  'The database this template makes is filed in this project, and counted in its workspace.': 'Bu şablonun yaptığı veritabanı bu projeye kaydedilir ve workspace\'inde sayılır.',
+  'This instance requires the database this template makes to belong to a project, so that a workspace can count it.': 'Bu instance, bu şablonun yaptığı veritabanının bir projeye ait olmasını istiyor, ki bir workspace onu sayabilsin.',
   // Workspaces — usage (N17)
   'Usage': 'Kullanım',
   'No service is in this workspace yet.': 'Bu workspace\'te henüz servis yok.',

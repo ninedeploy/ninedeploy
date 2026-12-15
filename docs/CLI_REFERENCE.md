@@ -501,6 +501,10 @@ ninedeploy templates deploy [options] <id>
 
 Deploy a template by ID
 
+| Option | Description |
+|---|---|
+| `--project <id>` | File the service, and the database the template makes, in this project |
+
 ### `templates community`
 
 ```

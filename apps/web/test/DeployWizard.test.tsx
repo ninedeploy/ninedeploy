@@ -31,6 +31,9 @@ const apiMock = vi.hoisted(() => ({
     attachments: { create: vi.fn() },
     templates: { prepare: vi.fn(), deploy: vi.fn() },
     insights: { analyze: vi.fn() },
+    // N17: the project a template's database is filed in, and whether the instance requires one.
+    projects: { list: vi.fn().mockResolvedValue([]) },
+    workspaces: { defaultLimits: { get: vi.fn().mockResolvedValue(null) } },
   },
 }));
 
@@ -368,6 +371,77 @@ describe('DeployWizard', () => {
     expect(apiMock.api.attachments.create).not.toHaveBeenCalled();
     expect(apiMock.api.deploys.trigger).not.toHaveBeenCalled();
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  // N17: a template's database is filed in the service's project; where the instance requires a workspace a member names one.
+  describe('the project of a template that makes a database', () => {
+    const withDatabase = { ...TEMPLATE, dbEngine: 'postgres' as const };
+
+    beforeEach(() => {
+      apiMock.api.projects.list.mockResolvedValue([{ id: 7, name: 'acme-app', slug: 'acme-app', workspaceId: 1 }]);
+      apiMock.api.workspaces.defaultLimits.get.mockResolvedValue(null);
+    });
+
+    it('where the instance requires a workspace, a member names a project before going on, and it travels with the request', async () => {
+      authMock.user = { id: 1, isOperator: false, email: 'a@test', name: 'A' };
+      apiMock.api.workspaces.defaultLimits.get.mockResolvedValue({ requireWorkspace: true });
+      renderWizard({ template: withDatabase });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: /continue/i }));
+      expect(await screen.findByText('This instance requires the database this template makes to belong to a project, so that a workspace can count it.')).toBeInTheDocument();
+      expect(screen.getByRole('option', { name: 'Choose a project' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /continue/i })).toBeDisabled();
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Project' }), '7');
+      expect(screen.getByRole('button', { name: /continue/i })).toBeEnabled();
+      for (let step = 0; step < 3; step++) await user.click(screen.getByRole('button', { name: /continue/i }));
+      await user.click(screen.getByRole('button', { name: /deploy/i }));
+      await waitFor(() => expect(apiMock.api.templates.prepare).toHaveBeenCalledWith('n8n', expect.objectContaining({ reuseExisting: true, projectId: 7 })));
+    });
+
+    it('tells a member who can see no project where to ask', async () => {
+      authMock.user = { id: 1, isOperator: false, email: 'a@test', name: 'A' };
+      apiMock.api.projects.list.mockResolvedValue([]);
+      apiMock.api.workspaces.defaultLimits.get.mockResolvedValue({ requireWorkspace: true });
+      renderWizard({ template: withDatabase });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: /continue/i }));
+      expect(await screen.findByText(/and you can see none\. Ask a workspace owner for access to one\./)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /continue/i })).toBeDisabled();
+    });
+
+    it('the project is optional where none is required, and an operator is never asked', async () => {
+      // An operator, with the switch on.
+      apiMock.api.workspaces.defaultLimits.get.mockResolvedValue({ requireWorkspace: true });
+      const first = renderWizard({ template: withDatabase });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: /continue/i }));
+      expect(await screen.findByRole('option', { name: 'No project' })).toBeInTheDocument();
+      expect(screen.queryByText(/This instance requires the database/)).not.toBeInTheDocument();
+      for (let step = 0; step < 3; step++) await user.click(screen.getByRole('button', { name: /continue/i }));
+      await user.click(screen.getByRole('button', { name: /deploy/i }));
+      await waitFor(() => expect(apiMock.api.templates.prepare).toHaveBeenCalledOnce());
+      expect(apiMock.api.templates.prepare.mock.calls[0]![1]).not.toHaveProperty('projectId');
+      first.unmount();
+      // A chosen project still travels.
+      apiMock.api.templates.prepare.mockClear();
+      const second = renderWizard({ template: withDatabase });
+      await user.click(screen.getByRole('button', { name: /continue/i }));
+      await user.selectOptions(await screen.findByRole('combobox', { name: 'Project' }), '7');
+      for (let step = 0; step < 3; step++) await user.click(screen.getByRole('button', { name: /continue/i }));
+      await user.click(screen.getByRole('button', { name: /deploy/i }));
+      await waitFor(() => expect(apiMock.api.templates.prepare).toHaveBeenCalledWith('n8n', expect.objectContaining({ projectId: 7 })));
+      second.unmount();
+    });
+
+    it('a template that makes no database has no project choice', async () => {
+      authMock.user = { id: 1, isOperator: false, email: 'a@test', name: 'A' };
+      apiMock.api.workspaces.defaultLimits.get.mockResolvedValue({ requireWorkspace: true });
+      renderWizard({ template: TEMPLATE });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: /continue/i }));
+      expect(screen.queryByRole('combobox', { name: 'Project' })).not.toBeInTheDocument();
+      expect(apiMock.api.workspaces.defaultLimits.get).not.toHaveBeenCalled();
+    });
   });
 
   it('closes and navigates after the durable worker job is queued', async () => {

@@ -52,11 +52,17 @@ export async function tplList(client: NineDeployClient): Promise<void> {
   });
 }
 
-/** `ninedeploy templates deploy <id>` */
-export async function tplDeploy(client: NineDeployClient, id: string): Promise<void> {
+/**
+ * `ninedeploy templates deploy <id> [--project <id>]` — `--project` files the
+ * service, and the database the template makes, in a project (N17: where the
+ * instance requires a workspace, a member names one for such a template).
+ */
+export async function tplDeploy(client: NineDeployClient, id: string, opts: { project?: number } = {}): Promise<void> {
   if (!id) return error('Usage: ninedeploy templates deploy <template-id>');
   try {
-    const res = await spinner(`Deploying ${id}`, () => client.templates.deploy(id));
+    const res = await spinner(`Deploying ${id}`, () =>
+      opts.project !== undefined ? client.templates.deploy(id, { projectId: opts.project }) : client.templates.deploy(id),
+    );
     success(`Deployed! Service ID: ${res.serviceId}`);
     info(`Watch: ninedeploy services logs ${res.serviceId}`);
   } catch (err) { error(err instanceof Error ? err.message : String(err)); }

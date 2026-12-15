@@ -686,7 +686,7 @@ export async function workspaceRequired(db: Pick<DB, 'query'>): Promise<boolean>
   return (await readWorkspaceDefaultLimits(db)).requireWorkspace;
 }
 
-type RequiredRefusal = 'service' | 'service.left' | 'service.clone' | 'database';
+type RequiredRefusal = 'service' | 'service.left' | 'service.clone' | 'database' | 'template.database';
 
 // A caller who holds no seat in any workspace is refused a create before
 // this is asked ("Creating a service requires the "member" role in a
@@ -700,6 +700,8 @@ const REQUIRED_MESSAGES: Record<RequiredRefusal, (name: string) => string> = {
     `This instance requires a service to belong to a workspace, and "${name}" is in none. File it in one first, then clone it.`,
   database: () =>
     'This instance requires a database to belong to a project, so that a workspace counts it. Give it a project (projectId).',
+  'template.database': (name) =>
+    `This instance requires a database to belong to a project, and template "${name}" makes one. Name a project for the service (projectId).`,
 };
 
 /**
