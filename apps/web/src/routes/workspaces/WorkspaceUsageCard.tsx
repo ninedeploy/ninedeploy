@@ -69,7 +69,7 @@ export function WorkspaceUsageCard({ workspaceId }: { workspaceId: number }) {
             <BarChart3 size={14} /> {t('Usage')}
           </h2>
           <div className="flex flex-wrap items-center gap-2">
-            <Select aria-label={t('Window')} value={String(days)} onChange={(e) => setDays(Number(e.target.value))}>
+            <Select aria-label={t('Window')} className="w-auto min-w-36" value={String(days)} onChange={(e) => setDays(Number(e.target.value))}>
               {WINDOWS.map((d) => (
                 <option key={d} value={d}>
                   {t('Last {days} days', { days: d })}
@@ -88,7 +88,7 @@ export function WorkspaceUsageCard({ workspaceId }: { workspaceId: number }) {
             <table className="w-full text-left text-xs">
               <thead className="text-slate-500">
                 <tr>
-                  <th className="py-1 pr-3 font-medium">{t('Name')}</th>
+                  <th className="whitespace-nowrap py-1 pr-3 font-medium">{t('Name')}</th>
                   <th className="py-1 pr-3 text-right font-medium">{t('Deploys')}</th>
                   <th className="py-1 pr-3 text-right font-medium">{t('CPU (core-hours)')}</th>
                   <th className="py-1 pr-3 text-right font-medium">{t('Memory (GiB-hours)')}</th>
@@ -101,7 +101,7 @@ export function WorkspaceUsageCard({ workspaceId }: { workspaceId: number }) {
               <tbody className="text-slate-300">
                 {usage.services.map((s) => (
                   <tr key={s.serviceId} className="border-t border-white/5">
-                    <td className="py-1.5 pr-3 font-medium text-slate-200">{s.name}</td>
+                    <td className="whitespace-nowrap py-1.5 pr-3 font-medium text-slate-200">{s.name}</td>
                     {cells(s, s.deploys)}
                   </tr>
                 ))}
