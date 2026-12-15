@@ -1942,7 +1942,7 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
       if (lines === null) {
         const kept = await runtimeLogHistory(app.db, svc.id);
         throw notFound(
-          `The runtime logs of deployment #${deployment} were not kept. They are kept for a Docker service when a later deploy removes it, on the panel host or on a node: its last ${RUNTIME_HISTORY_LINES} lines, ${RUNTIME_HISTORY_PER_SERVICE} deployments back, for 30 days.` +
+          `The runtime logs of deployment #${deployment} were not kept. They are kept for a Docker, Swarm or Compose service when a later deploy replaces it, on the panel host or on a node: its last ${RUNTIME_HISTORY_LINES} lines, ${RUNTIME_HISTORY_PER_SERVICE} deployments back, for 30 days.` +
             (kept.length > 0 ? ` Kept here: ${kept.map((entry) => `#${entry.id}`).join(', ')}.` : ''),
         );
       }

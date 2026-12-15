@@ -12,11 +12,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
 import { createDb, type DB, deployments as deploymentsTable, runMigrations, services as servicesTable, users } from '@ninedeploy/db';
 import { servicesRoutes } from '../src/modules/services.js';
+import { capture } from '../src/lib/exec.js';
 import {
+  containerCreatedAt,
   deploymentIdOfRuntime,
+  keepComposeRevisionLogs,
   keepRuntimeLogHistory,
+  keepsRuntimeLogHistory,
   readRuntimeLogHistory,
   RUNTIME_HISTORY_LINES,
   RUNTIME_HISTORY_MAX_BYTES,
@@ -34,6 +39,9 @@ vi.mock('../src/config.js', () => ({ config: h.config }));
 // The one place a container is read. Nothing here may run Docker.
 const reads = vi.hoisted(() => ({ of: vi.fn(async (..._a: unknown[]) => ''), live: vi.fn(async (..._a: unknown[]) => '') }));
 vi.mock('../src/lib/runtimeLogs.js', () => ({ readRuntimeLogsOf: reads.of, readRuntimeLogs: reads.live }));
+// A node's agent: the one call that asks a container when it was made.
+const agent = vi.hoisted(() => ({ op: vi.fn(async (..._a: unknown[]) => ({ exitCode: 0, lines: [] as string[] })) }));
+vi.mock('../src/lib/agentClient.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/lib/agentClient.js')>()), agentOp: agent.op }));
 
 vi.mock('../src/lib/audit.js', () => ({ audit: vi.fn(async () => undefined) }));
 vi.mock('../src/lib/exec.js', () => ({ capture: vi.fn(async () => ''), run: vi.fn(async () => undefined) }));
@@ -124,19 +132,28 @@ describe('which runtime keeps its logs', () => {
     expect(existsSync(fileOf(12))).toBe(false);
   });
 
-  it('keeps nothing for a Compose stack, a PM2 service, a Swarm service or a preview copy', async () => {
-    const cases = [
-      { ...web, type: 'compose' as const },
-      { ...web, type: 'pm2' as const },
-      { ...web, isEphemeralPreview: true as const },
-      // A Swarm service's runtime is its service, `nd-<slug>_web`; its old tasks are gone once updated.
-      { ...web, orchestrator: 'swarm' as const, runtimeId: 'nd-web_web' },
-    ];
-    for (const svc of cases) {
-      expect(await keepRuntimeLogHistory(db, svc, 'web-12')).toEqual({ kept: false, reason: 'not-kept-for' });
+  it('a PM2 service and a preview copy keep nothing; a Compose stack and a Swarm service keep what their builder names', async () => {
+    expect(keepsRuntimeLogHistory(web)).toBe(true);
+    for (const svc of [{ ...web, type: 'pm2' as const }, { ...web, isEphemeralPreview: true as const }]) {
+      expect(keepsRuntimeLogHistory(svc)).toBe(false);
+      expect(await keepRuntimeLogHistory(db, svc, 'web-12', { deploymentId: 12 })).toEqual({ kept: false, reason: 'not-kept-for' });
+    }
+    // A Compose project and a Swarm service keep their names from one generation to the next: alone, the name is no deployment's.
+    const stack = { ...web, type: 'compose' as const, runtimeId: 'ndcmp-web-web-1' };
+    const swarm = { ...web, orchestrator: 'swarm' as const, runtimeId: 'nd-web_web' };
+    for (const svc of [stack, swarm]) {
+      expect(keepsRuntimeLogHistory(svc)).toBe(true);
+      expect(await keepRuntimeLogHistory(db, svc, svc.runtimeId)).toEqual({ kept: false, reason: 'not-a-generation' });
     }
     expect(reads.of).not.toHaveBeenCalled();
-    expect(existsSync(fileOf(12))).toBe(false);
+    // With the deployment named, each keeps its lines under it — a Swarm read bounded, a Compose one as any container's.
+    reads.of.mockResolvedValue('line of the generation\n');
+    expect(await keepRuntimeLogHistory(db, stack, stack.runtimeId, { deploymentId: 12 })).toEqual({ kept: true, deploymentId: 12, lines: 1, omittedLines: 0 });
+    expect(reads.of).toHaveBeenLastCalledWith(db, stack, stack.runtimeId, RUNTIME_HISTORY_LINES);
+    expect(await keepRuntimeLogHistory(db, swarm, swarm.runtimeId, { deploymentId: 13, timeoutMs: 15_000 })).toEqual({ kept: true, deploymentId: 13, lines: 1, omittedLines: 0 });
+    expect(reads.of).toHaveBeenLastCalledWith(db, swarm, swarm.runtimeId, RUNTIME_HISTORY_LINES, { timeoutMs: 15_000 });
+    // The row must still be this service's.
+    expect(await keepRuntimeLogHistory(db, stack, stack.runtimeId, { deploymentId: 30 })).toEqual({ kept: false, reason: 'not-this-service' });
   });
 
   it('reads no container for a deployment that is not the service’s', async () => {
@@ -144,6 +161,86 @@ describe('which runtime keeps its logs', () => {
     expect(await keepRuntimeLogHistory(db, { ...web, id: 7 }, 'web-12')).toEqual({ kept: false, reason: 'not-this-service' });
     expect(await keepRuntimeLogHistory(db, web, 'web-99')).toEqual({ kept: false, reason: 'not-this-service' });
     expect(reads.of).not.toHaveBeenCalled();
+  });
+});
+
+describe('the Compose revision a deploy replaces (keepComposeRevisionLogs)', () => {
+  const stack = { ...web, type: 'compose' as const, runtimeId: 'ndcmp-web-web-1' };
+  const inspect = vi.mocked(capture);
+  beforeEach(() => {
+    inspect.mockReset();
+    inspect.mockResolvedValue('');
+    agent.op.mockReset();
+  });
+
+  it('is the deployment that had started when its main container was made — not a later one that failed in its build and never touched the stack', async () => {
+    await db.update(deploymentsTable).set({ startedAt: new Date('2026-12-15T10:00:00Z') }).where(eq(deploymentsTable.id, 12));
+    await db.update(deploymentsTable).set({ startedAt: new Date('2026-12-15T10:30:00Z') }).where(eq(deploymentsTable.id, 13));
+    inspect.mockResolvedValue('2026-12-15T10:01:02.123456789Z\n');
+    reads.of.mockResolvedValue('line of the revision\n');
+    // Deployment 14 is deploying; 13 failed in its build at 10:30, so the stack still runs 12's revision, made at 10:01.
+    expect(await keepComposeRevisionLogs(db, stack, 14)).toEqual({ kept: true, deploymentId: 12, lines: 1, omittedLines: 0 });
+    expect(inspect).toHaveBeenCalledWith('docker', ['inspect', '--format', '{{.Created}}', 'ndcmp-web-web-1'], { timeoutMs: 15_000 });
+    expect(reads.of).toHaveBeenCalledWith(db, stack, stack.runtimeId, RUNTIME_HISTORY_LINES);
+    expect(readRuntimeLogHistory(12, 100, dir)).toBe('line of the revision');
+    expect(existsSync(fileOf(13))).toBe(false);
+    expect(agent.op).not.toHaveBeenCalled();
+    // A start is kept to the second, and the comparison is strict: a deploy that began in the second
+    // the container was made (17:00:52.100 against 17:00:52.201) did not make it — reaching `up` takes longer.
+    inspect.mockResolvedValue('2026-12-15T17:00:52.201Z\n');
+    await db.update(deploymentsTable).set({ startedAt: new Date('2026-12-15T17:00:52.100Z') }).where(eq(deploymentsTable.id, 13));
+    rmSync(fileOf(12));
+    expect(await keepComposeRevisionLogs(db, stack, 14)).toEqual({ kept: true, deploymentId: 12, lines: 1, omittedLines: 0 });
+    expect(existsSync(fileOf(13))).toBe(false);
+    expect(reads.of).toHaveBeenCalledTimes(2);
+  });
+
+  it('is the newest deployment before this one when the time cannot be read — and nothing when the stack prints nothing', async () => {
+    inspect.mockRejectedValue(new Error('No such object'));
+    reads.of.mockResolvedValue('line of the revision\n');
+    expect(await keepComposeRevisionLogs(db, stack, 14)).toEqual({ kept: true, deploymentId: 13, lines: 1, omittedLines: 0 });
+    reads.of.mockResolvedValue('  \n');
+    expect(await keepComposeRevisionLogs(db, stack, 14)).toEqual({ kept: false, reason: 'nothing-to-read' });
+    // No deployment before this one: nothing to name.
+    expect(await keepComposeRevisionLogs(db, { ...stack, id: 7 }, 30)).toEqual({ kept: false, reason: 'not-a-generation' });
+  });
+
+  it('on a node the time comes through its agent, with a bounded call; an agent too old to say it answers something that is no time', async () => {
+    const onNode = { ...stack, serverId: 3 };
+    agent.op.mockImplementation(async (_db: unknown, _id: unknown, _op: unknown, _params: unknown, sink: (line: string) => void) => {
+      sink('2026-12-15T12:01:02.000000000+02:00');
+      return { exitCode: 0, lines: [] };
+    });
+    await db.update(deploymentsTable).set({ startedAt: new Date('2026-12-15T10:00:00Z') }).where(eq(deploymentsTable.id, 12));
+    await db.update(deploymentsTable).set({ startedAt: new Date('2026-12-15T10:30:00Z') }).where(eq(deploymentsTable.id, 13));
+    reads.of.mockResolvedValue('node revision line\n');
+    expect(await keepComposeRevisionLogs(db, onNode, 14)).toEqual({ kept: true, deploymentId: 12, lines: 1, omittedLines: 0 });
+    expect(agent.op).toHaveBeenCalledWith(db, 3, 'docker.inspect', { name: 'ndcmp-web-web-1', format: 'created' }, expect.any(Function), { timeoutMs: 15_000 });
+    expect(inspect).not.toHaveBeenCalled();
+    // An agent before this release answers the unknown format with the image id: no time, so the newest deployment before this one.
+    agent.op.mockImplementation(async (_d: unknown, _i: unknown, _o: unknown, _p: unknown, sink: (line: string) => void) => {
+      sink('sha256:' + 'a'.repeat(64));
+      return { exitCode: 0, lines: [] };
+    });
+    expect(await containerCreatedAt(db, 3, onNode.runtimeId)).toBeNull();
+  });
+
+  it('reads no container for a service that is not a Compose stack or has no main container', async () => {
+    expect(await keepComposeRevisionLogs(db, web, 14)).toEqual({ kept: false, reason: 'not-kept-for' });
+    expect(await keepComposeRevisionLogs(db, { ...stack, runtimeId: null }, 14)).toEqual({ kept: false, reason: 'not-kept-for' });
+    expect(inspect).not.toHaveBeenCalled();
+    expect(reads.of).not.toHaveBeenCalled();
+  });
+
+  it('reads a container’s time to the millisecond, in UTC or at an offset; anything else is no time', async () => {
+    inspect.mockResolvedValueOnce('2026-12-15T10:01:02.123456789Z');
+    expect(await containerCreatedAt(db, null, stack.runtimeId)).toEqual(new Date('2026-12-15T10:01:02.123Z'));
+    inspect.mockResolvedValueOnce(' 2026-12-15T12:01:02+02:00\n');
+    expect(await containerCreatedAt(db, null, stack.runtimeId)).toEqual(new Date('2026-12-15T10:01:02.000Z'));
+    inspect.mockResolvedValueOnce('2026-12-15T10:01:02Z');
+    expect(await containerCreatedAt(db, null, stack.runtimeId)).toEqual(new Date('2026-12-15T10:01:02.000Z'));
+    inspect.mockResolvedValueOnce('sha256:' + 'a'.repeat(64));
+    expect(await containerCreatedAt(db, null, stack.runtimeId)).toBeNull();
   });
 });
 
@@ -259,7 +356,7 @@ describe('the routes', () => {
     const none = await server.inject({ method: 'GET', url: '/services/5/logs?deployment=13', headers: OPERATOR });
     expect(none.statusCode).toBe(404);
     expect(none.json().error.message).toBe(
-      `The runtime logs of deployment #13 were not kept. They are kept for a Docker service when a later deploy removes it, on the panel host or on a node: its last ${RUNTIME_HISTORY_LINES} lines, ${RUNTIME_HISTORY_PER_SERVICE} deployments back, for 30 days. Kept here: #12.`,
+      `The runtime logs of deployment #13 were not kept. They are kept for a Docker, Swarm or Compose service when a later deploy replaces it, on the panel host or on a node: its last ${RUNTIME_HISTORY_LINES} lines, ${RUNTIME_HISTORY_PER_SERVICE} deployments back, for 30 days. Kept here: #12.`,
     );
     // Deployment 30 is "other"'s: for "web" it does not exist.
     const foreign = await server.inject({ method: 'GET', url: '/services/5/logs?deployment=30', headers: OPERATOR });

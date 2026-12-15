@@ -498,6 +498,9 @@ export const composeBuilder: Builder = {
       // starts from a clean project. Always pass -f: with a non-default
       // compose file, plain `down` would look at docker-compose.yml and miss
       // the real project.
+      // N15: the revision that stops here keeps its last lines first. A history that could not be
+      // written fails no deploy — and this is the last step before the stack is touched.
+      await ctx.keepReplacedLogs?.().catch(() => undefined);
       const downArgs = [...stackArgs, 'down', '--remove-orphans'];
       await run(
         'docker',

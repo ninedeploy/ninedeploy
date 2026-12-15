@@ -147,6 +147,8 @@ describe('agent typed-op argv templates', () => {
     expect(await argvOf('docker.logs', { name: 'c1', tail: '1000' })).toEqual(['logs', '--tail', '1000', '--timestamps', 'c1']);
     for (const tail of ['0', '5001', '-5', 'all', '0100x']) expect((await argvOf('docker.logs', { name: 'c1', tail }))[2]).toBe('300');
     expect((await argvOf('docker.inspect', { name: 'c1', format: 'state' }))[3]).toContain('{{.State.Status}}');
+    // N15 `created`: when the container was made (a Compose revision's deployment is named by it).
+    expect(await argvOf('docker.inspect', { name: 'c1', format: 'created' })).toEqual(['inspect', 'c1', '--format', '{{.Created}}']);
     expect((await argvOf('docker.inspect', { name: 'c1' }))[3]).toBe('{{.Image}}');
   });
 

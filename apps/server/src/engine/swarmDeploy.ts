@@ -1,9 +1,10 @@
 import { eq } from 'drizzle-orm';
 import { type DB, databaseAttachments, type ServiceRuntimeOptions, serviceTargets, serviceVolumeAttachments } from '@ninedeploy/db';
-import { MAX_REPLICAS, TRAEFIK_CONTAINER } from './dockerNames.js';
+import { DEPLOYMENT_LABEL, MAX_REPLICAS, TRAEFIK_CONTAINER } from './dockerNames.js';
 import { SwarmOrchestrator, STACK_DEPLOY_TIMEOUT_MS } from '../kernel/drivers/swarmOrchestrator.js';
 import type { StackServiceSpec, StackSpec } from '../kernel/types.js';
 import { capture, run, sleep } from '../lib/exec.js';
+import { keepRuntimeLogHistory } from '../lib/runtimeLogHistory.js';
 import { buildTag, panelImageInfo, resolvePushTarget, shipImageByStream } from '../lib/imageTransfer.js';
 import { safeProbePath } from '../lib/probeUrl.js';
 import {
@@ -174,6 +175,19 @@ export function createSwarmBuilder(db: DB, slug: string, deps: SwarmBuilderDeps 
   let rollbackTarget: string | null = null;
   let expectedTaskImage: Parameters<typeof verifySwarmTaskImages>[1] | null = null;
   let journalled = false;
+  /** N15: the service and the deployment this builder is deploying — what a kept generation is named by. */
+  let generation: { service: BuildContext['service']; deploymentId: number } | null = null;
+  /**
+   * N15: a generation of this service keeps its last lines in the moment
+   * before it is replaced — the serving spec before an update, the candidate
+   * before a rollback. A Swarm service keeps its name from one generation to
+   * the next, so the deployment is passed, not read off the name. Never throws.
+   */
+  const keepGeneration = async (deploymentId: number | null, log: (line: string) => void): Promise<void> => {
+    if (!generation || deploymentId === null) return;
+    const kept = await keepRuntimeLogHistory(db, generation.service, own, { deploymentId, timeoutMs: 15_000 });
+    if (kept.kept) log(`Kept the last ${kept.lines} runtime log lines of ${deploymentId === generation.deploymentId ? 'the candidate' : 'the serving generation'} (deployment #${kept.deploymentId})`);
+  };
 
   return {
     async buildAndRun(ctx: BuildContext, previous?: DeployRuntime): Promise<DeployRuntime> {
@@ -181,6 +195,7 @@ export function createSwarmBuilder(db: DB, slug: string, deps: SwarmBuilderDeps 
       const { service, log } = ctx;
       if (service.slug !== slug) throw new Error(`Swarm builder for ${slug} handed service ${service.slug}`);
       const runtimeId = own;
+      generation = { service, deploymentId: ctx.deploymentId };
       log(`Swarm: deploying "${service.name}" as the Swarm service ${runtimeId} (${clampReplicas(service.replicas)} replica${clampReplicas(service.replicas) === 1 ? '' : 's'})`);
 
       const image = await resolveImage(db, ctx, deps);
@@ -248,6 +263,8 @@ export function createSwarmBuilder(db: DB, slug: string, deps: SwarmBuilderDeps 
       journalled = transition !== undefined;
 
       const existed = await serviceExists(runtimeId);
+      // N15: the update replaces the serving generation's tasks; their last lines are kept first.
+      if (existed) await keepGeneration(await specDeployment(runtimeId), log);
       const driver = deps.driver ?? new SwarmOrchestrator(db);
       log(`Swarm: ${transition ? `applying journalled native service ${runtimeId}` : `docker stack deploy ${spec.name}`} (rolling, start-first; waits up to ${STACK_DEPLOY_TIMEOUT_MS / 60_000} minutes for convergence)`);
       let error: string | undefined;
@@ -278,9 +295,10 @@ export function createSwarmBuilder(db: DB, slug: string, deps: SwarmBuilderDeps 
         if (imageUnconfirmed) {
           log(`Swarm: image identity could not be confirmed; ${runtimeId} is retained for review without an automatic spec change`);
         } else if (existed) {
-          await ensureRolledBack(runtimeId, log);
+          await ensureRolledBack(runtimeId, log, () => keepGeneration(ctx.deploymentId, log));
         } else {
-          // A first deploy that never converged leaves nothing behind.
+          // A first deploy that never converged leaves nothing behind — its tasks' last lines are kept first.
+          await keepGeneration(ctx.deploymentId, log);
           await removeSwarmStack(db, slug, log);
         }
         throw new Error(`Swarm deploy failed: ${error}`);
@@ -316,6 +334,8 @@ export function createSwarmBuilder(db: DB, slug: string, deps: SwarmBuilderDeps 
       if (!healthy && !journalled && rollbackTarget === runtime.runtimeId) {
         rollbackTarget = null;
         log('↩ Swarm: the new spec is not healthy — rolling the service back to its previous spec');
+        // N15: the candidate's tasks go with the rollback; their last lines are kept first.
+        await keepGeneration(generation?.deploymentId ?? null, log);
         await rollbackSwarmService(runtime.runtimeId, log);
       }
       return healthy;
@@ -506,6 +526,15 @@ async function serviceExists(runtimeId: string): Promise<boolean> {
     .catch(() => false);
 }
 
+/** N15: the deployment whose spec a Swarm service runs — `ninedeploy.deployment` on the spec — or null when the label names none. */
+async function specDeployment(runtimeId: string): Promise<number | null> {
+  const out = await capture('docker', ['service', 'inspect', '--format', `{{ index .Spec.Labels "${DEPLOYMENT_LABEL}" }}`, runtimeId], { timeoutMs: READ_TIMEOUT_MS }).catch(
+    () => '',
+  );
+  const id = out.trim();
+  return /^\d{1,15}$/.test(id) ? Number(id) : null;
+}
+
 /** The resolved image the service runs (`repo:tag@sha256:…`), the rollback pin of an image release. */
 async function deployedImageRef(runtimeId: string): Promise<string | undefined> {
   const out = await capture('docker', ['service', 'inspect', '--format', '{{.Spec.TaskTemplate.ContainerSpec.Image}}', runtimeId], { timeoutMs: READ_TIMEOUT_MS }).catch(
@@ -580,8 +609,11 @@ async function logTaskErrors(runtimeId: string, log: (line: string) => void): Pr
   if (lines.length > 0) log(`Swarm tasks:\n  ${lines.join('\n  ')}`);
 }
 
-/** Swarm's own `failure_action: rollback` may already be restoring the previous spec; otherwise start it, then wait for convergence. */
-async function ensureRolledBack(runtimeId: string, log: (line: string) => void): Promise<void> {
+/**
+ * Swarm's own `failure_action: rollback` may already be restoring the previous spec; otherwise start it, then wait for convergence.
+ * `beforeRollback` runs only when this call is the one that rolls back: once Swarm has begun, the candidate's tasks and the previous spec's new ones are interleaved, and a read would name the candidate lines that are not its.
+ */
+async function ensureRolledBack(runtimeId: string, log: (line: string) => void, beforeRollback?: () => Promise<void>): Promise<void> {
   const state = (await capture('docker', ['service', 'inspect', '--format', '{{if .UpdateStatus}}{{.UpdateStatus.State}}{{end}}', runtimeId], { timeoutMs: READ_TIMEOUT_MS }).catch(
     () => '',
   )).trim();
@@ -590,6 +622,7 @@ async function ensureRolledBack(runtimeId: string, log: (line: string) => void):
     await waitConverged(runtimeId);
     return;
   }
+  await beforeRollback?.();
   await rollbackSwarmService(runtimeId, log);
 }
 

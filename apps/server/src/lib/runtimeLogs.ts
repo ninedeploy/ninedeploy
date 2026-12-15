@@ -15,17 +15,19 @@ export type LogSource = Pick<Service, 'type' | 'serverId' | 'orchestrator' | 'is
  * N15: the runtime is named, so the logs of a generation that is not the
  * service's current one can be read too — the previous deployment's, in the
  * moment before a redeploy removes it. Throws when the logs cannot be read.
+ * `timeoutMs` bounds a Swarm read, which asks every node.
  */
 export async function readRuntimeLogsOf(
   db: DB,
   svc: LogSource,
   runtimeId: string,
   tail: number,
+  opts?: { timeoutMs?: number },
 ): Promise<string> {
   if (svc.type === 'pm2') return pm2Logs(runtimeId, tail);
   // ── 0.16 T7 swarm ── every task's logs, wherever it runs.
   const swarmRuntime = swarmRuntimeOf(svc as Service);
-  if (swarmRuntime) return swarmServiceLogs(swarmRuntime, tail);
+  if (swarmRuntime) return swarmServiceLogs(swarmRuntime, tail, opts?.timeoutMs);
   // ── end 0.16 T7 ──
   if (svc.serverId != null) {
     // An agent before 0.16.3 ignores `tail` and returns the last 300 lines.

@@ -50,9 +50,11 @@ const h = vi.hoisted(() => {
   const buildSourceImage = vi.fn<(...args: any[]) => Promise<{ builtWithNixpacks: boolean; builtStatic: boolean }>>(async () => ({ builtWithNixpacks: false, builtStatic: false }));
   const shipImageByStream = vi.fn<(...args: any[]) => Promise<unknown>>(async (_db: unknown, spec: { tag: string }) => ({ method: 'stream', ref: spec.tag, bytes: 10, sha256: 'ab', durationMs: 1 }));
   const panelImageInfo = vi.fn(async (_ref: string) => ({ id: `sha256:${'a'.repeat(64)}`, size: 1000 }));
-  // N15: the keeping itself is test/runtimeLogHistory.test.ts; here only that a generation is offered before it is stopped.
+  // N15: the keeping itself is test/runtimeLogHistory.test.ts; here only that a generation is offered before it is stopped,
+  // and that a Compose deploy hands its builder the keeper of the revision it replaces.
   const keepRuntimeLogHistory = vi.fn<(...args: any[]) => Promise<unknown>>(async () => ({ kept: false, reason: 'not-a-generation' }));
-  return { builder, checkoutCommit, decrypt, connectionString, ENGINES, writeDynamicConfig, getAcmeEmail, config, agentOp, reconcileTemplateDependencies, railpackUnavailableReason, installationToken, agentTransportSealed, revokeInstallationToken, buildSourceImage, shipImageByStream, panelImageInfo, keepRuntimeLogHistory };
+  const keepComposeRevisionLogs = vi.fn<(...args: any[]) => Promise<unknown>>(async () => ({ kept: false, reason: 'nothing-to-read' }));
+  return { builder, checkoutCommit, decrypt, connectionString, ENGINES, writeDynamicConfig, getAcmeEmail, config, agentOp, reconcileTemplateDependencies, railpackUnavailableReason, installationToken, agentTransportSealed, revokeInstallationToken, buildSourceImage, shipImageByStream, panelImageInfo, keepRuntimeLogHistory, keepComposeRevisionLogs };
 });
 
 // These node-built artifact fixtures use a public GitHub URL while the node and
@@ -148,7 +150,7 @@ vi.mock('../src/engine/canary.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/engine/canary.js')>()),
   runCanary: canaryMock.runCanary,
 }));
-vi.mock('../src/lib/runtimeLogHistory.js', () => ({ keepRuntimeLogHistory: h.keepRuntimeLogHistory }));
+vi.mock('../src/lib/runtimeLogHistory.js', () => ({ keepRuntimeLogHistory: h.keepRuntimeLogHistory, keepComposeRevisionLogs: h.keepComposeRevisionLogs }));
 
 const base = mkdtempSync(path.join(os.tmpdir(), 'nd-pipeline-'));
 const reposDir = path.join(base, 'repos');
@@ -1565,6 +1567,41 @@ describe('runDeployment', () => {
     const nothing = { kept: false, reason: 'not-a-generation' };
     beforeEach(() => {
       h.keepRuntimeLogHistory.mockImplementation(async () => nothing);
+      h.keepComposeRevisionLogs.mockReset();
+      h.keepComposeRevisionLogs.mockResolvedValue({ kept: false, reason: 'nothing-to-read' });
+    });
+
+    it('a Compose deploy hands its builder the keeper of the revision it replaces, for the deploying deployment; a Docker service hands over none', async () => {
+      const { db } = makeDb();
+      baseSetup(db, { type: 'compose', repoUrl: null, image: null, composeContent: 'services:\n  app:\n    image: nginx\n', composeService: 'app', runtimeId: 'ndcmp-web-app-1' });
+      h.keepComposeRevisionLogs.mockResolvedValue({ kept: true, deploymentId: 4, lines: 8, omittedLines: 0 });
+      // The builder calls it in the moment before it takes the running revision down.
+      const keepers: Array<(() => Promise<void>) | undefined> = [];
+      h.builder.buildAndRun.mockImplementation(async (ctx: { keepReplacedLogs?: () => Promise<void> }) => {
+        keepers.push(ctx.keepReplacedLogs);
+        await ctx.keepReplacedLogs?.();
+        return { runtimeId: 'ndcmp-web-app-1', port: 80, healthPath: '/' };
+      });
+      const lines = collectLogs(1);
+
+      await runDeployment(db as never, 1);
+
+      expect(keepers).toHaveLength(1);
+      expect(h.keepComposeRevisionLogs).toHaveBeenCalledTimes(1);
+      expect(h.keepComposeRevisionLogs).toHaveBeenCalledWith(db, expect.objectContaining({ id: 5, type: 'compose', runtimeId: 'ndcmp-web-app-1' }), 1);
+      expect(lines).toContain('Kept the last 8 runtime log lines of deployment #4 — the Compose revision this deploy replaces');
+      // And nothing is offered as a generation to the Docker keeper on that path.
+      expect(h.keepRuntimeLogHistory).not.toHaveBeenCalled();
+
+      const { db: dockerDb } = makeDb();
+      baseSetup(dockerDb, { runtimeId: null });
+      h.builder.buildAndRun.mockImplementation(async (ctx: { keepReplacedLogs?: () => Promise<void> }) => {
+        keepers.push(ctx.keepReplacedLogs);
+        return { runtimeId: 'web-1', port: 3000, healthPath: '/' };
+      });
+      await runDeployment(dockerDb as never, 1);
+      expect(keepers[1]).toBeUndefined();
+      expect(h.keepComposeRevisionLogs).toHaveBeenCalledTimes(1);
     });
 
     it('the previous generation at a successful finalize, and before it is stopped', async () => {

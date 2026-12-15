@@ -343,7 +343,10 @@ const OPS: Record<string, { exe: 'docker' | 'git'; build: Op }> = {
             // green. FailingStreak + RestartCount ride along so a crash-looping
             // stack fails EARLY instead of burning the whole window.
             ? '{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}|{{.State.Health.FailingStreak}}{{else}}none|0{{end}}|{{.RestartCount}}'
-            : '{{.Image}}';
+            : format === 'created'
+              // N15: when the container was made — the panel names the deployment that made a Compose revision by it.
+              ? '{{.Created}}'
+              : '{{.Image}}';
       return ['inspect', validated(str(p, 'name'), RE_NAME, 'name'), '--format', safe];
     },
   },

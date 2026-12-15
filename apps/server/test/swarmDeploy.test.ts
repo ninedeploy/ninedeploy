@@ -62,6 +62,7 @@ vi.mock('../src/lib/exec.js', async (importOriginal) => ({
     if (a === 'inspect') return '{"ninedeploy":{}}';
     if (a === 'service' && b === 'ls' && args.includes('--quiet')) return '';
     if (a === 'service' && b === 'inspect') {
+      if (args.some((x) => x.includes('.Spec.Labels'))) return history.specDeployment;
       if (args.includes('{{.ID}}')) {
         if (!h.exists) throw new Error('no such service');
         return 'svcid';
@@ -83,6 +84,13 @@ vi.mock('../src/lib/exec.js', async (importOriginal) => ({
   }),
   sleep: vi.fn(async () => undefined),
 }));
+// N15: the keeper of a generation's last lines (its own behaviour: test/runtimeLogHistory.test.ts).
+// `specDeployment` is what `docker service inspect` answers for the deployment label on the spec.
+const history = vi.hoisted(() => ({
+  keep: vi.fn(async (..._a: unknown[]) => ({ kept: false, reason: 'nothing-to-read' })),
+  specDeployment: '',
+}));
+vi.mock('../src/lib/runtimeLogHistory.js', () => ({ keepRuntimeLogHistory: history.keep }));
 
 const {
   createSwarmBuilder,
@@ -115,6 +123,13 @@ beforeEach(async () => {
   h.probe = 'ok';
   h.network = null;
   h.nodes = `{"ID":"${MGR}","Hostname":"panel","ManagerStatus":"Leader","Availability":"Active","Status":"Ready"}`;
+  history.keep.mockReset();
+  // Each keep leaves a mark in the command stream, so a test can say it ran before a rollback.
+  history.keep.mockImplementation(async () => {
+    h.docker.push(['<kept>']);
+    return { kept: false, reason: 'nothing-to-read' };
+  });
+  history.specDeployment = '';
   fixture = createDb({ url: ':memory:' });
   ({ db } = fixture);
   await fixture.ready;
@@ -481,6 +496,53 @@ describe('the Swarm builder (design §7.4)', () => {
     await expect(createSwarmBuilder(db, 'web', { driver: fakeDriver({ error: 'x' }).driver }).buildAndRun(ctxFor(svc))).rejects.toThrow();
     expect(h.docker).toContainEqual(['service', 'rollback', '--detach', 'nd-web_web']);
   });
+
+  it('N15: an update keeps the serving generation’s last lines first, under the deployment its spec names; a first deploy has nothing serving', async () => {
+    const svc = await svcRow();
+    const { driver } = fakeDriver();
+    await createSwarmBuilder(db, 'web', { driver }).buildAndRun(ctxFor(svc));
+    expect(history.keep).not.toHaveBeenCalled();
+    // The service exists now; its spec says deployment 7 made it.
+    h.exists = true;
+    history.specDeployment = '7';
+    history.keep.mockResolvedValueOnce({ kept: true, deploymentId: 7, lines: 40, omittedLines: 0 });
+    const ctx = ctxFor(svc);
+    await createSwarmBuilder(db, 'web', { driver }).buildAndRun(ctx);
+    expect(history.keep).toHaveBeenCalledTimes(1);
+    expect(history.keep).toHaveBeenCalledWith(db, svc, 'nd-web_web', { deploymentId: 7, timeoutMs: 15_000 });
+    // Before the new spec was submitted: the update is what replaces the tasks.
+    expect(history.keep.mock.invocationCallOrder[0]).toBeLessThan(driver.deployStack.mock.invocationCallOrder.at(-1)!);
+    expect(lines(ctx as never)).toContain('Kept the last 40 runtime log lines of the serving generation (deployment #7)');
+    // A spec that names no deployment keeps nothing, and reads no task.
+    history.specDeployment = 'not-a-number';
+    history.keep.mockClear();
+    await createSwarmBuilder(db, 'web', { driver }).buildAndRun(ctxFor(svc));
+    expect(history.keep).not.toHaveBeenCalled();
+  });
+
+  it('N15: a failed deploy keeps the candidate before the rollback the builder starts — not when Swarm is rolling back on its own', async () => {
+    h.exists = true;
+    const svc = await svcRow();
+    h.updateState = 'rollback_completed';
+    await expect(createSwarmBuilder(db, 'web', { driver: fakeDriver({ error: 'update rolled back' }).driver }).buildAndRun(ctxFor(svc))).rejects.toThrow(/Swarm deploy failed/);
+    // Swarm's own rollback had begun: the candidate's tasks and the previous spec's are interleaved, so nothing is read.
+    expect(history.keep).not.toHaveBeenCalled();
+    h.updateState = 'paused';
+    await expect(createSwarmBuilder(db, 'web', { driver: fakeDriver({ error: 'x' }).driver }).buildAndRun(ctxFor(svc))).rejects.toThrow();
+    expect(history.keep).toHaveBeenCalledTimes(1);
+    expect(history.keep).toHaveBeenCalledWith(db, svc, 'nd-web_web', { deploymentId: 9, timeoutMs: 15_000 });
+    const rollbackAt = h.docker.findIndex((a) => a[0] === 'service' && a[1] === 'rollback');
+    expect(rollbackAt).toBeGreaterThan(h.docker.findIndex((a) => a[0] === '<kept>'));
+  });
+
+  it('N15: a first deploy that never converges keeps its candidate before the stack is removed', async () => {
+    const svc = await svcRow();
+    await createSwarmBuilder(db, 'web', { driver: fakeDriver({ error: 'never converged' }).driver })
+      .buildAndRun(ctxFor(svc))
+      .catch(() => undefined);
+    expect(history.keep).toHaveBeenCalledWith(db, svc, 'nd-web_web', { deploymentId: 9, timeoutMs: 15_000 });
+    expect(h.docker.findIndex((a) => a[0] === 'stack' && a[1] === 'rm')).toBeGreaterThan(h.docker.findIndex((a) => a[0] === '<kept>'));
+  });
 });
 
 describe('dockerAuthKey (review M4)', () => {
@@ -529,6 +591,7 @@ describe('health and rollback (design §7.4 step 6)', () => {
   it('a probe that never answers fails, and an in-place update is rolled back to the previous spec', async () => {
     h.exists = true;
     h.probe = 'down';
+    history.specDeployment = '7';
     const svc = await svcRow();
     const builder = createSwarmBuilder(db, 'web', { driver: fakeDriver().driver });
     const live = await builder.buildAndRun(ctxFor(svc));
@@ -538,6 +601,13 @@ describe('health and rollback (design §7.4 step 6)', () => {
     vi.restoreAllMocks();
     expect(h.docker).toContainEqual(['service', 'rollback', '--detach', 'nd-web_web']);
     expect(log.mock.calls.map((c) => c[0]).join('\n')).toMatch(/rolling the service back to its previous spec/);
+    // N15: the serving generation (deployment 7) was kept before the update; the candidate's tasks go with the
+    // rollback — kept first, under the deploying deployment, and both before the rollback command.
+    expect(history.keep).toHaveBeenCalledTimes(2);
+    expect(history.keep.mock.calls.map((c) => (c[3] as { deploymentId: number }).deploymentId)).toEqual([7, 9]);
+    const rollbackAt = h.docker.findLastIndex((a) => a[0] === 'service' && a[1] === 'rollback');
+    expect(rollbackAt).toBeGreaterThan(0);
+    expect(h.docker.filter((a, i) => a[0] === '<kept>' && i < rollbackAt)).toHaveLength(2);
   });
 
   it('a runtime that is not THIS service’s Swarm service goes to the container builder; the stack removed is named from the slug (L1)', async () => {

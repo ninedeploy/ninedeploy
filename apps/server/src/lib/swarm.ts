@@ -426,8 +426,8 @@ export async function swarmServiceReplicas(runtimeId: string): Promise<{ running
  * history a container service shows, not the first task's lines followed by
  * the second's.
  */
-export async function swarmServiceLogs(runtimeId: string, tail = 300): Promise<string> {
-  const out = await capture('docker', ['service', 'logs', '--tail', String(tail), '--timestamps', runtimeId], { maxOutputBytes: 8 * 1024 * 1024, timeoutMs: 60_000 });
+export async function swarmServiceLogs(runtimeId: string, tail = 300, timeoutMs = 60_000): Promise<string> {
+  const out = await capture('docker', ['service', 'logs', '--tail', String(tail), '--timestamps', runtimeId], { maxOutputBytes: 8 * 1024 * 1024, timeoutMs });
   return newestLogLines(out, tail);
 }
 

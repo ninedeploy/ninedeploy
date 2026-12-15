@@ -97,6 +97,40 @@ describe('remote compose builder — inline stacks', () => {
     expect(order.indexOf('docker.composePull')).toBeLessThan(order.indexOf('docker.composeUp'));
   });
 
+  it('N15: the revision `up` replaces keeps its last lines in the moment before it — after every gate — and a history that fails fails no deploy', async () => {
+    const { agent, ops } = fakeAgent();
+    let opsWhenKept: string[] = [];
+    const keepReplacedLogs = vi.fn(async () => {
+      opsWhenKept = ops();
+    });
+    await createRemoteComposeBuilder(agent).buildAndRun(ctx({ keepReplacedLogs }));
+    expect(keepReplacedLogs).toHaveBeenCalledTimes(1);
+    // The pull is done (the revision printed through it) and `up` is the very next call the node sees.
+    expect(opsWhenKept).toContain('docker.composePull');
+    expect(ops().indexOf('docker.composeUp')).toBe(opsWhenKept.length);
+    // A gate that refuses stops before it, so nothing is kept: the revision still runs.
+    keepReplacedLogs.mockClear();
+    const refusing = fakeAgent();
+    const refusingAgent: AgentCall = async (op, params, sink) => {
+      if (op === 'docker.composeConfig') throw new Error('services.ghost Additional property foo is not allowed');
+      return refusing.agent(op, params, sink);
+    };
+    await expect(createRemoteComposeBuilder(refusingAgent).buildAndRun(ctx({ keepReplacedLogs }))).rejects.toThrow(/foo is not allowed/);
+    expect(keepReplacedLogs).not.toHaveBeenCalled();
+    expect(refusing.ops()).not.toContain('docker.composeUp');
+    // A keeper that throws is a bug in the history, not in the deploy: the stack still goes up.
+    const up = fakeAgent();
+    const runtime = await createRemoteComposeBuilder(up.agent).buildAndRun(
+      ctx({
+        keepReplacedLogs: async () => {
+          throw new Error('EACCES: permission denied');
+        },
+      }),
+    );
+    expect(runtime.runtimeId).toBe('ndcmp-ghost-ghost-1');
+    expect(up.ops()).toContain('docker.composeUp');
+  });
+
   it('r590: never tears the live stack down during a deploy — up --build builds before it recreates', async () => {
     // The local builder used to `down` BEFORE `up --build`, making build time
     // downtime. The remote one never runs `down` on a deploy: compose's own

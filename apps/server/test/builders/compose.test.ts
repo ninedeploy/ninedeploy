@@ -405,6 +405,32 @@ describe('composeBuilder.buildAndRun', () => {
     expect(runtime.imageDigest).toBeUndefined();
   });
 
+  it('N15: the running revision keeps its last lines in the moment before `down` — after the pull and the build — and a history that fails fails no deploy', async () => {
+    let callsWhenKept = -1;
+    const keepReplacedLogs = vi.fn(async () => {
+      callsWhenKept = h.run.mock.calls.length;
+    });
+    await composeBuilder.buildAndRun(makeCtx({ keepReplacedLogs }) as never);
+    const firstCallWith = (word: string) => h.run.mock.calls.findIndex((c) => (c[1] as string[]).includes(word));
+    expect(keepReplacedLogs).toHaveBeenCalledTimes(1);
+    // The revision printed through the pull and the build above: `down` is the very next docker call.
+    expect(firstCallWith('build')).toBeLessThan(callsWhenKept);
+    expect(callsWhenKept).toBe(firstCallWith('down'));
+    // A deploy refused before `down` touches nothing, so it keeps nothing.
+    keepReplacedLogs.mockClear();
+    h.run.mockRejectedValueOnce(new Error('services.api.build Additional property foo is not allowed'));
+    await expect(composeBuilder.buildAndRun(makeCtx({ keepReplacedLogs }) as never)).rejects.toThrow(/foo is not allowed/);
+    expect(keepReplacedLogs).not.toHaveBeenCalled();
+    // A keeper that throws is a bug in the history, not in the deploy: the stack still goes up.
+    h.run.mockClear();
+    const broken = vi.fn(async () => {
+      throw new Error('EACCES: permission denied');
+    });
+    const runtime = await composeBuilder.buildAndRun(makeCtx({ keepReplacedLogs: broken }) as never);
+    expect(runtime.runtimeId).toBe('ndcmp-stack-api-1');
+    expect(firstCallWith('down')).toBeGreaterThan(-1);
+  });
+
   it('G2.4: skips the build when the commit and the resolved model are unchanged, and builds again when either changes', async () => {
     const { config } = await import('../../src/config.js');
     const dataBefore = config.paths.dataDir;

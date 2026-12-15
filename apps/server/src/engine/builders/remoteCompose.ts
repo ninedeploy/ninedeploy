@@ -307,6 +307,9 @@ export function createRemoteComposeBuilder(
         if (reuse) log('Build inputs are unchanged since the last build on this node (same commit and resolved compose model): reusing the built images');
 
         log(`Bringing up compose project ${project} …`);
+        // N15: `up` recreates the services whose definition changed; the revision it replaces keeps its last
+        // lines first. A history that could not be written fails no deploy.
+        await ctx.keepReplacedLogs?.().catch(() => undefined);
         await agent('docker.composeUp', reuse ? { ...stack, build: false } : stack, sink);
         if (fingerprint) writeComposeFingerprint(fingerprintKey, fingerprint);
 

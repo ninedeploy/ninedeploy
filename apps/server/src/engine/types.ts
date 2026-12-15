@@ -24,6 +24,15 @@ export interface BuildContext {
    * then run only those local images.
    */
   scanComposeImages?: (found: { images: Array<{ imageId: string; services: string[] }>; missing: string[] } | null) => Promise<boolean>;
+  /**
+   * N15: keeps the last runtime lines of the revision a Compose deploy is
+   * about to take down — a Compose project is replaced in place, and its
+   * containers are not named for a deployment. A Compose builder calls it
+   * once, in the moment before `down` (on a node, before `up`), never earlier:
+   * the revision keeps printing while images are pulled and built. Never
+   * throws.
+   */
+  keepReplacedLogs?: () => Promise<void>;
   deploymentId: number;
   service: Service;
   buildConfig?: BuildConfig;

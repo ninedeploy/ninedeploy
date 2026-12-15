@@ -49,7 +49,7 @@ import { shipImageByStream } from '../lib/imageTransfer.js';
 import { remoteVolumeRefusal } from '../lib/remoteVolumes.js';
 import { createSwarmBuilder, isSwarmService, swarmDeployRefusal, withSwarmRetirement } from './swarmDeploy.js';
 import { swarmRuntimeOf } from '../lib/swarm.js';
-import { keepRuntimeLogHistory } from '../lib/runtimeLogHistory.js';
+import { keepComposeRevisionLogs, keepRuntimeLogHistory } from '../lib/runtimeLogHistory.js';
 import { fileMountRefusal, fileMountsSupported, loadNodeServiceFiles, prepareFileMounts } from '../lib/serviceFiles.js';
 import { fetchLfsObjects, GIT_LFS_PANEL_ONLY } from '../lib/gitLfs.js';
 
@@ -1673,6 +1673,15 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
           ? 'Node autoscaling capacity requires a sealed, up-to-date agent; continuing with the existing deployment path.'
           : 'Node autoscaling capacity does not support these database attachments; continuing with the existing deployment path.');
       }
+    }
+    // N15: a Compose project is replaced in place, and its containers are not
+    // named for a deployment. The builder calls this in the moment it takes
+    // the running revision down; the deployment that made it is found there.
+    if (service.type === 'compose') {
+      ctx.keepReplacedLogs = async () => {
+        const kept = await keepComposeRevisionLogs(db, service, deploymentId);
+        if (kept.kept) log(`Kept the last ${kept.lines} runtime log lines of deployment #${kept.deploymentId} — the Compose revision this deploy replaces`);
+      };
     }
     runtime = await builder.buildAndRun(ctx, previous);
     if (!runtime.nodeDeploymentOwner) orderedDatabaseCheck = undefined;
