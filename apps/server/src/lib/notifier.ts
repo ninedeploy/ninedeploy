@@ -58,6 +58,7 @@ function formatMessage(action: string, entity?: string | null): string {
   const emoji: Record<string, string> = {
     service: '🖥️', database: '🗄️', domain: '🌐', deploy: '🚀', backup: '💾',
     tunnel: '☁️', user: '👤', template: '✨', source: '🔑', alert: '🔔',
+    logdrain: '📋',
   };
   const icon = emoji[subject] ?? '•';
   // F113: plain text. The entity is user-controlled, but escaping is per

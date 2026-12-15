@@ -25,10 +25,18 @@ export const INCIDENT_CHANNEL_TYPES: ReadonlySet<string> = new Set(['pagerduty',
 
 const metaNumber = (event: AppEvent, key: string): number | null =>
   typeof event.meta?.[key] === 'number' ? (event.meta[key] as number) : null;
+const metaString = (event: AppEvent, key: string): string | null =>
+  typeof event.meta?.[key] === 'string' ? (event.meta[key] as string) : null;
 
 /** A key for events with no id to correlate on: the action and entity, hashed. */
 const fallbackKey = (event: AppEvent): string =>
   `${event.action}-${createHash('sha256').update(event.entity ?? '').digest('hex').slice(0, 16)}`;
+
+/** N15: one incident per paused source — a destination that pauses two sources opens two. */
+const captureKey = (event: AppEvent): string | null => {
+  const drainId = metaNumber(event, 'drainId'), runtimeKey = metaString(event, 'runtimeKey');
+  return drainId != null && runtimeKey != null ? `logdrain-capture-${drainId}-${runtimeKey}` : null;
+};
 
 /**
  * What an incident channel does with an event: open, close, or nothing (null).
@@ -57,6 +65,22 @@ export function incidentActionFor(event: AppEvent): IncidentAction | null {
       return serviceId != null ? { kind: 'resolve', key: `deploy-${serviceId}`, severity: 'info' } : null;
     case 'backup.missed':
       return { kind: 'trigger', key: fallbackKey(event), severity: 'warning' };
+    // N15: one incident per destination that keeps failing, closed by its recovery; and one per
+    // source whose capture paused, closed when it resumes.
+    case 'logdrain.failing': {
+      const drainId = metaNumber(event, 'drainId');
+      return { kind: 'trigger', key: drainId != null ? `logdrain-${drainId}` : fallbackKey(event), severity: 'error' };
+    }
+    case 'logdrain.recovered': {
+      const drainId = metaNumber(event, 'drainId');
+      return drainId != null ? { kind: 'resolve', key: `logdrain-${drainId}`, severity: 'info' } : null;
+    }
+    case 'logdrain.capture_paused':
+      return { kind: 'trigger', key: captureKey(event) ?? fallbackKey(event), severity: 'warning' };
+    case 'logdrain.capture_resumed': {
+      const key = captureKey(event);
+      return key ? { kind: 'resolve', key, severity: 'info' } : null;
+    }
     case 'notification.test':
       return { kind: 'trigger', key: `test-${event.ts}`, severity: 'info' };
     default:

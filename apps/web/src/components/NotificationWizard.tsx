@@ -59,6 +59,8 @@ const EVENT_GROUPS = [
   { id: 'database', label: msg('Databases'), emoji: '🗄️', desc: 'Create, delete, backup' },
   { id: 'domain', label: msg('Domains'), emoji: '🌐', desc: 'Add, SSL toggle' },
   { id: 'backup', label: msg('Backups'), emoji: '💾', desc: 'Create, restore' },
+  // N15: a log destination that keeps failing or recovers, a capture that pauses or resumes.
+  { id: 'logdrain', label: msg('Log delivery'), emoji: '📋', desc: 'Destination failing, capture paused' },
   { id: 'user', label: msg('Users'), emoji: '👤', desc: 'Register, role change' },
 ];
 

@@ -18,8 +18,10 @@ export default fp(
 
     const tick = async () => {
       try {
-        const { failed } = await shipLogsOnce(fastify.db, undefined, AbortSignal.any([abort.signal, AbortSignal.timeout(45_000)]));
+        const { failed, told } = await shipLogsOnce(fastify.db, undefined, AbortSignal.any([abort.signal, AbortSignal.timeout(45_000)]));
         if (failed > 0) fastify.log.warn({ failed }, 'log drain delivery failed for some lines');
+        // N15: a drain that started or stopped failing, a capture that paused or resumed.
+        if (told > 0) fastify.log.info({ told }, 'log drain transitions recorded and notified');
       } catch (err) {
         fastify.log.error({ err }, 'log shipper failed');
       } finally {

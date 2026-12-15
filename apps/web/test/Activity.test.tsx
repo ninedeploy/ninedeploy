@@ -98,6 +98,29 @@ describe('Activity Page', () => {
     expect(screen.queryByRole('button', { name: /Load older entries/ })).not.toBeInTheDocument();
   });
 
+  it('N15: names a log destination that fails or recovers, and a capture that pauses or resumes, with the reason beside it', async () => {
+    const system = sampleActivities[4]!;
+    mockOf(api.activity.list).mockResolvedValue({ entries: [
+      { ...system, id: 201, action: 'logdrain.failing', entity: 'Datadog Prod: delivery failing — the destination answered HTTP 503; 3 batches kept and retried' },
+      { ...system, id: 202, action: 'logdrain.capture_paused', entity: 'web (web-7): capture paused — the queue is full' },
+      { ...system, id: 203, action: 'logdrain.recovered', entity: 'Datadog Prod: delivery recovered — 12 lines delivered' },
+      { ...system, id: 204, action: 'logdrain.capture_resumed', entity: 'web (web-7): capture resumed' },
+    ] });
+    renderWithProviders(<Activity />);
+    expect(await screen.findByText('Log delivery failing')).toBeInTheDocument();
+    expect(screen.getByText('Log delivery recovered')).toBeInTheDocument();
+    expect(screen.getByText('Log capture paused')).toBeInTheDocument();
+    expect(screen.getByText('Log capture resumed')).toBeInTheDocument();
+    // The entity says why, and the badge keeps the raw action name for the tooltip.
+    expect(screen.getAllByText(/the destination answered HTTP 503/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/capture paused — the queue is full/).length).toBeGreaterThan(0);
+    const titled: Record<string, string> = {
+      'Log delivery failing': 'logdrain.failing', 'Log capture paused': 'logdrain.capture_paused',
+      'Log delivery recovered': 'logdrain.recovered', 'Log capture resumed': 'logdrain.capture_resumed',
+    };
+    for (const [label, action] of Object.entries(titled)) expect(screen.getByText(label)).toHaveAttribute('title', action);
+  });
+
   it('renders loading skeleton when loading', () => {
     mockOf(api.activity.list).mockReturnValue(new Promise(() => {}));
     const { container } = renderWithProviders(<Activity />);

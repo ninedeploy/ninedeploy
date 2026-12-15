@@ -183,6 +183,26 @@ When full, capture pauses without advancing that source cursor or evicting
 pending data. An oversized single entry also pauses capture. The log-drain
 card shows queue depth, oldest batch, blocked batches and paused sources.
 
+The queue also says why delivery is not moving (`GET /v1/log-drains/:id/queue`,
+the card, `ninedeploy log-drains queue` and the read-only MCP tool
+`log_drain_queue`): the batches that failed their last delivery, the error
+written last (`http_<status>`, `transport_error`, `delivery_unavailable`,
+`key_or_payload_unavailable`), when the next retry is due, and each paused
+source with its reason (`queue_full`, `line_too_large`). A failed delivery
+never disables a destination; it is retried while the queue has room.
+
+The changes are told once, as events: `logdrain.failing` when a destination
+has refused three deliveries in a row (about half a minute), so one that
+fails every other attempt pages nobody; `logdrain.recovered` when a batch of
+those failures is delivered; `logdrain.capture_paused` and
+`logdrain.capture_resumed` for a source's capture. They reach the activity
+feed and every channel whose event filter takes `logdrain.` (the channel
+wizard's **Log delivery** group); PagerDuty and Opsgenie open one incident per
+failing destination and one per paused source, and close each on its recovery.
+No log line goes with an event. An oversized line pauses its source for good:
+the cursor waits before that line, and the pause ends only when the
+container's log rotates past it or a deploy replaces the container.
+
 Changing a drain's URL, headers, format, service filter or resolved credential
 does not forward old batches to the changed destination: those batches remain
 blocked. Reverting to the original binding allows retry, or an operator can

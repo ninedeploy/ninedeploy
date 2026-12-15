@@ -7,6 +7,7 @@ import { run } from '../lib/exec.js';
 import { dispatchLogBatch, type LogPayloadEntry } from './logDrainManager.js';
 import { replicaNames } from './dockerNames.js';
 import { agentOp } from '../lib/agentClient.js';
+import { audit } from '../lib/audit.js';
 import { readObservabilitySettings } from '../lib/observabilitySettings.js';
 import { runningSwarmTasks, swarmRuntimeOf, swarmTaskLogsSince } from '../lib/swarm.js';
 
@@ -15,6 +16,19 @@ const MAX_BATCH_BYTES = 256 * 1024;
 const MAX_DELIVERIES = 20;
 /** N15: how many paused sources one queue status names; the count it returns is exact regardless. */
 export const MAX_PAUSED_SOURCES_LISTED = 200;
+/**
+ * N15: a drain is told failing after this many deliveries in a row — about half a minute, with the
+ * backoff — and told recovered when a batch of that many failures is delivered. A destination that
+ * fails every other attempt is retried and delivered, and does not page.
+ */
+export const FAILING_AFTER_ATTEMPTS = 3;
+
+/** N15: a drain's transition, told once — to the audit log, the activity stream and the channels. */
+export interface DrainEvent {
+  action: 'logdrain.failing' | 'logdrain.recovered' | 'logdrain.capture_paused' | 'logdrain.capture_resumed';
+  entity: string;
+  meta: Record<string, unknown>;
+}
 
 export interface ShipperDeps {
   readRemoteLogs?: (serverId: number, container: string, since: string) => Promise<string[]>;
@@ -23,6 +37,8 @@ export interface ShipperDeps {
   listSwarmTasks?: (service: string) => Promise<Array<{ id: string; name: string }>>;
   readSwarmTaskLogs?: (taskId: string, since: string) => Promise<string[]>;
   dispatch: typeof dispatchLogBatch;
+  /** N15: told when a drain starts or stops failing and when a capture pauses or resumes. The default writes the audit entry. */
+  notify?: (event: DrainEvent) => Promise<void>;
   now: () => Date;
   signal?: AbortSignal;
 }
@@ -57,6 +73,16 @@ function destination(d: LogDrain) {
 /** A credential or destination edit must not redirect already captured logs to another account. */
 export function logDrainBinding(d: LogDrain): string {
   return createHash('sha256').update(JSON.stringify({ ...destination(d), serviceId: d.serviceId })).digest('hex');
+}
+
+/** N15: the error the shipper writes on a batch, in words for the audit entry. */
+export function failureText(error: string): string {
+  const status = /^http_(\d{3})$/.exec(error);
+  if (status) return `the destination answered HTTP ${status[1]}`;
+  if (error === 'transport_error') return 'the connection to the destination failed';
+  if (error === 'delivery_unavailable') return 'the destination could not be reached';
+  if (error === 'key_or_payload_unavailable') return 'a queued batch can no longer be decrypted';
+  return error;
 }
 
 export async function logQueueStatus(db: DB, drain: LogDrain): Promise<LogQueueStatus> {
@@ -104,8 +130,12 @@ export async function shipLogsOnce(
   db: DB,
   deps: ShipperDeps = defaultDeps,
   signal?: AbortSignal,
-): Promise<{ shipped: number; failed: number; queued: number; paused: number }> {
+): Promise<{ shipped: number; failed: number; queued: number; paused: number; told: number }> {
   deps = { ...deps, signal: signal ?? deps.signal };
+  // N15: the transitions of this run, told once the work is done — a slow channel never delays a delivery,
+  // and one that is down changes no queue. The rows hold the state, so a restart tells nothing twice.
+  const told: DrainEvent[] = [];
+  const notify = deps.notify ?? ((event: DrainEvent) => audit(db, null, event.action, event.entity, event.meta));
   const { logQueueMaxMb } = await readObservabilitySettings(db);
   const drains = await db.select().from(logDrains).where(eq(logDrains.enabled, true));
   const configured = new Map<number, { row: LogDrain; binding: string; target: ReturnType<typeof destination> }>();
@@ -150,22 +180,34 @@ export async function shipLogsOnce(
         if (!group.length) continue;
         const ids = group.map((b) => b.id);
         const count = group.reduce((n, b) => n + b.entryCount, 0);
+        // A group that failed before carries its attempts; one tried for the first time has none.
+        const attemptsSoFar = Math.max(...group.map((b) => b.attempts));
         if (!error) {
           try {
             const response = await deps.dispatch(target, entries, undefined, deps.signal);
             if (response.ok) {
               await db.delete(logDrainBatches).where(inArray(logDrainBatches.id, ids));
-              shipped += count; continue;
+              shipped += count;
+              // N15: it was told failing, and now a delivery went through.
+              if (attemptsSoFar >= FAILING_AFTER_ATTEMPTS) told.push({ action: 'logdrain.recovered', entity: `${fresh.name}: delivery recovered — ${count} ${count === 1 ? 'line' : 'lines'} delivered`, meta: { drainId: fresh.id } });
+              continue;
             }
             error = response.status ? 'http_' + response.status : 'transport_error';
           } catch { error = 'delivery_unavailable'; }
         }
         failed += count;
-        const attempts = Math.max(...group.map((b) => b.attempts)) + 1;
+        const attempts = attemptsSoFar + 1;
         await db.update(logDrainBatches).set({
           attempts, lastError: error,
           nextAttemptAt: new Date(deps.now().getTime() + Math.min(300, 10 * 2 ** Math.min(attempts - 1, 5)) * 1000),
         }).where(inArray(logDrainBatches.id, ids));
+        // N15: told once, when the third delivery in a row fails.
+        if (attemptsSoFar < FAILING_AFTER_ATTEMPTS && attempts >= FAILING_AFTER_ATTEMPTS) {
+          told.push({
+            action: 'logdrain.failing', entity: `${fresh.name}: delivery failing — ${failureText(error)}; ${group.length} ${group.length === 1 ? 'batch' : 'batches'} kept and retried`,
+            meta: { drainId: fresh.id, error, failingBatches: group.length },
+          });
+        }
       }
       if (deliveries === previousDeliveries) break;
     }
@@ -196,6 +238,16 @@ export async function shipLogsOnce(
             () => undefined, { timeoutMs: 10_000, signal: deps.signal })).lines,
     }));
   };
+  // N15: a capture that paused, or that resumed, is told once — by service and runtime, under its drain.
+  const capturePaused = (d: { row: { id: number } }, svc: { id: number; slug: string }, runtimeKey: string, reason: string) => told.push({
+    action: 'logdrain.capture_paused',
+    entity: `${svc.slug} (${runtimeKey}): capture paused — ${reason === 'queue_full' ? 'the queue is full' : 'a log line exceeds the batch limit'}`,
+    meta: { drainId: d.row.id, serviceId: svc.id, runtimeKey, reason },
+  });
+  const captureResumed = (d: { row: { id: number } }, svc: { id: number; slug: string }, runtimeKey: string) => told.push({
+    action: 'logdrain.capture_resumed', entity: `${svc.slug} (${runtimeKey}): capture resumed`,
+    meta: { drainId: d.row.id, serviceId: svc.id, runtimeKey },
+  });
   for (const svc of running) {
     if (!svc.runtimeId || deps.signal?.aborted) continue;
     // Listing a Swarm service's tasks asks the manager: only for a service some destination takes.
@@ -235,17 +287,22 @@ export async function shipLogsOnce(
         }
         if (!entries.length) {
           if (oversized) paused++;
-          await db.update(logDrainCursors).set({ pausedReason: oversized ? 'line_too_large' : null, updatedAt: deps.now() }).where(key);
+          const reason = oversized ? 'line_too_large' : null;
+          await db.update(logDrainCursors).set({ pausedReason: reason, updatedAt: deps.now() }).where(key);
+          if (reason !== cursor.pausedReason) { if (reason) capturePaused(d, svc, runtimeKey, reason); else captureResumed(d, svc, runtimeKey); }
           continue;
         }
         const payloadEncrypted = encrypt(JSON.stringify(entries));
         const payloadBytes = Buffer.byteLength(payloadEncrypted);
+        // N15: what this batch did to the cursor's pause, told once the transaction has committed.
+        let pause: 'began' | 'ended' | null = null;
         const stored = await db.transaction(async (tx) => {
           const current = await tx.query.logDrainCursors.findFirst({ where: key });
           if (!current || current.lastTimestamp !== cursor.lastTimestamp || current.boundaryCount !== cursor.boundaryCount) return false;
           const [usage] = await tx.select({ bytes: sql<number>`coalesce(sum(${logDrainBatches.payloadBytes}), 0)`, batches: sql<number>`count(*)` })
             .from(logDrainBatches).where(eq(logDrainBatches.drainId, d.row.id));
           if (Number(usage?.bytes ?? 0) + payloadBytes > logQueueMaxMb * 1024 ** 2 || Number(usage?.batches ?? 0) >= 10_000) {
+            if (cursor.pausedReason !== 'queue_full') pause = 'began';
             await tx.update(logDrainCursors).set({ pausedReason: 'queue_full', updatedAt: deps.now() }).where(key);
             return false;
           }
@@ -253,16 +310,20 @@ export async function shipLogsOnce(
             drainId: d.row.id, serviceId: svc.id, runtimeKey, binding: d.binding,
             payloadEncrypted, payloadBytes, entryCount: entries.length, nextAttemptAt: deps.now(), createdAt: deps.now(),
           });
+          if (cursor.pausedReason) pause = 'ended';
           await tx.update(logDrainCursors).set({ lastTimestamp: last, boundaryCount, pausedReason: null, updatedAt: deps.now() }).where(key);
           return true;
         });
         if (stored) queued += entries.length; else paused++;
+        if (pause === 'began') capturePaused(d, svc, runtimeKey, 'queue_full');
+        if (pause === 'ended') captureResumed(d, svc, runtimeKey);
       }
     }
   }
   await deliver();
   await pruneLogDrainCursors(db, deps.now());
-  return { shipped, failed, queued, paused };
+  for (const event of told) await notify(event).catch(() => undefined);
+  return { shipped, failed, queued, paused, told: told.length };
 }
 
 /** Remove only retired cursor metadata; pending payloads have no automatic expiry. */

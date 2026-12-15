@@ -1063,8 +1063,10 @@ ok → breaching (first breach, breach_since = now)
   the rule is edited
 - Events that are not threshold rules are audited and notified the same way:
   deploy outcomes, restart-limit trips, uptime up and down, new and regressed
-  error issues, critical image-scan findings, GitOps drift and node lifecycle
-  alerts. An AI alert investigation can be attached to a firing rule
+  error issues, critical image-scan findings, GitOps drift, node lifecycle
+  alerts, and a log destination that starts or stops failing or a log capture
+  that pauses or resumes (`logdrain.`). An AI alert investigation can be
+  attached to a firing rule
 - Channels: 17 types — Telegram, Discord, Slack, Microsoft Teams, Mattermost,
   Google Chat, Matrix, Lark, PagerDuty, Opsgenie, ntfy, Gotify, Pushover,
   email, Resend, FCM and generic webhook — with a per-channel event filter and

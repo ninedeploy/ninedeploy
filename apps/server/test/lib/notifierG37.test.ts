@@ -89,6 +89,13 @@ describe('incident classification', () => {
     expect(incidentActionFor(ev('deploy.success', { serviceId: 2 }))).toEqual({ kind: 'resolve', key: 'deploy-2', severity: 'info' });
     expect(incidentActionFor(ev('backup.missed'))).toMatchObject({ kind: 'trigger', severity: 'warning' });
     expect(incidentActionFor(ev('alert.service_recovery_held'))).toMatchObject({ kind: 'trigger', severity: 'warning' });
+    // N15: one incident per destination that keeps failing and per paused source, each closed by its own fix.
+    expect(incidentActionFor(ev('logdrain.failing', { drainId: 5 }))).toEqual({ kind: 'trigger', key: 'logdrain-5', severity: 'error' });
+    expect(incidentActionFor(ev('logdrain.recovered', { drainId: 5 }))).toEqual({ kind: 'resolve', key: 'logdrain-5', severity: 'info' });
+    expect(incidentActionFor(ev('logdrain.capture_paused', { drainId: 5, runtimeKey: 'node:3:web-1' }))).toEqual({ kind: 'trigger', key: 'logdrain-capture-5-node:3:web-1', severity: 'warning' });
+    expect(incidentActionFor(ev('logdrain.capture_resumed', { drainId: 5, runtimeKey: 'node:3:web-1' }))).toEqual({ kind: 'resolve', key: 'logdrain-capture-5-node:3:web-1', severity: 'info' });
+    expect(incidentActionFor(ev('logdrain.failing', undefined, 'Datadog Prod'))!.key).toMatch(/^logdrain\.failing-/);
+    expect(incidentActionFor(ev('logdrain.capture_paused'))!.key).toMatch(/^logdrain\.capture_paused-/);
   });
 
   it('falls back to a hash of the entity, and ignores fixes it cannot match and everything else', () => {
@@ -99,7 +106,7 @@ describe('incident classification', () => {
     expect(incidentActionFor(ev('alert.service_down'))!.key).toMatch(/^alert\.service_down-/);
     expect(incidentActionFor(ev('deploy.failed'))!.key).toMatch(/^deploy\.failed-/);
     expect(incidentActionFor({ ...ev('alert.fired'), entity: null })!.key).toMatch(/^alert\.fired-/);
-    for (const action of ['alert.recovered', 'alert.monitor_up', 'deploy.success', 'deploy.trigger', 'service.create', 'user.login']) {
+    for (const action of ['alert.recovered', 'alert.monitor_up', 'deploy.success', 'deploy.trigger', 'service.create', 'user.login', 'logdrain.recovered', 'logdrain.capture_resumed']) {
       expect(incidentActionFor(ev(action))).toBeNull();
     }
   });
@@ -199,5 +206,19 @@ describe('notifyEvent with an incident channel', () => {
     await notifyEvent(db, ev('deploy.failed', { serviceId: 2 }));
     expect(body()).toMatchObject({ event_action: 'trigger', dedup_key: 'ninedeploy-deploy-2' });
     expect(values).toHaveBeenCalledWith(expect.objectContaining({ channelId: 1, event: 'deploy.failed', status: 'sent' }));
+  });
+
+  it('N15: a destination that keeps failing opens one incident and its recovery closes it; a paused capture opens another', async () => {
+    const channel = { id: 1, name: 'pd', type: 'pagerduty', targetEncrypted: encrypt('RK'), eventFilter: 'logdrain.', active: true, configJson: null };
+    const { db } = makeDb([channel]);
+    await notifyEvent(db, ev('logdrain.failing', { drainId: 5, error: 'http_503' }, 'Datadog Prod: delivery failing — the destination answered HTTP 503; 3 batches kept and retried'));
+    await notifyEvent(db, ev('logdrain.capture_paused', { drainId: 5, serviceId: 1, runtimeKey: 'web-7', reason: 'queue_full' }, 'web (web-7): capture paused — the queue is full'));
+    await notifyEvent(db, ev('logdrain.capture_resumed', { drainId: 5, serviceId: 1, runtimeKey: 'web-7' }, 'web (web-7): capture resumed'));
+    await notifyEvent(db, ev('logdrain.recovered', { drainId: 5 }, 'Datadog Prod: delivery recovered — 12 lines delivered'));
+    expect(fetchMock.mock.calls.map((_, i) => [body(i).event_action, body(i).dedup_key])).toEqual([
+      ['trigger', 'ninedeploy-logdrain-5'], ['trigger', 'ninedeploy-logdrain-capture-5-web-7'],
+      ['resolve', 'ninedeploy-logdrain-capture-5-web-7'], ['resolve', 'ninedeploy-logdrain-5'],
+    ]);
+    expect(body(0).payload.summary).toContain('the destination answered HTTP 503');
   });
 });

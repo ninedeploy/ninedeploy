@@ -622,7 +622,7 @@ function ActivityDrawer({ onClose }: { onClose: () => void }) {
   const ICONS: Record<string, string> = {
     'service': '🖥️', 'database': '🗄️', 'domain': '🌐', 'deploy': '🚀', 'rollback': '↩️',
     'backup': '💾', 'tunnel': '☁️', 'source': '🔑', 'user': '👤', 'template': '✨',
-    'volume': '💾', 'env': '🔐', 'webhook': '🔗',
+    'volume': '💾', 'env': '🔐', 'webhook': '🔗', 'logdrain': '📋',
   };
   const COLORS: Record<string, string> = {
     'service': 'text-indigo-300', 'database': 'text-emerald-300', 'domain': 'text-sky-300',

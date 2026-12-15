@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { logDrainBatches, logDrainCursors, logDrains, services, servers } from '@ninedeploy/db';
-import { shipLogsOnce, pruneLogDrainCursors, parseDockerLogLine, logQueueStatus, logDrainBinding, type ShipperDeps } from '../../src/engine/logShipper.js';
+import { auditLog, logDrainBatches, logDrainCursors, logDrains, services, servers } from '@ninedeploy/db';
+import { shipLogsOnce, pruneLogDrainCursors, parseDockerLogLine, logQueueStatus, logDrainBinding, failureText, type ShipperDeps } from '../../src/engine/logShipper.js';
 import { formatLogBatch } from '../../src/engine/logDrainManager.js';
 import { decrypt, encrypt } from '../../src/lib/crypto.js';
 import { observabilityDb } from '../fixtures/observability.js';
@@ -14,9 +14,11 @@ async function setup() {
   let now = new Date('2026-10-22T15:00:00Z');
   const readLogs = vi.fn<ShipperDeps['readLogs']>(async () => ['2026-10-22T15:00:01.000000001Z one line']);
   const dispatch = vi.fn<ShipperDeps['dispatch']>(async () => ({ ok: true, status: 204 }));
-  const deps = { readLogs, dispatch, now: () => now };
+  // N15: the transitions of a run, collected instead of sent.
+  const notify = vi.fn<NonNullable<ShipperDeps['notify']>>(async () => undefined);
+  const deps = { readLogs, dispatch, notify, now: () => now };
   const tick = () => shipLogsOnce(f.db, deps);
-  return { ...f, drain: drain!, deps, tick, readLogs, dispatch, time: (v = '2026-10-22T15:01:00Z') => { now = new Date(v); } };
+  return { ...f, drain: drain!, deps, tick, readLogs, dispatch, notify, time: (v = '2026-10-22T15:01:00Z') => { now = new Date(v); } };
 }
 
 describe('durable log-drain shipper', () => {
@@ -178,6 +180,85 @@ describe('durable log-drain shipper', () => {
     expect(f.dispatch).toHaveBeenCalledTimes(2);
     expect(f.dispatch.mock.calls[1]![1].map((entry) => entry.line)).toEqual(['one line', 'another']);
     expect(await logQueueStatus(f.db, f.drain)).toMatchObject({ pendingBatches: 0, failingBatches: 0, lastError: null, nextRetryAt: null });
+  });
+  it('N15: tells once when a drain has failed three deliveries in a row, and once when it delivers again', async () => {
+    const f = await setup(); await f.tick(); f.time();
+    f.dispatch.mockResolvedValue({ ok: false, status: 503 });
+    await f.tick();
+    f.time('2026-10-22T15:01:10Z'); await f.tick();
+    expect(f.notify).not.toHaveBeenCalled();
+    // The third failure in a row, half a minute after the first: told, with the reason and no log line.
+    f.time('2026-10-22T15:01:30Z'); expect(await f.tick()).toMatchObject({ failed: 1, told: 1 });
+    expect(f.notify.mock.calls.map(([event]) => event.action)).toEqual(['logdrain.failing']);
+    expect(f.notify.mock.calls[0]![0]).toMatchObject({
+      entity: 'receiver: delivery failing — the destination answered HTTP 503; 1 batch kept and retried',
+      meta: { drainId: f.drain.id, error: 'http_503', failingBatches: 1 },
+    });
+    expect(JSON.stringify(f.notify.mock.calls)).not.toContain('one line');
+    // It goes on failing through the backoff, and is not told again.
+    f.time('2026-10-22T15:02:10Z'); await f.tick();
+    expect(f.notify).toHaveBeenCalledTimes(1);
+    f.time('2026-10-22T15:03:30Z'); f.dispatch.mockResolvedValue({ ok: true, status: 204 });
+    expect(await f.tick()).toMatchObject({ shipped: 1, told: 1 });
+    expect(f.notify.mock.calls[1]![0]).toMatchObject({ action: 'logdrain.recovered', entity: 'receiver: delivery recovered — 1 line delivered', meta: { drainId: f.drain.id } });
+  });
+  it('N15: two failed deliveries and a good one tell nothing — a destination that fails every other attempt does not page', async () => {
+    const f = await setup(); await f.tick(); f.time();
+    f.dispatch.mockResolvedValue({ ok: false, status: 503 });
+    await f.tick(); f.time('2026-10-22T15:01:10Z'); await f.tick();
+    f.time('2026-10-22T15:01:30Z'); f.dispatch.mockResolvedValue({ ok: true, status: 204 }); await f.tick();
+    expect(f.notify).not.toHaveBeenCalled();
+  });
+  it('N15: a capture paused by a full queue is told once with its reason, and told when it resumes', async () => {
+    const f = await setup(); await f.configure({ logQueueMaxMb: 1 }); await f.tick(); f.time();
+    const payloadEncrypted = encrypt(JSON.stringify([{ timestamp: '2026-10-22T15:00:01Z', service: 'web', container: 'web-7', line: 'x'.repeat(200000) }]));
+    for (let i = 0; i < 3; i++) await f.db.insert(logDrainBatches).values({
+      drainId: f.drain.id, serviceId: 1, runtimeKey: 'web-7', binding: logDrainBinding(f.drain), payloadEncrypted,
+      payloadBytes: Buffer.byteLength(payloadEncrypted), entryCount: 1, nextAttemptAt: new Date('2026-10-23'),
+    });
+    f.readLogs.mockResolvedValue(['2026-10-22T15:00:02Z ' + 'y'.repeat(200000)]);
+    expect(await f.tick()).toMatchObject({ paused: 1, told: 1 });
+    expect(f.notify.mock.calls[0]![0]).toMatchObject({
+      action: 'logdrain.capture_paused', entity: 'web (web-7): capture paused — the queue is full',
+      meta: { drainId: f.drain.id, serviceId: 1, runtimeKey: 'web-7', reason: 'queue_full' },
+    });
+    // Still full on the next run: told once.
+    await f.tick(); expect(f.notify).toHaveBeenCalledTimes(1);
+    await f.db.delete(logDrainBatches);
+    expect(await f.tick()).toMatchObject({ queued: 1, told: 1 });
+    expect(f.notify.mock.calls[1]![0]).toMatchObject({ action: 'logdrain.capture_resumed', entity: 'web (web-7): capture resumed', meta: { drainId: f.drain.id, serviceId: 1, runtimeKey: 'web-7' } });
+  });
+  it('N15: a line over the batch limit pauses the capture for good, and that is told once', async () => {
+    const f = await setup(); await f.tick(); f.time();
+    f.readLogs.mockResolvedValue(['2026-10-22T15:00:02Z ' + 'x'.repeat(300000)]);
+    expect(await f.tick()).toMatchObject({ paused: 1, told: 1 });
+    expect(f.notify.mock.calls[0]![0]).toMatchObject({
+      action: 'logdrain.capture_paused', entity: 'web (web-7): capture paused — a log line exceeds the batch limit',
+      meta: { drainId: f.drain.id, serviceId: 1, runtimeKey: 'web-7', reason: 'line_too_large' },
+    });
+    await f.tick(); expect(f.notify).toHaveBeenCalledTimes(1);
+  });
+  it('N15: with no notifier of its own the transition goes to the audit log, where the feed and the channels read it', async () => {
+    const f = await setup(); delete (f.deps as Partial<ShipperDeps>).notify; await f.tick(); f.time();
+    f.readLogs.mockResolvedValue(['2026-10-22T15:00:02Z ' + 'x'.repeat(300000)]);
+    await f.tick();
+    expect((await f.db.select().from(auditLog)).map((row) => [row.action, row.entity])).toEqual([
+      ['logdrain.capture_paused', 'web (web-7): capture paused — a log line exceeds the batch limit'],
+    ]);
+  });
+  it('N15: a channel that is down fails no run', async () => {
+    const f = await setup(); await f.tick(); f.time();
+    f.notify.mockRejectedValue(new Error('channel down'));
+    f.readLogs.mockResolvedValue(['2026-10-22T15:00:02Z ' + 'x'.repeat(300000)]);
+    await expect(f.tick()).resolves.toMatchObject({ told: 1 });
+    expect((await f.db.select().from(logDrainCursors))[0]!.pausedReason).toBe('line_too_large');
+  });
+  it('N15: names each error the shipper writes, for the audit entry', () => {
+    expect(failureText('http_503')).toBe('the destination answered HTTP 503');
+    expect(failureText('transport_error')).toBe('the connection to the destination failed');
+    expect(failureText('delivery_unavailable')).toBe('the destination could not be reached');
+    expect(failureText('key_or_payload_unavailable')).toBe('a queued batch can no longer be decrypted');
+    expect(failureText('something new')).toBe('something new');
   });
   it('leaves a stopped or deleted source independent of delivery and cleans foreign keys on deletion', async () => {
     const f = await setup(); await f.tick(); f.time();

@@ -224,6 +224,27 @@ describe('NotificationWizard', () => {
     expect(screen.getAllByText('Events').length).toBeGreaterThan(0);
   });
 
+  // N15: a log destination that keeps failing, or a capture that paused, is an event a channel can take.
+  it('creates a channel that takes log delivery events', async () => {
+    const user = userEvent.setup();
+    renderWizard();
+    await user.click(screen.getByText('Telegram'));
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    await user.type(screen.getByPlaceholderText('789123456:AAEx…:987654321'), 'tok:chat');
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    await user.click(screen.getByText('Deployments'));
+    await user.click(screen.getByText('Services'));
+    await user.click(screen.getByText('Alerts'));
+    await user.click(screen.getByText('Log delivery'));
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    await user.click(screen.getByRole('button', { name: /send test/i }));
+    await waitFor(() =>
+      expect(apiMock.api.notifications.createChannel).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'telegram', eventFilter: 'logdrain' }),
+      ),
+    );
+  });
+
   it('tests the channel successfully and creates it', async () => {
     const { onClose } = renderWizard();
     const user = userEvent.setup();

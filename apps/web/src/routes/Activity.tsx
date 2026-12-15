@@ -141,6 +141,11 @@ export function Activity() {
     'service.sleep': t('Asleep'),
     'service.sleep_now': t('Put to sleep'),
     'service.wake': t('Woke up'),
+    // N15: a log destination's delivery and a log capture.
+    'logdrain.failing': t('Log delivery failing'),
+    'logdrain.recovered': t('Log delivery recovered'),
+    'logdrain.capture_paused': t('Log capture paused'),
+    'logdrain.capture_resumed': t('Log capture resumed'),
   };
   const actionLabel = (action: string) => ACTION_LABELS[action] ?? action;
 
@@ -148,6 +153,9 @@ export function Activity() {
     if (action.startsWith('alert.') || action.includes('oom')) {
       return 'text-rose-400 bg-rose-500/10 border-rose-500/20';
     }
+    // N15: a log destination that keeps failing, a capture that paused.
+    if (action === 'logdrain.failing') return 'text-rose-400 bg-rose-500/10 border-rose-500/20';
+    if (action === 'logdrain.capture_paused') return 'text-amber-400 bg-amber-500/10 border-amber-500/20';
     if (action.includes('delete') || action.includes('destroy') || action.includes('remove') || action.includes('error')) {
       return 'text-rose-400 bg-rose-500/10 border-rose-500/20';
     }
