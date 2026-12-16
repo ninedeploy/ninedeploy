@@ -437,7 +437,7 @@ describe('program registration', () => {
     // 0.13: + `services github <id>`.
     // 0.16 T8: + `services placement|transfers|swarm <id>`.
     // Ordered node command status and same-command retry.
-    expect(findCommand('services').children).toHaveLength(20);
+    expect(findCommand('services').children).toHaveLength(21);
     expect(findCommand('services').children.find(c => c.cmdName === 'lifecycle <id>')?.opts.flags).toBe('--retry');
     // 0.14: + public-access, import, imports. R3: + pitr. O2: + upgrade. N12: + version, standby.
     expect(findCommand('databases').children).toHaveLength(11);
@@ -493,7 +493,7 @@ describe('program registration', () => {
     // N12: `databases version` with show and set; `databases standby` with status, create, auto-failover, sync, waits, remove, promote, finalize and rewind.
     // N16: `credentials` with `list` and `revoke`.
     // N17: `workspaces limits`, then `workspaces usage`.
-    expect(h.FakeCommand.instances).toHaveLength(377);
+    expect(h.FakeCommand.instances).toHaveLength(378);
     expect(findCommand('credentials').children.map((c) => c.cmdName)).toEqual(['list', 'revoke <kind> <id>']);
     expect(findCommand('ci').children.map((c) => c.cmdName)).toEqual([
       'runners', 'pipeline <service>', 'set <service> <file>', 'jobs <service>', 'run <service>', 'log <service> <job>', 'approve <service> <job>', 'cancel <service> <job>',

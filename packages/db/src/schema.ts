@@ -3317,6 +3317,37 @@ export const errorEvents = sqliteTable(
 );
 export type ErrorEvent = typeof errorEvents.$inferSelect;
 
+/**
+ * N15: the source maps of one release of one service, uploaded for the error
+ * ingest (`lib/errorIngest.ts`): a minified stack frame is rewritten against
+ * the map of its file at read time. `mapEncrypted` holds the whole `.map` JSON
+ * (encrypted at rest, like `service_files`); `url` is the `filename` the
+ * frames name (`/app/src/app.js`). One row per file per release.
+ */
+export const serviceSourceMaps = sqliteTable(
+  'service_source_maps',
+  {
+    id: id(),
+    serviceId: integer('service_id')
+      .notNull()
+      .references(() => services.id, { onDelete: 'cascade' }),
+    /** The release the maps belong to: the commit SHA the SDK's events name. */
+    release: text('release').notNull(),
+    /** The file the frames name, exactly as the map's own `file` names it. */
+    url: text('url').notNull(),
+    mapEncrypted: text('map_encrypted').notNull(),
+    // UTF-8 bytes of the map JSON, kept so the list never decrypts.
+    size: integer('size').notNull(),
+    createdAt: ts('created_at'),
+  },
+  (t) => ({
+    // One map per file per release: an upload replaces the file's map.
+    releaseUrlIdx: uniqueIndex('service_source_maps_release_url_idx').on(t.serviceId, t.release, t.url),
+    releaseIdx: index('service_source_maps_release_idx').on(t.serviceId, t.release),
+  }),
+);
+export type ServiceSourceMap = typeof serviceSourceMaps.$inferSelect;
+
 // ── N07: the replay window ─────────────────────────────────────────────────
 /**
  * What the two replay checks remember, so that a panel restart no longer lets

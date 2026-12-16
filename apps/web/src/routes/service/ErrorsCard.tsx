@@ -113,9 +113,14 @@ export function ErrorsCard({ serviceId }: { serviceId: number }) {
                 </button>
                 {open === i.id && (
                   <div className="mt-2 space-y-2">
-                    {framesOf(detail.data?.events[0]).length > 0 && (
+                    {detail.data?.events[0]?.mappedFrames?.length ? (
+                      <div className="space-y-1">
+                        <p className="text-[10px] uppercase text-indigo-300">{t('Source maps applied')}</p>
+                        <pre className="overflow-x-auto rounded bg-black/30 p-2 font-mono text-xs text-slate-200">{detail.data.events[0].mappedFrames.join('\n')}</pre>
+                      </div>
+                    ) : framesOf(detail.data?.events[0]).length > 0 ? (
                       <pre className="overflow-x-auto rounded bg-black/30 p-2 font-mono text-xs text-slate-300">{framesOf(detail.data?.events[0]).join('\n')}</pre>
-                    )}
+                    ) : null}
                     <div className="flex gap-2">
                       {i.status !== 'resolved' && (
                         <Button size="sm" onClick={() => change.mutate({ issueId: i.id, next: 'resolved' })} disabled={change.isPending}>

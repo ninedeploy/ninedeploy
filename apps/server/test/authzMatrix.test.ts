@@ -937,6 +937,8 @@ export const MATRIX: Record<string, Rule> = {
   'GET /v1/services/:id/error-ingest': R('viewer'),
   'POST /v1/services/:id/error-ingest': R('member'),
   'DELETE /v1/services/:id/error-ingest': R('member'),
+  'GET /v1/services/:id/source-maps': R('viewer'),
+  'POST /v1/services/:id/source-maps': R('member', { body: () => ({ entries: [{ url: '/app/src/app.js', map: '{"version":3,"sources":["a.js"],"mappings":"AAAA"}' }] }) }),
   'POST /v1/services/:id/deploys/:depId/approve': R('admin', {
     allow404: 'the seeded deployment may not exist; with one, it is not waiting and the answer is 400 not_awaiting_approval (test/deployApprovals.test.ts)',
   }),

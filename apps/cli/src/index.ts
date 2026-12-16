@@ -15,6 +15,7 @@ import {
   servicesStickyAction,
   servicesPortsAction,
   servicesDeployHookAction,
+  servicesSourceMaps,
 } from './commands/services.js';
 import {
   dbCreate, dbList, deploysCancel, deploysList, deploysQueue, deploysRemove, deploysRollback,
@@ -284,6 +285,12 @@ services.command('logs <id>')
   .option('--grep <text>', 'Only lines containing this text (case-insensitive)')
   .option('--deployment <id>', 'Read the runtime logs kept of this past deployment (not the running container)', positiveIntOption(Number.MAX_SAFE_INTEGER))
   .action((id: string, opts: { tail?: string; grep?: string; deployment?: number }) => servicesLogs(getClient(), id, opts));
+
+// N15: the release's source maps, so its error issues' frames read like the source.
+services.command('source-maps <id> [files...]')
+  .description('List the releases that have source maps, or upload a build\'s .map files for one release (the commit SHA the SDK events name)')
+  .option('--release <sha>', 'The commit SHA the SDK events name')
+  .action((id: string, files: string[], opts: { release?: string }) => servicesSourceMaps(getClient(), id, files, opts));
 
 services.command('stop <id>').description('Stop a running service').action((id: string) => servicesLifecycle(getClient(), 'stop', id));
 

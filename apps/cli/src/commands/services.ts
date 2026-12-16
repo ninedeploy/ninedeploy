@@ -374,3 +374,38 @@ export async function servicesInspect(client: NineDeployClient, idStr: string): 
     console.log();
   } catch (err) { error(err instanceof Error ? err.message : String(err)); }
 }
+
+/** `ninedeploy services source-maps <id>` — list, or upload a build's maps for one release. */
+export async function servicesSourceMaps(
+  client: NineDeployClient,
+  idStr: string,
+  args: string[],
+  opts: { release?: string },
+): Promise<void> {
+  const id = Number(idStr);
+  if (!id) return error('Usage: ninedeploy services source-maps <id> [files...] --release <commit-sha>');
+  try {
+    if (args.length === 0 && !opts.release) {
+      const { releases } = await spinner('Listing releases with maps', () => client.services.errors.sourceMaps.list(id));
+      if (releases.length === 0) { info('No source maps uploaded yet.'); return; }
+      table(releases.map((r) => ({ release: r.release, files: r.files, size: `${Math.ceil(r.totalSize / 1024)} KiB`, uploaded: fmtTime(r.createdAt) })), ['release', 'files', 'size', 'uploaded']);
+      return;
+    }
+    if (!opts.release) return error('Give the release the SDK events name: --release <commit-sha>');
+    if (!/^[0-9a-f]{7,40}$/i.test(opts.release)) return error('The release must be a commit SHA (7 to 40 hex characters)');
+    const { readFileSync } = await import('node:fs');
+    const { basename } = await import('node:path');
+    const entries: Array<{ url: string; map: string }> = [];
+    for (const arg of args) {
+      const content = readFileSync(arg, 'utf8');
+      let map: { file?: unknown };
+      try { map = JSON.parse(content); } catch { throw new NineDeployError(0, 'invalid_map', `${basename(arg)} is not JSON`); }
+      // The frames name the file the map was built from; its own `file` says that name.
+      const url = typeof map.file === 'string' && map.file ? map.file : basename(arg).replace(/\.map$/, '');
+      entries.push({ url, map: content });
+    }
+    if (entries.length === 0) return error('No .map files given');
+    const { release, kept } = await spinner(`Uploading ${entries.length} map(s) for ${opts.release}`, () => client.services.errors.sourceMaps.upload(id, opts.release!, entries));
+    success(`${kept.length} map(s) stored for release ${release} (${kept.reduce((n, k) => n + k.size, 0)} bytes). Errors whose events name this release now show readable frames.`);
+  } catch (err) { error(err instanceof Error ? err.message : String(err)); }
+}

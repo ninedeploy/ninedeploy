@@ -17,6 +17,8 @@ it('routes deployment management, identity and instance operations with their in
     [() => api.services.errors.ingest.get(7), 'GET', '/v1/services/7/error-ingest'],
     [() => api.services.errors.ingest.create(7), 'POST', '/v1/services/7/error-ingest'],
     [() => api.services.errors.ingest.remove(7), 'DELETE', '/v1/services/7/error-ingest'],
+    [() => api.services.errors.sourceMaps.list(7), 'GET', '/v1/services/7/source-maps'],
+    [() => api.services.errors.sourceMaps.upload(7, 'bbbbbbb', [{ url: '/app/src/app.js', map: '{}' }]), 'POST', '/v1/services/7/source-maps?release=bbbbbbb', { entries: [{ url: '/app/src/app.js', map: '{}' }] }],
     [() => api.services.move.get(7), 'GET', '/v1/services/7/move'],
     [() => api.services.move.start(7, 3), 'POST', '/v1/services/7/move', { serverId: 3 }],
     [() => api.services.inlineDockerfile.get(7), 'GET', '/v1/services/7/inline-dockerfile'],

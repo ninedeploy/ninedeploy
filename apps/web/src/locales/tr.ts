@@ -5023,6 +5023,7 @@ export const TR: Readonly<Record<string, string>> = {
   'Applied.': 'Uygulandı.',
   'The config breaks the panel rules.': 'Yapılandırma panel kurallarını ihlal ediyor.',
   'Errors': 'Hatalar',
+  'Source maps applied': 'Kaynak haritaları uygulandı',
   'Warnings': 'Uyarılar',
   'HTTP/3 on: Traefik now listens on 443/udp': 'HTTP/3 açık: Traefik artık 443/udp üzerinde dinliyor',
   'HTTP/3 off: 443/udp closed': 'HTTP/3 kapalı: 443/udp kapatıldı',

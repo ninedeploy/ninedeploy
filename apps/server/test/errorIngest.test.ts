@@ -6,7 +6,7 @@
  */
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { deployments, errorEvents, errorIssues, services, users, type DB } from '@ninedeploy/db';
+import { deployments, errorEvents, errorIssues, serviceSourceMaps, services, users, type DB } from '@ninedeploy/db';
 
 vi.hoisted(() => {
   process.env['NINEDEPLOY_MASTER_KEY'] = 'ab'.repeat(32);
@@ -214,5 +214,133 @@ describe('retention', () => {
     expect(await lib.pruneErrorEvents(db, now)).toEqual({ events: 1, issues: 1 });
     expect((await db.select().from(errorIssues)).map((i) => i.title)).toEqual(['live']);
     expect(await db.select().from(errorEvents)).toHaveLength(1);
+  });
+});
+
+// ── N15: the release's source maps ──────────────────────────────────────────
+
+/** A tiny hand-built map: `/app/src/app.js` line 10 (1-based) came from src/app.ts line 3, function `handleRequest`. */
+const tinyMap = {
+  version: 3,
+  file: '/app/src/app.js',
+  sources: ['src/app.ts'],
+  names: ['handleRequest'],
+  // Two lines; line 2 has one 5-field segment [0,0,2,0,0] → src/app.ts:3:1, name handleRequest.
+  mappings: 'AAAA;AAEAA',
+};
+
+/** The event the tests send: one in-app frame on the mapped line, one untouched node frame. */
+const mappedEvent = {
+  exception: {
+    values: [
+      {
+        type: 'TypeError',
+        stacktrace: {
+          frames: [
+            { filename: 'node:internal/process', function: 'processTicks', in_app: false },
+            { filename: '/app/src/app.js', module: 'app', function: 'h', lineno: 2, colno: 5, in_app: true },
+          ],
+        },
+      },
+    ],
+  },
+};
+
+describe('source maps (N15)', () => {
+  it('decodes VLQ segments and rewrites a frame against its file\'s map', () => {
+    expect(lib.decodeMappings('AAAA;AAEAA')).toEqual([[[0, 0, 0, 0]], [[0, 0, 2, 0, 0]]]);
+    const maps = new Map([['/app/src/app.js', tinyMap]]);
+    expect(lib.applySourceMaps(mappedEvent, maps)).toEqual(['handleRequest — src/app.ts:3', 'processTicks — node:internal/process']);
+  });
+
+  it('keeps a frame raw when its file has no map, the position is uncovered, or the map is broken', () => {
+    const maps = new Map([
+      // No mappings that reach line 10's column: the segment sits on line 1 only.
+      ['/app/src/app.js', { version: 3, sources: ['src/app.ts'], mappings: 'AAAA' }],
+      ['broken', 'not a map'],
+      ['throws', { version: 3, sources: ['x'], mappings: '!!!!' }],
+    ]);
+    expect(lib.applySourceMaps(mappedEvent, maps)).toEqual(['h — app:2', 'processTicks — node:internal/process']);
+    // A malformed segment is refused loudly at decode time, and quietly at apply time.
+    expect(() => lib.decodeMappings('!!!!')).toThrow(/VLQ/);
+    expect(lib.applySourceMaps(mappedEvent, new Map([['/app/src/app.js', { version: 3, sources: ['src/app.ts'], mappings: '!!!!' }]]))).toEqual([
+      'h — app:2',
+      'processTicks — node:internal/process',
+    ]);
+  });
+
+  it('stores a release\'s maps, replaces them wholesale, and reads them back decrypted', async () => {
+    const first = await lib.storeSourceMaps(db, 5, 'aaaaaaa1111111111111111111111111111111aa', [{ url: '/app/src/app.js', map: JSON.stringify(tinyMap) }]);
+    expect(first).toEqual([{ url: '/app/src/app.js', size: Buffer.byteLength(JSON.stringify(tinyMap)) }]);
+    const stored = await db.select().from(serviceSourceMaps);
+    expect(stored).toHaveLength(1);
+    expect(stored[0]!.mapEncrypted).not.toContain('handleRequest');
+    // A second upload naming nothing but another file leaves the first file's map replaced, not doubled.
+    const second = await lib.storeSourceMaps(db, 5, 'aaaaaaa1111111111111111111111111111111aa', [{ url: '/app/src/other.js', map: JSON.stringify(tinyMap) }]);
+    expect(second).toEqual([{ url: '/app/src/other.js', size: expect.any(Number) }]);
+    expect(await db.select().from(serviceSourceMaps)).toHaveLength(1);
+    const maps = await lib.releaseMapsFor(db, 5, 'aaaaaaa1111111111111111111111111111111aa');
+    expect([...maps.keys()]).toEqual(['/app/src/other.js']);
+    expect((maps.get('/app/src/other.js') as { sources: string[] }).sources).toEqual(['src/app.ts']);
+  });
+
+  it('drops the oldest release\'s maps past the service budget, and prunes releases with no events left', async () => {
+    const big = 'x'.repeat(4 * 1024 * 1024);
+    await lib.storeSourceMaps(db, 5, 'aaaaaaa1111111111111111111111111111111aa', [{ url: '/a.js', map: big }]);
+    await lib.storeSourceMaps(db, 5, 'bbbbbbb2222222222222222222222222222222bb', [{ url: '/b.js', map: big }]);
+    // 8 MiB held: a third release pushes past the budget and the oldest goes.
+    await lib.storeSourceMaps(db, 5, 'ccccccc3333333333333333333333333333333cc', [{ url: '/c.js', map: big }]);
+    const left = new Set((await db.select().from(serviceSourceMaps)).map((row) => row.release));
+    expect(left.has('aaaaaaa1111111111111111111111111111111aa')).toBe(false);
+    expect(left.size).toBe(2);
+    // No event names ccc…, so its maps go; the others have none either — all go.
+    expect(await lib.pruneSourceMaps(db, Date.now())).toBeGreaterThan(0);
+    expect(await db.select().from(serviceSourceMaps)).toHaveLength(0);
+  });
+
+  it('the issue read applies the maps of the event\'s release and says so; the payload stays as sent', async () => {
+    await lib.storeSourceMaps(db, 5, 'bbbbbbb2222222222222222222222222222222bb', [{ url: '/app/src/app.js', map: JSON.stringify(tinyMap) }]);
+    const a = await app();
+    try {
+      const { dsn } = (await a.inject({ method: 'POST', url: '/services/5/error-ingest', headers: asUser(1) })).json();
+      const key = new URL(dsn).username;
+      const res = await a.inject({
+        method: 'POST',
+        url: '/api/5/envelope/',
+        headers: { 'content-type': 'application/x-sentry-envelope', 'x-sentry-auth': `Sentry sentry_version=7, sentry_key=${key}` },
+        payload: envelope({ ...event({ release: 'bbbbbbb' }), exception: mappedEvent.exception }),
+      });
+      expect(res.statusCode).toBe(200);
+      const issues = await a.inject({ method: 'GET', url: '/services/5/errors', headers: asUser() });
+      const issueId = (issues.json() as Array<{ id: number }>)[0]!.id;
+      const detail = await a.inject({ method: 'GET', url: `/services/5/errors/${issueId}`, headers: asUser() });
+      const body = detail.json() as { events: Array<{ payload: Record<string, unknown>; mappedFrames?: string[] }> };
+      expect(body.events[0]!.mappedFrames).toEqual(['handleRequest — src/app.ts:3', 'processTicks — node:internal/process']);
+      // Raw stays raw: the minified frame is still in the stored payload.
+      const frames = (body.events[0]!.payload as typeof mappedEvent).exception.values[0]!.stacktrace.frames;
+      expect(frames.at(-1)).toMatchObject({ function: 'h', lineno: 2 });
+    } finally {
+      await a.close();
+    }
+  });
+
+  it('uploads through the route (a member), refuses a bad release, and lists the releases', async () => {
+    const a = await app();
+    try {
+      const ok = await a.inject({
+        method: 'POST',
+        url: '/services/5/source-maps?release=aaaaaaa1',
+        headers: { ...asUser(), 'content-type': 'application/json' },
+        payload: { entries: [{ url: '/app/src/app.js', map: JSON.stringify(tinyMap) }] },
+      });
+      expect(ok.statusCode).toBe(200);
+      expect(ok.json()).toMatchObject({ release: 'aaaaaaa1', kept: [{ url: '/app/src/app.js' }] });
+      const bad = await a.inject({ method: 'POST', url: '/services/5/source-maps?release=nothex', headers: { ...asUser(), 'content-type': 'application/json' }, payload: { entries: [{ url: '/x', map: '{}' }] } });
+      expect(bad.statusCode).toBe(400);
+      const list = await a.inject({ method: 'GET', url: '/services/5/source-maps', headers: asUser() });
+      expect((list.json() as { releases: Array<{ release: string; files: number }> }).releases).toEqual([{ release: 'aaaaaaa1', files: 1, totalSize: expect.any(Number), createdAt: expect.any(String) }]);
+    } finally {
+      await a.close();
+    }
   });
 });

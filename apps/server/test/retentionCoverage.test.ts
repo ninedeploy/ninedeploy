@@ -57,6 +57,8 @@ const RETENTION: Record<string, Retention> = {
   uptime_checks: { swept: 'uptime' },
   error_events: { swept: 'error-events' },
   error_issues: { swept: 'error-events' },
+  // N15: the maps of a release whose last event is past the event retention.
+  service_source_maps: { swept: 'source-maps' },
   uptime_daily: { swept: 'uptime' },
   uptime_monitors: { config: 'operator configuration: one row per monitor an operator created; checks and rollups cascade with it' },
   status_pages: { config: 'operator configuration: one row per status page an operator created (unique slug)' },

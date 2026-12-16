@@ -1,22 +1,26 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { and, desc, eq } from 'drizzle-orm';
 import { errorEvents, errorIssues, services, type ErrorIssue } from '@ninedeploy/db';
-import { errorIssuePatch, type ErrorEventView, type ErrorIngestView, type ErrorIssueView } from '@ninedeploy/schemas';
+import { errorIssuePatch, sourceMapUpload, type ErrorEventView, type ErrorIngestView, type ErrorIssueView, type SourceMapListView } from '@ninedeploy/schemas';
 import { audit } from '../lib/audit.js';
-import { notFound, parseId } from '../lib/errors.js';
+import { badRequest, notFound, parseId } from '../lib/errors.js';
 import {
   MAX_INGEST_BYTES,
   OVERFLOW_FINGERPRINT,
   alertDecision,
+  applySourceMaps,
   decodeBody,
   ingestAllowed,
   ingestKeyInfo,
   ingestKeyMatches,
+  listSourceMaps,
   parseEnvelope,
   recordEvent,
+  releaseMapsFor,
   removeIngestKey,
   rotateIngestKey,
   sentryKeyFrom,
+  storeSourceMaps,
 } from '../lib/errorIngest.js';
 import { panelOrigin } from '../lib/panelOrigin.js';
 import { assertServiceRole, loadServiceForUser } from '../lib/resourceAccess.js';
@@ -88,6 +92,17 @@ export const errorIngestPublicRoutes: FastifyPluginAsync = async (app) => {
   }
 };
 
+/** The frames as the SDK sent them, one line each, newest call first — what the panel rendered before maps existed. */
+const rawFrames = (event: Record<string, unknown>): string[] => {
+  const payload = event as { exception?: { values?: Array<{ stacktrace?: { frames?: Array<{ function?: unknown; filename?: unknown; module?: unknown; lineno?: unknown }> } }> } };
+  const values = payload.exception?.values ?? [];
+  const frames = values[values.length - 1]?.stacktrace?.frames ?? [];
+  return frames
+    .slice(-8)
+    .reverse()
+    .map((f) => `${typeof f['function'] === 'string' && f['function'] ? f['function'] : '?'} — ${typeof f['module'] === 'string' && f['module'] ? f['module'] : typeof f['filename'] === 'string' && f['filename'] ? f['filename'] : '?'}${typeof f['lineno'] === 'number' ? `:${f['lineno']}` : ''}`);
+};
+
 const issueView = (i: ErrorIssue): ErrorIssueView => ({
   id: i.id,
   title: i.title,
@@ -128,18 +143,35 @@ export const serviceErrorRoutes: FastifyPluginAsync = async (app) => {
     const issue = await app.db.query.errorIssues.findFirst({ where: and(eq(errorIssues.id, parseId(p.issueId)), eq(errorIssues.serviceId, svc.id)) });
     if (!issue) throw notFound('Issue not found');
     const events = await app.db.select().from(errorEvents).where(eq(errorEvents.issueId, issue.id)).orderBy(desc(errorEvents.id)).limit(20);
-    return {
-      issue: issueView(issue),
-      events: events.map((e) => {
+    // N15: the maps of each event's release, decrypted once per release, rewrite
+    // the frames at read time — a map uploaded after the fact fixes old events too.
+    const mapsByRelease = new Map<string, Map<string, unknown>>();
+    const eventsWithMaps = await Promise.all(
+      events.map(async (e) => {
         let payload: unknown = null;
         try {
           payload = JSON.parse(e.payload);
         } catch {
           payload = null;
         }
-        return { id: e.id, eventId: e.eventId, release: e.release, environment: e.environment, deploymentId: e.deploymentId, receivedAt: e.receivedAt.toISOString(), payload };
+        let mappedFrames: string[] | undefined;
+        if (e.release && payload && typeof payload === 'object' && !Array.isArray(payload)) {
+          let maps = mapsByRelease.get(e.release);
+          if (!maps) {
+            maps = await releaseMapsFor(app.db, svc.id, e.release);
+            mapsByRelease.set(e.release, maps);
+          }
+          if (maps.size > 0) {
+            const mapped = applySourceMaps(payload as Record<string, unknown>, maps);
+            // Only say applied when a frame actually moved; a map that answers
+            // what the raw frames already said is noise.
+            if (mapped.some((line, index) => line !== rawFrames(payload as Record<string, unknown>)[index])) mappedFrames = mapped;
+          }
+        }
+        return { id: e.id, eventId: e.eventId, release: e.release, environment: e.environment, deploymentId: e.deploymentId, receivedAt: e.receivedAt.toISOString(), payload, ...(mappedFrames ? { mappedFrames } : {}) };
       }),
-    };
+    );
+    return { issue: issueView(issue), events: eventsWithMaps };
   });
 
   app.patch('/:id/errors/:issueId', async (req): Promise<ErrorIssueView> => {
@@ -180,5 +212,24 @@ export const serviceErrorRoutes: FastifyPluginAsync = async (app) => {
     await removeIngestKey(app.db, svc.id);
     void audit(app.db, req.user!.id, 'error_ingest.removed', svc.name, { serviceId: svc.id });
     return { enabled: false, createdAt: null };
+  });
+
+  // ── N15: the release's source maps ──
+
+  app.get('/:id/source-maps', async (req): Promise<SourceMapListView> => {
+    const svc = await loadServiceForUser(app.db, parseId((req.params as { id: string }).id), req.user!);
+    return { releases: await listSourceMaps(app.db, svc.id) };
+  });
+
+  /** Replaces one release's maps wholesale (`ninedeploy services source-maps`). */
+  app.post('/:id/source-maps', async (req): Promise<{ release: string; kept: Array<{ url: string; size: number }> }> => {
+    const svc = await loadServiceForUser(app.db, parseId((req.params as { id: string }).id), req.user!);
+    await assertServiceRole(app.db, svc, req.user!, 'member');
+    const { entries } = sourceMapUpload.parse(req.body ?? {});
+    const release = String((req.query as { release?: string }).release ?? '').trim().toLowerCase();
+    if (!/^[0-9a-f]{7,40}$/i.test(release)) throw badRequest('Give the release as the commit SHA the SDK events name (?release=<sha>)');
+    const kept = await storeSourceMaps(app.db, svc.id, release, entries.slice(0, 40));
+    void audit(app.db, req.user!.id, 'error_ingest.source_maps', `${svc.name}: ${kept.length} source map(s) for ${release.slice(0, 12)}`, { serviceId: svc.id });
+    return { release, kept };
   });
 };

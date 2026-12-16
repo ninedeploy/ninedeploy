@@ -3,6 +3,7 @@ import {
   errorPagesInput,
   inlineDockerfileInput,
   errorIssuePatch,
+  sourceMapUpload,
   serviceMoveInput,
   forwardAuthGrantInput,
   forwardAuthInput,
@@ -329,7 +330,7 @@ export const servicesSpecs: RouteSpecMap = {
   'GET /v1/services/:id/errors/:issueId': {
     summary: 'An error issue with its latest 20 events',
     tag: 'services',
-    description: 'Members and up: event payloads may carry request headers and user data. G5.4.',
+    description: 'Members and up: event payloads may carry request headers and user data. N15: when the event\'s release has source maps uploaded, its frames are rewritten against them (`mappedFrames`; the payload stays as sent). G5.4.',
     floor: 'member',
     responseType: '{ issue: ErrorIssueView; events: ErrorEventView[] }',
   },
@@ -362,6 +363,21 @@ export const servicesSpecs: RouteSpecMap = {
     description: 'Events are refused from then on; stored issues stay. Audited error_ingest.removed. G5.4.',
     floor: 'member',
     responseType: 'ErrorIngestView',
+  },
+  'GET /v1/services/:id/source-maps': {
+    summary: 'The releases that have source maps uploaded (N15)',
+    tag: 'services',
+    floor: 'viewer',
+    responseType: 'SourceMapListView',
+  },
+  'POST /v1/services/:id/source-maps': {
+    summary: "Replace one release's source maps (`?release=<commit sha>`)",
+    tag: 'services',
+    description: 'One entry per minified file: the map is stored encrypted at rest, and the release\'s error events are read against it. `ninedeploy services source-maps <id> <files…> --release <sha>` sends it. At most 40 files per upload, 1 MiB a map; past 8 MiB a service\'s oldest release\'s maps are dropped. Audited error_ingest.source_maps. N15.',
+    floor: 'member',
+    body: sourceMapUpload,
+    validation: 'zod',
+    responseType: '{ release: string; kept: SourceMapEntryView[] }',
   },
   'GET /v1/services/:id/move': {
     summary: 'The last move of this service with its data',

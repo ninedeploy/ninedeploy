@@ -1,4 +1,4 @@
-import { pruneErrorEvents } from '../lib/errorIngest.js';
+import { pruneErrorEvents, pruneSourceMaps } from '../lib/errorIngest.js';
 import { nodePreparationExists } from '../lib/nodePreparationRetention.js';
 import { tmpdir } from 'node:os';
 import { readdirSync, statSync, unlinkSync } from 'node:fs';
@@ -552,6 +552,8 @@ export default fp(
         await step('uptime', () => pruneUptime(fastify.db, now));
         // G5.4 error events (30 days) and issues not seen for 90 days.
         await step('error-events', () => pruneErrorEvents(fastify.db, now));
+        // N15: the source maps of releases whose last event is past the event retention.
+        await step('source-maps', () => pruneSourceMaps(fastify.db, now));
         // R4 remote MCP: expired OAuth refresh tokens, their grants, and clients never used.
         await step('mcp-oauth', () => sweepMcpOAuth(fastify.db, now));
         // N07: webhook deliveries and SAML assertions remembered against replay, once their window has passed.

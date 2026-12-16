@@ -60,6 +60,8 @@ import type {
   ErrorEventView,
   ErrorIngestView,
   ErrorIssueView,
+  SourceMapEntryView,
+  SourceMapListView,
   ErrorPagesView,
   MaintenanceInput,
   MaintenanceView,
@@ -254,6 +256,11 @@ export interface ServicesApi {
         get: (id: number) => Promise<ErrorIngestView>;
         create: (id: number) => Promise<ErrorIngestView>;
         remove: (id: number) => Promise<ErrorIngestView>;
+      };
+      /** N15: the release's source maps, so its issues' frames read like the source. */
+      sourceMaps: {
+        list: (id: number) => Promise<SourceMapListView>;
+        upload: (id: number, release: string, entries: Array<{ url: string; map: string }>) => Promise<{ release: string; kept: SourceMapEntryView[] }>;
       };
     };
     /** G3.1: move a stopped docker service to another host with its data volume (operators). */
@@ -477,6 +484,11 @@ export function servicesApi(t: Transport): ServicesApi {
           get: (id) => get<ErrorIngestView>(`/v1/services/${id}/error-ingest`),
           create: (id) => send<ErrorIngestView>('POST', `/v1/services/${id}/error-ingest`),
           remove: (id) => send<ErrorIngestView>('DELETE', `/v1/services/${id}/error-ingest`),
+        },
+        /** N15: the release's source maps, for readable stack frames. */
+        sourceMaps: {
+          list: (id) => get<SourceMapListView>(`/v1/services/${id}/source-maps`),
+          upload: (id, release, entries) => send<{ release: string; kept: SourceMapEntryView[] }>('POST', `/v1/services/${id}/source-maps?release=${encodeURIComponent(release)}`, { entries }),
         },
       },
       move: {

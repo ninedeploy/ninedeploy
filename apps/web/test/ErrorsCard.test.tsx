@@ -57,6 +57,25 @@ describe('ErrorsCard (G5.4)', () => {
     await waitFor(() => expect(api.services.errors.setStatus).toHaveBeenCalledWith(5, 3, 'resolved'));
   });
 
+  it('N15: prefers the source-mapped frames over the raw ones, and says so', async () => {
+    mockOf(api.services.errors.ingest.get).mockResolvedValue({ enabled: true, createdAt: 'x' } as never);
+    mockOf(api.services.errors.list).mockResolvedValue([ISSUE] as never);
+    mockOf(api.services.errors.get).mockResolvedValue({
+      issue: ISSUE,
+      events: [{
+        id: 1, eventId: null, release: 'bbbbbbb', environment: null, deploymentId: 41, receivedAt: 'x',
+        payload: { exception: { values: [{ stacktrace: { frames: [{ function: 'handler', filename: '/app/src/app.js', lineno: 10 }] } }] } },
+        mappedFrames: ['handleRequest — src/app.ts:3', 'processTicks — node:internal/process'],
+      }],
+    } as never);
+    renderWithProviders(<ErrorsCard serviceId={5} />);
+    await userEvent.click(await screen.findByText(ISSUE.title));
+    const mapped = await screen.findByText(/handleRequest — src\/app\.ts:3/);
+    expect(mapped.textContent).toContain('handleRequest — src/app.ts:3');
+    expect(mapped.textContent).toContain('processTicks — node:internal/process');
+    expect(screen.getByText('Source maps applied')).toBeTruthy();
+    expect(screen.queryByText('handler — /app/src/app.js:10')).toBeNull();
+  });
   it('filters resolved issues and reopens one', async () => {
     mockOf(api.services.errors.ingest.get).mockResolvedValue({ enabled: true, createdAt: 'x' } as never);
     mockOf(api.services.errors.list).mockImplementation(async (_id, status) => status === 'resolved' ? [{ ...ISSUE, status: 'resolved' }] as never : [] as never);

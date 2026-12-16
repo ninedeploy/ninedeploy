@@ -1,9 +1,10 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 import { and, desc, eq, inArray, like, lt, ne, or, sql } from 'drizzle-orm';
-import { deployments, errorEvents, errorIssues, settings, type DB, type ErrorIssue } from '@ninedeploy/db';
+import { deployments, errorEvents, errorIssues, serviceSourceMaps, settings, type DB, type ErrorIssue } from '@ninedeploy/db';
 import { setSettingJson } from './settings.js';
 import { readOwnedSettingJson } from './ownedSettingSchemas.js';
+import { encrypt, decrypt } from './crypto.js';
 
 /**
  * G5.4 Sentry-compatible error ingest. A service gets a DSN
@@ -129,6 +130,8 @@ interface Frame {
   module?: unknown;
   function?: unknown;
   in_app?: unknown;
+  lineno?: unknown;
+  colno?: unknown;
 }
 interface ExceptionValue {
   type?: unknown;
@@ -357,4 +360,263 @@ export async function pruneErrorEvents(db: DB, now: number = Date.now(), batch =
     .where(lt(errorIssues.lastSeen, new Date(now - ERROR_ISSUE_RETENTION_DAYS * 86_400_000)))
     .returning({ id: errorIssues.id });
   return { events, issues: gone.length };
+}
+
+// ── N15: source maps — a minified frame rewritten at read time ──────────────
+
+/**
+ * The source maps of one release are uploaded by the CLI
+ * (`ninedeploy services source-maps`) and kept encrypted at rest, like
+ * `service_files` (`service_source_maps`, migration 0140). An event is stored
+ * **raw**, as the SDK sent it; its frames are rewritten only when the issue is
+ * read — so a map uploaded after the fact fixes old events too, and the raw
+ * truth stays on disk. A browser DSN is public, so the uploads are bounded:
+ * 40 files per release, 1 MiB a map, a service's maps 8 MiB in all — past it
+ * the oldest release's maps are dropped.
+ */
+export const SOURCE_MAP_LIMITS = { filesPerRelease: 40, mapBytes: 1024 * 1024, totalBytesPerService: 8 * 1024 * 1024 };
+
+interface SourceMapJson {
+  version?: unknown;
+  file?: unknown;
+  sources?: unknown;
+  names?: unknown;
+  mappings?: unknown;
+}
+
+const isMap = (m: unknown): m is Required<Pick<SourceMapJson, 'sources' | 'mappings'>> & SourceMapJson => {
+  if (!m || typeof m !== 'object') return false;
+  const candidate = m as SourceMapJson;
+  return Array.isArray(candidate.sources) && candidate.sources.length > 0 && typeof candidate.mappings === 'string';
+};
+
+/**
+ * Decode a base64 VLQ segment list into one array of segments per generated
+ * line (comma-separated segments, semicolon-separated lines). A malformed
+ * segment makes the whole map unreadable — the caller keeps the raw frame then.
+ */
+export function decodeMappings(mappings: string): number[][][] {
+  const lines: number[][][] = [];
+  const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  for (const lineStr of mappings.split(';')) {
+    const groups: number[][] = [];
+    if (lineStr) {
+      for (const seg of lineStr.split(',')) {
+        if (!seg) continue;
+        const values: number[] = [];
+        let shift = 0, value = 0;
+        for (const ch of seg) {
+          const digit = B64.indexOf(ch);
+          if (digit < 0) throw new Error('bad VLQ character');
+          const cont = digit & 32;
+          value += (digit & 31) << shift;
+          if (cont) shift += 5;
+          else {
+            const negative = value & 1;
+            value >>= 1;
+            values.push(negative ? -value : value);
+            shift = 0;
+            value = 0;
+          }
+        }
+        if (shift !== 0 || values.length < 1 || values.length > 5) throw new Error('bad VLQ segment');
+        groups.push(values);
+      }
+    }
+    lines.push(groups);
+  }
+  return lines;
+}
+
+interface MappedPosition {
+  source: string;
+  line: number;
+  column: number;
+  name: string | null;
+}
+
+/**
+ * The original position one generated position maps to: the segment with the
+ * greatest generated column not past it. The source fields accumulate their
+ * deltas per segment; only 4- and 5-field segments carry them.
+ */
+function lookup(decoded: number[][][], sources: string[], names: string[], line1: number, column0: number): MappedPosition | null {
+  const groups = decoded[line1 - 1];
+  if (!groups?.length) return null;
+  let sourceIndex = 0, sourceLine = 0, sourceColumn = 0, nameIndex = 0;
+  let best: number[] | null = null;
+  for (const seg of groups) {
+    if (seg.length >= 4) {
+      sourceIndex += seg[1]!;
+      sourceLine += seg[2]!;
+      sourceColumn += seg[3]!;
+      if (seg.length >= 5) nameIndex += seg[4]!;
+      if (seg[0]! <= column0 && (!best || seg[0]! > best[0]!)) best = [seg[0]!, sourceIndex, sourceLine, sourceColumn, seg.length >= 5 ? nameIndex : -1];
+    } else if (seg[0]! <= column0 && (!best || seg[0]! > best[0]!)) {
+      best = [seg[0]!, -1, -1, -1, -1];
+    }
+  }
+  if (!best || best[1]! < 0) return null;
+  const source = sources[best[1]!];
+  if (source === undefined) return null;
+  return { source, line: best[2]! + 1, column: best[3]!, name: best[4]! >= 0 ? (names[best[4]!] ?? null) : null };
+}
+
+/** `webpack://app/./src/app.ts` → `src/app.ts`; `/app/src/app.js` and `src/app.ts` kept as they are. */
+const sourceDisplay = (source: string): string => source.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/^\.\//, '').replace(/^\/+/, '');
+
+/** One stack frame the way the panel renders it: `fn — file:line`. */
+const frameText = (f: Frame): string =>
+  `${typeof f['function'] === 'string' && f['function'] ? f['function'] : '?'} — ${typeof f.module === 'string' && f.module ? f.module : typeof f.filename === 'string' && f.filename ? f.filename : '?'}${typeof f.lineno === 'number' ? `:${f.lineno}` : ''}`;
+
+/**
+ * Rewrite an event's frames against the release's maps (`releaseMaps`: the
+ * file the frames name → the parsed `.map`). A frame whose file has no map,
+ * or a position the map does not cover, stays as it was sent. One line per
+ * frame, newest call first — what the web shows. Never throws.
+ */
+export function applySourceMaps(event: Record<string, unknown>, releaseMaps: ReadonlyMap<string, unknown>): string[] {
+  const values = exceptionValues(event);
+  const top = values[values.length - 1];
+  const frames = (Array.isArray(top?.stacktrace?.frames) ? (top!.stacktrace!.frames as unknown[]) : []).filter((f): f is Frame => !!f && typeof f === 'object');
+  const decoded = new Map<string, { decoded: number[][][]; sources: string[]; names: string[] }>();
+  const out: string[] = [];
+  for (const frame of frames.slice(-8).reverse()) {
+    const url = str(frame.filename) ?? str(frame.module);
+    const map = url ? releaseMaps.get(url) : undefined;
+    if (!map || !isMap(map) || typeof frame.lineno !== 'number' || frame.lineno < 1) {
+      out.push(frameText(frame));
+      continue;
+    }
+    try {
+      let entry = decoded.get(url!);
+      if (!entry) {
+        entry = {
+          decoded: decodeMappings(String(map.mappings)),
+          sources: (map.sources as string[]).map(String),
+          names: Array.isArray(map.names) ? (map.names as string[]).map(String) : [],
+        };
+        decoded.set(url!, entry);
+      }
+      const hit = lookup(entry.decoded, entry.sources, entry.names, frame.lineno, typeof frame.colno === 'number' ? frame.colno : 0);
+      if (!hit) {
+        out.push(frameText(frame));
+        continue;
+      }
+      out.push(`${hit.name ?? str(frame['function']) ?? '?'} — ${sourceDisplay(hit.source)}:${hit.line}${hit.column ? `:${hit.column}` : ''}`);
+    } catch {
+      out.push(frameText(frame));
+    }
+  }
+  return out;
+}
+
+/** One release's maps as `file → the parsed map JSON`, decrypted once per read. An event's release may name the commit by its prefix, as the deploy lookup does. */
+export async function releaseMapsFor(db: DB, serviceId: number, release: string | null): Promise<Map<string, unknown>> {
+  const maps = new Map<string, unknown>();
+  if (!release) return maps;
+  const rows = await db
+    .select({ url: serviceSourceMaps.url, mapEncrypted: serviceSourceMaps.mapEncrypted })
+    .from(serviceSourceMaps)
+    .where(and(eq(serviceSourceMaps.serviceId, serviceId), or(eq(serviceSourceMaps.release, release), like(serviceSourceMaps.release, `${release.toLowerCase()}%`))));
+  for (const row of rows) {
+    try {
+      const parsed: unknown = JSON.parse(decrypt(row.mapEncrypted));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) maps.set(row.url, parsed);
+    } catch {
+      // A map that no longer decrypts or parses keeps its frames raw.
+    }
+  }
+  return maps;
+}
+
+/**
+ * Replace a release's maps wholesale: every entry upserted by
+ * `(serviceId, release, url)`, entries the upload no longer names deleted.
+ * Past the total budget the oldest releases of the service are dropped until
+ * it fits. Answers what was kept, in the upload's order.
+ */
+export async function storeSourceMaps(
+  db: DB,
+  serviceId: number,
+  release: string,
+  entries: ReadonlyArray<{ url: string; map: string }>,
+): Promise<Array<{ url: string; size: number }>> {
+  const kept: Array<{ url: string; size: number }> = [];
+  await db.transaction(async (tx) => {
+    const existing = await tx.select({ url: serviceSourceMaps.url }).from(serviceSourceMaps).where(and(eq(serviceSourceMaps.serviceId, serviceId), eq(serviceSourceMaps.release, release)));
+    const wanted = new Set(entries.map((entry) => entry.url));
+    const stale = existing.map((row) => row.url).filter((url) => !wanted.has(url));
+    for (const url of stale) {
+      await tx.delete(serviceSourceMaps).where(and(eq(serviceSourceMaps.serviceId, serviceId), eq(serviceSourceMaps.release, release), eq(serviceSourceMaps.url, url)));
+    }
+    for (const entry of entries) {
+      const values = { mapEncrypted: encrypt(entry.map), size: Buffer.byteLength(entry.map, 'utf8') };
+      const [row] = await tx
+        .insert(serviceSourceMaps)
+        .values({ serviceId, release, url: entry.url, ...values })
+        .onConflictDoUpdate({ target: [serviceSourceMaps.serviceId, serviceSourceMaps.release, serviceSourceMaps.url], set: { ...values, createdAt: new Date() } })
+        .returning({ url: serviceSourceMaps.url, size: serviceSourceMaps.size });
+      kept.push({ url: row!.url, size: row!.size });
+    }
+  });
+  // A browser DSN is public: the uploads are bounded, oldest release first.
+  for (;;) {
+    const [{ total = 0 } = {}] = await db
+      .select({ total: sql<number>`coalesce(sum(${serviceSourceMaps.size}), 0)` })
+      .from(serviceSourceMaps)
+      .where(eq(serviceSourceMaps.serviceId, serviceId));
+    if (Number(total) <= SOURCE_MAP_LIMITS.totalBytesPerService) break;
+    const oldest = await db
+      .select({ release: serviceSourceMaps.release })
+      .from(serviceSourceMaps)
+      .where(eq(serviceSourceMaps.serviceId, serviceId))
+      .orderBy(serviceSourceMaps.createdAt, serviceSourceMaps.id)
+      .limit(1);
+    if (!oldest[0]) break;
+    await db.delete(serviceSourceMaps).where(and(eq(serviceSourceMaps.serviceId, serviceId), eq(serviceSourceMaps.release, oldest[0].release)));
+  }
+  return kept;
+}
+
+/** The releases that have maps, newest first. */
+export async function listSourceMaps(db: DB, serviceId: number): Promise<Array<{ release: string; files: number; totalSize: number; createdAt: string }>> {
+  const rows = await db
+    .select({
+      release: serviceSourceMaps.release,
+      files: sql<number>`count(*)`,
+      totalSize: sql<number>`coalesce(sum(${serviceSourceMaps.size}), 0)`,
+      createdAt: sql<string>`min(${serviceSourceMaps.createdAt})`,
+    })
+    .from(serviceSourceMaps)
+    .where(eq(serviceSourceMaps.serviceId, serviceId))
+    .groupBy(serviceSourceMaps.release)
+    .orderBy(desc(sql`min(${serviceSourceMaps.createdAt})`));
+  return rows.map((row) => ({ release: row.release, files: Number(row.files), totalSize: Number(row.totalSize), createdAt: new Date(Number(row.createdAt) * 1000).toISOString() }));
+}
+
+/** Maps whose releases have no events left (retention) go with them. */
+export async function pruneSourceMaps(db: DB, now: number = Date.now()): Promise<number> {
+  const cutoff = new Date(now - ERROR_EVENT_RETENTION_DAYS * 86_400_000);
+  const releases = await db
+    .select({ serviceId: serviceSourceMaps.serviceId, release: serviceSourceMaps.release })
+    .from(serviceSourceMaps)
+    .groupBy(serviceSourceMaps.serviceId, serviceSourceMaps.release)
+    .limit(500);
+  let gone = 0;
+  for (const row of releases) {
+    const [{ last = null } = {}] = await db
+      .select({ last: sql<string | null>`max(${errorEvents.receivedAt})` })
+      .from(errorEvents)
+      .innerJoin(errorIssues, eq(errorIssues.id, errorEvents.issueId))
+      .where(and(eq(errorIssues.serviceId, row.serviceId), eq(errorEvents.release, row.release)));
+    if (last === null || last < cutoff.toISOString()) {
+      const removed = await db
+        .delete(serviceSourceMaps)
+        .where(and(eq(serviceSourceMaps.serviceId, row.serviceId), eq(serviceSourceMaps.release, row.release)))
+        .returning({ id: serviceSourceMaps.id });
+      gone += removed.length;
+    }
+  }
+  return gone;
 }

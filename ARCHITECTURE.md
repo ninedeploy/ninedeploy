@@ -1129,6 +1129,10 @@ ok → breaching (first breach, breach_since = now)
 - **Canaries** (0.16.9): weighted traffic steps (§7.1)
 - **Error ingest**: a Sentry-compatible endpoint per service, grouped by
   fingerprint and linked to the deploy that introduced an issue
+A release's source maps (N15) make its minified stacks readable: the CLI uploads a
+build's `.map` files for the commit the events name, the panel stores them encrypted,
+and an issue's frames are rewritten against them only when it is read — the event
+stays raw, so a late upload still fixes old events.
 
 Guides: [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md),
 [docs/UPTIME.md](docs/UPTIME.md), [docs/AI.md](docs/AI.md).
