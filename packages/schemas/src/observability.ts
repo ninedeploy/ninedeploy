@@ -53,4 +53,16 @@ export interface ObservabilityExportStatus {
   lastSuccessAt: string | null;
   result: ObservabilityExportResult | null;
 }
-export interface ObservabilityResponse { settings: ObservabilityView; exportStatus: ObservabilityExportStatus }
+/** N15: the traces exporter's result — `spans` where the metrics result says `samples`. */
+export interface ObservabilityTraceExportResult { ok: boolean; status: number; spans: number; error: string | null }
+export interface ObservabilityTraceExportStatus {
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  result: ObservabilityTraceExportResult | null;
+}
+export interface ObservabilityResponse {
+  settings: ObservabilityView;
+  exportStatus: ObservabilityExportStatus;
+  /** N15: the traces exporter shares the metrics' collector; its own last attempt/result. */
+  traceExportStatus: ObservabilityTraceExportStatus;
+}

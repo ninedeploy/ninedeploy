@@ -1133,6 +1133,10 @@ A release's source maps (N15) make its minified stacks readable: the CLI uploads
 build's `.map` files for the commit the events name, the panel stores them encrypted,
 and an issue's frames are rewritten against them only when it is read — the event
 stays raw, so a late upload still fixes old events.
+The metrics exporter's collector also receives deploy traces (N15): each cycle
+exports the deploys finished since the last attempt — one span each, an image
+transfer a child span — read straight from the deployment and transfer tables,
+with deterministic ids and no spool.
 
 Guides: [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md),
 [docs/UPTIME.md](docs/UPTIME.md), [docs/AI.md](docs/AI.md).

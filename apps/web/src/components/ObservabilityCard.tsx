@@ -83,6 +83,14 @@ function ObservabilityForm({ value }: { value: ObservabilityResponse }) {
               + ' · ' + new Date(value.exportStatus.lastAttemptAt).toLocaleString()
             : t('No export attempted since this panel started.')}
         </p>
+        {value.traceExportStatus?.lastAttemptAt && (
+          <p className="text-xs text-slate-400" role="status">
+            {value.traceExportStatus.result?.ok
+              ? t('Last trace export accepted ({n} spans)', { n: value.traceExportStatus.result?.spans ?? 0 })
+              : t('Last trace export failed: {error}', { error: String(value.traceExportStatus.result?.error) })}
+              {' · ' + new Date(value.traceExportStatus.lastAttemptAt).toLocaleString()}
+          </p>
+        )}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={!valid || save.isPending}>{save.isPending ? t('Saving…') : t('Save monitoring settings')}</Button>
           <Button type="button" variant="secondary" disabled={test.isPending || !value.settings.otlpEndpoint} onClick={() => test.mutate()}>

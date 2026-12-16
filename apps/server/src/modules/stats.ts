@@ -20,8 +20,9 @@ export const statsRoutes: FastifyPluginAsync = async (app) => {
 
 
   const status = () => app.observability?.status() ?? { lastAttemptAt: null, lastSuccessAt: null, result: null };
+  const traceStatus = () => app.observability?.traceStatus() ?? { lastAttemptAt: null, lastSuccessAt: null, result: null };
   app.get('/observability', { preHandler: [app.requireOperator] }, async () => ({
-    settings: publicObservabilitySettings(await readObservabilitySettings(app.db)), exportStatus: status(),
+    settings: publicObservabilitySettings(await readObservabilitySettings(app.db)), exportStatus: status(), traceExportStatus: traceStatus(),
   }));
   app.patch('/observability', { preHandler: [app.requireOperator] }, async (req) => {
     const patch = observabilityPatch.parse(req.body);
@@ -30,13 +31,14 @@ export const statsRoutes: FastifyPluginAsync = async (app) => {
       isSecret: true, category: 'monitoring', description: 'Resource history, metrics export and log queue limits', userId: req.user!.id,
     });
     void audit(app.db, req.user!.id, 'observability.updated', 'Updated monitoring settings');
-    return { settings: publicObservabilitySettings(value), exportStatus: status() };
+    return { settings: publicObservabilitySettings(value), exportStatus: status(), traceExportStatus: traceStatus() };
   });
   app.post('/observability/test', { preHandler: [app.requireOperator] }, async (req) => {
     if (!app.observability) throw unprocessable('Metrics exporter is unavailable');
     const result = await app.observability.exportNow();
-    await audit(app.db, req.user!.id, 'observability.export_tested', 'Tested metrics collector', { ok: result.ok, status: result.status, samples: result.samples });
-    return result;
+    const traces = await app.observability.exportTracesNow();
+    await audit(app.db, req.user!.id, 'observability.export_tested', 'Tested metrics collector', { ok: result.ok, status: result.status, samples: result.samples, tracesOk: traces.ok, tracesStatus: traces.status, spans: traces.spans });
+    return { ...result, traces };
   });
   /**
    * N16. The Prometheus export names every workload on the instance, so an

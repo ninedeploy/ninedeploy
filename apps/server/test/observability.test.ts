@@ -113,10 +113,10 @@ describe('operator monitoring API', () => {
   it('audits an operator collector test without recording credentials or receiver payloads', async () => {
     const f = await setup(); const app = await buildTestApp({ db: f.db });
     const result = { ok: true, status: 200, samples: 2, error: null };
-    app.decorate('observability', { status: () => ({ lastAttemptAt: null, lastSuccessAt: null, result: null }), exportNow: vi.fn(async () => result) });
+    app.decorate('observability', { status: () => ({ lastAttemptAt: null, lastSuccessAt: null, result: null }), exportNow: vi.fn(async () => result), traceStatus: () => ({ lastAttemptAt: null, lastSuccessAt: null, result: null }), exportTracesNow: vi.fn(async () => ({ ok: true, status: 200, spans: 0, error: null })) });
     await app.register(statsRoutes);
     const response = await app.inject({ method: 'POST', url: '/observability/test', headers: asUser() });
-    expect(response.statusCode).toBe(200); expect(response.json()).toEqual(result);
+    expect(response.statusCode).toBe(200); expect(response.json()).toEqual({ ...result, traces: { ok: true, status: 200, spans: 0, error: null } });
     const entries = await f.db.select().from(auditLog).where(eq(auditLog.action, 'observability.export_tested'));
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({ userId: 1, meta: { ok: true, status: 200, samples: 2 } });

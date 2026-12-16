@@ -157,6 +157,25 @@ This exporter handles infrastructure CPU/memory gauges. Existing
 **metrics show/flush** commands still refer to the separate kernel event archive;
 their backend settings do not configure this exporter.
 
+### N15: deploy traces on the same collector
+
+The collector configured above also receives **OTLP/HTTP JSON traces** — the same
+settings, the same cycle, the same test button. A metrics URL ending in `/v1/metrics`
+reaches the traces receiver at `/v1/traces`.
+
+Each 30-second cycle exports the **deploys finished since the last attempt** as one
+span each (`deploy <service>`, attributes: service id and name, deployment id, trigger,
+status, commit, build host, server), and each **image transfer** finished in the same
+window as a child span of its deploy on the same trace (method, status, bytes, image,
+source and target server). A queued deploy that never started has no span. Trace and
+span ids are derived deterministically from the deployment id, so a panel restart
+re-derives the same ids rather than inventing new ones for already-exported work.
+Failed exports are **not spooled**, as with metrics: the window advances on every
+attempt, so a collector that is down misses those deploys rather than growing one
+ever-larger export. At most 200 deploys per cycle. No per-stage timings yet — the
+span is the whole deploy.
+
+
 ## Durable captured-log delivery
 
 Each log drain now has an encrypted SQLite queue and persistent cursor per

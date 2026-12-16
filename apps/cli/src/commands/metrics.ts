@@ -72,7 +72,7 @@ export async function metricsFlushAction(client: NineDeployClient): Promise<void
 /** Infrastructure resource settings are separate from the kernel event archive above. */
 export async function resourceMetricsSettingsAction(client: NineDeployClient): Promise<void> {
   try {
-    const { settings, exportStatus } = await client.stats.observability.get();
+    const { settings, exportStatus, traceExportStatus } = await client.stats.observability.get();
     header('Resource history and metrics export');
     info('History: ' + settings.retentionDays + ' day(s)');
     info('Prometheus: ' + (settings.prometheusEnabled ? '/v1/stats/prometheus (operator bearer required)' : 'disabled'));
@@ -80,6 +80,7 @@ export async function resourceMetricsSettingsAction(client: NineDeployClient): P
     info('Collector authorization: ' + (settings.hasOtlpAuthorization ? 'saved' : 'not set'));
     info('Log queue: ' + settings.logQueueMaxMb + ' MiB per destination');
     info('Last export: ' + (exportStatus.lastAttemptAt ?? 'never'));
+    info('Last trace export: ' + (traceExportStatus?.lastAttemptAt ?? 'never') + (traceExportStatus?.result?.ok ? ` (${traceExportStatus.result.spans} span(s) to ${settings.otlpEndpoint.replace(/\/v1\/metrics\/?$/, '/v1/traces')})` : ''));
   } catch (err) { error(err instanceof Error ? err.message : String(err)); process.exitCode = 1; }
 }
 

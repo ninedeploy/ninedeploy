@@ -38,12 +38,12 @@ describe('resource export lifecycle', () => {
     expect(network.fetch).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     await vi.waitFor(() => expect(app.observability.status().result).toMatchObject({ ok: true, samples: 1 }));
-    expect(network.fetch).toHaveBeenCalledTimes(1);
+    expect(network.fetch).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(30000);
-    await vi.waitFor(() => expect(network.fetch).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(network.fetch).toHaveBeenCalledTimes(4));
     await app.close();
     await vi.advanceTimersByTimeAsync(60000);
-    expect(network.fetch).toHaveBeenCalledTimes(2);
+    expect(network.fetch).toHaveBeenCalledTimes(4);
   });
   it('coalesces concurrent tests and aborts an active network request on shutdown', async () => {
     const { app, f, start } = await fixture();

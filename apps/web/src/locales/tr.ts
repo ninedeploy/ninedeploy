@@ -3833,6 +3833,8 @@ export const TR: Readonly<Record<string, string>> = {
   'Saved — leave blank to keep': 'Kaydedildi — korumak için boş bırakın',
   'Bearer … (optional)': 'Bearer … (isteğe bağlı)',
   'Remove saved authorization': 'Kayıtlı yetkilendirmeyi kaldır',
+  'Last trace export accepted ({n} spans)': 'Son iz dışa aktarımı kabul edildi ({n} span)',
+  'Last trace export failed: {error}': 'Son iz dışa aktarımı başarısız: {error}',
   'Last export accepted': 'Son dışa aktarma kabul edildi',
   'Last export failed: {error}': 'Son dışa aktarma başarısız: {error}',
   'No export attempted since this panel started.': 'Bu panel başladığından beri dışa aktarma denenmedi.',
