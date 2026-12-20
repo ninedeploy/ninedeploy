@@ -150,8 +150,8 @@ describe('startDatabase', () => {
     h.capture.mockResolvedValue('No such volume');
     const log = vi.fn();
     await startDatabase(row('keydb', { version: 'x86_64_v6.3.4' }), log);
-    expect(h.pull).toHaveBeenCalledTimes(1);
-    expect(h.pull).toHaveBeenCalledWith('eqalpha/keydb:x86_64_v6.3.4', log);
+    expect(h.ensure).toHaveBeenCalledTimes(1);
+    expect(h.ensure).toHaveBeenCalledWith('eqalpha/keydb:x86_64_v6.3.4', log);
     expect(h.run).toHaveBeenCalledWith(
       'docker',
       ['run', '-d', '--name', 'nd-db-x', '--network', 'ninedeploy', '--restart', 'unless-stopped', '-v', 'nd-db-x-data:/data', 'eqalpha/keydb:x86_64_v6.3.4', '--requirepass', 'pw:enc', '--dir', '/data'],
@@ -164,7 +164,7 @@ describe('startDatabase', () => {
     h.capture.mockResolvedValue('No such volume');
     const log = vi.fn();
     await startDatabase(row('dragonfly'), log);
-    expect(h.pull.mock.calls.map((c) => c[0])).toEqual([`ghcr.io/dragonflydb/dragonfly:${DRAGONFLY_DEFAULT_VERSION}`]);
+    expect(h.ensure.mock.calls.map((c) => c[0])).toEqual([`ghcr.io/dragonflydb/dragonfly:${DRAGONFLY_DEFAULT_VERSION}`]);
     expect(h.run).toHaveBeenCalledWith(
       'docker',
       [
@@ -181,7 +181,7 @@ describe('startDatabase', () => {
   it('keydb pulls only its own image; redis stays byte-identical', async () => {
     h.capture.mockResolvedValue('No such volume');
     await startDatabase(row('keydb'), vi.fn());
-    expect(h.pull.mock.calls.map((c) => c[0])).toEqual([`eqalpha/keydb:${keydbDefaultTag()}`]);
+    expect(h.ensure.mock.calls.map((c) => c[0])).toEqual([`eqalpha/keydb:${keydbDefaultTag()}`]);
     h.run.mockClear();
     await startDatabase(row('redis', { version: '8' }), vi.fn());
     expect(dockerCalls().at(-1)).toEqual(['run', '-d', '--name', 'nd-db-x', '--network', 'ninedeploy', '--restart', 'unless-stopped', '-v', 'nd-db-x-data:/data', 'redis:8', '--requirepass', 'pw:enc']);

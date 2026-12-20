@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- A database start no longer re-pulls an image the host already has, and a Compose deploy's pre-pull retries a registry that is away for a moment.
+
+**Action needed:** No.
+
+### Added
+
+- A database start no longer re-pulls an image the host already has: it inspects first and pulls only when missing (`ensureDockerImage`), so a start of every database no longer asks the registry — where a refusal for a moment had cost two integration chains their first attempt — and a moving tag can no longer swap what `docker run` starts behind the version the row pins. A Compose deploy's pre-pull now retries a transient registry refusal (Docker Hub's rate limit, a bad gateway, a dropped connection) up to three times with the daemon's answer in the log, keeping its `--ignore-buildable` fallback for older compose CLIs; auth, a missing tag and a full disk still fail at once.
+
 ## [0.24.0] - 2026-12-20
 
 **Highlights**

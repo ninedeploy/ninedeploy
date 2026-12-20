@@ -987,3 +987,66 @@ describe('composeBuilder.stop', () => {
     await expect(composeBuilder.stop('ndcmp-stack-api-1')).resolves.toBeUndefined();
   });
 });
+
+// ── the deploy image pull: transient-registry retries (the 0.22.1 record left it the one fetch without) ──
+describe("the deploy's image pull", () => {
+  const inline = () => ({ id: 9, slug: 'stack', composeService: 'api', composeContent: 'services: {}', port: 3000, healthPath: '/' });
+  const ctxOf = () => ({ deploymentId: 9, service: { slug: 'stack', composeService: 'api', port: 3000, healthPath: '/' }, buildConfig: { dockerfilePath: 'compose.yaml' }, workDir: tmp, commitSha: 'abcdef1', env: { TOKEN: 'secret-value' }, log: vi.fn() });
+  const captureOf = async (_cmd: string, raw: unknown) => {
+    const args = raw as string[];
+    if (args[0] === 'image') return `sha256:${'c'.repeat(64)}`;
+    if (args[0] === 'inspect') return `api|sha256:${'c'.repeat(64)}`;
+    if (args.includes('config')) return JSON.stringify({ services: { api: { image: 'example:latest' } } });
+    if (args.includes('-aq')) return 'c'.repeat(64);
+    return JSON.stringify({ Name: 'ndcmp-stack-api-1', State: 'running' });
+  };
+  const pulls = () => h.run.mock.calls.map((c) => c[1] as string[]).filter((a) => a.includes('pull'));
+  beforeEach(() => {
+    h.run.mockReset();
+    h.run.mockResolvedValue(undefined);
+    h.capture.mockReset();
+    h.capture.mockImplementation(captureOf);
+    host.ensure.mockReset();
+    host.ensure.mockResolvedValue(undefined);
+    host.probe.mockReset();
+    host.probe.mockResolvedValue('file');
+    host.read.mockReset();
+    host.read.mockResolvedValue(null);
+  });
+
+  it('retries the pull when the registry refuses for a moment, keeping --ignore-buildable', async () => {
+    let failed = false;
+    h.run.mockImplementation(async (_cmd: string, args: unknown, _opts: unknown, sink?: (line: string) => void) => {
+      if ((args as string[]).includes('pull') && !failed) {
+        failed = true;
+        sink?.('429 Too Many Requests');
+        throw new Error('toomanyrequests');
+      }
+      return undefined;
+    });
+    const ctx = ctxOf();
+    await composeBuilder.buildAndRun(ctx as never);
+    const pullCalls = pulls();
+    expect(pullCalls.length).toBe(2);
+    expect(pullCalls[0]).toContain('--ignore-buildable');
+    expect(pullCalls[1]).toContain('--ignore-buildable');
+    expect((ctx.log.mock.calls as unknown[][]).map((c) => String(c[0])).some((l) => l.includes('was refused for now'))).toBe(true);
+  });
+
+  it('falls back to a plain pull when the compose CLI lacks --ignore-buildable', async () => {
+    let flagged = false;
+    h.run.mockImplementation(async (_cmd: string, args: unknown) => {
+      const a = args as string[];
+      if (a.includes('pull') && a.includes('--ignore-buildable') && !flagged) {
+        flagged = true;
+        throw new Error('unknown flag: --ignore-buildable');
+      }
+      return undefined;
+    });
+    await composeBuilder.buildAndRun(ctxOf() as never);
+    const pullCalls = pulls();
+    expect(pullCalls.length).toBe(2);
+    expect(pullCalls[0]).toContain('--ignore-buildable');
+    expect(pullCalls[1]).not.toContain('--ignore-buildable');
+  });
+});

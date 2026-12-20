@@ -13,7 +13,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "postgres:18"
       },
       {
@@ -108,7 +108,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "postgres:18"
       },
       {
@@ -721,7 +721,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "postgres:16"
       },
       {
@@ -824,7 +824,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "postgres:16"
       },
       {
@@ -1445,7 +1445,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "pgvector/pgvector:pg18"
       },
       {
@@ -1540,7 +1540,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "pgvector/pgvector:pg18"
       },
       {
@@ -2153,7 +2153,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "mysql:9.7"
       },
       {
@@ -2248,7 +2248,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "mysql:9.7"
       },
       {
@@ -2811,7 +2811,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "mariadb:12.3"
       },
       {
@@ -2910,7 +2910,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "mariadb:12.3"
       },
       {
@@ -3534,7 +3534,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "redis:8.8"
       },
       {
@@ -3620,7 +3620,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "redis:8.8"
       },
       {
@@ -4087,7 +4087,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "valkey/valkey:9.1"
       },
       {
@@ -4173,7 +4173,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "valkey/valkey:9.1"
       },
       {
@@ -4640,7 +4640,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "mongo:8.0"
       },
       {
@@ -4735,7 +4735,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "mongo:8.0"
       },
       {
@@ -5283,7 +5283,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "clickhouse/clickhouse-server:25.8"
       },
       {
@@ -5378,7 +5378,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "clickhouse/clickhouse-server:25.8"
       },
       {
@@ -5721,7 +5721,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "getmeili/meilisearch:v1.53"
       },
       {
@@ -5816,7 +5816,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "getmeili/meilisearch:v1.53"
       },
       {
@@ -6159,7 +6159,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "rabbitmq:4-management"
       },
       {
@@ -6254,7 +6254,7 @@
         "opts": {}
       },
       {
-        "fn": "pullDockerImage",
+        "fn": "ensureDockerImage",
         "image": "rabbitmq:4-management"
       },
       {

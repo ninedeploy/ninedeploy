@@ -7,7 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import type { Database } from '@ninedeploy/db';
 import { config } from '../config.js';
 import { createBackupCipher, createBackupDecipher, decrypt } from '../lib/crypto.js';
-import { ensureDockerImage, pullDockerImage } from '../lib/dockerPull.js';
+import { ensureDockerImage } from '../lib/dockerPull.js';
 import { capture, run, sleep } from '../lib/exec.js';
 import { HELPER_IMAGE } from '../lib/inventory.js';
 import { connectContainerToServiceBridge, ensureServiceBridge } from '../lib/serviceBridge.js';
@@ -564,13 +564,19 @@ export async function startDatabase(
 
   // Never let `docker run` perform an implicit pull. Docker 29/containerd can
   // fail that hidden pull with code 125 when overlayfs snapshot metadata is
-  // stale; the shared pull helper detects and safely recovers that condition,
-  // and a registry that refused for a moment is given its second attempt there
-  // (on December 10, 2026 such a refusal of a re-pull, on an image this host
+  // stale; the shared helpers detect and safely recover that condition, and a
+  // registry that refused for a moment is given its second attempt there (on
+  // December 10, 2026 such a refusal of a re-pull, on an image this host
   // already had, took two integration tests with it in 90 ms).
+  //
+  // An image the host already has is not pulled again (a re-pull asks the
+  // registry on every start of every database, and a moving tag would swap
+  // what `docker run` starts behind the version the row pins): inspect first,
+  // pull only when missing — the same ensure the deploy health probe, Traefik
+  // and the volume helpers use.
   const image = cfg.image(d.version ?? undefined);
-  log(`Pulling database image ${image} …`);
-  await pullDockerImage(image, log);
+  log(`Ensuring database image ${image} is available (pulled only when the host lacks it) …`);
+  await ensureDockerImage(image, log);
 
   // Ensure the volume exists BEFORE `docker run` so it can be stamped with its
   // provenance labels at creation: a volume implicitly created by `-v` would

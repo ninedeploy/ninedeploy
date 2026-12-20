@@ -3,8 +3,9 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSy
 import path from 'node:path';
 import type { Builder, DeployRuntime } from '../types.js';
 import { config } from '../../config.js';
-import { capture, run } from '../../lib/exec.js';
+import { capture, run, sleep } from '../../lib/exec.js';
 import { repoRelative } from '../../lib/repoPath.js';
+import { isTransientRegistryFailure } from '../../lib/dockerPull.js';
 import { INLINE_COMPOSE_FILE } from '../../lib/composeWorkspace.js';
 import { connectTraefikToComposeNetwork } from '../../lib/serviceBridge.js';
 import {
@@ -442,13 +443,40 @@ export const composeBuilder: Builder = {
         if (ids.some(id => !present.includes(id))) throw new Error('A recorded Compose image is no longer present. The running stack was not changed.');
         log('Restoring the recorded Compose model and the local image IDs it names here; no rebuild');
       } else {
+      // A registry that is away for a moment is not a broken stack: the same
+      // transient-failure classes the database pull retries (Docker Hub's
+      // rate limit, a bad gateway, a dropped connection) are retried here —
+      // the 0.22.1 record left this pull as the one image fetch with no
+      // retry, and two integration chains had already been lost to it. An
+      // unknown failure is not retried: auth, a missing tag and a full disk
+      // fail at once, as they were.
+      const pullWithRetries = async (ignoreBuildable: boolean): Promise<void> => {
+        const maxAttempts = 3;
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          const lines: string[] = [];
+          const sink = (line: string) => {
+            lines.push(line);
+            log(line);
+          };
+          try {
+            const flagArgs = ignoreBuildable ? ['--ignore-buildable'] : [];
+            await run('docker', [...stackArgs, 'pull', ...flagArgs, '--quiet'], { ...gateOpts, timeoutMs: 900_000, heartbeatLabel: `Pulling images for ${project} (can take minutes on slow links)` }, sink);
+            return;
+          } catch (err) {
+            if (!isTransientRegistryFailure(lines) || attempt === maxAttempts) throw err;
+            const detail = lines.find((line) => isTransientRegistryFailure([line]))?.trim() ?? (err instanceof Error ? err.message : String(err));
+            log(`Pulling images for ${project} was refused for now (${detail}); retrying (${attempt + 1}/${maxAttempts})…`);
+            await sleep(attempt * 2000);
+          }
+        }
+      };
       try {
-        await run('docker', [...stackArgs, 'pull', '--ignore-buildable', '--quiet'], { ...gateOpts, timeoutMs: 900_000, heartbeatLabel: `Pulling images for ${project} (can take minutes on slow links)` }, log);
+        await pullWithRetries(true);
       } catch (pullErr) {
         // Older compose CLI versions lack --ignore-buildable; retry plainly
         // before giving up (still BEFORE `down`, so the live stack survives).
         log(`retrying image pull without --ignore-buildable (${pullErr instanceof Error ? pullErr.message : pullErr})`);
-        await run('docker', [...stackArgs, 'pull', '--quiet'], { ...gateOpts, timeoutMs: 900_000, heartbeatLabel: `Pulling images for ${project} (can take minutes on slow links)` }, log);
+        await pullWithRetries(false);
       }
 
       // r590: BUILD while the previous revision is still serving. `up --build`
