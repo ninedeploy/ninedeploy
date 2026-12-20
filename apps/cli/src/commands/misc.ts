@@ -14,13 +14,18 @@ export async function dbList(client: NineDeployClient): Promise<void> {
   });
 }
 
-/** `ninedeploy databases create [--server <id>]` (0.16 T8: `--server` runs it on a node; operator) */
-export async function dbCreate(client: NineDeployClient, opts: { server?: string } = {}): Promise<void> {
+/** `ninedeploy databases create [--server <id>] [--cpu <cores>] [--memory <mb>]` (0.16 T8: `--server` runs it on a node; operator. N17: the limits a budgeted workspace charges) */
+export async function dbCreate(client: NineDeployClient, opts: { server?: string; cpuMilli?: number; memoryMb?: number } = {}): Promise<void> {
   let serverId: number | undefined;
   if (opts.server !== undefined) {
     if (!/^[1-9]\d*$/.test(opts.server)) return error('--server must be a positive integer (a server id from `ninedeploy servers list`)');
     serverId = Number(opts.server);
   }
+  // N17: a budgeted workspace charges the database's declared limits, and a
+  // create without them is refused there. `--cpu` arrives already in
+  // milli-CPU (its parser); `--memory` as megabytes — both validated there.
+  const cpuLimitMilli = opts.cpuMilli;
+  const memLimitMb = opts.memoryMb;
   header(serverId === undefined ? 'Create Database' : `Create Database on server #${serverId}`);
   const name = await prompt('Database name');
   if (!name) return error('Name required');
@@ -36,7 +41,15 @@ export async function dbCreate(client: NineDeployClient, opts: { server?: string
   // instead of guessing.
   if (!engine) return error(`Unknown engine selection: ${choice}`);
   try {
-    const db = await spinner('Creating database', () => client.databases.create({ name, engine, ...(serverId !== undefined ? { serverId } : {}) }));
+    const db = await spinner('Creating database', () =>
+      client.databases.create({
+        name,
+        engine,
+        ...(cpuLimitMilli !== undefined ? { cpuLimitMilli } : {}),
+        ...(memLimitMb !== undefined ? { memLimitMb } : {}),
+        ...(serverId !== undefined ? { serverId } : {}),
+      }),
+    );
     success(`Database "${db.name}" created (id: ${db.id})`);
     if (db.connectionString) { info(`Connection: ${c.cyan(db.connectionString)}`); }
   } catch (err) { error(err instanceof Error ? err.message : String(err)); }

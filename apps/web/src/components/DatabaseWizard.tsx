@@ -53,6 +53,11 @@ export function DatabaseWizard({
   const [version, setVersion] = useState('');
   const [selectedVolume, setSelectedVolume] = useState<string>('');
   const [pgvector, setPgvector] = useState(false);
+  // N17: a budgeted workspace charges the database's declared limits, and one
+  // that declares none is refused there — so the wizard offers the fields a
+  // direct create is judged by.
+  const [cpuLimit, setCpuLimit] = useState('');
+  const [memLimit, setMemLimit] = useState('');
   // Multi-node: '' = the panel host (today's default); a node id places the
   // database there for its whole life (operator only).
   const [host, setHost] = useState('');
@@ -109,6 +114,8 @@ export function DatabaseWizard({
         version: version || undefined,
         existingVolume: selectedVolume || undefined,
         extensions: pgvector && engine === 'postgres' ? ['pgvector'] : undefined,
+        ...(cpuLimit !== '' && /^\d+(\.\d{1,3})?$/.test(cpuLimit) && Number(cpuLimit) > 0 ? { cpuLimitMilli: Math.round(Number(cpuLimit) * 1000) } : {}),
+        ...(memLimit !== '' && /^\d+$/.test(memLimit) && Number(memLimit) > 0 ? { memLimitMb: Number(memLimit) } : {}),
         ...(host === '' ? {} : { serverId: Number(host) }),
         ...(projectId === '' ? {} : { projectId: Number(projectId) }),
       }),
@@ -221,6 +228,17 @@ export function DatabaseWizard({
               <div>
                 <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Version (optional)')}</span>
                 <Input value={version} onChange={(e) => setVersion(e.target.value)} placeholder={t('e.g. 16 (default if empty)')} />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('CPU limit (optional)')}</span>
+                  <Input value={cpuLimit} onChange={(e) => setCpuLimit(e.target.value)} placeholder={t('e.g. 0.5 (default if empty)')} />
+                </div>
+                <div>
+                  <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Memory limit (optional)')}</span>
+                  <Input value={memLimit} onChange={(e) => setMemLimit(e.target.value)} placeholder={t('e.g. 512 (MB, default if empty)')} />
+                </div>
               </div>
 
               <div>

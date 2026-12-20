@@ -42,7 +42,18 @@ import {
 import { studioCookieEpoch, studioCookieName, studioCookieSetHeader, studioProxyPathFor } from './studioProxy.js';
 import { badRequest, conflict, forbidden, HttpError, notFound, parseId as num, unauthorized, unprocessable } from '../lib/errors.js';
 import { aliasFor } from '../lib/databaseAlias.js';
-import { databaseRoom, isDatabaseLimitRefusal, racedLimit, withinDatabaseLimit, workspaceRequired, workspaceRequiredError } from '../lib/workspaceLimits.js';
+import {
+  assertDatabaseChargeRoom,
+  databaseCharge,
+  databaseChargeChangeGuard,
+  databaseRoom,
+  isDatabaseLimitRefusal,
+  racedDatabaseBudget,
+  withinDatabaseCharge,
+  withinDatabaseLimit,
+  workspaceRequired,
+  workspaceRequiredError,
+} from '../lib/workspaceLimits.js';
 import { slugify } from '../lib/slug.js';
 import { authCredentialOf } from '../lib/authCredential.js';
 // ── 0.16 T6 node databases ──
@@ -62,9 +73,9 @@ import { assertNoStandbyPromotion, discardStandby, liveStandby, releaseSynchrono
  *  mount operand (`/etc`, `/:/x`) in `docker run -v <name>:<path>`. */
 const DOCKER_VOLUME_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
-/** N17: the INSERT's own limit check lost the race to another create in the same workspace (the caller's check names the workspace). */
+/** N17: the INSERT's own check lost the race to another create, or to a limit or budget set in the same instant (the caller's check names the workspace). */
 function refuseRacedDatabaseLimit(err: unknown): never {
-  if (isDatabaseLimitRefusal(err)) throw racedLimit('database');
+  if (isDatabaseLimitRefusal(err)) throw racedDatabaseBudget();
   throw err;
 }
 
@@ -315,17 +326,21 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
             `Volume ${nodeVolume} already exists on node "${node.name}"; a database on a node never adopts a retained volume. Remove it on the node, or pick another name.`,
           );
         }
-        // N17: the project's workspace must have room for one more database.
-        // Asked before the row exists; where the workspace has a limit, the
-        // INSERT repeats the rule.
+        // N17: the project's workspace must have room for one more database —
+        // in its count, and in its CPU and memory budgets for the limits the
+        // request declares. Asked before the row exists; where the workspace
+        // has a limit or a budget, the INSERT repeats the rule.
+        const charge = { cpuMilli: input.cpuLimitMilli ?? 0, memMb: input.memLimitMb ?? 0 };
         const guarded = await databaseRoom(app.db, input.projectId ?? null);
+        await assertDatabaseChargeRoom(app.db, { projectId: input.projectId ?? null, next: charge });
+        const guardedInsert = guarded || charge.cpuMilli > 0 || charge.memMb > 0;
         const [created] = await app.db
           .insert(databases)
           .values({
             projectId: input.projectId ?? null,
             ownerUserId: req.user!.id,
             name: input.name,
-            slug: guarded ? withinDatabaseLimit(input.projectId ?? null, slug) : slug,
+            slug: guardedInsert ? withinDatabaseCharge(input.projectId ?? null, guarded ? withinDatabaseLimit(input.projectId ?? null, slug) : slug, charge) : slug,
             engine: input.engine,
             version,
             status: 'creating',
@@ -339,6 +354,8 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
             dbName: cfg.dbName() ?? null,
             extensions: input.extensions ?? [],
             webGuiEnabled: false,
+            cpuLimitMilli: input.cpuLimitMilli ?? 0,
+            memLimitMb: input.memLimitMb ?? 0,
           })
           .returning()
           .catch(refuseRacedDatabaseLimit);
@@ -451,11 +468,15 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
         );
       }
 
-      // N17: the project's workspace must have room for one more database.
-      // Asked before the row exists; where the workspace has a limit, the
-      // INSERT repeats the rule and its NULL makes the NOT NULL constraint
-      // refuse a loser of a race.
+      // N17: the project's workspace must have room for one more database —
+      // in its count, and in its CPU and memory budgets for the limits the
+      // request declares. Asked before the row exists; where the workspace
+      // has a limit or a budget, the INSERT repeats the rule and its NULL
+      // makes the NOT NULL constraint refuse a loser of a race.
+      const charge = { cpuMilli: input.cpuLimitMilli ?? 0, memMb: input.memLimitMb ?? 0 };
       const guarded = await databaseRoom(app.db, input.projectId ?? null);
+      await assertDatabaseChargeRoom(app.db, { projectId: input.projectId ?? null, next: charge });
+      const guardedInsert = guarded || charge.cpuMilli > 0 || charge.memMb > 0;
       const [created] = await app.db
         .insert(databases)
         .values({
@@ -463,7 +484,7 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
           // Stamped so the creator keeps access even for a project-less database.
           ownerUserId: req.user!.id,
           name: input.name,
-          slug: guarded ? withinDatabaseLimit(input.projectId ?? null, slug) : slug,
+          slug: guardedInsert ? withinDatabaseCharge(input.projectId ?? null, guarded ? withinDatabaseLimit(input.projectId ?? null, slug) : slug, charge) : slug,
           engine: input.engine,
           version,
           status: 'creating',
@@ -474,6 +495,8 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
           dbName: cfg.dbName() ?? null,
           extensions: input.extensions ?? [],
           webGuiEnabled: input.webGuiEnabled ?? false,
+          cpuLimitMilli: input.cpuLimitMilli ?? 0,
+          memLimitMb: input.memLimitMb ?? 0,
         })
         .returning()
         .catch(refuseRacedDatabaseLimit);
@@ -771,7 +794,23 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
         updateData.memLimitMb = input.memLimitMb ? Math.max(0, input.memLimitMb) : 0;
       }
       if (isNodeDatabase(d) && d.status === 'running') await clearNodeStudioForMutation(app.db, d);
-      const [updated] = await app.db.update(databases).set(updateData).where(eq(databases.id, d.id)).returning();
+      // N17: a change is judged only on what it raises — a limit kept or
+      // lowered fits, and so does one declared where there was none. The
+      // UPDATE carries the rule, so a budget set in the same instant binds.
+      const next = databaseCharge({ ...d, ...updateData });
+      const chargeGuard = await databaseChargeChangeGuard(app.db, { id: d.id, projectId: d.projectId, ...databaseCharge(d) }, next);
+      const [updated] = await app.db
+        .update(databases)
+        .set(updateData)
+        .where(chargeGuard ? and(eq(databases.id, d.id), chargeGuard) : eq(databases.id, d.id))
+        .returning();
+      if (!updated && chargeGuard) {
+        throw new HttpError(
+          409,
+          'workspace_limit_reached',
+          'A workspace this database is filed in received a CPU or memory budget just now and has no room for this. Try again, or ask an operator to raise the budget.',
+        );
+      }
       if (updated) {
         void audit(app.db, req.user!.id, 'database.limits', `${updated.name}: cpu=${updated.cpuShares} cpus=${updated.cpuLimitMilli / 1000} mem=${updated.memLimitMb}MB`);
       }

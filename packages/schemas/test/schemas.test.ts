@@ -758,6 +758,11 @@ describe('service', () => {
         expect(createDatabase.safeParse({ name: 'db', engine }).success).toBe(true);
       }
       expect(createDatabase.safeParse({ name: 'db', engine: 'postgres', version: '16', projectId: 1, reuseExisting: true }).success).toBe(true);
+      // N17: the limits a budgeted workspace charges, declared at creation.
+      expect(ok(createDatabase, { name: 'db', engine: 'postgres', cpuLimitMilli: 500, memLimitMb: 512 })).toMatchObject({ cpuLimitMilli: 500, memLimitMb: 512 });
+      bad(createDatabase, { name: 'db', engine: 'postgres', cpuLimitMilli: -1 });
+      bad(createDatabase, { name: 'db', engine: 'postgres', cpuLimitMilli: 512001 });
+      bad(createDatabase, { name: 'db', engine: 'postgres', memLimitMb: -1 });
       bad(createDatabase, { name: '', engine: 'postgres' });
       bad(createDatabase, { name: 'db', engine: 'oracle' });
     });

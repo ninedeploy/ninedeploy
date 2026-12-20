@@ -141,6 +141,8 @@ describe('workspace limits routes', () => {
         maxMemoryMb: 0,
         memoryMb: 0,
         memoryUndeclared: 1,
+        cpuUndeclaredDatabases: 0,
+        memoryUndeclaredDatabases: 0,
         maxBackupStorageMb: 0,
         backupStorageBytes: 0,
       };
@@ -244,6 +246,35 @@ describe('workspace limits routes', () => {
       expect(loose.statusCode).toBe(200);
       expect(engineMocks.startDatabase).toHaveBeenCalledTimes(2);
       expect(await db.select().from(databasesTable)).toHaveLength(3);
+    });
+
+    it('N17 budgets: POST /databases refuses a create that declares no limit in a budgeted workspace, takes one that fits, and PATCH /databases/:id/limits judges a raise', async () => {
+      await seed({ maxCpuMilli: 1000, maxMemoryMb: 1000 });
+      // The seated service declares its limits, or the budget would already be closed to everything.
+      await db.update(servicesTable).set({ cpuLimitMilli: 400, memLimitMb: 400 }).where(eq(servicesTable.id, 5));
+      const app = await buildTestApp({ db });
+      await app.register(databasesRoutes, { prefix: '/databases' });
+      const refused = await app.inject({ method: 'POST', url: '/databases', headers: OWNER, payload: { name: 'undeclared', engine: 'postgres', projectId: 1 } });
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().error).toMatchObject({ code: 'workspace_limit_reached' });
+      expect(refused.json().error.message).toBe(
+        'Workspace "Acme" has a CPU budget: a database declares a CPU limit to be filed in it — its declared limit is charged. Set one on the database first, or ask an operator to remove the budget.',
+      );
+      expect(engineMocks.startDatabase).not.toHaveBeenCalled();
+      // One that declares limits that fit is created, and the row carries them.
+      const fits = await app.inject({ method: 'POST', url: '/databases', headers: OWNER, payload: { name: 'sized', engine: 'postgres', projectId: 1, cpuLimitMilli: 500, memLimitMb: 512 } });
+      expect(fits.statusCode).toBe(200);
+      const [row] = await db.select().from(databasesTable).where(eq(databasesTable.name, 'sized'));
+      expect(row!.cpuLimitMilli).toBe(500);
+      expect(row!.memLimitMb).toBe(512);
+      // A raise the budget has no room for is refused before the row changes.
+      const raised = await app.inject({ method: 'PATCH', url: `/databases/${row!.id}/limits`, headers: OWNER, payload: { cpuLimitMilli: 2000 } });
+      expect(raised.statusCode).toBe(409);
+      expect(raised.json().error).toMatchObject({ code: 'workspace_limit_reached' });
+      expect(await db.select().from(databasesTable).where(eq(databasesTable.id, row!.id))).toMatchObject([{ cpuLimitMilli: 500 }]);
+      // A lowering is free.
+      const lowered = await app.inject({ method: 'PATCH', url: `/databases/${row!.id}/limits`, headers: OWNER, payload: { cpuLimitMilli: 250 } });
+      expect(lowered.statusCode).toBe(200);
     });
 
     it('POST /services refuses a default-tagged create before its row exists, and says how to create elsewhere', async () => {

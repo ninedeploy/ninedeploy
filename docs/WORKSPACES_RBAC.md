@@ -268,9 +268,22 @@ autoscaler's ceiling).
 - An operator may set a budget on a workspace whose services declare none.
   The card then counts them ("2 services declare no limit"), and nothing joins
   or grows in that budget until they declare limits that fit.
-- Not counted: ephemeral pull-request previews, compose stacks, PM2 services
-  (the panel cannot read their limits) and databases (they cannot declare
-  limits at creation). The card says so.
+- Not counted: ephemeral pull-request previews, compose stacks and PM2
+  services (the panel cannot read their limits). The card says so. Databases
+  ARE counted: what each declares (`cpu_limit_milli`, `mem_limit_mb`, one
+  container) is charged to the budgets of its project's workspace, and the
+  card counts the ones that declare none beside the services that do.
+- A database declares its limits at creation (`POST /v1/databases`, the
+  **New database** wizard's CPU and memory fields,
+  `ninedeploy databases create --cpu <cores> --memory <mb>`) and changes
+  them with `PATCH /v1/databases/:id/limits`. A direct create is judged in
+  full: one that declares no limit is refused in a budgeted workspace, one
+  whose limits have no room is refused with the figures, and the rule rides
+  inside the INSERT. A change is judged only on what it raises. The database
+  a template deploy makes, and a PITR recovery, are never refused on a budget
+  — their caller cannot declare limits through them — but they are counted,
+  and one that declares nothing keeps the budget closed until its limits are
+  set.
 
 **The backup storage budget** is one more limit of the same kind, in
 megabytes on the page and the CLI (`--backup-storage <mb>`) and in MB in the

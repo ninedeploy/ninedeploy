@@ -11,9 +11,13 @@ import { fileURLToPath } from 'node:url';
 import { and, eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/libsql/migrator';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createDb, serviceWorkspaces, services, users, workspaces, type DB } from '@ninedeploy/db';
+import { createDb, databases as databasesTable, projects, serviceWorkspaces, services, users, workspaces, type DB } from '@ninedeploy/db';
 import { HttpError } from '../src/lib/errors.js';
 import {
+  assertDatabaseChargeRoom,
+  databaseBudgetFitsProject,
+  databaseChargeChangeGuard,
+  databaseChargeFitsSeats,
   assertServiceChargeRoom,
   assertServiceWorkspaceRoom,
   budgetCounts,
@@ -301,5 +305,129 @@ describe('changing a service', () => {
     const outside = await service({ cpuLimitMilli: 9000 });
     const [row] = await db.select({ id: services.id }).from(services).where(and(eq(services.id, outside.id), serviceChargeFitsSeats(outside.id, { cpuMilli: 9000, memMb: 0 }, { cpu: false, mem: false })));
     expect(row).toBeDefined();
+  });
+});
+
+// ── N17 eighth slice: databases in the CPU and memory budgets ──────────────
+
+describe('databases in the budgets', () => {
+  /** A project of the workspace, and one PostgreSQL database filed there. */
+  async function projectOf(wsId: number): Promise<number> {
+    const [project] = await db.insert(projects).values({ name: `p-${++n}`, slug: `p-${n}`, workspaceId: wsId }).returning();
+    return project!.id;
+  }
+  async function database(projectId: number, limits: { cpuLimitMilli?: number; memLimitMb?: number } = {}): Promise<{ id: number; projectId: number }> {
+    const [row] = await db
+      .insert(databasesTable)
+      .values({ name: `db${++n}`, slug: `db-${n}`, engine: 'postgres', passwordEncrypted: 'x', projectId, status: 'running', ...limits })
+      .returning();
+    return { id: row!.id, projectId };
+  }
+
+  it('the read sums what the databases declare into the budgets, and counts the ones that declare nothing', async () => {
+    const ws = await world({ maxCpuMilli: 4000, maxMemoryMb: 2048 });
+    const projectId = await projectOf(ws.id);
+    await database(projectId, { cpuLimitMilli: 500, memLimitMb: 256 });
+    await database(projectId);
+    const view = await readWorkspaceLimits(db, ws.id);
+    expect(view?.cpuMilli).toBe(500);
+    expect(view?.memoryMb).toBe(256);
+    expect(view?.cpuUndeclaredDatabases).toBe(1);
+    expect(view?.memoryUndeclaredDatabases).toBe(1);
+    expect(view?.cpuUndeclared).toBe(0);
+  });
+
+  it('a preview copy is not counted', async () => {
+    const ws = await world({ maxCpuMilli: 4000, maxMemoryMb: 2048 });
+    const projectId = await projectOf(ws.id);
+    const parent = await database(projectId, { cpuLimitMilli: 1000, memLimitMb: 512 });
+    await db.insert(databasesTable).values({ name: `fork${++n}`, slug: `fork-${n}`, engine: 'postgres', passwordEncrypted: 'x', projectId, status: 'running', previewCopyOf: parent.id });
+    const view = await readWorkspaceLimits(db, ws.id);
+    expect(view?.cpuMilli).toBe(1000);
+    expect(view?.cpuUndeclaredDatabases).toBe(0);
+  });
+
+  it('a direct create that declares no limit is refused in a budgeted workspace, with the figures once limits fit or not', async () => {
+    const ws = await world({ maxCpuMilli: 1000, maxMemoryMb: 1000 });
+    const projectId = await projectOf(ws.id);
+    await expect(assertDatabaseChargeRoom(db, { projectId, next: { cpuMilli: 0, memMb: 256 } })).rejects.toSatisfy(
+      isRefusal(/has a CPU budget: a database declares a CPU limit to be filed in it/),
+    );
+    await expect(assertDatabaseChargeRoom(db, { projectId, next: { cpuMilli: 500, memMb: 0 } })).rejects.toSatisfy(
+      isRefusal(/has a memory budget: a database declares a memory limit to be filed in it/),
+    );
+    await database(projectId, { cpuLimitMilli: 500, memLimitMb: 500 });
+    await expect(assertDatabaseChargeRoom(db, { projectId, next: { cpuMilli: 600, memMb: 256 } })).rejects.toSatisfy(
+      isRefusal(/the budget is 1 CPU, its services and databases hold 0.5 CPU, and the database would hold 0.6 CPU/),
+    );
+    await expect(assertDatabaseChargeRoom(db, { projectId, next: { cpuMilli: 500, memMb: 500 } })).resolves.toBeUndefined();
+  });
+
+  it('an undeclared database or service already in the workspace keeps it closed', async () => {
+    const ws = await world({});
+    const projectId = await projectOf(ws.id);
+    // Both resources arrive while the workspace has no budget — a budget is
+    // never refused on what it holds — and then the operator sets one.
+    const svc = await service({ cpuLimitMilli: 0 });
+    await join(svc.id, ws.id);
+    await database(projectId);
+    await db.update(workspaces).set({ maxCpuMilli: 1000, maxMemoryMb: 1000 }).where(eq(workspaces.id, ws.id));
+    await expect(assertDatabaseChargeRoom(db, { projectId, next: { cpuMilli: 500, memMb: 500 } })).rejects.toSatisfy(
+      isRefusal(/one of its services and one of its databases declare no CPU limit/),
+    );
+    // With the service declared, the database's own line is named alone.
+    await db.update(services).set({ cpuLimitMilli: 400, memLimitMb: 400 }).where(eq(services.id, svc.id));
+    await expect(assertDatabaseChargeRoom(db, { projectId, next: { cpuMilli: 500, memMb: 500 } })).rejects.toSatisfy(
+      isRefusal(/one of its databases declares no CPU limit/),
+    );
+    // A project outside every workspace is judged by none.
+    await expect(assertDatabaseChargeRoom(db, { projectId: null, next: { cpuMilli: 0, memMb: 0 } })).resolves.toBeUndefined();
+  });
+
+  it('the INSERT fragment lets a fitting database in and holds a roomless one out', async () => {
+    const ws = await world({ maxCpuMilli: 1000, maxMemoryMb: 1000 });
+    const projectId = await projectOf(ws.id);
+    await database(projectId, { cpuLimitMilli: 500, memLimitMb: 500 });
+    const [inRow] = await db
+      .select({ slug: databasesTable.slug })
+      .from(databasesTable)
+      .where(and(eq(databasesTable.projectId, projectId), databaseBudgetFitsProject(projectId, { cpuMilli: 500, memMb: 500 })));
+    expect(inRow).toBeDefined();
+    const [outRow] = await db
+      .select({ slug: databasesTable.slug })
+      .from(databasesTable)
+      .where(and(eq(databasesTable.projectId, projectId), databaseBudgetFitsProject(projectId, { cpuMilli: 600, memMb: 500 })));
+    expect(outRow).toBeUndefined();
+    // No project fits anywhere.
+    const [loose] = await db
+      .select({ slug: databasesTable.slug })
+      .from(databasesTable)
+      .where(and(eq(databasesTable.projectId, projectId), databaseBudgetFitsProject(null, { cpuMilli: 0, memMb: 0 })));
+    expect(loose).toBeDefined();
+  });
+
+  it('a change is judged only on what it raises; lowering or declaring where none was is free', async () => {
+    const ws = await world({ maxCpuMilli: 1000, maxMemoryMb: 1000 });
+    const projectId = await projectOf(ws.id);
+    const row = await database(projectId, { cpuLimitMilli: 500, memLimitMb: 512 });
+    // Raise with room: passes, and the UPDATE fragment keeps it.
+    const guard = await databaseChargeChangeGuard(db, { id: row.id, projectId, cpuMilli: 500, memMb: 512 }, { cpuMilli: 800, memMb: 512 });
+    expect(guard).toBeDefined();
+    expect(await db.update(databasesTable).set({ cpuLimitMilli: 800 }).where(and(eq(databasesTable.id, row.id), guard!)).returning({ id: databasesTable.id })).toHaveLength(1);
+    // Raise without room: refused, and the UPDATE fragment holds the row.
+    await expect(databaseChargeChangeGuard(db, { id: row.id, projectId, cpuMilli: 800, memMb: 512 }, { cpuMilli: 1200, memMb: 512 })).rejects.toSatisfy(
+      isRefusal(/the rest of its services and databases hold 0 CPU, and the database would hold 1.2 CPU/),
+    );
+    const seatGuard = await databaseChargeChangeGuard(db, { id: row.id, projectId, cpuMilli: 800, memMb: 512 }, { cpuMilli: 1200, memMb: 512 }).catch(
+      () => databaseChargeFitsSeats(row.id, { cpuMilli: 1200, memMb: 512 }, { cpu: false, mem: false }),
+    );
+    expect(await db.update(databasesTable).set({ cpuLimitMilli: 1200 }).where(and(eq(databasesTable.id, row.id), seatGuard!)).returning({ id: databasesTable.id })).toHaveLength(0);
+    // Clearing a limit in a budgeted workspace is refused; lowering is free.
+    await expect(databaseChargeChangeGuard(db, { id: row.id, projectId, cpuMilli: 800, memMb: 512 }, { cpuMilli: 0, memMb: 512 })).rejects.toSatisfy(
+      isRefusal(/so a database in it keeps its CPU limit/),
+    );
+    await expect(databaseChargeChangeGuard(db, { id: row.id, projectId, cpuMilli: 800, memMb: 512 }, { cpuMilli: 400, memMb: 512 })).resolves.toBeUndefined();
+    // A database in no project is judged by none.
+    await expect(databaseChargeChangeGuard(db, { id: row.id, projectId: null, cpuMilli: 800, memMb: 512 }, { cpuMilli: 9000, memMb: 9000 })).resolves.toBeUndefined();
   });
 });

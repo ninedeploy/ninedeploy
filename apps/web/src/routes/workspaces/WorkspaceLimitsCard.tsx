@@ -22,6 +22,7 @@ function Meter({
   running,
   format = String,
   undeclared = 0,
+  undeclaredDatabases = 0,
 }: {
   label: string;
   held: number;
@@ -30,6 +31,8 @@ function Meter({
   format?: (value: number) => string;
   /** Services of a budgeted workspace that declare no limit; each keeps the workspace from taking anything new. */
   undeclared?: number;
+  /** Databases of a budgeted workspace that declare no limit; same effect. */
+  undeclaredDatabases?: number;
 }) {
   const t = useT();
   const over = limit > 0 && held > limit;
@@ -52,6 +55,12 @@ function Meter({
         ? t('One service declares no limit — nothing new is added until it has one.')
         : t('{count} services declare no limit — nothing new is added until they have one.', { count: undeclared })
       : null;
+  const declaredDatabases =
+    limit > 0 && undeclaredDatabases > 0
+      ? undeclaredDatabases === 1
+        ? t('One database declares no limit — nothing new is added until it has one.')
+        : t('{count} databases declare no limit — nothing new is added until they have one.', { count: undeclaredDatabases })
+      : null;
   return (
     <div className="space-y-1.5">
       <dl>
@@ -67,6 +76,7 @@ function Meter({
         </div>
       )}
       {declared && <p className="text-right text-xs text-amber-300">{declared}</p>}
+      {declaredDatabases && <p className="text-right text-xs text-amber-300">{declaredDatabases}</p>}
     </div>
   );
 }
@@ -114,13 +124,13 @@ export function WorkspaceLimitsCard({ workspaceId }: { workspaceId: number }) {
         <Meter label={t('Services')} held={view.services} limit={view.maxServices} />
         <Meter label={t('Databases')} held={view.databases} limit={view.maxDatabases} />
         <Meter label={t('Deploys at once')} held={view.deploys} limit={view.maxConcurrentDeploys} running />
-        <Meter label={t('CPU budget')} held={view.cpuMilli} limit={view.maxCpuMilli} format={cpuText} undeclared={view.cpuUndeclared} />
-        <Meter label={t('Memory budget')} held={view.memoryMb} limit={view.maxMemoryMb} format={memText} undeclared={view.memoryUndeclared} />
+        <Meter label={t('CPU budget')} held={view.cpuMilli} limit={view.maxCpuMilli} format={cpuText} undeclared={view.cpuUndeclared} undeclaredDatabases={view.cpuUndeclaredDatabases} />
+        <Meter label={t('Memory budget')} held={view.memoryMb} limit={view.maxMemoryMb} format={memText} undeclared={view.memoryUndeclared} undeclaredDatabases={view.memoryUndeclaredDatabases} />
         <Meter label={t('Backup storage')} held={view.backupStorageBytes / (1024 * 1024)} limit={view.maxBackupStorageMb} format={memText} />
         <p className="text-xs text-slate-500">
           {t('How many services and databases this workspace may hold, and how many of its deploys may run at once. Ephemeral pull-request previews are not counted.')}
           <span className="block">
-            {t('The CPU and memory budgets count what each Docker service declares, times the most containers it can run. Compose stacks, PM2 services and databases are not counted.')}
+            {t('The CPU and memory budgets count what each Docker service declares, times the most containers it can run, and what each database declares. Compose stacks and PM2 services are not counted.')}
           </span>
           <span className="block">
             {t(

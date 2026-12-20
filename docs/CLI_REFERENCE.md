@@ -375,6 +375,8 @@ Create a database (interactive)
 | Option | Description |
 |---|---|
 | `--server <id>` | Run it on this node (operator; fixed for its life) |
+| `--cpu <cores>` | Declare the CPU limit in cores, up to three decimals (a budgeted workspace charges it; without one the database is refused there) |
+| `--memory <mb>` | Declare the memory limit in megabytes |
 
 ### `databases pgbouncer`
 

@@ -52,13 +52,13 @@ export const workspacesSpecs: RouteSpecMap = {
     summary: "The workspace's limits and what it holds now",
     tag: 'workspaces',
     description:
-      'N17. Each limit is 0 = none. `services` counts the services tagged into the workspace and `databases` those in its projects — ephemeral PR previews and their database copies are not counted — and `deploys` the building or deploying deploys of its services right now. `maxCpuMilli` and `maxMemoryMb` are budgets: `cpuMilli` and `memoryMb` are what the Docker services in the workspace hold against them (each declared limit times the most containers the service can run), and `cpuUndeclared` and `memoryUndeclared` count the Docker services that declare no limit — while there is one, nothing joins or grows in that budget. `maxBackupStorageMb` is the backup storage budget: `backupStorageBytes` is what the completed backups of the workspace\'s databases occupy, their dumps and the backups of their volumes.',
+      'N17. Each limit is 0 = none. `services` counts the services tagged into the workspace and `databases` those in its projects — ephemeral PR previews and their database copies are not counted — and `deploys` the building or deploying deploys of its services right now. `maxCpuMilli` and `maxMemoryMb` are budgets: `cpuMilli` and `memoryMb` are what the Docker services in the workspace hold against them (each declared limit times the most containers the service can run) plus what its databases declare, and `cpuUndeclared` and `memoryUndeclared` count the Docker services, `cpuUndeclaredDatabases` and `memoryUndeclaredDatabases` the databases, that declare no limit — while there is one, nothing joins or grows in that budget. `maxBackupStorageMb` is the backup storage budget: `backupStorageBytes` is what the completed backups of the workspace\'s databases occupy, their dumps and the backups of their volumes.',
     floor: 'viewer',
     responseType: 'WorkspaceLimits',
     mcp: {
       name: 'get_workspace_limits',
       description:
-        'Workspace limits (services, databases, deploys at once, and the CPU, memory and backup storage budgets; 0 = none) and what the workspace holds against each, with how many Docker services declare no limit. Read-only: an operator sets them from the panel or the CLI.',
+        'Workspace limits (services, databases, deploys at once, and the CPU, memory and backup storage budgets; 0 = none) and what the workspace holds against each, with how many of its Docker services and databases declare no limit. Read-only: an operator sets them from the panel or the CLI.',
       readOnly: true,
     },
   },

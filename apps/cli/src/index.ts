@@ -364,7 +364,16 @@ databases.command('list').description('List all databases').action(() => dbList(
 databases.command('create')
   .description('Create a database (interactive)')
   .option('--server <id>', 'Run it on this node (operator; fixed for its life)')
-  .action((opts: { server?: string }) => dbCreate(getClient(), opts));
+  .option('--cpu <cores>', 'Declare the CPU limit in cores, up to three decimals (a budgeted workspace charges it)', cpuBudgetOption(100_000))
+  .option('--memory <mb>', 'Declare the memory limit in megabytes', nonNegativeIntOption(1_000_000))
+  .action((opts: { server?: string; cpu?: number; memory?: number }) =>
+    // `--cpu` reaches the action already in milli-CPU (its parser); `--memory` as megabytes.
+    dbCreate(getClient(), {
+      ...(opts.server !== undefined && { server: opts.server }),
+      ...(opts.cpu !== undefined && { cpuMilli: opts.cpu }),
+      ...(opts.memory !== undefined && { memoryMb: opts.memory }),
+    }),
+  );
 
 // ── PgBouncer sidecar (G-32) ─────────────────────────────────────────────
 databases

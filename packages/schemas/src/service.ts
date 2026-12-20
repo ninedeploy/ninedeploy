@@ -941,6 +941,14 @@ export const createDatabase = z.object({
    * at create time.
    */
   serverId: z.number().int().positive().nullable().optional(),
+  /**
+   * Resource limits (N17, 0 = none): a budgeted workspace charges the
+   * database's declared limits, and one that declares none is refused there.
+   * Applied to the container as `--cpus` / `--memory`; changeable later with
+   * `PATCH /v1/databases/:id/limits`.
+   */
+  cpuLimitMilli: z.number().int().min(0).max(512_000).optional(),
+  memLimitMb: z.number().int().min(0).optional(),
 });
 export type CreateDatabaseInput = z.input<typeof createDatabase>;
 export const createEmptyDatabase = createDatabase.pick({ name: true, engine: true, version: true });

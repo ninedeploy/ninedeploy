@@ -980,8 +980,18 @@ change only on what it raises — a limit kept or lowered fits, and so does one
 declared where there was none. No limit declared could take anything: such a
 service does not join a budgeted workspace and a limit is not cleared in one.
 `readWorkspaceLimits` also answers how many services declare nothing
-(`cpuUndeclared`, `memoryUndeclared`): while there is one, nothing joins or
-grows in that budget.
+(`cpuUndeclared`, `memoryUndeclared`) and how many databases
+(`cpuUndeclaredDatabases`, `memoryUndeclaredDatabases`): while there is one,
+nothing joins or grows in that budget. A database joins the budgets through
+its row's `cpu_limit_milli` / `mem_limit_mb` (one container, capacity 1),
+declared at creation (`POST /v1/databases`; the runtime already turns them
+into `--cpus` / `--memory`) and changeable by `PATCH /:id/limits`, whose rule
+is written twice like a service's (`assertDatabaseChargeRoom` before the
+write, `databaseChargeFitsSeats` in the UPDATE). A direct create is judged in
+full and its rule rides in the guarded INSERT; a template deploy's database
+and a PITR recovery are never refused on a budget — their caller cannot
+declare limits through them — but they are counted, and one that declares
+nothing keeps the budget closed.
 
 **Backup storage budget (N17).** A workspace's `max_backup_storage_mb`
 (0 = none; migration `0141_workspace_backup_budget`) bounds what the

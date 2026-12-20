@@ -155,6 +155,23 @@ describe('DatabaseWizard', () => {
     );
   });
 
+  it('N17: declares the limits a budgeted workspace charges at creation', async () => {
+    const user = userEvent.setup();
+    renderWizard();
+    await user.click(screen.getByText('PostgreSQL'));
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    await user.type(screen.getByPlaceholderText('my-database'), 'sized');
+    await user.type(screen.getByPlaceholderText(/0\.5 \(default/), '0.5');
+    await user.type(screen.getByPlaceholderText(/512 \(MB, default/), '512');
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    await user.click(screen.getByRole('button', { name: /create database/i }));
+    await waitFor(() =>
+      expect(apiMock.api.databases.create).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'sized', engine: 'postgres', cpuLimitMilli: 500, memLimitMb: 512 }),
+      ),
+    );
+  });
+
   it('shows the creating label while pending and disables submit', async () => {
     const d = deferred();
     apiMock.api.databases.create.mockReturnValue(d.promise);

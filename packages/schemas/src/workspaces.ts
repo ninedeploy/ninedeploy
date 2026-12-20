@@ -79,6 +79,9 @@ export interface WorkspaceLimits {
   maxMemoryMb: number;
   memoryMb: number;
   memoryUndeclared: number;
+  /** Databases in the workspace that declare no CPU limit. Each keeps a CPU-budgeted workspace from taking anything new. */
+  cpuUndeclaredDatabases: number;
+  memoryUndeclaredDatabases: number;
   /** The backup storage budget in MB (0 = none). */
   maxBackupStorageMb: number;
   /** What the workspace's backups occupy, in bytes: the completed backups of its databases, and the backups of their volumes. */

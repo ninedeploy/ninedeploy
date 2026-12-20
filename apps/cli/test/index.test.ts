@@ -1056,6 +1056,9 @@ describe('delegating actions', () => {
     // 0.16 T8: `--server` reaches the command.
     await databases.children.find((c) => c.cmdName === 'create')!.actionFn!({ server: '2' });
     expect(h.dbCreate).toHaveBeenLastCalledWith(client, { server: '2' });
+    // N17: `--cpu` arrives already in milli-CPU (its parser); `--memory` as megabytes.
+    await databases.children.find((c) => c.cmdName === 'create')!.actionFn!({ cpu: 500, memory: 512 });
+    expect(h.dbCreate).toHaveBeenLastCalledWith(client, { cpuMilli: 500, memoryMb: 512 });
 
     const templates = findCommand('templates');
     await templates.children.find((c) => c.cmdName === 'list')!.actionFn!();

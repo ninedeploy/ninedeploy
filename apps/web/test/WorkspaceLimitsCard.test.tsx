@@ -41,6 +41,8 @@ describe('WorkspaceLimitsCard', () => {
     maxMemoryMb: 8192,
     memoryMb: 4096,
     memoryUndeclared: 1,
+    cpuUndeclaredDatabases: 0,
+    memoryUndeclaredDatabases: 1,
     maxBackupStorageMb: 512,
     backupStorageBytes: 524_288_000,
   };
@@ -80,6 +82,7 @@ describe('WorkspaceLimitsCard', () => {
     expect(screen.getByText('4 GB of 8 GB')).toBeInTheDocument();
     expect(screen.getByText('500 MB of 512 MB')).toBeInTheDocument();
     expect(screen.getByText('One service declares no limit — nothing new is added until it has one.')).toBeInTheDocument();
+    expect(screen.getByText('One database declares no limit — nothing new is added until it has one.')).toBeInTheDocument();
     expect(screen.getByText(/The CPU and memory budgets count what each Docker service declares/)).toBeInTheDocument();
     expect(screen.getByText(/The backup storage budget counts the completed backups/)).toBeInTheDocument();
     expect(screen.getByText('An instance operator sets these limits.')).toBeInTheDocument();
@@ -95,6 +98,7 @@ describe('WorkspaceLimitsCard', () => {
     expect(screen.getByText('12 of 10 — over the limit').className).toContain('text-rose-300');
     expect(screen.getByText('2.5 CPU of 2 CPU — over the limit').className).toContain('text-rose-300');
     expect(screen.getByText('One service declares no limit — nothing new is added until it has one.')).toBeInTheDocument();
+    expect(screen.getByText('One database declares no limit — nothing new is added until it has one.')).toBeInTheDocument();
     // Without a budget the undeclared services are not worth a line.
     cleanup();
     mockOf(api.workspaces.limits.get).mockResolvedValue({ ...view, maxMemoryMb: 0, memoryUndeclared: 3 });
