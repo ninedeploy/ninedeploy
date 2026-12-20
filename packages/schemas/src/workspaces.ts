@@ -34,6 +34,8 @@ const resourceLimit = z.number().int().min(0).max(1_000_000);
 /** A budget is a sum over services, so it may be larger than any one service's limit (1,024 cores, 4 TB in a container's limits). */
 const CPU_BUDGET_MAX = 100_000_000;
 const MEMORY_BUDGET_MAX = 4_194_304_000;
+/** The backup storage budget is a sum over a workspace's databases, so it shares the memory budget's headroom. */
+const BACKUP_BUDGET_MAX = MEMORY_BUDGET_MAX;
 
 /**
  * PATCH /v1/workspaces/:id/limits — instance operators only. A field left
@@ -48,6 +50,7 @@ export const workspaceLimitsPatch = z
     maxConcurrentDeploys: z.number().int().min(0).max(64).optional(),
     maxCpuMilli: z.number().int().min(0).max(CPU_BUDGET_MAX).optional(),
     maxMemoryMb: z.number().int().min(0).max(MEMORY_BUDGET_MAX).optional(),
+    maxBackupStorageMb: z.number().int().min(0).max(BACKUP_BUDGET_MAX).optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: 'nothing to update' });
@@ -76,6 +79,10 @@ export interface WorkspaceLimits {
   maxMemoryMb: number;
   memoryMb: number;
   memoryUndeclared: number;
+  /** The backup storage budget in MB (0 = none). */
+  maxBackupStorageMb: number;
+  /** What the workspace's backups occupy, in bytes: the completed backups of its databases, and the backups of their volumes. */
+  backupStorageBytes: number;
 }
 
 /**
@@ -90,6 +97,7 @@ export const workspaceDefaultLimitsPatch = z
     maxConcurrentDeploys: z.number().int().min(0).max(64).optional(),
     maxCpuMilli: z.number().int().min(0).max(CPU_BUDGET_MAX).optional(),
     maxMemoryMb: z.number().int().min(0).max(MEMORY_BUDGET_MAX).optional(),
+    maxBackupStorageMb: z.number().int().min(0).max(BACKUP_BUDGET_MAX).optional(),
     /**
      * A resource outside every workspace is charged to none: an untagged
      * service, a database with no project. When this is on, a caller who is
@@ -110,6 +118,8 @@ export interface WorkspaceDefaultLimits {
   maxConcurrentDeploys: number;
   maxCpuMilli: number;
   maxMemoryMb: number;
+  /** The backup storage budget in MB (0 = none). */
+  maxBackupStorageMb: number;
   /** Off by default. On: a caller who is not an operator makes no resource outside every workspace (see `workspaceDefaultLimitsPatch`). */
   requireWorkspace: boolean;
 }

@@ -27,7 +27,7 @@ vi.mock('../src/components/Toast.js', async () => {
  * operator's card, with the form the limits card uses.
  */
 describe('WorkspaceDefaultLimitsCard', () => {
-  const none = { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0, requireWorkspace: false };
+  const none = { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0, maxBackupStorageMb: 0, requireWorkspace: false };
   const as = (isOperator: boolean) =>
     mockOf(useAuth).mockReturnValue({ user: { id: 1, email: 'me@acme.com', name: 'Me', isOperator }, loading: false } as never);
   const render = () => renderWithProviders(<WorkspaceDefaultLimitsCard />).container;
@@ -65,26 +65,28 @@ describe('WorkspaceDefaultLimitsCard', () => {
     render();
     expect(await screen.findByText('New workspaces')).toBeInTheDocument();
     expect(screen.getByText('Up to 10')).toBeInTheDocument();
-    // Databases and the memory budget; the CPU budget is set.
-    expect(screen.getAllByText('No limit')).toHaveLength(2);
+    // Databases, the memory budget and the backup storage budget; the CPU budget is set.
+    expect(screen.getAllByText('No limit')).toHaveLength(3);
     expect(screen.getByText('Up to 2')).toBeInTheDocument();
     expect(screen.getByText('Up to 4 CPU')).toBeInTheDocument();
     expect(screen.getByText(/Every workspace made from now on starts with these limits/)).toBeInTheDocument();
   });
 
   it('sets the limits from the form, and closes it', async () => {
-    mockOf(api.workspaces.defaultLimits.set).mockResolvedValue({ ...none, maxServices: 10, maxDatabases: 3, maxConcurrentDeploys: 2, maxCpuMilli: 250, maxMemoryMb: 2048 });
+    mockOf(api.workspaces.defaultLimits.set).mockResolvedValue({ ...none, maxServices: 10, maxDatabases: 3, maxConcurrentDeploys: 2, maxCpuMilli: 250, maxMemoryMb: 2048, maxBackupStorageMb: 512 });
     render();
     fireEvent.click(await screen.findByText('Edit defaults'));
     expect(editorInput('Max services').value).toBe('10');
     expect(editorInput('Max databases').value).toBe('0');
     expect(editorInput('Max CPU').value).toBe('4');
+    expect(editorInput('Max backup storage').value).toBe('0');
     fireEvent.change(editorInput('Max databases'), { target: { value: '3' } });
     fireEvent.change(editorInput('Max CPU'), { target: { value: '0.25' } });
     fireEvent.change(editorInput('Max memory'), { target: { value: '2048' } });
+    fireEvent.change(editorInput('Max backup storage'), { target: { value: '512' } });
     fireEvent.click(screen.getByText('Save'));
     await waitFor(() =>
-      expect(api.workspaces.defaultLimits.set).toHaveBeenCalledWith({ maxServices: 10, maxDatabases: 3, maxConcurrentDeploys: 2, maxCpuMilli: 250, maxMemoryMb: 2048 }),
+      expect(api.workspaces.defaultLimits.set).toHaveBeenCalledWith({ maxServices: 10, maxDatabases: 3, maxConcurrentDeploys: 2, maxCpuMilli: 250, maxMemoryMb: 2048, maxBackupStorageMb: 512 }),
     );
     await waitFor(() => expect(screen.queryByLabelText('Max services')).not.toBeInTheDocument());
     expect(toastSpy.toast).toHaveBeenCalledWith('Default limits saved', 'success');

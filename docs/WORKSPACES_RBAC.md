@@ -272,6 +272,31 @@ autoscaler's ceiling).
   (the panel cannot read their limits) and databases (they cannot declare
   limits at creation). The card says so.
 
+**The backup storage budget** is one more limit of the same kind, in
+megabytes on the page and the CLI (`--backup-storage <mb>`) and in MB in the
+API (`maxBackupStorageMb`; `0` is none, the default). What a workspace holds
+against it is the completed size of every backup of its databases — their
+dumps, and the backups of their volumes (a database's main volume, its WAL
+archive, an upgrade's or a standby's copy; a preview copy's backups are not
+counted).
+
+- A backup is refused before it is taken: the scheduled job answers the budget
+  before the dump (its estimate is the database's newest completed backup),
+  and the refusal lands where any failed backup lands — a `failed` row with
+  the reason in the backups list, and `backup.schedule_failed` through the
+  notification channels. A manual backup is refused with 409
+  `workspace_limit_reached` and the figures; a backup of a database's volume
+  through the volume routes is judged by the same rule, on the panel host and
+  on a node.
+- A backup already taken is never deleted, and one taken while the workspace
+  was under the budget stays even when the data grows past it: the next one is
+  refused with the new total. Delete a backup, shorten its retention, or raise
+  the budget.
+- The safety copies an upgrade or an import takes are never refused — blocking
+  a safety copy on a budget would block the change itself — and a service
+  volume's backups are charged to no workspace: the volume routes are
+  instance-level, and an attached volume may serve several workspaces.
+
 **A workspace's usage** (**Workspaces → Usage** on the page, or `ninedeploy
 workspaces usage <id>`; `GET /v1/workspaces/:id/usage?days=N`) is what the
 services tagged into the workspace used in the window — CPU in core-hours,
@@ -287,9 +312,10 @@ cost is the instance's, not the workspace's: only an instance operator gets
 Not covered: the database a template makes for a service that already existed
 when the requirement was turned on, or on a retry of an interrupted install —
 filed where the service's first project is, in none when the service has none
-— databases in the CPU and memory budgets, storage and backups. These are the
-next slices of N17 in
-[the November work plan](plans/PROJECT_REVIEW_2026-11-16.md).
+— databases in the CPU and memory budgets, and a budget on what services'
+volumes occupy (a volume's size is only an hourly sample; the usage card's
+disk figures are the way to watch it). These are the remaining slices of N17
+in [the November work plan](plans/PROJECT_REVIEW_2026-11-16.md).
 
 ---
 

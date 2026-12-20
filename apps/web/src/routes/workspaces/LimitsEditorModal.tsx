@@ -15,6 +15,7 @@ export interface LimitsInput {
   maxConcurrentDeploys: number;
   maxCpuMilli: number;
   maxMemoryMb: number;
+  maxBackupStorageMb: number;
 }
 
 /**
@@ -43,11 +44,17 @@ export function LimitsEditorModal({
   const [maxConcurrentDeploys, setMaxConcurrentDeploys] = useState(String(initial.maxConcurrentDeploys));
   const [maxCpu, setMaxCpu] = useState(String(initial.maxCpuMilli / 1000));
   const [maxMemory, setMaxMemory] = useState(String(initial.maxMemoryMb));
+  const [maxBackupStorage, setMaxBackupStorage] = useState(String(initial.maxBackupStorageMb));
 
   const whole = (value: string, max: number) => /^\d+$/.test(value) && Number(value) <= max;
   const cores = (value: string) => /^\d+(\.\d{1,3})?$/.test(value) && Number(value) <= MAX_CPU;
   const valid =
-    whole(maxServices, MAX_COUNT) && whole(maxDatabases, MAX_COUNT) && whole(maxConcurrentDeploys, MAX_DEPLOYS) && cores(maxCpu) && whole(maxMemory, MAX_MEMORY);
+    whole(maxServices, MAX_COUNT) &&
+    whole(maxDatabases, MAX_COUNT) &&
+    whole(maxConcurrentDeploys, MAX_DEPLOYS) &&
+    cores(maxCpu) &&
+    whole(maxMemory, MAX_MEMORY) &&
+    whole(maxBackupStorage, MAX_MEMORY);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!valid) return;
@@ -57,6 +64,7 @@ export function LimitsEditorModal({
       maxConcurrentDeploys: Number(maxConcurrentDeploys),
       maxCpuMilli: Math.round(Number(maxCpu) * 1000),
       maxMemoryMb: Number(maxMemory),
+      maxBackupStorageMb: Number(maxBackupStorage),
     });
   };
 
@@ -84,6 +92,16 @@ export function LimitsEditorModal({
         </Field>
         <Field label={t('Max memory')} hint={t('Megabytes; 0 for no budget.')}>
           <Input type="number" min={0} max={MAX_MEMORY} value={maxMemory} onChange={(e) => setMaxMemory(e.target.value)} aria-label={t('Max memory')} />
+        </Field>
+        <Field label={t('Max backup storage')} hint={t('Megabytes; 0 for no budget.')}>
+          <Input
+            type="number"
+            min={0}
+            max={MAX_MEMORY}
+            value={maxBackupStorage}
+            onChange={(e) => setMaxBackupStorage(e.target.value)}
+            aria-label={t('Max backup storage')}
+          />
         </Field>
         {hint && <p className="text-xs text-slate-500">{hint}</p>}
         <div className="flex justify-end gap-2">

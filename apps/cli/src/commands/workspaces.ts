@@ -90,23 +90,30 @@ export function cpuBudgetOption(maxCores: number): (value: string) => number {
 
 /**
  * N17: a workspace's limits and what it holds now. With a `--services`,
- * `--databases`, `--concurrent-deploys`, `--cpu` or `--memory` flag the limits
- * are set first — an instance operator's call; a flag left out keeps its value
- * and 0 removes the limit — and what is printed is the result. The CPU and
- * memory budgets are what the workspace's Docker services may hold: each
- * declared limit times the most containers the service can run.
+ * `--databases`, `--concurrent-deploys`, `--cpu`, `--memory` or
+ * `--backup-storage` flag the limits are set first — an instance operator's
+ * call; a flag left out keeps its value and 0 removes the limit — and what is
+ * printed is the result. The CPU and memory budgets are what the workspace's
+ * Docker services may hold: each declared limit times the most containers the
+ * service can run. The backup storage budget is what the completed backups of
+ * its databases occupy.
  */
 export async function workspacesLimits(
   client: NineDeployClient,
   id: string,
-  opts: { services?: number; databases?: number; concurrentDeploys?: number; cpuMilli?: number; memoryMb?: number } = {},
+  opts: { services?: number; databases?: number; concurrentDeploys?: number; cpuMilli?: number; memoryMb?: number; backupStorageMb?: number } = {},
 ): Promise<void> {
   const wsId = Number.parseInt(id, 10);
   if (Number.isNaN(wsId)) {
     throw new Error('Workspace ID must be an integer');
   }
   const setting =
-    opts.services !== undefined || opts.databases !== undefined || opts.concurrentDeploys !== undefined || opts.cpuMilli !== undefined || opts.memoryMb !== undefined;
+    opts.services !== undefined ||
+    opts.databases !== undefined ||
+    opts.concurrentDeploys !== undefined ||
+    opts.cpuMilli !== undefined ||
+    opts.memoryMb !== undefined ||
+    opts.backupStorageMb !== undefined;
   const limits = await spinner(setting ? 'Setting workspace limits' : 'Fetching workspace limits', () =>
     setting
       ? client.workspaces.limits.set(wsId, {
@@ -115,6 +122,7 @@ export async function workspacesLimits(
           ...(opts.concurrentDeploys !== undefined && { maxConcurrentDeploys: opts.concurrentDeploys }),
           ...(opts.cpuMilli !== undefined && { maxCpuMilli: opts.cpuMilli }),
           ...(opts.memoryMb !== undefined && { maxMemoryMb: opts.memoryMb }),
+          ...(opts.backupStorageMb !== undefined && { maxBackupStorageMb: opts.backupStorageMb }),
         })
       : client.workspaces.limits.get(wsId),
   );
@@ -124,6 +132,7 @@ export async function workspacesLimits(
   console.log(`  Deploys at once:   ${limits.deploys} running, limit ${ceiling(limits.maxConcurrentDeploys)}`);
   console.log(`  CPU budget:        ${budget(limits.cpuMilli, limits.maxCpuMilli, limits.cpuUndeclared, cpuText)}`);
   console.log(`  Memory budget:     ${budget(limits.memoryMb, limits.maxMemoryMb, limits.memoryUndeclared, memText)}`);
+  console.log(`  Backup storage:    ${budget(limits.backupStorageBytes / (1024 * 1024), limits.maxBackupStorageMb, 0, memText)}`);
 }
 
 /**
@@ -136,7 +145,7 @@ export async function workspacesLimits(
  */
 export async function workspacesDefaultLimits(
   client: NineDeployClient,
-  opts: { services?: number; databases?: number; concurrentDeploys?: number; cpuMilli?: number; memoryMb?: number; requireWorkspace?: boolean } = {},
+  opts: { services?: number; databases?: number; concurrentDeploys?: number; cpuMilli?: number; memoryMb?: number; backupStorageMb?: number; requireWorkspace?: boolean } = {},
 ): Promise<void> {
   const setting =
     opts.services !== undefined ||
@@ -144,6 +153,7 @@ export async function workspacesDefaultLimits(
     opts.concurrentDeploys !== undefined ||
     opts.cpuMilli !== undefined ||
     opts.memoryMb !== undefined ||
+    opts.backupStorageMb !== undefined ||
     opts.requireWorkspace !== undefined;
   const limits = await spinner(setting ? 'Setting the limits of new workspaces' : 'Fetching the limits of new workspaces', () =>
     setting
@@ -153,6 +163,7 @@ export async function workspacesDefaultLimits(
           ...(opts.concurrentDeploys !== undefined && { maxConcurrentDeploys: opts.concurrentDeploys }),
           ...(opts.cpuMilli !== undefined && { maxCpuMilli: opts.cpuMilli }),
           ...(opts.memoryMb !== undefined && { maxMemoryMb: opts.memoryMb }),
+          ...(opts.backupStorageMb !== undefined && { maxBackupStorageMb: opts.backupStorageMb }),
           ...(opts.requireWorkspace !== undefined && { requireWorkspace: opts.requireWorkspace }),
         })
       : client.workspaces.defaultLimits.get(),
@@ -163,6 +174,7 @@ export async function workspacesDefaultLimits(
   console.log(`  Deploys at once:   limit ${ceiling(limits.maxConcurrentDeploys)}`);
   console.log(`  CPU budget:        budget ${limits.maxCpuMilli > 0 ? cpuText(limits.maxCpuMilli) : 'none'}`);
   console.log(`  Memory budget:     budget ${limits.maxMemoryMb > 0 ? memText(limits.maxMemoryMb) : 'none'}`);
+  console.log(`  Backup storage:    budget ${limits.maxBackupStorageMb > 0 ? memText(limits.maxBackupStorageMb) : 'none'}`);
   // A panel older than the switch leaves the field out.
   if (limits.requireWorkspace !== undefined) {
     console.log(`  Require workspace:  ${limits.requireWorkspace ? 'on — a service in a workspace, a database in a project (operators are not bound)' : 'off'}`);

@@ -6770,9 +6770,13 @@ export const TR: Readonly<Record<string, string>> = {
   'Megabytes; 0 for no budget.': 'Megabayt; bütçe yok için 0.',
   'CPU budget': 'CPU bütçesi',
   'Memory budget': 'Bellek bütçesi',
+  'Backup storage': 'Yedek depolama',
+  'Backup storage budget': 'Yedek depolama bütçesi',
+  'Max backup storage': 'En fazla yedek depolama',
   'One service declares no limit — nothing new is added until it has one.': 'Bir servis sınır bildirmemiş — sınır bildirene kadar yeni bir şey eklenmez.',
   '{count} services declare no limit — nothing new is added until they have one.': '{count} servis sınır bildirmemiş — sınır bildirene kadar yeni bir şey eklenmez.',
   'The CPU and memory budgets count what each Docker service declares, times the most containers it can run. Compose stacks, PM2 services and databases are not counted.': 'CPU ve bellek bütçeleri her Docker servisinin bildirdiği sınırı, çalışabileceği en fazla kapsayıcı sayısıyla çarparak sayar. Compose yığınları, PM2 servisleri ve veritabanları sayılmaz.',
+  'The backup storage budget counts the completed backups of this workspace\'s databases — their dumps and the backups of their volumes. A backup over it is refused before it is taken; one already taken is never deleted.': 'Yedek depolama bütçesi bu workspace\'in veritabanlarının tamamlanmış yedeklerini sayar — dump\'larını ve hacimlerinin yedeklerini. Bütçeyi aşan bir yedek, alınmadan önce reddedilir; alınmış olan hiçbir zaman silinmez.',
   // Workspaces — outside every workspace (N17)
   'Require a workspace': 'Workspace zorunlu',
   'A service in no workspace and a database in no project are counted by no limit. On, a member makes neither: a service has to be in a workspace, a database in a project. Operators are not bound.': 'Hiçbir workspace\'te olmayan servis ve hiçbir projede olmayan veritabanı hiçbir sınırca sayılmaz. Açıkken üye hiçbirini açamaz: servis bir workspace\'te, veritabanı bir projede olmak zorundadır. Operatörler bağlı değildir.',

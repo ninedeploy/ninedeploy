@@ -1282,6 +1282,11 @@ describe('service', () => {
       expect(ok(workspaceLimitsPatch, { maxCpuMilli: 4_000, maxMemoryMb: 8_192 })).toEqual({ maxCpuMilli: 4_000, maxMemoryMb: 8_192 });
       expect(ok(workspaceLimitsPatch, { maxMemoryMb: 0 })).toEqual({ maxMemoryMb: 0 });
       ok(workspaceLimitsPatch, { maxCpuMilli: 100_000_000, maxMemoryMb: 4_194_304_000 });
+      expect(ok(workspaceLimitsPatch, { maxBackupStorageMb: 2_048 })).toEqual({ maxBackupStorageMb: 2_048 });
+      ok(workspaceLimitsPatch, { maxBackupStorageMb: 4_194_304_000 });
+      bad(workspaceLimitsPatch, { maxBackupStorageMb: 4_194_304_001 });
+      bad(workspaceLimitsPatch, { maxBackupStorageMb: -1 });
+      bad(workspaceLimitsPatch, { maxBackupStorageMb: 1.5 });
       bad(workspaceLimitsPatch, { maxServices: -1 });
       bad(workspaceLimitsPatch, { maxDatabases: 2.5 });
       bad(workspaceLimitsPatch, { maxServices: 1_000_001 });
@@ -1299,6 +1304,8 @@ describe('service', () => {
       expect(ok(workspaceDefaultLimitsPatch, { requireWorkspace: true })).toEqual({ requireWorkspace: true });
       expect(ok(workspaceDefaultLimitsPatch, { maxServices: 3, requireWorkspace: false })).toEqual({ maxServices: 3, requireWorkspace: false });
       expect(ok(workspaceDefaultLimitsPatch, { maxCpuMilli: 1_500 })).toEqual({ maxCpuMilli: 1_500 });
+      expect(ok(workspaceDefaultLimitsPatch, { maxBackupStorageMb: 512 })).toEqual({ maxBackupStorageMb: 512 });
+      bad(workspaceDefaultLimitsPatch, { maxBackupStorageMb: 4_194_304_001 });
       bad(workspaceDefaultLimitsPatch, { requireWorkspace: 'yes' });
       bad(workspaceDefaultLimitsPatch, { requireWorkspace: 1 });
       bad(workspaceDefaultLimitsPatch, { requireWorkspace: null });

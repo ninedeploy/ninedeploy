@@ -39,6 +39,8 @@ describe('CLI workspaces commands', () => {
       maxMemoryMb: 0,
       memoryMb: 0,
       memoryUndeclared: 1,
+      maxBackupStorageMb: 0,
+      backupStorageBytes: 0,
     };
 
     it('reads the limits and what the workspace holds, and says "none" for a limit of 0', async () => {
@@ -51,6 +53,7 @@ describe('CLI workspaces commands', () => {
       expect(logSpy).toHaveBeenCalledWith('  Deploys at once:   2 running, limit 2');
       expect(logSpy).toHaveBeenCalledWith('  CPU budget:        2.5 CPU held, budget 4 CPU (1 service without a limit)');
       expect(logSpy).toHaveBeenCalledWith('  Memory budget:     0 MB held, budget none (1 service without a limit)');
+      expect(logSpy).toHaveBeenCalledWith('  Backup storage:    0 MB held, budget none');
     });
 
     it('sets only the limits whose flag was given, and prints the result', async () => {
@@ -61,6 +64,13 @@ describe('CLI workspaces commands', () => {
       expect(logSpy).toHaveBeenCalledWith('  Databases:         1 held, limit 3');
       expect(logSpy).toHaveBeenCalledWith('  CPU budget:        2.5 CPU held, budget 4 CPU');
       expect(logSpy).toHaveBeenCalledWith('  Memory budget:     0 MB held, budget 8 GB (2 services without a limit)');
+    });
+
+    it('sets the backup storage budget and prints what the workspace\'s backups hold', async () => {
+      vi.mocked(fakeClient.workspaces.limits.set).mockResolvedValueOnce({ ...view, maxBackupStorageMb: 512, backupStorageBytes: 524_288_000 });
+      await workspacesLimits(fakeClient, '7', { backupStorageMb: 512 });
+      expect(fakeClient.workspaces.limits.set).toHaveBeenCalledWith(7, { maxBackupStorageMb: 512 });
+      expect(logSpy).toHaveBeenCalledWith('  Backup storage:    500 MB held, budget 512 MB');
     });
 
     it('--cpu takes cores with up to three decimals and refuses anything else', () => {
@@ -78,7 +88,7 @@ describe('CLI workspaces commands', () => {
   });
 
   describe('default-limits', () => {
-    const none = { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0, requireWorkspace: false };
+    const none = { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0, maxBackupStorageMb: 0, requireWorkspace: false };
 
     it('reads the limits a new workspace starts with, and says "none" for 0', async () => {
       vi.mocked(fakeClient.workspaces.defaultLimits.get).mockResolvedValueOnce({ ...none, maxServices: 10 });
@@ -91,6 +101,7 @@ describe('CLI workspaces commands', () => {
       expect(logSpy).toHaveBeenCalledWith('  Deploys at once:   limit none');
       expect(logSpy).toHaveBeenCalledWith('  CPU budget:        budget none');
       expect(logSpy).toHaveBeenCalledWith('  Memory budget:     budget none');
+      expect(logSpy).toHaveBeenCalledWith('  Backup storage:    budget none');
       expect(logSpy).toHaveBeenCalledWith('  Require workspace:  off');
     });
 

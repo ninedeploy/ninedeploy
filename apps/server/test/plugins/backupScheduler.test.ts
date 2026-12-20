@@ -2,6 +2,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import Fastify from 'fastify';
+import { getTableName } from 'drizzle-orm';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { backups, } from '@ninedeploy/db';
 
@@ -39,7 +40,24 @@ function makeDb(opts: {
   backupRows?: Array<{ id: number; databaseId: number; path: string; createdAt: Date }>;
   selectImpl?: () => Promise<unknown>;
 }) {
-  const select = vi.fn(() => ({ from: vi.fn(opts.selectImpl ?? (async () => opts.dbs)) }));
+  // A chainable, awaitable select — the scheduler reads with joins and where
+  // clauses (the backup budget's workspaces read included), which answer
+  // empty here: no budget in these fixtures. Only the database enumeration
+  // keeps the scripted answer.
+  const chain = (resolve: () => Promise<unknown>) => {
+    const c: Record<string, unknown> = {};
+    const link = () => c;
+    for (const m of ['innerJoin', 'leftJoin', 'where', 'limit', 'orderBy', 'groupBy']) c[m] = vi.fn(link);
+      // biome-ignore lint/suspicious/noThenProperty: intentional thenable — the fake DB query result must be awaitable by the code under test.
+    c.then = (ok: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => resolve().then(ok, rej);
+    return c;
+  };
+  const select = vi.fn(() => ({
+    from: vi.fn((table: unknown) => {
+      const name = getTableName(table as never);
+      return name === 'databases' ? chain(opts.selectImpl ?? (async () => opts.dbs)) : chain(async () => []);
+    }),
+  }));
   const insert = vi.fn(() => ({ values: vi.fn(() => ({ returning: vi.fn(async () => [{ id: 1 }]) })) }));
   const del = vi.fn(() => ({ where: vi.fn(async () => undefined) }));
   const findMany = vi.fn(async () => opts.backupRows ?? []);
@@ -406,7 +424,18 @@ describe('backup scheduler plugin', () => {
   it('skips the remote upload when the insert returns no row', async () => {
     vi.useFakeTimers();
     // insert().returning() resolves to [] — uploadBackup must not be called.
-    const select = vi.fn(() => ({ from: vi.fn(async () => [{ id: 1, slug: 'a', name: 'A', status: 'running' }]) }));
+    const select = vi.fn(() => ({
+      from: vi.fn((table: unknown) => {
+        const c: Record<string, unknown> = {};
+        const link = () => c;
+        for (const m of ['innerJoin', 'leftJoin', 'where', 'limit', 'orderBy', 'groupBy']) c[m] = vi.fn(link);
+        const databases = getTableName(table as never) === 'databases';
+      // biome-ignore lint/suspicious/noThenProperty: intentional thenable — the fake DB query result must be awaitable by the code under test.
+        c.then = (ok: (v: unknown) => unknown, rej?: (e: unknown) => unknown) =>
+          (async () => (databases ? [{ id: 1, slug: 'a', name: 'A', status: 'running' }] : []))().then(ok, rej);
+        return c;
+      }),
+    }));
     const insert = vi.fn(() => ({
       values: vi.fn(() => ({ returning: vi.fn(async () => []) })),
     }));

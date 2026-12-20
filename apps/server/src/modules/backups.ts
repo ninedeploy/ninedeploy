@@ -11,6 +11,7 @@ import { databaseRuntime, isNodeDatabase } from '../lib/databaseRuntime.js';
 import { deleteRemoteBackup, deleteRemoteBackupForRetention, fetchRemoteBackup, uploadBackup } from '../lib/backupRemote.js';
 import { findDrillById, listBackupDrills, runBackupDrill } from '../lib/backupDrill.js';
 import { assertDatabaseRole, type AuthedUser, loadDatabaseForUser, visibleDatabaseIds } from '../lib/resourceAccess.js';
+import { assertBackupRoom } from '../lib/workspaceLimits.js';
 import { badRequest, forbidden, HttpError, notFound, parseId as num } from '../lib/errors.js';
 
 function serialize(b: typeof backups.$inferSelect) {
@@ -92,6 +93,10 @@ export const databaseBackupRoutes: FastifyPluginAsync = async (app) => {
     const id = num((req.params as { id: string }).id);
     const d = await getDb(app, id, req.user!);
     await assertDatabaseRole(app.db, d, req.user!, 'admin');
+    // N17: a workspace's backup storage budget — refused before any row is
+    // written, with the figures in the message. The safety copies an upgrade
+    // or an import takes are never asked (they must not be blockable).
+    await assertBackupRoom(app.db, id);
     const ts = new Date().toISOString().replace(/[:.]/g, '-');
     const file = path.join(config.paths.backupsDir, `${d.slug}-${ts}-${randomUUID()}.dump`);
     const log = (line: string) => app.log.info({ component: 'backup' }, line);

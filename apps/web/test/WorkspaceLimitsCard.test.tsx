@@ -41,6 +41,8 @@ describe('WorkspaceLimitsCard', () => {
     maxMemoryMb: 8192,
     memoryMb: 4096,
     memoryUndeclared: 1,
+    maxBackupStorageMb: 512,
+    backupStorageBytes: 524_288_000,
   };
   const member = (isOperator: boolean) =>
     mockOf(useAuth).mockReturnValue({ user: { id: 1, email: 'me@acme.com', name: 'Me', isOperator }, loading: false } as never);
@@ -76,8 +78,10 @@ describe('WorkspaceLimitsCard', () => {
     // The budgets in cores and GB, and a service that declares no limit named under its budget.
     expect(screen.getByText('2.5 CPU of 4 CPU')).toBeInTheDocument();
     expect(screen.getByText('4 GB of 8 GB')).toBeInTheDocument();
+    expect(screen.getByText('500 MB of 512 MB')).toBeInTheDocument();
     expect(screen.getByText('One service declares no limit — nothing new is added until it has one.')).toBeInTheDocument();
     expect(screen.getByText(/The CPU and memory budgets count what each Docker service declares/)).toBeInTheDocument();
+    expect(screen.getByText(/The backup storage budget counts the completed backups/)).toBeInTheDocument();
     expect(screen.getByText('An instance operator sets these limits.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit limits' })).not.toBeInTheDocument();
   });
@@ -111,22 +115,24 @@ describe('WorkspaceLimitsCard', () => {
     const container = render();
     await screen.findByText('Workspace limits');
     const bars = container.querySelectorAll<HTMLElement>('[aria-hidden="true"] > div');
-    expect(bars).toHaveLength(4); // services, deploys and the two budgets; databases have no limit
+    expect(bars).toHaveLength(5); // services, deploys, the two budgets and the backup storage; databases have no limit
     expect(bars[0]!.style.width).toBe('100%');
     expect(bars[0]!.className).toContain('bg-rose-500');
     expect(bars[1]!.style.width).toBe('50%');
     expect(bars[2]!.style.width).toBe('62.5%');
+    expect(bars[4]!.style.width).toContain('97.65');
     cleanup();
     mockOf(api.workspaces.limits.get).mockResolvedValue({
-      ...view, maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0,
+      ...view, maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0, maxBackupStorageMb: 0,
     });
     render();
     await screen.findByText('Workspace limits');
     expect(screen.getByText('8 · no limit')).toBeInTheDocument();
+    expect(screen.getByText('500 MB · no limit')).toBeInTheDocument();
     expect(document.querySelectorAll('[aria-hidden="true"] > div')).toHaveLength(0);
   });
 
-  it('an operator edits the limits: the form sends the five values and the card shows the answer', async () => {
+  it('an operator edits the limits: the form sends the six values and the card shows the answer', async () => {
     member(true);
     mockOf(api.workspaces.limits.set).mockResolvedValue({ ...view, maxServices: 12 });
     render();
@@ -136,11 +142,12 @@ describe('WorkspaceLimitsCard', () => {
     expect(editorInput('Max deploys at once').value).toBe('2');
     expect(editorInput('Max CPU').value).toBe('4');
     expect(editorInput('Max memory').value).toBe('8192');
+    expect(editorInput('Max backup storage').value).toBe('512');
     fireEvent.change(editorInput('Max services'), { target: { value: '12' } });
     fireEvent.change(editorInput('Max CPU'), { target: { value: '0.5' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
-      expect(api.workspaces.limits.set).toHaveBeenCalledWith(1, { maxServices: 12, maxDatabases: 5, maxConcurrentDeploys: 2, maxCpuMilli: 500, maxMemoryMb: 8192 }),
+      expect(api.workspaces.limits.set).toHaveBeenCalledWith(1, { maxServices: 12, maxDatabases: 5, maxConcurrentDeploys: 2, maxCpuMilli: 500, maxMemoryMb: 8192, maxBackupStorageMb: 512 }),
     );
     await waitFor(() => expect(screen.getByText('8 of 12')).toBeInTheDocument());
     expect(toastSpy.toast).toHaveBeenCalledWith('Workspace limits saved', 'success');

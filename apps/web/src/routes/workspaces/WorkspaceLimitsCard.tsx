@@ -116,10 +116,16 @@ export function WorkspaceLimitsCard({ workspaceId }: { workspaceId: number }) {
         <Meter label={t('Deploys at once')} held={view.deploys} limit={view.maxConcurrentDeploys} running />
         <Meter label={t('CPU budget')} held={view.cpuMilli} limit={view.maxCpuMilli} format={cpuText} undeclared={view.cpuUndeclared} />
         <Meter label={t('Memory budget')} held={view.memoryMb} limit={view.maxMemoryMb} format={memText} undeclared={view.memoryUndeclared} />
+        <Meter label={t('Backup storage')} held={view.backupStorageBytes / (1024 * 1024)} limit={view.maxBackupStorageMb} format={memText} />
         <p className="text-xs text-slate-500">
           {t('How many services and databases this workspace may hold, and how many of its deploys may run at once. Ephemeral pull-request previews are not counted.')}
           <span className="block">
             {t('The CPU and memory budgets count what each Docker service declares, times the most containers it can run. Compose stacks, PM2 services and databases are not counted.')}
+          </span>
+          <span className="block">
+            {t(
+              'The backup storage budget counts the completed backups of this workspace\'s databases — their dumps and the backups of their volumes. A backup over it is refused before it is taken; one already taken is never deleted.',
+            )}
           </span>
           {!operator && <span className="block">{t('An instance operator sets these limits.')}</span>}
         </p>

@@ -157,6 +157,27 @@ describe('database backup routes', () => {
     expect(res.statusCode).toBe(404);
   });
 
+  it('N17: refuses a backup a workspace\'s storage budget has no room for, before any row is made', async () => {
+    const app = await buildTestApp({
+      db: createFakeDb({
+        findFirst: { databases: dbRow({ id: 1, slug: 'pg' }) },
+        select: {
+          // `refuseWhenNoBackupRoom`'s join, answered by table: one budgeted workspace over its budget.
+          workspaces: [{ workspaceId: 1, workspace: 'Acme', budgetMb: 100, held: 95 * 1024 * 1024 }],
+          // The estimate: the database's own row, and its newest completed backup.
+          databases: [{ volumeName: 'nd-db-pg-data', slug: 'pg' }],
+          backups: [{ size: 10 * 1024 * 1024 }],
+        },
+      }),
+    });
+    await app.register(databaseBackupRoutes);
+    const res = await app.inject({ method: 'POST', url: '/1/backups', headers: asUser() });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatchObject({ code: 'workspace_limit_reached' });
+    expect(res.json().error.message).toContain('the budget is 100 MB, its backups hold 95 MB, and the next one would be about 10 MB');
+    expect(engineMocks.backupDatabase).not.toHaveBeenCalled();
+  });
+
   it('restores a backup', async () => {
     const app = await buildTestApp({
       db: createFakeDb({

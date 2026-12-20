@@ -960,8 +960,8 @@ counted database (a preview copy is none) — so two requests racing for the
 last slot cannot both land. The worker asks `deployHold` at claim time and
 repeats `serviceHasDeployRoom` inside its claim UPDATE: a deploy over the
 limit waits in the queue, oldest first, and its log says why once. Not
-covered there: storage and backup budgets, and a resource outside every
-workspace (§16).
+covered there: a resource outside every workspace (§16), and the budgets,
+which follow.
 
 **CPU and memory budgets (N17).** A workspace's `max_cpu_milli` and
 `max_memory_mb` (0 = none) bound what its Docker services hold: each service's
@@ -982,6 +982,29 @@ service does not join a budgeted workspace and a limit is not cleared in one.
 `readWorkspaceLimits` also answers how many services declare nothing
 (`cpuUndeclared`, `memoryUndeclared`): while there is one, nothing joins or
 grows in that budget.
+
+**Backup storage budget (N17).** A workspace's `max_backup_storage_mb`
+(0 = none; migration `0141_workspace_backup_budget`) bounds what the
+completed backups of its databases occupy: their dumps, and the backups of
+their volumes — every one named `nd-db-<slug>-…`, and a database's slug is
+unique on the instance, so the prefix names exactly its volumes. A preview
+copy's backups are not counted. The rule is answered once, before a backup is
+taken (`assertBackupRoom`, `assertVolumeBackupRoom` for the volume routes):
+one writer, the scheduler, takes one backup of a database at a time, and the
+manual routes are the only concurrent ones, so the assert alone is the rule.
+The estimate is the database's newest completed backup, so the scheduled job
+answers the budget before spending minutes on a dump it would refuse, and the
+refusal lands where any failed backup lands — a `failed` row with the reason
+and `backup.schedule_failed` through the channels. A manual backup is refused
+409 `workspace_limit_reached` with the figures. A backup already taken is
+never deleted, and one taken under the budget stays even when the data grows
+past it: the next one is refused with the new total. The safety copies an
+upgrade or an import takes are never asked (blocking a safety copy on a
+budget would block the change itself), and a service volume's backups are
+charged to no workspace — the volume routes are instance-level, and an
+attached volume may serve several workspaces. Not covered: a budget on what
+services' volumes occupy (§16) — a volume's size is known only as an hourly
+sample, and nothing declares it at a join.
 
 **Workspace usage (N17, `lib/workspaceUsage.ts`).** `GET /v1/workspaces/:id/usage`
 and its `/download` answer what the services tagged into a workspace used in a
@@ -1428,11 +1451,13 @@ Work that is planned but not implemented, tracked as packages in the
 - No source maps or traces, and no kept log history for a PM2 service or a Swarm stack the recovery journal reconciles (a Docker service's generations, a Swarm service's and a Compose stack's revisions keep their last lines since December 15, 2026) — N15
 - No rotation an operator does from the credential inventory (one is withdrawn there, never re-issued by an operator), and no guidance for a credential issued outside the panel — N16
 - Workspace limits cover the counts of services and databases, the deploys
-  running at once, and the CPU and memory the Docker services declare, set
+  running at once, the CPU and memory the Docker services declare, and the
+  backup storage its databases' backups occupy, set
   per workspace by an operator and given to every new workspace; a workspace's
   usage is read and exported as CSV, and an operator can require that no
-  resource be made outside every workspace. No storage or backup budgets, and
-  no budget for a database, a compose stack or a PM2 service — N17
+  resource be made outside every workspace. No budget for what services'
+  volumes occupy (a volume's size is only an hourly sample), and no budget for
+  a database, a compose stack or a PM2 service — N17
 - Desktop installers are unsigned and Keychain sign-in is unverified on a
   real Mac; cloud provisioning is not accepted on live provider accounts — N18
 - 60 singleton settings keys are read through `lib/settings.ts` with no

@@ -8,6 +8,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import Fastify from 'fastify';
+import { getTableName } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const engineMock = vi.hoisted(() => ({ backupDatabase: vi.fn(async () => undefined) }));
@@ -46,7 +47,20 @@ function makeDb(state: { dbs: Db[]; policies: Policy[]; rows?: Row[] }) {
   const setFn = vi.fn(() => ({ where: vi.fn(async () => undefined) }));
   const update = vi.fn(() => ({ set: setFn }));
   const db = {
-    select: vi.fn(() => ({ from: vi.fn(async () => state.dbs) })),
+    select: vi.fn(() => ({
+      from: vi.fn((table: unknown) => {
+        // Chainable and awaitable: only the database enumeration answers the
+        // fixture rows; the backup budget's workspaces read answers empty.
+        const c: Record<string, unknown> = {};
+        const link = () => c;
+        for (const m of ['innerJoin', 'leftJoin', 'where', 'limit', 'orderBy', 'groupBy']) c[m] = vi.fn(link);
+        const databases = getTableName(table as never) === 'databases';
+      // biome-ignore lint/suspicious/noThenProperty: intentional thenable — the fake DB query result must be awaitable by the code under test.
+        c.then = (ok: (v: unknown) => unknown, rej?: (e: unknown) => unknown) =>
+          (async () => (databases ? state.dbs : []))().then(ok, rej);
+        return c;
+      }),
+    })),
     insert: vi.fn(() => ({ values: vi.fn(() => ({ returning: vi.fn(async () => [{ id: 1000 }]) })) })),
     delete: del,
     update,

@@ -217,6 +217,12 @@ export const workspaces = sqliteTable('workspaces', {
   // refuses a join or a change that needs more than the budget has.
   maxCpuMilli: integer('max_cpu_milli').notNull().default(0),
   maxMemoryMb: integer('max_memory_mb').notNull().default(0),
+  // ── N17: the workspace's backup storage budget in MB (0 = none). What its
+  // backups occupy is the completed size of every backup of its databases —
+  // their dumps, and the backups of their volumes (a WAL archive, an
+  // upgrade's or a standby's copy); lib/workspaceLimits.ts refuses a backup
+  // before it is taken and never deletes one already taken.
+  maxBackupStorageMb: integer('max_backup_storage_mb').notNull().default(0),
   createdAt: ts('created_at'),
   updatedAt: tsUpdatable('updated_at'),
 });

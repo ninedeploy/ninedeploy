@@ -1,4 +1,5 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import { getTableName } from 'drizzle-orm';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 interface Gate { entered: () => void; wait: Promise<void> }
 const state=vi.hoisted(()=>({calls:[] as number[],gates:new Map<string,Gate>()}));
@@ -14,7 +15,17 @@ function block(site:string){let enter!:()=>void,release!:()=>void;const reached=
 async function boot(policy=true,count=1){
  const rows=Array.from({length:count},(_,i)=>({id:i+5,name:`Fixture${i}`,slug:`fixture-${i}`,engine:'postgres',status:'running',serverId:null,createdAt:new Date(2026,10,9)}));
  const db={
-  select:()=>({from:async()=>{await waitAt('select');return rows;}}),
+  select:()=>({from:(table:unknown)=>{
+   // A chainable, awaitable select: only the database enumeration is gated
+   // ('select') and answers the fixture rows; every other read — the backup
+   // budget's workspaces read included — answers empty at once.
+   const chain:Record<string,unknown>={};const link=()=>chain;
+   for(const m of ['innerJoin','leftJoin','where','limit','orderBy','groupBy'])chain[m]=link;
+   const databases=getTableName(table as never)==='databases';
+      // biome-ignore lint/suspicious/noThenProperty: intentional thenable — the fake DB query result must be awaitable by the code under test.
+   chain.then=(ok:(v:unknown)=>unknown,rej?:(e:unknown)=>unknown)=>(async()=>{if(!databases)return[];await waitAt('select');return rows;})().then(ok,rej);
+   return chain;
+  }}),
   insert:()=>({values:()=>({returning:async()=>[{id:1}]})}),
   delete:()=>({where:async()=>undefined}),
   query:{

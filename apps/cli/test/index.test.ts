@@ -783,14 +783,14 @@ describe('workspace limits flag wiring', () => {
     expect(h.nonNegativeIntOption).toHaveBeenCalledWith(64);
   });
 
-  it('registers the two budget flags on both commands', async () => {
+  it('registers the budget flags on both commands', async () => {
     await loadIndex();
     const workspaces = findCommand('workspaces');
-    // The fake keeps the last option a command registered: the memory budget on `limits`, after the CPU one.
+    // The fake keeps the last option a command registered: the backup storage budget on `limits`, after the memory one.
     // (`default-limits` takes them too; its last option is the switch, checked below.)
     expect(workspaces.children.find((c) => c.cmdName === 'limits <id>')!.opts).toEqual({
-      flags: '--memory <mb>',
-      opts: 'Set the memory budget in megabytes (0 = no budget)',
+      flags: '--backup-storage <mb>',
+      opts: 'Set the backup storage budget in megabytes (0 = no budget)',
     });
     expect(h.nonNegativeIntOption).toHaveBeenCalledWith(4_194_304_000);
   });
@@ -1140,8 +1140,8 @@ describe('delegating actions', () => {
     await workspaces.children.find((c) => c.cmdName === 'delete <id>')!.actionFn!('1');
     expect(h.workspacesDelete).toHaveBeenCalledWith(client, '1');
     // N17: the flags are optional and each sets one limit; --cpu reaches the action already in milli-CPU (its parser) and the command as cpuMilli.
-    await workspaces.children.find((c) => c.cmdName === 'limits <id>')!.actionFn!('7', { services: 10, concurrentDeploys: 0, cpu: 500, memory: 2048 });
-    expect(h.workspacesLimits).toHaveBeenCalledWith(client, '7', { services: 10, concurrentDeploys: 0, cpuMilli: 500, memoryMb: 2048 });
+    await workspaces.children.find((c) => c.cmdName === 'limits <id>')!.actionFn!('7', { services: 10, concurrentDeploys: 0, cpu: 500, memory: 2048, backupStorage: 512 });
+    expect(h.workspacesLimits).toHaveBeenCalledWith(client, '7', { services: 10, concurrentDeploys: 0, cpuMilli: 500, memoryMb: 2048, backupStorageMb: 512 });
     await workspaces.children.find((c) => c.cmdName === 'usage <id>')!.actionFn!('7', { days: 7, csv: true });
     expect(h.workspacesUsage).toHaveBeenCalledWith(client, '7', { days: 7, csv: true });
     await workspaces.children.find((c) => c.cmdName === 'default-limits')!.actionFn!({ services: 10 });

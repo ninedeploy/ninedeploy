@@ -17,6 +17,7 @@ import { listManagedVolumeNames, resolveVolumeOwnerWithSharing } from '../lib/in
 import { uploadBackup, fetchRemoteBackup, deleteRemoteBackupForRetention } from '../lib/backupRemote.js';
 import { MAX_REPLICAS, replicaNames } from '../engine/dockerNames.js';
 import { assertMayUseHostPrivilege } from '../lib/hostPrivilege.js';
+import { assertVolumeBackupRoom } from '../lib/workspaceLimits.js';
 // ── 0.16 T5 node volumes ──
 import { assertNodeCapability, capabilityRefusal, nodeLabel } from '../lib/agentCapabilities.js';
 import { agentOp, agentTransportSealed } from '../lib/agentClient.js';
@@ -231,6 +232,10 @@ export const volumeBackupRoutes: FastifyPluginAsync = async (app) => {
     // Auth-only call: the volume's owning services no longer land on the
     // backup row (scope='volumes' rows carry volumeName only — see insert).
     await authorizeVolume(app, req.user!, name, true);
+    // N17: a database volume's backups are charged to its workspace's backup
+    // storage budget — refused before anything is taken. A service volume's
+    // backups are charged to no workspace and never refused here.
+    await assertVolumeBackupRoom(app.db, name);
     // The volume is expected to be on this host; the auth helper already
     // verified. Defensive double-check (volumeExists makes a fresh docker
     // call, so it's the only one that can be wrong by now).
@@ -515,6 +520,16 @@ export async function backupServiceVolumes(
       failed++;
       continue;
     }
+    // N17: a database volume's backups are charged to its workspace's backup
+    // storage budget — the sweep reports the refusal like any other failed
+    // volume and goes on with the rest.
+    try {
+      await assertVolumeBackupRoom(app.db, name);
+    } catch (err) {
+      log(`Scheduled backup of ${name} refused: ${err instanceof Error ? err.message : String(err)}`);
+      failed++;
+      continue;
+    }
     const scheduledLabel = `schedule-${new Date().toISOString().slice(0, 10)}`;
     const { file } = newBackupFile(name, scheduledLabel);
     const [row] = await app.db
@@ -554,6 +569,9 @@ async function backupVolumeOnNode(
   log: (line: string) => void,
   userId: number | null,
 ): Promise<typeof backups.$inferSelect> {
+  // N17: a database volume's backups are charged to its workspace's backup
+  // storage budget — refused before a row exists or anything is sent.
+  await assertVolumeBackupRoom(app.db, name);
   // Refused before a row exists or anything but `agent.ping` is sent.
   await assertNodeCapability(app.db, serverId, { cap: [...NODE_STREAM_CAPS], feature: 'export a volume', sealedRequired: true });
   const { file } = newBackupFile(name, label);

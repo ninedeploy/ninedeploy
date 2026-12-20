@@ -1006,8 +1006,9 @@ workspaces.command('create <name>').description('Create a new workspace')
 workspaces.command('delete <id>').description('Delete a workspace').action((id: string) => workspacesDelete(getClient(), id));
 // N17: read with no flag; each flag sets that limit (0 = none). Setting is an instance operator's call.
 // --cpu takes cores (up to three decimals) and --memory megabytes: what the workspace's Docker services may hold.
+// --backup-storage takes megabytes: what the completed backups of the workspace's databases occupy.
 /** The flags both limits commands take; a flag left out is left out here too. */
-type LimitFlags = { services?: number; databases?: number; concurrentDeploys?: number; cpu?: number; memory?: number };
+type LimitFlags = { services?: number; databases?: number; concurrentDeploys?: number; cpu?: number; memory?: number; backupStorage?: number };
 /** `--cpu` is given in cores; the commands hand the API milli-CPU. */
 const limitFlags = (opts: LimitFlags) => ({
   ...(opts.services !== undefined && { services: opts.services }),
@@ -1015,17 +1016,19 @@ const limitFlags = (opts: LimitFlags) => ({
   ...(opts.concurrentDeploys !== undefined && { concurrentDeploys: opts.concurrentDeploys }),
   ...(opts.cpu !== undefined && { cpuMilli: opts.cpu }),
   ...(opts.memory !== undefined && { memoryMb: opts.memory }),
+  ...(opts.backupStorage !== undefined && { backupStorageMb: opts.backupStorage }),
 });
 type SwitchFlags = { requireWorkspace?: boolean; allowNoWorkspace?: boolean };
 /** `--require-workspace` turns the switch on and `--allow-no-workspace` off; with neither the command only reads. */
 const switchFlag = (opts: SwitchFlags): { requireWorkspace?: boolean } =>
   opts.requireWorkspace ? { requireWorkspace: true } : opts.allowNoWorkspace ? { requireWorkspace: false } : {};
-workspaces.command('limits <id>').description('Show a workspace\'s limits and what it holds now (services, databases, deploys at once, CPU and memory budgets)')
+workspaces.command('limits <id>').description('Show a workspace\'s limits and what it holds now (services, databases, deploys at once, CPU, memory and backup storage budgets)')
   .option('--services <n>', 'Set the service limit (0 = no limit)', nonNegativeIntOption(1_000_000))
   .option('--databases <n>', 'Set the database limit (0 = no limit)', nonNegativeIntOption(1_000_000))
   .option('--concurrent-deploys <n>', 'Set how many of its deploys may run at once (0 = no limit)', nonNegativeIntOption(64))
   .option('--cpu <cores>', 'Set the CPU budget in cores, up to three decimals (0 = no budget); each service\'s limit times its replicas is charged', cpuBudgetOption(100_000))
   .option('--memory <mb>', 'Set the memory budget in megabytes (0 = no budget)', nonNegativeIntOption(4_194_304_000))
+  .option('--backup-storage <mb>', 'Set the backup storage budget in megabytes (0 = no budget)', nonNegativeIntOption(4_194_304_000))
   .action((id: string, opts: LimitFlags) => workspacesLimits(getClient(), id, limitFlags(opts)));
   // N17: what a new workspace starts with; each flag sets that default (0 = none), and no workspace that exists changes.
 workspaces.command('default-limits').description('Show the limits every new workspace starts with, and set them with a flag')
@@ -1034,6 +1037,7 @@ workspaces.command('default-limits').description('Show the limits every new work
   .option('--concurrent-deploys <n>', 'Set how many of a new workspace\'s deploys may run at once (0 = no limit)', nonNegativeIntOption(64))
   .option('--cpu <cores>', 'Set the CPU budget of new workspaces in cores, up to three decimals (0 = no budget)', cpuBudgetOption(100_000))
   .option('--memory <mb>', 'Set the memory budget of new workspaces in megabytes (0 = no budget)', nonNegativeIntOption(4_194_304_000))
+  .option('--backup-storage <mb>', 'Set the backup storage budget of new workspaces in megabytes (0 = no budget)', nonNegativeIntOption(4_194_304_000))
   .option('--require-workspace', 'Require a service to be in a workspace and a database in a project, for callers who are not operators')
   .option('--allow-no-workspace', 'Allow a resource outside every workspace again')
   .action((opts: LimitFlags & SwitchFlags) => workspacesDefaultLimits(getClient(), { ...limitFlags(opts), ...switchFlag(opts) }));

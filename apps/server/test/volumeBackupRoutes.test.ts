@@ -185,6 +185,31 @@ describe('volume backup routes', () => {
     );
   });
 
+  it('N17: refuses a backup of a database volume its workspace storage budget is full of, and never asks a service volume', async () => {
+    inventoryMocks.listManagedVolumeNames.mockResolvedValue([VOLUME, 'nd-db-orders-data']);
+    const app = await appWith({
+      select: {
+        // `assertVolumeBackupRoom`: the volume names database 7; the workspace
+        // behind it is over its budget with a 95 MB dump, and the estimate is
+        // 10 MB — the two reads of `databases` answer the same rows.
+        databases: [{ id: 7, volumeName: 'nd-db-orders-data', slug: 'orders' }],
+        workspaces: [{ workspaceId: 1, workspace: 'Acme', budgetMb: 100, held: 95 * 1024 * 1024 }],
+        backups: [{ size: 10 * 1024 * 1024 }],
+      },
+    });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/volumes/nd-db-orders-data/backups',
+      headers: { ...asUser(), 'content-type': 'application/json' },
+      payload: {},
+    });
+    if (res.statusCode !== 409) console.log('BODY:', res.statusCode, res.payload.slice(0, 500));
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatchObject({ code: 'workspace_limit_reached' });
+    expect(res.json().error.message).toContain('the budget is 100 MB, its backups hold 95 MB, and the next one would be about 10 MB');
+    expect(engineMocks.backupVolume).not.toHaveBeenCalled();
+  });
+
   it('names the file without a label when none is given', async () => {
     const app = await appWith({
       insert: { backups: [backupRow({ id: 21 })] },

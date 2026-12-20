@@ -1,5 +1,5 @@
-import { and, eq, gt, inArray, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
-import { projects, serviceWorkspaces, services, workspaces, type DB, type Service } from '@ninedeploy/db';
+import { and, desc, eq, gt, inArray, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
+import { backups, databases, projects, serviceWorkspaces, services, workspaces, type DB, type Service } from '@ninedeploy/db';
 import type { WorkspaceDefaultLimits, WorkspaceLimits } from '@ninedeploy/schemas';
 import { MAX_REPLICAS } from '../engine/dockerNames.js';
 import { HttpError } from './errors.js';
@@ -20,7 +20,10 @@ import { runtimeReplicaCounts } from './runtimeReplicaCounts.js';
  *   • databases — the databases filed in its projects;
  *   • deploys — the `building` / `deploying` deploys of its services;
  *   • CPU and memory — what each Docker service holds against a budget: its
- *     declared limit times the most containers it can run at once.
+ *     declared limit times the most containers it can run at once;
+ *   • backup storage — what the completed backups of its databases occupy
+ *     against a budget: their dumps, and the backups of their volumes. A
+ *     backup is refused before it is taken, never deleted after.
  * An ephemeral PR preview, and the database copies made for one, are copies
  * of resources already counted, capped by their parent's preview limit: they
  * are neither counted nor refused. A resource outside every workspace (an
@@ -31,7 +34,9 @@ import { runtimeReplicaCounts } from './runtimeReplicaCounts.js';
  * is made or changed and names the workspace; the `*Fits*` fragments repeat
  * the rule inside the INSERT or UPDATE that takes the resource, where
  * SQLite's single writer makes it binding when two requests race for the
- * last of a limit.
+ * last of a limit. The backup budget is the exception: one writer (the
+ * scheduler, one backup of a database at a time) plus a manual route, so the
+ * assert alone is the rule.
  */
 
 export const WORKSPACE_LIMIT_CODE = 'workspace_limit_reached';
@@ -537,6 +542,111 @@ export async function chargeChangeGuard(
 export const racedBudget = (): HttpError =>
   new HttpError(409, WORKSPACE_LIMIT_CODE, 'A workspace this service is in received a CPU or memory budget just now and has no room for this. Try again, or ask an operator to raise the budget.');
 
+// ── backup storage budget ──────────────────────────────────────────────────
+
+/**
+ * What the workspace's backups occupy, in bytes: the completed backups of its
+ * databases — their dumps, and the backups of their volumes (the main volume,
+ * a WAL archive, an upgrade's or a standby's copy: every one is named
+ * `nd-db-<slug>-…`, and a database's slug is unique on the instance, so the
+ * prefix names exactly its volumes). A preview copy's backups are not
+ * counted, as the copy itself is not. A backup whose resource the workspace
+ * cannot see — a service volume, a resource outside every workspace — is
+ * charged to none.
+ */
+const backupHeld = (workspace: number | SQLWrapper): SQL<number> =>
+  sql`(select coalesce(sum(b.size_bytes), 0) from backups as b
+    where b.status = 'completed' and exists (select 1 from databases as d
+      join projects as p on p.id = d.project_id
+      where p.workspace_id = ${workspace} and d.preview_copy_of is null
+        and (b.database_id = d.id or (b.volume_name is not null and b.volume_name like 'nd-db-' || d.slug || '-%'))))`;
+
+/** The database whose volume `name` is — the main volume, or one of its derived ones (a WAL archive, an upgrade's or a standby's copy): the rule `backupHeld` counts by. */
+async function databaseIdOfVolume(db: Pick<DB, 'select'>, name: string): Promise<number | null> {
+  const rows = await db
+    .select({ id: databases.id })
+    .from(databases)
+    .where(or(eq(databases.volumeName, name), sql`${name} like 'nd-db-' || ${databases.slug} || '-%'`))
+    .limit(1);
+  const id = rows[0]?.id;
+  return typeof id === 'number' ? id : null;
+}
+
+/** The database's last completed backup — its dumps and its volumes' backups — as the estimate of the next one. 0 when there is none: a first backup is never refused for size. */
+async function backupEstimateBytes(db: Pick<DB, 'select'>, databaseId: number): Promise<number> {
+  const own = await db
+    .select({ volumeName: databases.volumeName, slug: databases.slug })
+    .from(databases)
+    .where(eq(databases.id, databaseId))
+    .limit(1);
+  const volume = own[0];
+  // A test double answers a SELECT by table, not by projection: without the slug the rule cannot be written, and no estimate is the safe answer.
+  if (!volume || typeof volume.slug !== 'string') return 0;
+  const ofThisDatabase = [eq(backups.databaseId, databaseId), sql`${backups.volumeName} like 'nd-db-' || ${volume.slug} || '-%'`];
+  if (volume.volumeName != null) ofThisDatabase.splice(1, 0, eq(backups.volumeName, volume.volumeName));
+  const rows = await db
+    .select({ size: backups.sizeBytes })
+    .from(backups)
+    .where(and(eq(backups.status, 'completed'), or(...ofThisDatabase)))
+    .orderBy(desc(backups.createdAt))
+    .limit(1);
+  // A test double answers a SELECT without its WHERE clause; its rows may not be numbers.
+  const size = rows[0]?.size;
+  return typeof size === 'number' && Number.isFinite(size) ? size : 0;
+}
+
+const MB_BYTES = 1024 * 1024;
+/** MB with at most two decimals: a held sum is a byte total, and the message is for reading. */
+const mbTextOf = (bytes: number): string => mbText(Math.round((bytes / MB_BYTES) * 100) / 100);
+
+async function refuseWhenNoBackupRoom(db: Pick<DB, 'select'>, databaseId: number): Promise<void> {
+  const rows = await db
+    .select({ workspaceId: workspaces.id, workspace: workspaces.name, budgetMb: workspaces.maxBackupStorageMb, held: backupHeld(WORKSPACE_ID) })
+    .from(workspaces)
+    .innerJoin(projects, eq(projects.workspaceId, workspaces.id))
+    .innerJoin(databases, eq(databases.projectId, projects.id))
+    .where(and(eq(databases.id, databaseId), gt(workspaces.maxBackupStorageMb, 0)));
+  const budgeted = rows.filter((row) => Number(row.budgetMb) > 0);
+  if (budgeted.length === 0) return;
+  const estimate = await backupEstimateBytes(db, databaseId);
+  for (const row of budgeted) {
+    const heldBytes = Number(row.held);
+    if (heldBytes + estimate <= Number(row.budgetMb) * MB_BYTES) continue;
+    throw new HttpError(
+      409,
+      WORKSPACE_LIMIT_CODE,
+      `Workspace "${row.workspace}" has no room for this backup in its storage budget: the budget is ${mbText(Number(row.budgetMb))}, its backups hold ${mbTextOf(heldBytes)}, and the next one would be about ${mbTextOf(estimate)}. Delete a backup, shorten its retention, or ask an operator to raise the budget.`,
+    );
+  }
+}
+
+/**
+ * N17: the workspace's backup storage budget, answered before a backup of the
+ * database is taken. A refusal never deletes a backup already taken, and one
+ * already taken stays even when it overshoots (the data grew between
+ * backups): the next one is refused with the new total. The estimate is the
+ * database's last completed backup, so a scheduled backup never spends
+ * minutes on a dump the budget will refuse. Never asked of a safety copy an
+ * upgrade or an import takes of a database it is changing — blocking a
+ * safety copy on a budget would block the change itself.
+ */
+export async function assertBackupRoom(db: Pick<DB, 'select'>, databaseId: number): Promise<void> {
+  await refuseWhenNoBackupRoom(db, databaseId);
+}
+
+/**
+ * The same rule for a backup taken of a volume: only a database's volume is
+ * counted (its main volume, or one of its derived ones), so only those are
+ * judged. A service volume's backups are charged to no workspace — the
+ * volume routes are instance-level, and an attached volume may serve
+ * several workspaces at once.
+ */
+export async function assertVolumeBackupRoom(db: Pick<DB, 'select'>, volumeName: string): Promise<void> {
+  const databaseId = await databaseIdOfVolume(db, volumeName);
+  if (databaseId == null) return;
+  await refuseWhenNoBackupRoom(db, databaseId);
+}
+
 // ── deploys running at once ─────────────────────────────────────────────────
 
 export interface WorkspaceDeployHold {
@@ -592,6 +702,7 @@ export async function readWorkspaceLimits(db: Pick<DB, 'select'>,workspaceId: nu
       maxConcurrentDeploys: workspaces.maxConcurrentDeploys,
       maxCpuMilli: workspaces.maxCpuMilli,
       maxMemoryMb: workspaces.maxMemoryMb,
+      maxBackupStorageMb: workspaces.maxBackupStorageMb,
       services: serviceCount(WORKSPACE_ID),
       databases: databaseCount(WORKSPACE_ID),
       deploys: runningDeployCount(WORKSPACE_ID),
@@ -599,6 +710,7 @@ export async function readWorkspaceLimits(db: Pick<DB, 'select'>,workspaceId: nu
       memoryMb: heldSum(WORKSPACE_ID, EXCLUDE_NONE, 'mem'),
       cpuUndeclared: undeclaredCount(WORKSPACE_ID, EXCLUDE_NONE, 'cpu'),
       memoryUndeclared: undeclaredCount(WORKSPACE_ID, EXCLUDE_NONE, 'mem'),
+      backupStorageBytes: backupHeld(WORKSPACE_ID),
     })
     .from(workspaces)
     .where(eq(workspaces.id, workspaceId));
@@ -611,6 +723,7 @@ export async function readWorkspaceLimits(db: Pick<DB, 'select'>,workspaceId: nu
     maxConcurrentDeploys: row.maxConcurrentDeploys,
     maxCpuMilli: row.maxCpuMilli,
     maxMemoryMb: row.maxMemoryMb,
+    maxBackupStorageMb: row.maxBackupStorageMb,
     services: Number(row.services),
     databases: Number(row.databases),
     deploys: Number(row.deploys),
@@ -618,6 +731,7 @@ export async function readWorkspaceLimits(db: Pick<DB, 'select'>,workspaceId: nu
     memoryMb: Number(row.memoryMb),
     cpuUndeclared: Number(row.cpuUndeclared),
     memoryUndeclared: Number(row.memoryUndeclared),
+    backupStorageBytes: Number(row.backupStorageBytes),
   };
 };
 
@@ -648,6 +762,7 @@ export async function readWorkspaceDefaultLimits(db: Pick<DB, 'query'>): Promise
     maxConcurrentDeploys: count(stored.maxConcurrentDeploys, DEPLOYS_MAX),
     maxCpuMilli: count(stored.maxCpuMilli, CPU_BUDGET_MAX),
     maxMemoryMb: count(stored.maxMemoryMb, MEMORY_BUDGET_MAX),
+    maxBackupStorageMb: count(stored.maxBackupStorageMb, MEMORY_BUDGET_MAX),
     // Only a stored `true` requires: a row written before the flag is off.
     requireWorkspace: stored.requireWorkspace === true,
   };
@@ -668,6 +783,7 @@ export function defaultLimitColumns(limits: WorkspaceDefaultLimits): Partial<Wor
     ...(limits.maxConcurrentDeploys > 0 && { maxConcurrentDeploys: limits.maxConcurrentDeploys }),
     ...(limits.maxCpuMilli > 0 && { maxCpuMilli: limits.maxCpuMilli }),
     ...(limits.maxMemoryMb > 0 && { maxMemoryMb: limits.maxMemoryMb }),
+    ...(limits.maxBackupStorageMb > 0 && { maxBackupStorageMb: limits.maxBackupStorageMb }),
   };
 }
 

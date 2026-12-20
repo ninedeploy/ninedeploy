@@ -10,6 +10,7 @@ import { databaseRuntime } from '../lib/databaseRuntime.js';
 import { deleteRemoteBackupForRetention, uploadBackup } from '../lib/backupRemote.js';
 import { replicateBackup } from '../lib/backupReplicas.js';
 import { audit } from '../lib/audit.js';
+import { assertBackupRoom } from '../lib/workspaceLimits.js';
 import { backupPolicyEvents, cronPeriodMs, loadBackupPolicies, planRetention } from '../lib/backupPolicy.js';
 
 /** Built-in retention for a database without a backup policy (0.12). */
@@ -148,6 +149,12 @@ export default fp(
       // node (backups.server_id; NULL = the panel host, as every 0.15 row).
       const onNode = d.serverId != null ? { serverId: d.serverId } : {};
       try {
+        // N17: a workspace's backup storage budget — answered before the dump
+        // (the estimate is the last completed backup, so no minutes are spent
+        // on a dump the budget refuses). A refusal lands in the catch below,
+        // which records the failed row and tells the channels why backups
+        // stopped.
+        await assertBackupRoom(fastify.db, d.id);
         await databaseRuntime(fastify.db, d).backup(file, log);
         const [row] = await fastify.db
           .insert(backups)

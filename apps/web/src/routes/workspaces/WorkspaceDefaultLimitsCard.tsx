@@ -79,6 +79,7 @@ export function WorkspaceDefaultLimitsCard() {
           <Ceiling label={t('Deploys at once')} max={view.maxConcurrentDeploys} />
           <Ceiling label={t('CPU budget')} max={view.maxCpuMilli} text={cpuText} />
           <Ceiling label={t('Memory budget')} max={view.maxMemoryMb} text={memText} />
+          <Ceiling label={t('Backup storage budget')} max={view.maxBackupStorageMb} text={memText} />
         </dl>
         <p className="text-xs text-slate-500">
           {t('Every workspace made from now on starts with these limits, the personal one of a new sign-in included. Workspaces that exist keep their own.')}
