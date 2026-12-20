@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.24.0",
+    "date": "2026-12-20",
+    "title": "Workspace limits, budgets and a billing export for agencies; the observability set — past-deployment logs, source-mapped errors, OTLP deploy traces; and a network of its own for every service and project, on the panel host and on nodes",
+    "changes": [
+      "An operator gives a workspace limits — the services it holds, the databases in its projects, how many of its deploys run at once, and the CPU and memory its Docker services may hold — and every member sees them: **Workspaces → Workspace limits**, `ninedeploy workspaces limits <id>`.",
+      "What a workspace used — CPU, memory, disk, egress, requests and deploys per service — is on its Workspaces page, with a CSV an agency bills by: **Workspaces → Usage → Export CSV**, `ninedeploy workspaces usage <id> --csv`.",
+      "New workspaces start with limits an operator sets once — so making a new one is no way around them — and one switch makes every new resource belong to a workspace: **Workspaces → New workspaces**, `ninedeploy workspaces default-limits`.",
+      "An instance operator gives a workspace limits — the services it holds, the databases in its projects, how many of its deploys run at once, the CPU and memory its services and databases declare, and the storage its backups occupy — and every member sees them on the Workspaces page with what the workspace holds against each (`GET /v1/workspaces/:id/limits`, `ninedeploy workspaces limits`). The limits every new workspace starts with are set once (**Workspaces → New workspaces**), and one switch can require every resource to belong to a workspace. A workspace's usage per service is on its page with a CSV an agency bills by (`ninedeploy workspaces usage <id> --csv`). A join, a create or a deploy over a limit is refused 409 `workspace_limit_reached` with the figures; a deploy over the concurrent-deploy limit waits in the queue and its log says why.",
+      "Deployment observability: the last lines of a replaced generation are kept beside its build log and read on the service page (**Runtime logs → Deployment**, `GET /v1/services/:id/logs?deployment=<id>`, `ninedeploy services logs <id> --deployment <id>`) for Docker services on the panel host and on nodes, Swarm services and Compose stacks. A log destination that starts failing, or a capture that pauses, says why on its card, in `ninedeploy log-drains queue` and through the `logdrain.*` events (PagerDuty and Opsgenie open and close one incident each). A release's source maps can be uploaded (`ninedeploy services source-maps <id> <files…> --release <sha>`), and error stacks are rewritten at read. The metrics collector also exports OTLP/HTTP JSON deploy traces.",
+      "Network isolation: on a node every Docker service now starts on its own bridge (as on the panel host), and a project whose **Private network** is on joins its services — on the panel host and on nodes — to the project's own bridge, so its services reach each other as `http://<service slug>:<port>` and nothing else does. The node joins take an agent 0.24.0 or newer; after a node service's next deploy it is no longer reachable by container name from the node's other services. Databases take CPU and memory limits at creation and are charged to their workspace's budgets. Migrations 0137–0141 all default to 0 or off: nothing is enforced until an operator sets a limit."
+    ]
+  },
+  {
     "version": "0.23.0",
     "date": "2026-12-14",
     "title": "Every credential the panel issued in one list, each revocable from it, a metrics-only token for Prometheus, and a faster proxy render",

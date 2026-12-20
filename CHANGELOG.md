@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-20
+
 **Highlights**
 
 - An operator gives a workspace limits — the services it holds, the databases in its projects, how many of its deploys run at once, and the CPU and memory its Docker services may hold — and every member sees them: **Workspaces → Workspace limits**, `ninedeploy workspaces limits <id>`.

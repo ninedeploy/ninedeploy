@@ -1,6 +1,6 @@
 # CLI command reference
 
-Every command of the `ninedeploy` CLI at version **0.23.0**, generated from the CLI's own `--help` output by `scripts/generate-cli-reference.mjs`. Each entry gives the usage line, the description and the options exactly as the CLI prints them. For sign-in, configuration, examples and the SDK and MCP references, see [API, MCP, CLI and SDK](AI_MCP_CLI.md).
+Every command of the `ninedeploy` CLI at version **0.24.0**, generated from the CLI's own `--help` output by `scripts/generate-cli-reference.mjs`. Each entry gives the usage line, the description and the options exactly as the CLI prints them. For sign-in, configuration, examples and the SDK and MCP references, see [API, MCP, CLI and SDK](AI_MCP_CLI.md).
 
 The same text is available in a terminal with `ninedeploy <command> --help` or `ninedeploy <command> <subcommand> --help`.
 
@@ -190,6 +190,18 @@ View runtime container logs (the newest lines), or those kept of a past deployme
 | `--grep <text>` | Only lines containing this text (case-insensitive) |
 | `--deployment <id>` | Read the runtime logs kept of this past deployment (not the running container) |
 
+### `services source-maps`
+
+```
+ninedeploy services source-maps [options] <id> [files...]
+```
+
+List the releases that have source maps, or upload a build's .map files for one release (the commit SHA the SDK events name)
+
+| Option | Description |
+|---|---|
+| `--release <sha>` | The commit SHA the SDK events name |
+
 ### `services stop`
 
 ```
@@ -375,7 +387,7 @@ Create a database (interactive)
 | Option | Description |
 |---|---|
 | `--server <id>` | Run it on this node (operator; fixed for its life) |
-| `--cpu <cores>` | Declare the CPU limit in cores, up to three decimals (a budgeted workspace charges it; without one the database is refused there) |
+| `--cpu <cores>` | Declare the CPU limit in cores, up to three decimals (a budgeted workspace charges it) |
 | `--memory <mb>` | Declare the memory limit in megabytes |
 
 ### `databases pgbouncer`
@@ -1749,7 +1761,7 @@ Delete a workspace
 ninedeploy workspaces limits [options] <id>
 ```
 
-Show a workspace's limits and what it holds now (services, databases, deploys at once, CPU and memory budgets)
+Show a workspace's limits and what it holds now (services, databases, deploys at once, CPU, memory and backup storage budgets)
 
 | Option | Description |
 |---|---|
