@@ -45,15 +45,27 @@ export async function credentialsList(
   }
   const filter = { kind: opts.kind as CredentialKind | undefined, state: opts.state as CredentialState | undefined };
   try {
-    const { credentials, summary } = await (opts.json
+    const { credentials, summary, external } = await (opts.json
       ? client.credentials.list(filter)
       : spinner('Loading credentials', () => client.credentials.list(filter)));
     if (opts.json) {
-      console.log(JSON.stringify({ credentials, summary }, null, 2));
+      console.log(JSON.stringify({ credentials, summary, external }, null, 2));
       return;
     }
     header('Credentials');
     info(`${summary.total} in total: ${summary.active} active, ${summary.expired} expired, ${summary.revoked} revoked, ${summary.pending} pending`);
+    // N16: credentials that live outside the panel — printed whatever the filter matched,
+    // because the operator rotating keys wants them beside the inventory whatever it shows.
+    if (external.length > 0) {
+      info('Credentials that live outside the panel (the panel cannot see or revoke these):');
+      for (const g of external) {
+        console.log(`  ${c.bold(g.title)}`);
+        console.log(`    ${c.dim(g.lives)}`);
+        console.log(`    ${c.dim('Rotation:')} ${g.rotation}`);
+        console.log(`    ${c.dim('Note:')} ${g.caveat}`);
+      }
+      console.log();
+    }
     if (credentials.length === 0) {
       info('None match. Drop --kind or --state to see every credential.');
       return;

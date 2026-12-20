@@ -147,9 +147,29 @@ export const credentialListQuery = z.object({
 });
 export type CredentialListQuery = z.infer<typeof credentialListQuery>;
 
+/** One entry of the outside-the-panel guidance (N16). */
+export const credentialExternal = z.object({
+  id: z.string().min(1),
+  title: z.string(),
+  /** Where the credential lives and what the panel uses it for. */
+  lives: z.string(),
+  /** How its rotation starts. */
+  rotation: z.string(),
+  /** What breaks, or stays readable, until every place is rotated. */
+  caveat: z.string(),
+});
+export type CredentialExternal = z.infer<typeof credentialExternal>;
+
 export const credentialInventory = z.object({
   /** The credentials that pass the filter: by kind, then newest first. */
   credentials: z.array(credentialView),
   summary: credentialSummary,
+  /**
+   * N16: credentials the panel did not issue and cannot see or revoke, with
+   * where each lives and how its rotation starts. The panel's operation
+   * depends on them (image pulls, checkouts, node maintenance, off-site
+   * backups), so an operator rotating keys finds them beside the inventory.
+   */
+  external: z.array(credentialExternal),
 });
 export type CredentialInventory = z.infer<typeof credentialInventory>;

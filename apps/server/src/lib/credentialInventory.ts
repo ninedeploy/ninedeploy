@@ -2,6 +2,7 @@ import { eq, inArray, isNotNull, like, or } from 'drizzle-orm';
 import { apiTokens, ciRunners, scimTokens, servers, services, settings, users, workspaces, type DB } from '@ninedeploy/db';
 import {
   credentialKinds,
+  type CredentialExternal,
   type CredentialInventory,
   type CredentialListQuery,
   type CredentialState,
@@ -363,6 +364,47 @@ async function settingViews(db: DB, now: number): Promise<Stored[]> {
   return out;
 }
 
+/**
+ * N16: credentials that live outside the panel — the panel did not issue
+ * them, cannot see them and cannot revoke them, but its operation depends on
+ * them. Static entries: they exist per deployment (the host's Docker login,
+ * the checkout's stored git credentials, the operator's node SSH keys, the
+ * backup provider's keys), so nothing in the database answers for them; the
+ * inventory carries the guidance so an operator rotating keys finds them
+ * beside the secrets the panel does list.
+ */
+/** The four outside-the-panel entries, exported so tests compare against exactly what the inventory answers. */
+export const EXTERNAL_GUIDANCE: CredentialExternal[] = [
+  {
+    id: 'docker_registry_login',
+    title: "The hosts' Docker registry login",
+    lives: "In the Docker daemon's credential store on the panel host and on every node — whatever `docker login` saved there. Image pulls of private images use it; the panel never sees the credential.",
+    rotation: '`docker login` again on each host, as the puller user.',
+    caveat: 'Until every host is logged in again, pulls of private images fail there; public images are unaffected.',
+  },
+  {
+    id: 'git_host_credentials',
+    title: 'Git credentials stored on build hosts',
+    lives: "In the git credential store of the user a checkout runs as, on the host that builds — entries a checkout may have left (or that you added for private repositories). The panel's own source tokens are in the inventory; the host's stored copies are not.",
+    rotation: "Rotate the source's token in the panel, and remove the host's stored entry (`git credential reject`), or replace it with your own.",
+    caveat: 'A stale stored entry keeps working for private checkouts even after the panel-side token was rotated.',
+  },
+  {
+    id: 'node_ssh_keys',
+    title: 'Your SSH keys for the nodes',
+    lives: "Wherever you keep them — the agent does not use SSH; this is your own path onto a node for maintenance. The panel cannot list or revoke these.",
+    rotation: "On each node's `authorized_keys`, or in your own key management; then use the new key.",
+    caveat: 'A removed key that is still loaded in an open session keeps working until that session ends.',
+  },
+  {
+    id: 'backup_provider_keys',
+    title: 'Off-site backup destination keys',
+    lives: 'At your S3 provider; the panel stores the endpoint and key id/secret encrypted in its own database. The provider issued the key — the inventory does not track it.',
+    rotation: "At the provider's console, then update the destination under Settings → Backups.",
+    caveat: 'Off-site copies already uploaded stay readable with the old key until they are re-uploaded or the provider disables it.',
+  },
+];
+
 /** Every credential on the instance, by kind, then newest first. */
 export async function listCredentials(db: DB, query: CredentialListQuery = {}, now = new Date()): Promise<CredentialInventory> {
   const at = now.getTime();
@@ -392,5 +434,5 @@ export async function listCredentials(db: DB, query: CredentialListQuery = {}, n
         (b.createdAt ?? '').localeCompare(a.createdAt ?? '') ||
         b.id - a.id,
     );
-  return { credentials, summary };
+  return { credentials, summary, external: EXTERNAL_GUIDANCE };
 }

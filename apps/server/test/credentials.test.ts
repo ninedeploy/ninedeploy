@@ -1,9 +1,9 @@
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiTokens, auditLog, ciRunners, createDb, runMigrations, scimTokens, servers, services, settings, users, workspaces, type DB } from '@ninedeploy/db';
-import { credentialInventory, credentialRevoked } from '@ninedeploy/schemas';
+import { credentialExternal as CredentialExternal, credentialInventory, credentialRevoked } from '@ninedeploy/schemas';
 import { encrypt } from '../src/lib/crypto.js';
-import { listCredentials } from '../src/lib/credentialInventory.js';
+import { EXTERNAL_GUIDANCE, listCredentials } from '../src/lib/credentialInventory.js';
 import { revokeCredential } from '../src/lib/credentialRevoke.js';
 import { getEnrolmentToken } from '../src/lib/enrolment.js';
 import { credentialRoutes } from '../src/modules/credentials.js';
@@ -187,6 +187,9 @@ const SEEDED = [
   },
 ];
 
+const EXTERNAL: CredentialExternal[] = [
+  { id: 'docker_registry_login', title: "The hosts' Docker registry login", lives: 'the daemon store', rotation: 'docker login again.', caveat: 'pulls fail until rotated.' },
+];
 const SUMMARY = {
   total: 12,
   active: 9,
@@ -218,7 +221,7 @@ describe('credential inventory', () => {
   it('lists every kind the panel issued with its owner, age, last use and state', async () => {
     const { db } = await realDb();
     await seed(db);
-    expect(expectSafe(await listCredentials(db, {}, NOW))).toEqual({ credentials: SEEDED, summary: SUMMARY });
+    expect(expectSafe(await listCredentials(db, {}, NOW))).toEqual({ credentials: SEEDED, summary: SUMMARY, external: EXTERNAL_GUIDANCE });
   });
 
   it('orders by kind, then newest first, and by id when two were made together', async () => {
@@ -299,6 +302,8 @@ describe('credential inventory', () => {
     const { db } = await realDb();
     expect(await listCredentials(db, {}, NOW)).toEqual({
       credentials: [],
+      external: EXTERNAL_GUIDANCE,
+
       summary: {
         total: 0, active: 0, expired: 0, revoked: 0, pending: 0,
         byKind: {

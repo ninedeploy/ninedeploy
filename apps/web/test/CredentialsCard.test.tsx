@@ -48,6 +48,9 @@ const INVENTORY: CredentialInventory = {
     total: 11, active: 8, expired: 1, revoked: 1, pending: 1,
     byKind: { api_token: 2, scim_token: 2, ci_runner: 1, node_agent: 1, registry_hook: 1, error_ingest: 1, deploy_hook: 1, status_badge: 1, agent_enrolment: 1 },
   },
+  external: [
+    { id: 'docker_registry_login', title: "The hosts' Docker registry login", lives: 'In the Docker daemon credential store…', rotation: '`docker login` again on each host.', caveat: 'Pulls of private images fail until every host is logged in again.' },
+  ],
 };
 const NONE: CredentialInventory = {
   credentials: [],
@@ -55,6 +58,7 @@ const NONE: CredentialInventory = {
     total: 0, active: 0, expired: 0, revoked: 0, pending: 0,
     byKind: { api_token: 0, scim_token: 0, ci_runner: 0, node_agent: 0, registry_hook: 0, error_ingest: 0, deploy_hook: 0, status_badge: 0, agent_enrolment: 0 },
   },
+  external: [],
 };
 
 /** The guidance in a row's last text column, as one string; the cell after it holds Revoke. */
@@ -226,5 +230,14 @@ describe('CredentialsCard', () => {
     fireEvent.click(within(table).getByRole('button', { name: 'Revoke linux-1' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Revoke' }));
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not revoke the credential', 'error'));
+  });
+
+  it('N16: lists the credentials the panel cannot see under the guidance section', async () => {
+    renderWithProviders(<CredentialsCard />);
+    const section = await screen.findByText('Credentials the panel cannot see');
+    fireEvent.click(section); // <details> opens
+    expect(screen.getByText("The hosts' Docker registry login")).toBeInTheDocument();
+    expect(screen.getAllByText(/In the Docker daemon/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Pulls of private images fail/)).toBeInTheDocument();
   });
 });

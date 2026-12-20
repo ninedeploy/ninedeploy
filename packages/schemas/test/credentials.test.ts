@@ -122,10 +122,19 @@ describe('credential inventory contracts', () => {
   });
 
   it('an inventory is the filtered list beside the summary of the whole', () => {
-    const inventory = { credentials: [view], summary };
+    const inventory = { credentials: [view], summary, external: [] };
     expect(credentialInventory.parse(inventory)).toEqual(inventory);
-    expect(credentialInventory.parse({ credentials: [], summary: { ...summary, total: 0, active: 0, byKind: { ...counts, api_token: 0 } } }).credentials).toEqual([]);
+    expect(credentialInventory.parse({ credentials: [], summary: { ...summary, total: 0, active: 0, byKind: { ...counts, api_token: 0 } }, external: [] }).credentials).toEqual([]);
     expect(credentialInventory.safeParse({ credentials: view, summary }).success).toBe(false);
-    expect(credentialInventory.safeParse({ credentials: [{ ...view, state: 'revoked' }], summary }).success).toBe(true);
+    expect(credentialInventory.safeParse({ credentials: [{ ...view, state: 'revoked' }], summary, external: [] }).success).toBe(true);
+  });
+
+  it('N16: an inventory carries the outside-the-panel guidance, and an entry without its caveat is refused', () => {
+    const entry = { id: 'docker_registry_login', title: 'Login', lives: 'In the daemon store.', rotation: 'docker login again.', caveat: 'Pulls fail until rotated.' };
+    const inventory = { credentials: [view], summary, external: [entry] };
+    expect(credentialInventory.parse(inventory).external).toEqual([entry]);
+    expect(credentialInventory.parse({ credentials: [], summary, external: [] }).external).toEqual([]);
+    expect(credentialInventory.safeParse({ credentials: [], summary, external: [{ ...entry, caveat: undefined }] }).success).toBe(false);
+    expect(credentialInventory.safeParse({ credentials: [], summary, external: [{ ...entry, id: '' }] }).success).toBe(false);
   });
 });

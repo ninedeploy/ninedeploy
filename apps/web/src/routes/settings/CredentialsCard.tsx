@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fingerprint } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import type { CredentialKind, CredentialState, CredentialView } from '@ninedeploy/schemas';
+import type { CredentialExternal, CredentialKind, CredentialState, CredentialView } from '@ninedeploy/schemas';
 import { api } from '../../lib/api.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
@@ -145,9 +145,12 @@ export function CredentialsCard() {
           <Skeleton className="h-10 w-full" />
         ) : credentials.isError ? (
           <p className="text-xs text-rose-300">{t('Could not load the credentials.')}</p>
-        ) : rows.length === 0 ? (
-          <p className="text-xs text-slate-600">{summary?.total === 0 ? t('The panel has issued no credential.') : t('Nothing matches this filter.')}</p>
         ) : (
+          <>
+            {rows.length === 0 && (
+              <p className="text-xs text-slate-600">{summary?.total === 0 ? t('The panel has issued no credential.') : t('Nothing matches this filter.')}</p>
+            )}
+            {rows.length > 0 && (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[1040px] text-left text-xs">
               <thead>
@@ -206,6 +209,26 @@ export function CredentialsCard() {
               </tbody>
             </table>
           </div>
+            )}
+            <details className="mt-4 border-t border-white/5 pt-3">
+              <summary className="cursor-pointer text-xs font-medium text-slate-400">{t('Credentials the panel cannot see')}</summary>
+              <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+                {t('Some credentials live outside the panel: it did not issue them, cannot list or revoke them, and this inventory has no row for them. Its operation depends on them, so this is where each one lives and how its rotation starts.')}
+              </p>
+              <dl className="mt-3 space-y-2.5">
+                {(credentials.data?.external ?? []).map((g: CredentialExternal) => (
+                  <div key={g.id} className="rounded-lg bg-white/5 px-3 py-2">
+                    <dt className="text-xs font-medium text-slate-200">{t(g.title)}</dt>
+                    <dd className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
+                      {t(g.lives)}
+                      <span className="block mt-0.5 text-slate-300">{t('Rotation:')} {t(g.rotation)}</span>
+                      <span className="block mt-0.5 text-amber-300/80">{t(g.caveat)}</span>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </details>
+          </>
         )}
       </CardBody>
       <ConfirmDialog

@@ -62,7 +62,7 @@ const inventory = (credentials: CredentialView[]): CredentialInventory => {
     pending: credentials.filter((c) => c.state === 'pending').length,
     byKind: counts,
   };
-  return { credentials, summary };
+  return { credentials, summary, external: [] } as CredentialInventory;
 };
 
 describe('ninedeploy credentials list', () => {
@@ -93,6 +93,17 @@ describe('ninedeploy credentials list', () => {
     expect(text).not.toContain('nd://scope');
   });
 
+
+  it('N16: prints the credentials that live outside the panel, with where each lives and how it rotates', async () => {
+    const client = makeClient();
+    client.credentials.list.mockResolvedValue({ ...inventory([]), external: [{ id: 'docker_registry_login', title: "The hosts' Docker registry login", lives: 'In the Docker daemon credential store.', rotation: 'docker login again on each host.', caveat: 'Pulls of private images fail until rotated.' }] } as CredentialInventory);
+    await credentialsList(asClient(client));
+    const text = out();
+    expect(text).toContain('live outside the panel');
+    expect(text).toContain("The hosts' Docker registry login");
+    expect(text).toContain('docker login again on each host.');
+    expect(text).toContain('Pulls of private images fail until rotated.');
+  });
   it('passes --kind and --state to the panel', async () => {
     const client = makeClient();
     client.credentials.list.mockResolvedValue(inventory([]));
