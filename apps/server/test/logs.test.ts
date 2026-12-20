@@ -264,3 +264,76 @@ describe('r667: bounded deploy-log reads', () => {
     expect(logBus.read(778)).toBe('a\nb\n');
   });
 });
+
+// ── N15: the stage-marker state machine over ##[stage:<NAME>:<state>] lines ──
+type StageEvent = { deploymentId: number; stage: string; outcome: string; startedAt: Date; finishedAt: Date };
+
+describe('N15: the stage-marker state machine', () => {
+  beforeEach(() => {
+    logBus.removeAllListeners();
+  });
+
+  /** The stage events a publish sequence emitted. */
+  const stageEvents = async (id: number, lines: string[]): Promise<StageEvent[]> => {
+    const seen: StageEvent[] = [];
+    const onStage = (row: StageEvent) => seen.push(row);
+    logBus.on('stage', onStage);
+    try {
+      for (const line of lines) logBus.publish(id, line);
+      logBus.end(id);
+      await Promise.resolve();
+    } finally {
+      logBus.off('stage', onStage);
+    }
+    return seen;
+  };
+
+  it('opens on :running, closes on :success, and a second stage closes an open one as interrupted', async () => {
+    const seen = await stageEvents(900, [
+      '##[stage:PREPARE:running] Resolving',
+      '##[stage:PREPARE:success]',
+      '##[stage:BUILD:running] Building',
+      '##[stage:HEALTHCHECK:running] Probing',
+      '##[stage:HEALTHCHECK:success]',
+    ]);
+    expect(seen.map((e) => [e.stage, e.outcome])).toEqual([
+      ['PREPARE', 'success'],
+      ['BUILD', 'interrupted'],
+      ['HEALTHCHECK', 'success'],
+    ]);
+    for (const e of seen) {
+      expect(e.deploymentId).toBe(900);
+      expect(e.startedAt.getTime()).toBeLessThanOrEqual(e.finishedAt.getTime());
+    }
+  });
+
+  it(':failed closes the stage with that outcome; stage:ERROR:failed closes every open stage', async () => {
+    const seen = await stageEvents(901, [
+      '##[stage:BUILD:running] Building',
+      '##[stage:BUILD:failed]',
+      '##[stage:DEPENDENCIES:running] Reconciling',
+      '##[stage:ERROR:failed]',
+    ]);
+    expect(seen.map((e) => [e.stage, e.outcome])).toEqual([
+      ['BUILD', 'failed'],
+      ['DEPENDENCIES', 'failed'],
+    ]);
+  });
+
+  it('end() closes an open stage as interrupted; plain and repeated lines change nothing', async () => {
+    const seen = await stageEvents(902, [
+      '##[stage:BUILD:running] Building',
+      'a plain build line',
+      '##[stage:BUILD:running] again (repeated marker)',
+    ]);
+    expect(seen.map((e) => [e.stage, e.outcome])).toEqual([['BUILD', 'interrupted']]);
+  });
+
+  it('a marker may carry trailing text — the pipeline writes its descriptions after the bracket', async () => {
+    const seen = await stageEvents(903, [
+      '##[stage:BUILD:running] Building image and compiling dependencies',
+      '##[stage:BUILD:success]',
+    ]);
+    expect(seen.map((e) => [e.stage, e.outcome])).toEqual([['BUILD', 'success']]);
+  });
+});

@@ -1,6 +1,6 @@
-import { and, desc, eq, gte, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, isNotNull, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
-import { deployments, imageTransfers, services, type DB } from '@ninedeploy/db';
+import { deploymentStages, deployments, imageTransfers, services, type DB } from '@ninedeploy/db';
 import type { ObservabilitySettings } from '@ninedeploy/schemas';
 import { guardedFetch } from './egressGuard.js';
 
@@ -38,6 +38,15 @@ interface TransferSpan {
   finishedAt: number;
 }
 
+interface StageSpan {
+  id: number;
+  deploymentId: number;
+  stage: string;
+  outcome: string;
+  startedAt: number;
+  finishedAt: number;
+}
+
 interface DeploySpan {
   deploymentId: number;
   serviceId: number;
@@ -50,6 +59,7 @@ interface DeploySpan {
   startedAt: number;
   finishedAt: number;
   transfers: TransferSpan[];
+  stages: StageSpan[];
 }
 
 /** The deploys finished in `[since, now]`, with the image transfers finished in the same window beside each. */
@@ -108,11 +118,36 @@ export async function finishedDeploySpans(db: DB, since: number, now: number): P
       startedAt: Math.floor(transfer.startedAt.getTime() / 1000), finishedAt: Math.floor(transfer.finishedAt.getTime() / 1000) });
     byDeploy.set(transfer.deploymentId ?? -1, list);
   }
+  const stages = await db
+    .select({
+      id: deploymentStages.id,
+      deploymentId: deploymentStages.deploymentId,
+      stage: deploymentStages.stage,
+      outcome: deploymentStages.outcome,
+      startedAt: deploymentStages.startedAt,
+      finishedAt: deploymentStages.finishedAt,
+    })
+    .from(deploymentStages)
+    .where(and(
+      isNotNull(deploymentStages.finishedAt),
+      gte(deploymentStages.finishedAt, new Date(since * 1000)),
+      sql`${deploymentStages.finishedAt} <= ${new Date(now * 1000)}`,
+    ))
+    .orderBy(asc(deploymentStages.finishedAt))
+    .limit(MAX_SPANS);
+  const stagesByDeploy = new Map<number, StageSpan[]>();
+  for (const stage of stages) {
+    const list = stagesByDeploy.get(stage.deploymentId) ?? [];
+    list.push({ id: stage.id, deploymentId: stage.deploymentId, stage: stage.stage, outcome: stage.outcome,
+      startedAt: Math.floor((stage.startedAt ?? stage.finishedAt).getTime() / 1000), finishedAt: Math.floor(stage.finishedAt.getTime() / 1000) });
+    stagesByDeploy.set(stage.deploymentId, list);
+  }
   return deploys.map((d) => ({
     deploymentId: d.id, serviceId: d.serviceId, slug: d.slug, serverId: d.serverId, status: d.status, trigger: d.trigger,
     commitSha: d.commitSha, buildHost: d.buildHost,
     startedAt: Math.floor(d.startedAt!.getTime() / 1000), finishedAt: Math.floor(d.finishedAt!.getTime() / 1000),
     transfers: byDeploy.get(d.id) ?? [],
+    stages: stagesByDeploy.get(d.id) ?? [],
   }));
 }
 
@@ -150,7 +185,25 @@ const transferSpan = (span: DeploySpan, transfer: TransferSpan) => ({
   status: { code: transfer.status === 'success' ? 1 : 2, ...(transfer.status === 'success' ? {} : { message: transfer.status }) },
 });
 
-/** The OTLP/HTTP JSON `traces` request: one span per deploy, its transfers as sibling child spans of the same trace. */
+const stageSpan = (span: DeploySpan, stage: StageSpan) => ({
+  traceId: traceId(span.deploymentId),
+  spanId: spanId('stage', stage.id),
+  parentSpanId: spanId('deploy', span.deploymentId),
+  name: `stage ${stage.stage.toLowerCase()}`,
+  kind: 1,
+  startTimeUnixNano: unixNano(stage.startedAt),
+  endTimeUnixNano: unixNano(stage.finishedAt),
+  attributes: [
+    attr('service.id', span.serviceId),
+    attr('service.name', span.slug),
+    attr('deployment.id', span.deploymentId),
+    attr('stage.name', stage.stage),
+    attr('stage.outcome', stage.outcome),
+  ],
+  status: { code: stage.outcome === 'success' ? 1 : 2, ...(stage.outcome === 'success' ? {} : { message: stage.outcome }) },
+});
+
+/** The OTLP/HTTP JSON `traces` request: one span per deploy, its transfers and pipeline stages as sibling child spans of the same trace. */
 export function otlpTraces(spans: DeploySpan[]) {
   const all = spans.flatMap((span) => [
     {
@@ -173,6 +226,7 @@ export function otlpTraces(spans: DeploySpan[]) {
       status: { code: span.status === 'success' ? 1 : 2, ...(span.status === 'success' ? {} : { message: span.status }) },
     },
     ...span.transfers.map((transfer) => transferSpan(span, transfer)),
+    ...(span.stages ?? []).map((stage) => stageSpan(span, stage)),
   ]);
   return {
     resourceSpans: [{

@@ -167,13 +167,15 @@ Each 30-second cycle exports the **deploys finished since the last attempt** as 
 span each (`deploy <service>`, attributes: service id and name, deployment id, trigger,
 status, commit, build host, server), and each **image transfer** finished in the same
 window as a child span of its deploy on the same trace (method, status, bytes, image,
-source and target server). A queued deploy that never started has no span. Trace and
-span ids are derived deterministically from the deployment id, so a panel restart
-re-derives the same ids rather than inventing new ones for already-exported work.
-Failed exports are **not spooled**, as with metrics: the window advances on every
-attempt, so a collector that is down misses those deploys rather than growing one
-ever-larger export. At most 200 deploys per cycle. No per-stage timings yet — the
-span is the whole deploy.
+source and target server). Each finished **pipeline stage** is a child span too
+(`stage build`, `stage healthcheck`, … — the deploy log's `##[stage:…]` markers, timed
+when they are written, with a `stage.outcome` of `success`, `failed` or
+`interrupted`; only finished stages make a span). A queued deploy that never started
+has no span. Trace and span ids are derived deterministically from the deployment id,
+so a panel restart re-derives the same ids rather than inventing new ones for
+already-exported work. Failed exports are **not spooled**, as with metrics: the window
+advances on every attempt, so a collector that is down misses those deploys rather
+than growing one ever-larger export. At most 200 deploys per cycle.
 
 
 ## Durable captured-log delivery

@@ -55,6 +55,26 @@ describe('finished deploy spans', () => {
     expect(spans.find((s) => s.deploymentId === 41)!.transfers).toEqual([]);
   });
 
+  it('N15: reads the finished pipeline stages of the window as child span rows, and the OTLP payload names the deploy span as their parent', async () => {
+    const f = await setup();
+    await seedDeploy(f, { id: 45 });
+    const finished = new Date(Date.now() - 60000);
+    await f.db.insert((await import('@ninedeploy/db')).deploymentStages).values([
+      { deploymentId: 45, stage: 'BUILD', outcome: 'success', startedAt: new Date(finished.getTime() - 40000), finishedAt: new Date(finished.getTime() - 10000) },
+      { deploymentId: 45, stage: 'HEALTHCHECK', outcome: 'failed', startedAt: new Date(finished.getTime() - 9000), finishedAt: new Date(finished.getTime() - 1000) },
+    ]);
+    const now = Math.floor(Date.now() / 1000);
+    const spans = await finishedDeploySpans(f.db, now - 600, now);
+    const deploy = spans.find((s) => s.deploymentId === 45)!;
+    expect(deploy.stages.map((st) => [st.stage, st.outcome])).toEqual([['BUILD', 'success'], ['HEALTHCHECK', 'failed']]);
+    const payload = otlpTraces(spans) as { resourceSpans: Array<{ scopeSpans: Array<{ spans: Array<{ spanId: string; name: string; parentSpanId?: string }> }> }> };
+    const flat = payload.resourceSpans[0].scopeSpans[0].spans;
+    const deploySpan = flat.find((sp) => sp.name === 'deploy web')!;
+    const stageSpans = flat.filter((sp) => sp.name.startsWith('stage '));
+    expect(stageSpans.map((sp) => sp.name)).toEqual(['stage build', 'stage healthcheck']);
+    expect(stageSpans.every((sp) => sp.parentSpanId === deploySpan.spanId)).toBe(true);
+  });
+
   it('a window in the past answers nothing — the window advances per attempt', async () => {
     const f = await setup();
     await seedDeploy(f, { id: 44, minutesAgo: 30 });

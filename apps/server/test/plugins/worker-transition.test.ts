@@ -9,7 +9,7 @@ vi.mock('../../src/engine/pipeline.js', () => ({ runDeployment: h.pipeline }));
 vi.mock('../../src/config.js', () => ({ config: { deployConcurrency: 2 } }));
 vi.mock('../../src/lib/ciGate.js', () => ({ holdForCiIfNeeded: async () => false, pollCiGates: async () => [] }));
 vi.mock('../../src/lib/exec.js', () => ({ capture: async () => '', run: async () => {} }));
-vi.mock('../../src/engine/logs.js', () => ({ logBus: { publish() {}, beginRun() {}, end() {} } }));
+vi.mock('../../src/engine/logs.js', () => ({ logBus: { publish() {}, beginRun() {}, end() {}, on() {} } }));
 const { default: worker } = await import('../../src/plugins/worker.js');
 let f: Awaited<ReturnType<typeof observabilityDb>> | undefined;
 let app: ReturnType<typeof Fastify> | undefined;

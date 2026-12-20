@@ -27,7 +27,7 @@ vi.mock('../../src/config.js', () => configMock);
 const auditMock = vi.hoisted(() => ({ audit: vi.fn(async () => undefined) }));
 vi.mock('../../src/lib/audit.js', () => auditMock);
 // F881: the worker also holds a log writer from claim to settle (beginRun/end).
-const logsMock = vi.hoisted(() => ({ logBus: { publish: vi.fn(), beginRun: vi.fn(), end: vi.fn() } }));
+const logsMock = vi.hoisted(() => ({ logBus: { publish: vi.fn(), beginRun: vi.fn(), end: vi.fn(), on: vi.fn() } }));
 vi.mock('../../src/engine/logs.js', () => logsMock);
 // r593: the boot recovery's container cleanup talks to docker — never for real.
 const execMock = vi.hoisted(() => ({

@@ -26,7 +26,7 @@ import {
  * repository (a fork's MR used to read as the target's).
  */
 
-vi.mock('../src/engine/logs.js', () => ({ deleteLog: vi.fn(() => true), logBus: { publish: vi.fn(), end: vi.fn() } }));
+vi.mock('../src/engine/logs.js', () => ({ deleteLog: vi.fn(() => true), logBus: { publish: vi.fn(), end: vi.fn(), on: vi.fn() } }));
 vi.mock('../src/lib/serviceBridge.js', () => ({ removeServiceBridgeIfEmpty: vi.fn(async () => undefined) }));
 vi.mock('../src/engine/builders/docker.js', () => ({ dockerBuilder: { stop: vi.fn(async () => undefined) }, railpackUnavailableReason: vi.fn(async () => null) }));
 vi.mock('../src/engine/builders/pm2.js', () => ({ pm2Builder: { stop: vi.fn(async () => undefined) } }));

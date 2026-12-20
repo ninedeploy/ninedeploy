@@ -11,7 +11,7 @@ vi.mock('../../src/lib/egressGuard.js', async (original) => ({ ...await original
 vi.mock('../../src/engine/pipeline.js', () => ({ runDeployment: h.pipeline }));
 vi.mock('../../src/config.js', () => ({ config: { deployConcurrency: 1 } }));
 vi.mock('../../src/lib/exec.js', () => ({ capture: vi.fn(async () => ''), run: vi.fn(async () => undefined) }));
-vi.mock('../../src/engine/logs.js', () => ({ logBus: { publish: vi.fn(), beginRun: vi.fn(), end: vi.fn() } }));
+vi.mock('../../src/engine/logs.js', () => ({ logBus: { publish: vi.fn(), beginRun: vi.fn(), end: vi.fn(), on: vi.fn() } }));
 
 const { default: workerPlugin } = await import('../../src/plugins/worker.js');
 const { clearGithubAppCaches } = await import('../../src/lib/githubApp.js');

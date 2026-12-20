@@ -1728,6 +1728,28 @@ export const imageTransfers = sqliteTable(
   }),
 );
 
+// N15: one row per finished pipeline stage of a deployment — the deploy log's
+// `##[stage:<NAME>:<state>]` markers, timed when the log bus publishes them.
+// Read by the OTLP trace exporter (a child span per stage) and swept with the
+// deployment itself (FK cascade); nothing reads partial stages, so only
+// terminal markers make a row.
+export const deploymentStages = sqliteTable(
+  'deployment_stages',
+  {
+    id: id(),
+    deploymentId: integer('deployment_id')
+      .notNull()
+      .references(() => deployments.id, { onDelete: 'cascade' }),
+    stage: text('stage').notNull(),
+    outcome: text('outcome').notNull(),
+    startedAt: ts('started_at'),
+    finishedAt: integer('finished_at', { mode: 'timestamp' }).notNull(),
+  },
+  (t) => ({
+    deploymentIdx: index('deployment_stages_deployment_idx').on(t.deploymentId),
+  }),
+);
+
 export const metrics = sqliteTable(
   'metrics',
   {

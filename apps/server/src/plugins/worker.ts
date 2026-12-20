@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, notInArray, sql } from 'drizzle-orm';
-import { deployments, primaryTransitions, servers, services, swarmTransitions } from '@ninedeploy/db';
+import { deploymentStages, deployments, primaryTransitions, servers, services, swarmTransitions } from '@ninedeploy/db';
 import fp from 'fastify-plugin';
 import type { FastifyInstance } from 'fastify';
 import { config } from '../config.js';
@@ -109,6 +109,15 @@ declare module 'fastify' {
  */
 export default fp(
   async (fastify) => {
+    // N15: the pipeline's `##[stage:…:…]` log markers, timed by the log bus,
+    // land here — one row per finished stage, best-effort (a timing row never
+    // fails a deploy), read by the OTLP trace exporter as child spans.
+    logBus.on('stage', (row: { deploymentId: number; stage: string; outcome: string; startedAt: Date; finishedAt: Date }) => {
+      void fastify.db
+        .insert(deploymentStages)
+        .values({ deploymentId: row.deploymentId, stage: row.stage, outcome: row.outcome, startedAt: row.startedAt, finishedAt: row.finishedAt })
+        .catch(() => undefined);
+    });
     let running = true;
     const currents: Array<Promise<void>> = [];
     /** Deployment ids this process is running right now — never "stale". */

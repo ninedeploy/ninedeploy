@@ -16,7 +16,7 @@ const configMock = vi.hoisted(() => ({ config: { deployConcurrency: 1 } }));
 vi.mock('../../src/config.js', () => configMock);
 const auditMock = vi.hoisted(() => ({ audit: vi.fn(async (..._a: unknown[]) => undefined) }));
 vi.mock('../../src/lib/audit.js', () => auditMock);
-const logsMock = vi.hoisted(() => ({ logBus: { publish: vi.fn(), beginRun: vi.fn(), end: vi.fn() } }));
+const logsMock = vi.hoisted(() => ({ logBus: { publish: vi.fn(), beginRun: vi.fn(), end: vi.fn(), on: vi.fn() } }));
 vi.mock('../../src/engine/logs.js', () => logsMock);
 vi.mock('../../src/lib/exec.js', () => ({ capture: vi.fn(async () => ''), run: vi.fn(async () => undefined) }));
 

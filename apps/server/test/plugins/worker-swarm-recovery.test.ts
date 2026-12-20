@@ -10,7 +10,7 @@ vi.mock('../../src/config.js', () => ({ config: { deployConcurrency: 1 } }));
 vi.mock('../../src/lib/exec.js', () => io);
 vi.mock('../../src/engine/pipeline.js', () => ({ runDeployment: work.pipeline }));
 vi.mock('../../src/lib/ciGate.js', () => ({ holdForCiIfNeeded: work.ci, pollCiGates: async () => [] }));
-vi.mock('../../src/engine/logs.js', () => ({ logBus: { publish() {}, beginRun() {}, end() {} } }));
+vi.mock('../../src/engine/logs.js', () => ({ logBus: { publish() {}, beginRun() {}, end() {}, on() {} } }));
 const { default: worker } = await import('../../src/plugins/worker.js');
 let f: Awaited<ReturnType<typeof observabilityDb>>, app: ReturnType<typeof Fastify>;
 afterEach(async () => { await app?.close(); f?.close(); io.run.mockReset(); io.capture.mockReset(); work.pipeline.mockClear(); work.ci.mockReset().mockResolvedValue(false); vi.useRealTimers(); });

@@ -36,13 +36,27 @@ export const MAX_LOG_READ_BYTES = 8 * 1024 * 1024;
 
 /**
  * Per-deployment log bus: appends every line to disk and emits it to live
- * subscribers (the WebSocket log stream).
+ * subscribers (the WebSocket log stream). The pipeline's structured stage
+ * markers (`##[stage:<NAME>:<state>]`) are parsed here too: each finished
+ * stage is emitted once as a `'stage'` event
+ * (`{ deploymentId, stage, outcome, startedAt, finishedAt }`), which the
+ * worker persists into `deployment_stages` for the OTLP trace exporter.
  */
+const STAGE_MARKER = /^##\[stage:([A-Z_]+):(running|success|failed)\]/;
+
+interface OpenStage {
+  stage: string;
+  startedAt: Date;
+}
+
 class LogBus extends EventEmitter {
   constructor() {
     super();
     this.setMaxListeners(0);
   }
+
+  /** The stages opened by a `:running` marker and not closed yet, per deployment. */
+  private readonly openStages = new Map<number, OpenStage>();
 
   /**
    * Secret values of a running deployment (its secret env vars, attached
@@ -77,6 +91,7 @@ class LogBus extends EventEmitter {
     } catch {
       /* best effort */
     }
+    this.trackStage(deploymentId, line);
     this.emit(String(deploymentId), line);
   }
 
@@ -137,6 +152,11 @@ class LogBus extends EventEmitter {
     }
     this.writers.delete(deploymentId);
     this.secrets.delete(deploymentId);
+    // A stage left open at the deploy's end has no honest end: close it as
+    // interrupted, so no row lingers half-written in the accumulator.
+    const open = this.openStages.get(deploymentId);
+    if (open) this.emit('stage', { deploymentId, stage: open.stage, outcome: 'interrupted', startedAt: open.startedAt, finishedAt: new Date() });
+    this.openStages.delete(deploymentId);
     this.emit(`end:${deploymentId}`);
   }
 
@@ -153,6 +173,34 @@ class LogBus extends EventEmitter {
       this.off(key, onLine);
       if (onEnd) this.off(`end:${deploymentId}`, onEnd);
     };
+  }
+
+  /**
+   * N15: the stage-timing state machine over the pipeline's log markers. A
+   * `:running` marker opens the stage; the matching `:success` / `:failed`
+   * closes it with that outcome; a different stage's `:running` closes an
+   * open one as `interrupted`; `stage:ERROR:failed` closes every open stage
+   * as `failed`. Only terminal markers make an event — a stage that never
+   * closed (a worker lost mid-stage) has no honest end and no row.
+   */
+  private trackStage(deploymentId: number, line: string): void {
+    const match = STAGE_MARKER.exec(line);
+    if (!match) return;
+    const [, stage, state] = match as unknown as [string, string, string];
+    const now = new Date();
+    const open = this.openStages.get(deploymentId);
+    const close = (closed: OpenStage, outcome: string): void => {
+      this.openStages.delete(deploymentId);
+      this.emit('stage', { deploymentId, stage: closed.stage, outcome, startedAt: closed.startedAt, finishedAt: now });
+    };
+    if (state === 'running') {
+      if (open && open.stage !== stage) close(open, 'interrupted');
+      if (open?.stage === stage) return; // a repeated `:running` of the stage already open changes nothing
+      this.openStages.set(deploymentId, { stage, startedAt: now });
+      return;
+    }
+    if (open && open.stage === stage) close(open, state === 'success' ? 'success' : 'failed');
+    else if (stage === 'ERROR' && open) close(open, 'failed');
   }
 }
 
