@@ -48,6 +48,7 @@ const RETENTION: Record<string, Retention> = {
   access_grants: { config: 'bounded by users × projects/environments; rows cascade with their user, workspace, project and environment' },
   // multi-node (migration 0072)
   image_transfers: { swept: 'image-transfers' },
+  deployment_stages: { config: 'one finished pipeline stage per deployment, cascading only with deployment history; never independently age-evicted because a stage span is the deploy trace\'s child' },
   // 0.16.1 (migration 0078)
   host_ips: { config: "bounded by the panel host's addresses: one row per address an operator annotated (unique ip)" },
   // 0.16.3 (migration 0081)
