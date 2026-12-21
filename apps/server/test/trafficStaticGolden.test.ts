@@ -65,6 +65,19 @@ vi.mock('../src/lib/settings.js', () => {
     setSettingJson: async () => undefined,
   };
 });
+// N20: the migrated readers no longer go through lib/settings.js — they read
+// through the singleton registry, so this test's interception moves with them.
+vi.mock('../src/lib/singletonSettings.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/singletonSettings.js')>();
+  return {
+    ...actual,
+    readSingletonSetting: async (_db: unknown, key: string) => {
+      if (h.failSettings) throw new Error('database is locked');
+      const v = h.settings[key];
+      return v === undefined ? null : v;
+    },
+  };
+});
 
 const base = mkdtempSync(path.join(os.tmpdir(), 'nd-traffic-golden-'));
 h.config.paths.dataDir = base;
