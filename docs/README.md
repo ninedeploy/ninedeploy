@@ -38,6 +38,7 @@ The guides are grouped by what you are doing. The last group holds the project's
 - [SSO account linking](SSO_ACCOUNT_LINKING.md)
 - [Workspaces and roles](WORKSPACES_RBAC.md)
 - [Secret managers](SECRET_MANAGERS.md)
+- [The singleton settings keys](SETTINGS_KEYS.md): every whole-instance `settings` row, declared and guarded.
 - [Terminals](TERMINALS.md)
 
 **Observability**
