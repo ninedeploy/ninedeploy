@@ -131,7 +131,7 @@ export const SINGLETON_SETTINGS = {
   image_transfer_retention_days: { title: 'How many days a finished image transfer is kept', secret: false, schema: z.number().int() },
   traffic_analytics_enabled: { title: 'Whether Traefik access logs are collected', secret: false, schema: z.boolean() },
   traffic_retention_days: { title: 'How many days of traffic samples are kept', secret: false, schema: z.number().int() },
-  traffic_log_cursor: { title: 'Where the traffic reader stopped in the access log', secret: false, schema: z.string() },
+  traffic_log_cursor: { title: 'Where the traffic reader stopped in the access log (dev, ino, offset)', secret: false, schema: z.object({ dev: z.string(), ino: z.string(), offset: z.number().min(0) }) },
   usage_costs: { title: 'The instance costs the usage report prices with', secret: false, schema: usageCostsInput },
   // ── Proxy and terminals ──────────────────────────────────────────────────
   traefik_custom_config_encrypted: { title: 'The Traefik custom dynamic configuration, encrypted', secret: true, schema: encrypted },

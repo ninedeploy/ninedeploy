@@ -10,7 +10,8 @@ import type { ServiceSwarmStatus, SwarmNode, SwarmStatus } from '@ninedeploy/sch
 import { MAX_REPLICAS, TRAEFIK_CONTAINER } from '../engine/dockerNames.js';
 import { ENCRYPTED_OVERLAY_ARGS, ensureEncryptedOverlay, SwarmOrchestrator, swarmStackRoot } from '../kernel/drivers/swarmOrchestrator.js';
 import { capture, run } from './exec.js';
-import { getSetting, getSettingString, setSetting, setSettingString } from './settings.js';
+import { setSetting, setSettingString } from './settings.js';
+import { readSingletonSetting } from './singletonSettings.js';
 import type { ContainerStat } from './stats.js';
 import { pruneSwarmFileSecrets } from './swarmFileSecrets.js';
 
@@ -35,9 +36,10 @@ export const SWARM_ENABLED_KEY = 'swarm_enabled';
 export const SWARM_ADVERTISE_ADDR_KEY = 'swarm_advertise_addr';
 export const SWARM_MANAGER_PORT = 2377;
 
-export const swarmEnabled = (db: DB): Promise<boolean> => getSetting(db, SWARM_ENABLED_KEY, false);
+// N20: both rows are read through their declared shapes; a malformed row reads as unset.
+export const swarmEnabled = (db: DB): Promise<boolean> => readSingletonSetting(db, SWARM_ENABLED_KEY).then((v) => v ?? false);
 export const setSwarmEnabled = (db: DB, enabled: boolean): Promise<void> => setSetting(db, SWARM_ENABLED_KEY, enabled);
-export const swarmAdvertiseAddr = (db: DB): Promise<string | null> => getSettingString(db, SWARM_ADVERTISE_ADDR_KEY, null);
+export const swarmAdvertiseAddr = (db: DB): Promise<string | null> => readSingletonSetting(db, SWARM_ADVERTISE_ADDR_KEY);
 export const setSwarmAdvertiseAddr = (db: DB, addr: string): Promise<void> => setSettingString(db, SWARM_ADVERTISE_ADDR_KEY, addr);
 
 // ── names (design §7.4) ────────────────────────────────────────────────────

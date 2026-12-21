@@ -23,7 +23,8 @@ import { recordServiceRequest } from './requestRate.js';
 import { TRAEFIK_CONTAINER } from '../engine/dockerNames.js';
 import { audit } from './audit.js';
 import { run } from './exec.js';
-import { getSetting, getSettingJson, setSetting, setSettingJson } from './settings.js';
+import { setSetting, setSettingJson } from './settings.js';
+import { readSingletonSetting } from './singletonSettings.js';
 
 /**
  * Traffic analytics (0.15, opt-in everywhere — owner decision O3): the
@@ -79,21 +80,20 @@ const ATTRIBUTION_TTL_MS = 60_000;
 
 // ── settings ───────────────────────────────────────────────────────────────
 
-/** Whether traffic analytics is enabled (a missing row is off). Throws on a database error. */
+/** Whether traffic analytics is enabled (a missing row is off). Throws on a database error. N20: read through its declared shape. */
 export async function trafficAnalyticsEnabled(db: DB): Promise<boolean> {
-  return getSetting(db, TRAFFIC_ANALYTICS_ENABLED_KEY, false);
+  return (await readSingletonSetting(db, TRAFFIC_ANALYTICS_ENABLED_KEY)) ?? false;
 }
 
 export async function setTrafficAnalyticsEnabled(db: DB, enabled: boolean): Promise<void> {
   await setSetting(db, TRAFFIC_ANALYTICS_ENABLED_KEY, enabled);
 }
 
-/** Hour-row retention in days: the stored value when it is a valid integer in range, else 30. */
+/** Hour-row retention in days: the stored value when it is a valid integer in range, else 30. N20: read through its declared shape. */
 export async function getTrafficRetentionDays(db: DB): Promise<number> {
-  const raw = await getSettingJson<unknown>(db, TRAFFIC_RETENTION_DAYS_KEY, null);
-  const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : Number.NaN;
-  return Number.isInteger(n) && n >= TRAFFIC_RETENTION_DAYS_MIN && n <= TRAFFIC_RETENTION_DAYS_MAX
-    ? n
+  const stored = await readSingletonSetting(db, TRAFFIC_RETENTION_DAYS_KEY);
+  return stored !== null && stored >= TRAFFIC_RETENTION_DAYS_MIN && stored <= TRAFFIC_RETENTION_DAYS_MAX
+    ? stored
     : TRAFFIC_RETENTION_DAYS_DEFAULT;
 }
 
@@ -338,11 +338,8 @@ export interface TrafficCursor {
 }
 
 export async function loadTrafficCursor(db: DB): Promise<TrafficCursor | null> {
-  const raw = await getSettingJson<Partial<TrafficCursor>>(db, TRAFFIC_LOG_CURSOR_KEY, null);
-  if (!raw || typeof raw !== 'object') return null;
-  const { dev, ino, offset } = raw;
-  if (typeof dev !== 'string' || typeof ino !== 'string' || typeof offset !== 'number' || !(offset >= 0)) return null;
-  return { dev, ino, offset };
+  // N20: read through the declared shape; a malformed cursor reads as unset, and the tailer starts from the log's head.
+  return readSingletonSetting(db, TRAFFIC_LOG_CURSOR_KEY);
 }
 
 type Tx = Parameters<Parameters<DB['transaction']>[0]>[0];
