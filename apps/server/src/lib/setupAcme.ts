@@ -1,7 +1,8 @@
 import type { DB } from '@ninedeploy/db';
 import { config } from '../config.js';
 import { audit } from './audit.js';
-import { getSettingString, setSettingString } from './settings.js';
+import { setSettingString } from './settings.js';
+import { readSingletonSetting } from './singletonSettings.js';
 
 /**
  * A2 (docs/plans/COMPETITIVE_ROADMAP_2026-11.md): the first-run form can hand
@@ -12,7 +13,7 @@ import { getSettingString, setSettingString } from './settings.js';
  * from the installer). The public status route reports it only before setup.
  */
 export async function acmeConfigured(db: DB): Promise<boolean> {
-  return Boolean((await getSettingString(db, 'acme_email', null)) || config.acmeEmail);
+  return Boolean((await readSingletonSetting(db, 'acme_email')) || config.acmeEmail);
 }
 
 /**

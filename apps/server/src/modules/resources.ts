@@ -4,7 +4,8 @@ import { deployments, services } from '@ninedeploy/db';
 import type { FastifyPluginAsync } from 'fastify';
 import { capture } from '../lib/exec.js';
 import { checkForUpdate, type UpdateChannel } from '../lib/updateCheck.js';
-import { getSettingString, setSettingString } from '../lib/settings.js';
+import { setSettingString } from '../lib/settings.js';
+import { readSingletonSetting } from '../lib/singletonSettings.js';
 import { getSelfUpdateStatus, startSelfUpdate } from '../lib/selfUpdate.js';
 import { selfUpdateStart, updateChannelInput } from '@ninedeploy/schemas';
 import { NETWORK } from '../engine/proxy.js';
@@ -39,7 +40,8 @@ export const systemRoutes: FastifyPluginAsync = async (app) => {
   // A saved choice wins; without one, NINEDEPLOY_UPDATE_CHANNEL (written by
   // install.sh --channel stable) decides.
   const channelOf = async (): Promise<UpdateChannel> =>
-    ((await getSettingString(app.db, UPDATE_CHANNEL_KEY, null)) ?? process.env['NINEDEPLOY_UPDATE_CHANNEL']?.trim()) === 'stable' ? 'stable' : 'release';
+    // N20: the stored channel reads through its declared shape; unset falls to the env, then to `release`.
+    ((await readSingletonSetting(app.db, UPDATE_CHANNEL_KEY)) ?? process.env['NINEDEPLOY_UPDATE_CHANNEL']?.trim()) === 'stable' ? 'stable' : 'release';
   app.get('/update-check', async (req) => checkForUpdate((req.query as { force?: string })?.force === '1', await channelOf()));
 
   // A6: which releases the panel offers. `release` (default) is every release, as before.

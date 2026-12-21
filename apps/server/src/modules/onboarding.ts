@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { audit } from '../lib/audit.js';
 import { getAutoUrlConfig } from '../lib/autoUrl.js';
 import { isOwnZone } from '../lib/domainVerification.js';
-import { getSetting, setSetting } from '../lib/settings.js';
+import { setSetting } from '../lib/settings.js';
+import { readSingletonSetting } from '../lib/singletonSettings.js';
 import { getAcmeEmail } from '../engine/proxy.js';
 
 /**
@@ -57,7 +58,8 @@ export const onboardingRoutes: FastifyPluginAsync = async (app) => {
       hasRow(db.select({ n: count() }).from(notificationChannels)),
       hasRow(db.select({ n: count() }).from(backupDestinations)),
       getAcmeEmail(db).catch(() => null),
-      getSetting(db, ONBOARDING_DISMISSED_KEY, false),
+      // N20: the dismissed flag reads through its declared shape; unset is not dismissed.
+      (await readSingletonSetting(db, ONBOARDING_DISMISSED_KEY)) ?? false,
       db.select({ hostname: domains.hostname }).from(domains).where(eq(domains.status, 'active')),
     ]);
     // A domain of the operator's own, not one the panel minted (automatic

@@ -24,6 +24,7 @@ import { decrypt, encrypt } from './crypto.js';
 import { badRequest, conflict } from './errors.js';
 import { s3Delete, s3GetToFile, s3List, s3PutFile, type S3Config } from './s3.js';
 import { getSettingJson, getSettingString, setSettingJson, setSettingString } from './settings.js';
+import { readSingletonSetting } from './singletonSettings.js';
 import { createSystemArchive, importSystemArchive, systemImportInFlight, type SystemArchive, type SystemImportOutcome } from './systemArchive.js';
 
 /**
@@ -121,8 +122,9 @@ async function getPanelBackupPassphrase(db: DB): Promise<string | null> {
 }
 
 async function readState(db: DB): Promise<StoredState> {
-  const raw = await getSettingJson<StoredState>(db, PANEL_BACKUP_STATE_KEY, null).catch(() => null);
-  return { lastRun: raw?.lastRun ?? null, lastSuccessAt: raw?.lastSuccessAt ?? null };
+  // N20: read through the declared shape — a malformed state reads as "never ran".
+  const raw = await readSingletonSetting(db, PANEL_BACKUP_STATE_KEY).catch(() => null);
+  return raw ?? { lastRun: null, lastSuccessAt: null };
 }
 
 async function writeState(db: DB, state: StoredState): Promise<void> {

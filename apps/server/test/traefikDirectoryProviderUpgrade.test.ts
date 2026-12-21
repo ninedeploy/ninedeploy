@@ -43,6 +43,17 @@ vi.mock('../src/lib/crypto.js', () => ({
 vi.mock('../src/lib/settings.js', () => ({
   getSettingString: async (db: { settingsMap?: Record<string, string> }, k: string, f: string | null) => db.settingsMap?.[k] ?? f,
 }));
+// N20: the migrated readers go through the singleton registry, so the interception moves with them.
+vi.mock('../src/lib/singletonSettings.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/singletonSettings.js')>();
+  return {
+    ...actual,
+    readSingletonSetting: async (db: { settingsMap?: Record<string, unknown> }, key: string) => {
+      const v = db.settingsMap?.[key];
+      return v === undefined ? null : v;
+    },
+  };
+});
 
 const base = mkdtempSync(path.join(os.tmpdir(), 'nd-upgrade-014-'));
 h.config.paths.dataDir = base;

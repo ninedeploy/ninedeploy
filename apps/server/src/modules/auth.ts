@@ -23,7 +23,7 @@ import { assertStepUp } from '../lib/stepUp.js';
 import { assertSetupToken, clearSetupTokenFile, requiredSetupToken } from '../lib/setupToken.js';
 import { seedFreshInstallAutoUrl } from '../lib/autoUrl.js';
 import { acmeConfigured } from '../lib/setupAcme.js';
-import { getSetting } from '../lib/settings.js';
+import { readSingletonSetting } from '../lib/singletonSettings.js';
 import { sessionAuthMethod } from '../lib/sessionMethod.js';
 import { findLiveSession, issueSessionTokens, refreshSessionTokens, revokeAllSessions, revokeApiTokens } from '../lib/sessions.js';
 import { beginAuthentication, beginRegistration, finishAuthentication, finishRegistration, legacyCredentialId } from '../lib/webauthn.js';
@@ -266,7 +266,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     const initialized = (await userCount(app.db)) > 0;
     return {
       initialized,
-      allowRegistration: await getSetting(app.db, 'allow_registration', ALLOW_REGISTRATION_DEFAULT),
+      allowRegistration: (await readSingletonSetting(app.db, 'allow_registration')) ?? ALLOW_REGISTRATION_DEFAULT,
       setupTokenRequired: !initialized && requiredSetupToken() !== null,
       // A2: before setup only, so the first-run form can offer the new
       // operator's email for Let's Encrypt when nothing is configured yet.
@@ -327,7 +327,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     // stays possible: when no user exists yet the first registration becomes
     // the admin regardless of the flag (same rule as /setup).
     const noUsers = (await userCount(app.db)) === 0;
-    if (!noUsers && !(await getSetting(app.db, 'allow_registration', ALLOW_REGISTRATION_DEFAULT))) {
+    if (!noUsers && !((await readSingletonSetting(app.db, 'allow_registration')) ?? ALLOW_REGISTRATION_DEFAULT)) {
       throw forbidden('Registration is disabled on this instance');
     }
     return registerAccount(app.db, register.parse(req.body));

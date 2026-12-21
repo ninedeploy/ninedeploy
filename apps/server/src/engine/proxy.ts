@@ -9,6 +9,7 @@ import { eq } from 'drizzle-orm';
 import { config } from '../config.js';
 import { capture, run, sleep } from '../lib/exec.js';
 import { getSetting, getSettingString } from '../lib/settings.js';
+import { readSingletonSetting } from '../lib/singletonSettings.js';
 import { decrypt, encrypt } from '../lib/crypto.js';
 import { audit } from '../lib/audit.js';
 import { ensureDockerImage } from '../lib/dockerPull.js';
@@ -412,7 +413,8 @@ export async function getStickyEnabledForService(db: DB, serviceId: number): Pro
  */
 export async function getAcmeEmail(db: DB): Promise<string | null> {
   try {
-    return (await getSettingString(db, 'acme_email', null)) ?? config.acmeEmail ?? null;
+    // N20: the stored email reads through its declared shape.
+    return (await readSingletonSetting(db, 'acme_email')) ?? config.acmeEmail ?? null;
   } catch {
     return config.acmeEmail ?? null;
   }

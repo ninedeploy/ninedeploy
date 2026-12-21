@@ -1,7 +1,8 @@
 import { ANTHROPIC_DEFAULT_BASE_URL, type AiProvider } from '@ninedeploy/schemas';
 import { decrypt } from './crypto.js';
 import { HttpError } from './errors.js';
-import { getSettingJson, getSettingString } from './settings.js';
+import { getSettingString } from './settings.js';
+import { readSingletonSetting } from './singletonSettings.js';
 import { parseChatCompletionContent } from './aiDiagnosis.js';
 
 /**
@@ -48,12 +49,13 @@ export function effectiveBaseUrl(json: StoredAiConfig | null): string | null {
   return (json.provider ?? 'openai') === 'anthropic' ? ANTHROPIC_DEFAULT_BASE_URL : null;
 }
 
-export async function loadStoredAiConfig(db: Parameters<typeof getSettingJson>[0]): Promise<StoredAiConfig | null> {
-  return getSettingJson<StoredAiConfig>(db, AI_CONFIG_KEY, null);
+export async function loadStoredAiConfig(db: Parameters<typeof getSettingString>[0]): Promise<StoredAiConfig | null> {
+  // N20: read through the declared shape — a malformed row is an unconfigured diagnosis, not half of one.
+  return readSingletonSetting(db, AI_CONFIG_KEY);
 }
 
 /** The configuration with its key, or null when anything is missing or the key cannot be opened. */
-export async function loadAiConfig(db: Parameters<typeof getSettingJson>[0]): Promise<AiSettings | null> {
+export async function loadAiConfig(db: Parameters<typeof getSettingString>[0]): Promise<AiSettings | null> {
   const json = await loadStoredAiConfig(db);
   const encrypted = await getSettingString(db, AI_KEY_KEY, null);
   const baseUrl = effectiveBaseUrl(json);

@@ -33,6 +33,17 @@ vi.mock('../src/lib/settings.js', () => ({
   getSettingString: async (db: { settingsMap?: Record<string, string> }, key: string, fallback: string | null) =>
     db.settingsMap?.[key] ?? fallback,
 }));
+// N20: the migrated readers go through the singleton registry, so the interception moves with them.
+vi.mock('../src/lib/singletonSettings.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/singletonSettings.js')>();
+  return {
+    ...actual,
+    readSingletonSetting: async (db: { settingsMap?: Record<string, unknown> }, key: string) => {
+      const v = db.settingsMap?.[key];
+      return v === undefined ? null : v;
+    },
+  };
+});
 // A reversible stand-in for the envelope: what matters here is that the key
 // is stored encrypted and that an undecryptable one is skipped.
 vi.mock('../src/lib/crypto.js', () => ({

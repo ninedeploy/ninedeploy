@@ -17,6 +17,17 @@ vi.mock('../src/lib/settings.js', () => ({
   setSettingJson: async (_db: unknown, key: string, value: unknown) => { state.settings.set(key, structuredClone(value)); },
   setSettingString: async (_db: unknown, key: string, value: unknown) => { state.settings.set(key, value); },
 }));
+// N20: the migrated readers go through the singleton registry, so the interception moves with them.
+vi.mock('../src/lib/singletonSettings.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/singletonSettings.js')>();
+  return {
+    ...actual,
+    readSingletonSetting: async (_db: unknown, key: string) => {
+      const v = state.settings.get(key);
+      return v === undefined ? null : structuredClone(v);
+    },
+  };
+});
 vi.mock('../src/lib/systemArchive.js', () => ({
   systemImportInFlight: () => false,
   importSystemArchive: vi.fn(),
