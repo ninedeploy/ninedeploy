@@ -1012,9 +1012,17 @@ past it: the next one is refused with the new total. The safety copies an
 upgrade or an import takes are never asked (blocking a safety copy on a
 budget would block the change itself), and a service volume's backups are
 charged to no workspace — the volume routes are instance-level, and an
-attached volume may serve several workspaces. Not covered: a budget on what
-services' volumes occupy (§16) — a volume's size is known only as an hourly
-sample, and nothing declares it at a join.
+attached volume may serve several workspaces. **Volume storage budget (N17), soft.** A workspace's `max_volume_storage_mb`
+(0 = none; migration `0143_workspace_volume_budget`) is a budget on what its
+services' volumes occupy — and it is soft, because a volume's size is known
+only from the hourly disk samples (`metrics`, kind `disk`, one complete total
+per service): nothing is refused on a guess. What it holds is the newest
+sample of each service within 25 hours, summed; the sampled services whose
+sample is older or missing are counted as `volumeStorageUnknown` on the read.
+The Doctor is the alarm — `workspace_volume_budget`, one warning per
+budgeted workspace over its budget, with the figures — and trimming is the
+operator's call. The safety copies and backups are the backup storage
+budget's subject, not this one; a database's volumes are not sampled.
 
 **Workspace usage (N17, `lib/workspaceUsage.ts`).** `GET /v1/workspaces/:id/usage`
 and its `/download` answer what the services tagged into a workspace used in a

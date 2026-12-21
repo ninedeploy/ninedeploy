@@ -1761,7 +1761,7 @@ Delete a workspace
 ninedeploy workspaces limits [options] <id>
 ```
 
-Show a workspace's limits and what it holds now (services, databases, deploys at once, CPU, memory and backup storage budgets)
+Show a workspace's limits and what it holds now (services, databases, deploys at once, CPU, memory, backup and volume storage budgets)
 
 | Option | Description |
 |---|---|
@@ -1771,6 +1771,7 @@ Show a workspace's limits and what it holds now (services, databases, deploys at
 | `--cpu <cores>` | Set the CPU budget in cores, up to three decimals (0 = no budget); each service's limit times its replicas is charged |
 | `--memory <mb>` | Set the memory budget in megabytes (0 = no budget) |
 | `--backup-storage <mb>` | Set the backup storage budget in megabytes (0 = no budget) |
+| `--volume-storage <mb>` | Set the volume storage budget in megabytes (0 = no budget; soft — the Doctor reports a workspace over it) |
 
 ### `workspaces default-limits`
 
@@ -1788,6 +1789,7 @@ Show the limits every new workspace starts with, and set them with a flag
 | `--cpu <cores>` | Set the CPU budget of new workspaces in cores, up to three decimals (0 = no budget) |
 | `--memory <mb>` | Set the memory budget of new workspaces in megabytes (0 = no budget) |
 | `--backup-storage <mb>` | Set the backup storage budget of new workspaces in megabytes (0 = no budget) |
+| `--volume-storage <mb>` | Set the volume storage budget of new workspaces in megabytes (0 = no budget; soft — the Doctor reports a workspace over it) |
 | `--require-workspace` | Require a service to be in a workspace and a database in a project, for callers who are not operators |
 | `--allow-no-workspace` | Allow a resource outside every workspace again |
 

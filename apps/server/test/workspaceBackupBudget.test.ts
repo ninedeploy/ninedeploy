@@ -167,6 +167,7 @@ describe('the default for new workspaces', () => {
       maxCpuMilli: 0,
       maxMemoryMb: 0,
       maxBackupStorageMb: 2048,
+      maxVolumeStorageMb: 0,
       requireWorkspace: false,
     });
     expect((await readWorkspaceDefaultLimits(db)).maxBackupStorageMb).toBe(2048);

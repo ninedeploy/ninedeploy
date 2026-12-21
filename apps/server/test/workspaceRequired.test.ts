@@ -179,7 +179,7 @@ describe('the switch', () => {
     expect(on.statusCode).toBe(200);
     expect(on.json()).toMatchObject({ maxServices: 0, requireWorkspace: true });
     expect(auditMocks.audit).toHaveBeenLastCalledWith(db, 1, 'workspace.default_limits.set', 'new workspaces', {
-      before: { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0, maxBackupStorageMb: 0, requireWorkspace: false },
+      before: { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0, maxBackupStorageMb: 0, maxVolumeStorageMb: 0, requireWorkspace: false },
       after: { requireWorkspace: true },
     });
     // A new workspace's limits and the switch share one row: setting the former leaves the latter.

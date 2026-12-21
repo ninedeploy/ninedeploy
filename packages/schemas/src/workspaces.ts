@@ -36,6 +36,8 @@ const CPU_BUDGET_MAX = 100_000_000;
 const MEMORY_BUDGET_MAX = 4_194_304_000;
 /** The backup storage budget is a sum over a workspace's databases, so it shares the memory budget's headroom. */
 const BACKUP_BUDGET_MAX = MEMORY_BUDGET_MAX;
+/** The volume storage budget is a sum over a workspace's services' volumes; the same headroom. */
+const VOLUME_BUDGET_MAX = MEMORY_BUDGET_MAX;
 
 /**
  * PATCH /v1/workspaces/:id/limits — instance operators only. A field left
@@ -51,6 +53,7 @@ export const workspaceLimitsPatch = z
     maxCpuMilli: z.number().int().min(0).max(CPU_BUDGET_MAX).optional(),
     maxMemoryMb: z.number().int().min(0).max(MEMORY_BUDGET_MAX).optional(),
     maxBackupStorageMb: z.number().int().min(0).max(BACKUP_BUDGET_MAX).optional(),
+    maxVolumeStorageMb: z.number().int().min(0).max(VOLUME_BUDGET_MAX).optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: 'nothing to update' });
@@ -86,6 +89,12 @@ export interface WorkspaceLimits {
   maxBackupStorageMb: number;
   /** What the workspace's backups occupy, in bytes: the completed backups of its databases, and the backups of their volumes. */
   backupStorageBytes: number;
+  /** The volume storage budget in MB (0 = none). Soft: nothing is refused, the Doctor reports a workspace over it. */
+  maxVolumeStorageMb: number;
+  /** What the workspace's services' volumes occupy, in bytes: the newest disk sample of each service that has one from the last 25 hours. */
+  volumeStorageBytes: number;
+  /** Services in the workspace whose volumes are sampled but have no fresh sample: their use is unknown for now. */
+  volumeStorageUnknown: number;
 }
 
 /**
@@ -101,6 +110,7 @@ export const workspaceDefaultLimitsPatch = z
     maxCpuMilli: z.number().int().min(0).max(CPU_BUDGET_MAX).optional(),
     maxMemoryMb: z.number().int().min(0).max(MEMORY_BUDGET_MAX).optional(),
     maxBackupStorageMb: z.number().int().min(0).max(BACKUP_BUDGET_MAX).optional(),
+    maxVolumeStorageMb: z.number().int().min(0).max(VOLUME_BUDGET_MAX).optional(),
     /**
      * A resource outside every workspace is charged to none: an untagged
      * service, a database with no project. When this is on, a caller who is
@@ -123,6 +133,8 @@ export interface WorkspaceDefaultLimits {
   maxMemoryMb: number;
   /** The backup storage budget in MB (0 = none). */
   maxBackupStorageMb: number;
+  /** The volume storage budget in MB (0 = none). Soft: nothing is refused, the Doctor reports a workspace over it. */
+  maxVolumeStorageMb: number;
   /** Off by default. On: a caller who is not an operator makes no resource outside every workspace (see `workspaceDefaultLimitsPatch`). */
   requireWorkspace: boolean;
 }

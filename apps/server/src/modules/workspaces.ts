@@ -355,6 +355,7 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
         ...(input.maxCpuMilli !== undefined && { maxCpuMilli: input.maxCpuMilli }),
         ...(input.maxMemoryMb !== undefined && { maxMemoryMb: input.maxMemoryMb }),
         ...(input.maxBackupStorageMb !== undefined && { maxBackupStorageMb: input.maxBackupStorageMb }),
+        ...(input.maxVolumeStorageMb !== undefined && { maxVolumeStorageMb: input.maxVolumeStorageMb }),
       })
       .where(eq(workspaces.id, id))
       .returning({ name: workspaces.name });
@@ -367,6 +368,7 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
         maxCpuMilli: before.maxCpuMilli,
         maxMemoryMb: before.maxMemoryMb,
         maxBackupStorageMb: before.maxBackupStorageMb,
+        maxVolumeStorageMb: before.maxVolumeStorageMb,
       },
       after: input,
     });
@@ -391,6 +393,7 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
       maxCpuMilli: input.maxCpuMilli ?? before.maxCpuMilli,
       maxMemoryMb: input.maxMemoryMb ?? before.maxMemoryMb,
       maxBackupStorageMb: input.maxBackupStorageMb ?? before.maxBackupStorageMb,
+      maxVolumeStorageMb: input.maxVolumeStorageMb ?? before.maxVolumeStorageMb,
       requireWorkspace: input.requireWorkspace ?? before.requireWorkspace,
     };
     await saveWorkspaceDefaultLimits(app.db, after);

@@ -1,0 +1,1 @@
+ALTER TABLE `workspaces` ADD `max_volume_storage_mb` integer DEFAULT 0 NOT NULL;

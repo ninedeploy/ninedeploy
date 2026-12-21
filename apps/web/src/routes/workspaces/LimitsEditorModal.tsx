@@ -16,6 +16,7 @@ export interface LimitsInput {
   maxCpuMilli: number;
   maxMemoryMb: number;
   maxBackupStorageMb: number;
+  maxVolumeStorageMb: number;
 }
 
 /**
@@ -45,6 +46,7 @@ export function LimitsEditorModal({
   const [maxCpu, setMaxCpu] = useState(String(initial.maxCpuMilli / 1000));
   const [maxMemory, setMaxMemory] = useState(String(initial.maxMemoryMb));
   const [maxBackupStorage, setMaxBackupStorage] = useState(String(initial.maxBackupStorageMb));
+  const [maxVolumeStorage, setMaxVolumeStorage] = useState(String(initial.maxVolumeStorageMb));
 
   const whole = (value: string, max: number) => /^\d+$/.test(value) && Number(value) <= max;
   const cores = (value: string) => /^\d+(\.\d{1,3})?$/.test(value) && Number(value) <= MAX_CPU;
@@ -54,7 +56,8 @@ export function LimitsEditorModal({
     whole(maxConcurrentDeploys, MAX_DEPLOYS) &&
     cores(maxCpu) &&
     whole(maxMemory, MAX_MEMORY) &&
-    whole(maxBackupStorage, MAX_MEMORY);
+    whole(maxBackupStorage, MAX_MEMORY) &&
+    whole(maxVolumeStorage, MAX_MEMORY);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!valid) return;
@@ -65,6 +68,7 @@ export function LimitsEditorModal({
       maxCpuMilli: Math.round(Number(maxCpu) * 1000),
       maxMemoryMb: Number(maxMemory),
       maxBackupStorageMb: Number(maxBackupStorage),
+      maxVolumeStorageMb: Number(maxVolumeStorage),
     });
   };
 
@@ -101,6 +105,16 @@ export function LimitsEditorModal({
             value={maxBackupStorage}
             onChange={(e) => setMaxBackupStorage(e.target.value)}
             aria-label={t('Max backup storage')}
+          />
+        </Field>
+        <Field label={t('Max volume storage')} hint={t('Megabytes; 0 for no budget. Soft: nothing is refused, the Doctor reports a workspace over it.')}>
+          <Input
+            type="number"
+            min={0}
+            max={MAX_MEMORY}
+            value={maxVolumeStorage}
+            onChange={(e) => setMaxVolumeStorage(e.target.value)}
+            aria-label={t('Max volume storage')}
           />
         </Field>
         {hint && <p className="text-xs text-slate-500">{hint}</p>}

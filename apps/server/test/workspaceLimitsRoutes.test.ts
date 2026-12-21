@@ -85,7 +85,7 @@ let db: DB;
 let client: { close: () => void } | undefined;
 
 /** A workspace (its owner and a viewer seated), one service in it, and its limits set to `limits`. */
-async function seed(limits: { maxServices?: number; maxDatabases?: number; maxCpuMilli?: number; maxMemoryMb?: number; maxBackupStorageMb?: number } = { maxServices: 1 }) {
+async function seed(limits: { maxServices?: number; maxDatabases?: number; maxCpuMilli?: number; maxMemoryMb?: number; maxBackupStorageMb?: number; maxVolumeStorageMb?: number } = { maxServices: 1 }) {
   ({ db, client } = createDb({ url: ':memory:' }));
   await runMigrations(db, MIGRATIONS);
   await db.insert(users).values([
@@ -145,6 +145,9 @@ describe('workspace limits routes', () => {
         memoryUndeclaredDatabases: 0,
         maxBackupStorageMb: 0,
         backupStorageBytes: 0,
+        maxVolumeStorageMb: 0,
+        volumeStorageBytes: 0,
+        volumeStorageUnknown: 0,
       };
       for (const who of [OWNER, VIEWER, OPERATOR]) {
         const res = await app.inject({ method: 'GET', url: '/workspaces/1/limits', headers: who });
@@ -170,7 +173,7 @@ describe('workspace limits routes', () => {
       expect(res.statusCode).toBe(200);
       expect(res.json()).toMatchObject({ maxServices: 1, maxDatabases: 3, maxConcurrentDeploys: 2, services: 1 });
       expect(auditMocks.audit).toHaveBeenCalledWith(db, 1, 'workspace.limits.set', 'Acme', {
-        before: { maxServices: 1, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0, maxBackupStorageMb: 0 },
+        before: { maxServices: 1, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0, maxBackupStorageMb: 0, maxVolumeStorageMb: 0 },
         after: { maxDatabases: 3, maxConcurrentDeploys: 2 },
       });
       // 0 removes a limit, and one may be set under what the workspace holds.
@@ -198,6 +201,8 @@ describe('workspace limits routes', () => {
         { maxMemoryMb: 4_194_304_001 },
         { maxBackupStorageMb: 4_194_304_001 },
         { maxBackupStorageMb: -1 },
+        { maxVolumeStorageMb: 4_194_304_001 },
+        { maxVolumeStorageMb: -1 },
         { services: 5 },
         { maxServices: '5' },
       ]) {
@@ -321,7 +326,7 @@ describe('workspace limits routes', () => {
       expect(res.statusCode).toBe(200);
       expect(res.json()).toMatchObject({ maxCpuMilli: 4000, cpuMilli: 2000, cpuUndeclared: 0, maxMemoryMb: 1024, memoryMb: 1024, memoryUndeclared: 0 });
       expect(auditMocks.audit).toHaveBeenCalledWith(db, 1, 'workspace.limits.set', 'Acme', {
-        before: { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 4000, maxMemoryMb: 2048, maxBackupStorageMb: 0 },
+        before: { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 4000, maxMemoryMb: 2048, maxBackupStorageMb: 0, maxVolumeStorageMb: 0 },
         after: { maxMemoryMb: 1024 },
       });
       for (const who of [OWNER, VIEWER]) {

@@ -38,7 +38,7 @@ const MIGRATIONS = fileURLToPath(new URL('../../../packages/db/src/migrations', 
 const OPERATOR = asUser({ id: 1, isOperator: true });
 const MEMBER = asUser({ id: 2, isOperator: false });
 const OUTSIDER = asUser({ id: 3, isOperator: false });
-const none = { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0, maxBackupStorageMb: 0 };
+const none = { maxServices: 0, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 0, maxBackupStorageMb: 0, maxVolumeStorageMb: 0 };
 /** The default row: the limits, and the switch that rides on it. */
 const noDefault = { ...none, requireWorkspace: false };
 const KEY = 'workspace_default_limits';
@@ -88,7 +88,7 @@ describe('the default for new workspaces', () => {
     expect((await patch({ maxDatabases: 3, maxCpuMilli: 4000 })).json()).toEqual({ ...noDefault, maxServices: 5, maxDatabases: 3, maxConcurrentDeploys: 2, maxCpuMilli: 4000 });
     expect((await patch({ maxServices: 0, maxCpuMilli: 0 })).json()).toEqual({ ...noDefault, maxServices: 0, maxDatabases: 3, maxConcurrentDeploys: 2 });
     expect(audit).toHaveBeenLastCalledWith(db, 1, 'workspace.default_limits.set', 'new workspaces', {
-      before: { maxServices: 5, maxDatabases: 3, maxConcurrentDeploys: 2, maxCpuMilli: 4000, maxMemoryMb: 0, maxBackupStorageMb: 0, requireWorkspace: false },
+      before: { maxServices: 5, maxDatabases: 3, maxConcurrentDeploys: 2, maxCpuMilli: 4000, maxMemoryMb: 0, maxBackupStorageMb: 0, maxVolumeStorageMb: 0, requireWorkspace: false },
       after: { maxServices: 0, maxCpuMilli: 0 },
     });
     expect((await server.inject({ url: '/workspaces/default-limits', headers: OUTSIDER })).json()).toEqual({ ...noDefault, maxDatabases: 3, maxConcurrentDeploys: 2 });
@@ -96,7 +96,7 @@ describe('the default for new workspaces', () => {
     // call and row, and is kept while limits alone are patched.
     expect((await patch({ requireWorkspace: true })).json()).toEqual({ ...noDefault, maxDatabases: 3, maxConcurrentDeploys: 2, requireWorkspace: true });
     expect(audit).toHaveBeenLastCalledWith(db, 1, 'workspace.default_limits.set', 'new workspaces', {
-      before: { maxServices: 0, maxDatabases: 3, maxConcurrentDeploys: 2, maxCpuMilli: 0, maxMemoryMb: 0, maxBackupStorageMb: 0, requireWorkspace: false },
+      before: { maxServices: 0, maxDatabases: 3, maxConcurrentDeploys: 2, maxCpuMilli: 0, maxMemoryMb: 0, maxBackupStorageMb: 0, maxVolumeStorageMb: 0, requireWorkspace: false },
       after: { requireWorkspace: true },
     });
     expect(await readWorkspaceDefaultLimits(db)).toEqual({ ...noDefault, maxDatabases: 3, maxConcurrentDeploys: 2, requireWorkspace: true });
@@ -144,7 +144,7 @@ describe('the default for new workspaces', () => {
   });
 
   it('is what the personal workspace of a first sign-in starts with', async () => {
-    await saveWorkspaceDefaultLimits(db, { maxServices: 4, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 4096, requireWorkspace: false });
+    await saveWorkspaceDefaultLimits(db, { maxServices: 4, maxDatabases: 0, maxConcurrentDeploys: 0, maxCpuMilli: 0, maxMemoryMb: 4096, maxBackupStorageMb: 0, maxVolumeStorageMb: 2048, requireWorkspace: false });
     const made = await ensureDefaultWorkspace(db, { id: 3, name: 'Out', email: 'outsider@example.com' });
     expect(made).toMatchObject({ ownerId: 3, maxServices: 4, maxDatabases: 0, maxConcurrentDeploys: 0, maxMemoryMb: 4096 });
     // The second call finds it and makes nothing.
@@ -157,5 +157,6 @@ describe('the default for new workspaces', () => {
     expect(defaultLimitColumns({ ...none, maxConcurrentDeploys: 2 })).toEqual({ maxConcurrentDeploys: 2 });
     expect(defaultLimitColumns({ ...none, maxCpuMilli: 4000, maxMemoryMb: 2048 })).toEqual({ maxCpuMilli: 4000, maxMemoryMb: 2048 });
     expect(defaultLimitColumns({ ...none, maxBackupStorageMb: 2048 })).toEqual({ maxBackupStorageMb: 2048 });
+    expect(defaultLimitColumns({ ...none, maxVolumeStorageMb: 4096 })).toEqual({ maxVolumeStorageMb: 4096 });
   });
 });

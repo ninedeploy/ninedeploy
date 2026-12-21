@@ -995,6 +995,13 @@
       "when": 1797802324178,
       "tag": "0142_deployment_stages",
       "breakpoints": true
+    },
+    {
+      "idx": 143,
+      "version": "6",
+      "when": 1797814295144,
+      "tag": "0143_workspace_volume_budget",
+      "breakpoints": true
     }
   ]
 }

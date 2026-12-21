@@ -786,11 +786,11 @@ describe('workspace limits flag wiring', () => {
   it('registers the budget flags on both commands', async () => {
     await loadIndex();
     const workspaces = findCommand('workspaces');
-    // The fake keeps the last option a command registered: the backup storage budget on `limits`, after the memory one.
+    // The fake keeps the last option a command registered: the volume storage budget on `limits`, after the backup one.
     // (`default-limits` takes them too; its last option is the switch, checked below.)
     expect(workspaces.children.find((c) => c.cmdName === 'limits <id>')!.opts).toEqual({
-      flags: '--backup-storage <mb>',
-      opts: 'Set the backup storage budget in megabytes (0 = no budget)',
+      flags: '--volume-storage <mb>',
+      opts: 'Set the volume storage budget in megabytes (0 = no budget; soft — the Doctor reports a workspace over it)',
     });
     expect(h.nonNegativeIntOption).toHaveBeenCalledWith(4_194_304_000);
   });

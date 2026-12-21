@@ -710,6 +710,31 @@ const backupHeld = (workspace: number | SQLWrapper): SQL<number> =>
       where p.workspace_id = ${workspace} and d.preview_copy_of is null
         and (b.database_id = d.id or (b.volume_name is not null and b.volume_name like 'nd-db-' || d.slug || '-%'))))`;
 
+// ── N17: the volume storage budget — soft ─────────────────────────────────
+// What a workspace's services' volumes occupy is known only from the hourly
+// disk samples (lib/diskUsage.ts): nothing can be refused on it honestly, so
+// the budget is soft — the limits card shows the meter, and the Doctor says
+// when a workspace is over. Compose stacks and PM2 services mount nothing the
+// sampler measures, and databases' volumes are not sampled; the answer says
+// how many sampled services have no fresh sample.
+
+/** A disk sample stands for this long before the service's use counts as unknown again: one missed hourly sample is tolerated. */
+export const VOLUME_SAMPLE_FRESH_SECONDS = 25 * 3600;
+
+/** The newest disk sample of each service in the workspace, within the freshness window, summed in bytes. */
+const volumeHeld = (workspace: number | SQLWrapper, cutoffSec: number): SQL<number> =>
+  sql`(select coalesce(sum(m.value), 0) from metrics as m
+    where m.kind = 'disk' and m.ts >= ${cutoffSec}
+      and m.ts = (select max(m2.ts) from metrics as m2 where m2.service_id = m.service_id and m2.kind = 'disk')
+      and m.service_id in (select sw.service_id from service_workspaces as sw where sw.workspace_id = ${workspace}))`;
+
+/** Services in the workspace whose volumes are sampled but have no sample in the window: their use is unknown for now. */
+const volumeUnknown = (workspace: number | SQLWrapper, cutoffSec: number): SQL<number> =>
+  sql`(select count(*) from services as s
+    where s.volume_mount is not null
+      and s.id in (select sw.service_id from service_workspaces as sw where sw.workspace_id = ${workspace})
+      and not exists (select 1 from metrics as m where m.service_id = s.id and m.kind = 'disk' and m.ts >= ${cutoffSec}))`;
+
 /** The database whose volume `name` is — the main volume, or one of its derived ones (a WAL archive, an upgrade's or a standby's copy): the rule `backupHeld` counts by. */
 async function databaseIdOfVolume(db: Pick<DB, 'select'>, name: string): Promise<number | null> {
   const rows = await db
@@ -843,7 +868,8 @@ export const deployHoldLine = (hold: WorkspaceDeployHold): string =>
 // ── the read ────────────────────────────────────────────────────────────────
 
 /** `GET /v1/workspaces/:id/limits`: the limits and what the workspace holds now — against the budgets, what its Docker services declare, and how many declare nothing. Null for no such workspace. */
-export async function readWorkspaceLimits(db: Pick<DB, 'select'>,workspaceId: number): Promise<WorkspaceLimits | null> {
+export async function readWorkspaceLimits(db: Pick<DB, 'select'>,workspaceId: number, now = new Date()): Promise<WorkspaceLimits | null> {
+  const cutoffSec = Math.floor(now.getTime() / 1000) - VOLUME_SAMPLE_FRESH_SECONDS;
   const rows = await db
     .select({
       maxServices: workspaces.maxServices,
@@ -852,6 +878,7 @@ export async function readWorkspaceLimits(db: Pick<DB, 'select'>,workspaceId: nu
       maxCpuMilli: workspaces.maxCpuMilli,
       maxMemoryMb: workspaces.maxMemoryMb,
       maxBackupStorageMb: workspaces.maxBackupStorageMb,
+      maxVolumeStorageMb: workspaces.maxVolumeStorageMb,
       services: serviceCount(WORKSPACE_ID),
       databases: databaseCount(WORKSPACE_ID),
       deploys: runningDeployCount(WORKSPACE_ID),
@@ -862,6 +889,8 @@ export async function readWorkspaceLimits(db: Pick<DB, 'select'>,workspaceId: nu
       cpuUndeclaredDatabases: undeclaredCount('database', WORKSPACE_ID, EXCLUDE_NONE, 'cpu'),
       memoryUndeclaredDatabases: undeclaredCount('database', WORKSPACE_ID, EXCLUDE_NONE, 'mem'),
       backupStorageBytes: backupHeld(WORKSPACE_ID),
+      volumeStorageBytes: volumeHeld(WORKSPACE_ID, cutoffSec),
+      volumeStorageUnknown: volumeUnknown(WORKSPACE_ID, cutoffSec),
     })
     .from(workspaces)
     .where(eq(workspaces.id, workspaceId));
@@ -885,6 +914,9 @@ export async function readWorkspaceLimits(db: Pick<DB, 'select'>,workspaceId: nu
     cpuUndeclaredDatabases: Number(row.cpuUndeclaredDatabases),
     memoryUndeclaredDatabases: Number(row.memoryUndeclaredDatabases),
     backupStorageBytes: Number(row.backupStorageBytes),
+    maxVolumeStorageMb: row.maxVolumeStorageMb,
+    volumeStorageBytes: Number(row.volumeStorageBytes),
+    volumeStorageUnknown: Number(row.volumeStorageUnknown),
   };
 };
 
@@ -916,6 +948,7 @@ export async function readWorkspaceDefaultLimits(db: Pick<DB, 'query'>): Promise
     maxCpuMilli: count(stored.maxCpuMilli, CPU_BUDGET_MAX),
     maxMemoryMb: count(stored.maxMemoryMb, MEMORY_BUDGET_MAX),
     maxBackupStorageMb: count(stored.maxBackupStorageMb, MEMORY_BUDGET_MAX),
+    maxVolumeStorageMb: count(stored.maxVolumeStorageMb, MEMORY_BUDGET_MAX),
     // Only a stored `true` requires: a row written before the flag is off.
     requireWorkspace: stored.requireWorkspace === true,
   };
@@ -937,6 +970,7 @@ export function defaultLimitColumns(limits: WorkspaceDefaultLimits): Partial<Wor
     ...(limits.maxCpuMilli > 0 && { maxCpuMilli: limits.maxCpuMilli }),
     ...(limits.maxMemoryMb > 0 && { maxMemoryMb: limits.maxMemoryMb }),
     ...(limits.maxBackupStorageMb > 0 && { maxBackupStorageMb: limits.maxBackupStorageMb }),
+    ...(limits.maxVolumeStorageMb > 0 && { maxVolumeStorageMb: limits.maxVolumeStorageMb }),
   };
 }
 

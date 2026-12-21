@@ -25,7 +25,8 @@ import type {
 } from '@ninedeploy/schemas';
 import type { SlugRow, SlugTable } from '../lib/slugAudit.js';
 import { auditSlugRows, slugTableInfo } from '../lib/slugAudit.js';
-import { eq } from 'drizzle-orm';
+import { eq, gt } from 'drizzle-orm';
+import { readWorkspaceLimits } from '../lib/workspaceLimits.js';
 import { getDiskUsage, executeAutoPrune } from './autoPrune.js';
 import { isReplicaEngine } from './redisStandby.js';
 import { ENGINES, defaultVersionTag, removeVolume, startDatabase, volumeExists, volumeLabels } from './database.js';
@@ -295,6 +296,35 @@ export function templatesSourceFinding(source: string | null): DoctorFinding | n
     target: { type: 'host', name: 'templates_source', id: null },
     action: null,
     sizeBytes: null,
+  };
+}
+
+/**
+ * N17: the volume storage budget is soft — nothing is refused, a volume's
+ * size is only an hourly sample — so the finding is where an operator hears
+ * that a workspace is over it. Null while the fresh samples are within the
+ * budget. Exported for its unit test; wired below.
+ */
+export function workspaceVolumeBudgetFinding(
+  w: { id: number; name: string; budgetMb: number },
+  limits: { volumeStorageBytes: number; volumeStorageUnknown: number },
+): DoctorFinding | null {
+  const budgetBytes = w.budgetMb * 1024 * 1024;
+  if (limits.volumeStorageBytes <= budgetBytes) return null;
+  const heldGb = Math.round((limits.volumeStorageBytes / (1024 * 1024 * 1024)) * 10) / 10;
+  const budgetGb = Math.round((budgetBytes / (1024 * 1024 * 1024)) * 10) / 10;
+  return {
+    id: `workspace_volume_budget:${w.id}`,
+    kind: 'workspace_volume_budget',
+    severity: 'warn',
+    title: `Workspace "${w.name}" holds ${heldGb} GB in its services' volumes, over its ${budgetGb} GB budget`,
+    detail:
+      `The workspace's volume storage budget is soft: nothing is refused, its services keep their volumes. ` +
+      `The figures are the hourly disk samples — each service's newest sample within 25 hours${limits.volumeStorageUnknown > 0 ? `; ${limits.volumeStorageUnknown} of its services have no fresh sample and their use is not counted` : ''}. ` +
+      `Trim by deleting or shrinking what the workspace's services store, or raise the budget under Workspaces → limits.`,
+    target: { type: 'workspace', name: w.name, id: w.id },
+    action: null,
+    sizeBytes: limits.volumeStorageBytes,
   };
 }
 
@@ -728,6 +758,22 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
       target: { type: 'host', name: 'disk', id: null },
       action: 'run_autoprune',
     });
+  }
+
+  // ── N17: a workspace over its (soft) volume storage budget ──────────────
+  // Nothing is refused on this budget — a volume's size is only an hourly
+  // sample — so the Doctor is where an operator hears that a workspace is
+  // over it. One advisory finding per budgeted workspace; trimming is the
+  // operator's call.
+  const budgeted = await db
+    .select({ id: workspaces.id, name: workspaces.name, budgetMb: workspaces.maxVolumeStorageMb })
+    .from(workspaces)
+    .where(gt(workspaces.maxVolumeStorageMb, 0));
+  for (const w of budgeted) {
+    const limits = await readWorkspaceLimits(db, w.id);
+    if (!limits) continue;
+    const f = workspaceVolumeBudgetFinding(w, limits);
+    if (f) finding(f);
   }
 
   // ── deploy leftovers + host-port / NAT setups (doctorDeploy.ts) ──────────

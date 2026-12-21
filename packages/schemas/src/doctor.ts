@@ -43,6 +43,8 @@ export const doctorFindingKind = z.enum([
   'database_stuck',
   /** Point-in-time recovery was turned off (a major upgrade needs it off) and is still off an hour later. */
   'pitr_off',
+  /** N17: a workspace holds more in its services' volumes than its volume storage budget. Soft: nothing is refused, and the sizes are hourly samples. */
+  'workspace_volume_budget',
   /**
    * A database whose release is not known: without a version while its volume was not created by today's
    * default image (a Start may upgrade its data in place), or given a release by hand that it has not run on yet.

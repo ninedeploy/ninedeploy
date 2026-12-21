@@ -91,17 +91,19 @@ export function cpuBudgetOption(maxCores: number): (value: string) => number {
 /**
  * N17: a workspace's limits and what it holds now. With a `--services`,
  * `--databases`, `--concurrent-deploys`, `--cpu`, `--memory` or
- * `--backup-storage` flag the limits are set first — an instance operator's
- * call; a flag left out keeps its value and 0 removes the limit — and what is
- * printed is the result. The CPU and memory budgets are what the workspace's
- * Docker services may hold: each declared limit times the most containers the
- * service can run. The backup storage budget is what the completed backups of
- * its databases occupy.
+ * `--backup-storage` or `--volume-storage` flag the limits are set first — an
+ * instance operator's call; a flag left out keeps its value and 0 removes the
+ * limit — and what is printed is the result. The CPU and memory budgets are
+ * what the workspace's Docker services may hold: each declared limit times the
+ * most containers the service can run. The backup storage budget is what the
+ * completed backups of its databases occupy. The volume storage budget is
+ * soft — the hourly disk samples, nothing refused, the Doctor reports a
+ * workspace over it.
  */
 export async function workspacesLimits(
   client: NineDeployClient,
   id: string,
-  opts: { services?: number; databases?: number; concurrentDeploys?: number; cpuMilli?: number; memoryMb?: number; backupStorageMb?: number } = {},
+  opts: { services?: number; databases?: number; concurrentDeploys?: number; cpuMilli?: number; memoryMb?: number; backupStorageMb?: number; volumeStorageMb?: number } = {},
 ): Promise<void> {
   const wsId = Number.parseInt(id, 10);
   if (Number.isNaN(wsId)) {
@@ -113,7 +115,8 @@ export async function workspacesLimits(
     opts.concurrentDeploys !== undefined ||
     opts.cpuMilli !== undefined ||
     opts.memoryMb !== undefined ||
-    opts.backupStorageMb !== undefined;
+    opts.backupStorageMb !== undefined ||
+    opts.volumeStorageMb !== undefined;
   const limits = await spinner(setting ? 'Setting workspace limits' : 'Fetching workspace limits', () =>
     setting
       ? client.workspaces.limits.set(wsId, {
@@ -123,6 +126,7 @@ export async function workspacesLimits(
           ...(opts.cpuMilli !== undefined && { maxCpuMilli: opts.cpuMilli }),
           ...(opts.memoryMb !== undefined && { maxMemoryMb: opts.memoryMb }),
           ...(opts.backupStorageMb !== undefined && { maxBackupStorageMb: opts.backupStorageMb }),
+          ...(opts.volumeStorageMb !== undefined && { maxVolumeStorageMb: opts.volumeStorageMb }),
         })
       : client.workspaces.limits.get(wsId),
   );
@@ -133,6 +137,10 @@ export async function workspacesLimits(
   console.log(`  CPU budget:        ${budget(limits.cpuMilli, limits.maxCpuMilli, limits.cpuUndeclared, cpuText)}`);
   console.log(`  Memory budget:     ${budget(limits.memoryMb, limits.maxMemoryMb, limits.memoryUndeclared, memText)}`);
   console.log(`  Backup storage:    ${budget(limits.backupStorageBytes / (1024 * 1024), limits.maxBackupStorageMb, 0, memText)}`);
+  // The volume figures are samples: a service without a fresh one makes its share unknown.
+  const unknown = limits.volumeStorageUnknown ?? 0;
+  const volumeNote = unknown === 0 ? '' : unknown === 1 ? ' (one service has no fresh sample — not counted)' : ` (${unknown} services have no fresh sample — not counted)`;
+  console.log(`  Volume storage:    ${budget(limits.volumeStorageBytes / (1024 * 1024), limits.maxVolumeStorageMb, 0, memText)}${volumeNote}`);
 }
 
 /**
@@ -145,7 +153,7 @@ export async function workspacesLimits(
  */
 export async function workspacesDefaultLimits(
   client: NineDeployClient,
-  opts: { services?: number; databases?: number; concurrentDeploys?: number; cpuMilli?: number; memoryMb?: number; backupStorageMb?: number; requireWorkspace?: boolean } = {},
+  opts: { services?: number; databases?: number; concurrentDeploys?: number; cpuMilli?: number; memoryMb?: number; backupStorageMb?: number; volumeStorageMb?: number; requireWorkspace?: boolean } = {},
 ): Promise<void> {
   const setting =
     opts.services !== undefined ||
@@ -154,6 +162,7 @@ export async function workspacesDefaultLimits(
     opts.cpuMilli !== undefined ||
     opts.memoryMb !== undefined ||
     opts.backupStorageMb !== undefined ||
+    opts.volumeStorageMb !== undefined ||
     opts.requireWorkspace !== undefined;
   const limits = await spinner(setting ? 'Setting the limits of new workspaces' : 'Fetching the limits of new workspaces', () =>
     setting
@@ -164,6 +173,7 @@ export async function workspacesDefaultLimits(
           ...(opts.cpuMilli !== undefined && { maxCpuMilli: opts.cpuMilli }),
           ...(opts.memoryMb !== undefined && { maxMemoryMb: opts.memoryMb }),
           ...(opts.backupStorageMb !== undefined && { maxBackupStorageMb: opts.backupStorageMb }),
+          ...(opts.volumeStorageMb !== undefined && { maxVolumeStorageMb: opts.volumeStorageMb }),
           ...(opts.requireWorkspace !== undefined && { requireWorkspace: opts.requireWorkspace }),
         })
       : client.workspaces.defaultLimits.get(),
@@ -175,6 +185,10 @@ export async function workspacesDefaultLimits(
   console.log(`  CPU budget:        budget ${limits.maxCpuMilli > 0 ? cpuText(limits.maxCpuMilli) : 'none'}`);
   console.log(`  Memory budget:     budget ${limits.maxMemoryMb > 0 ? memText(limits.maxMemoryMb) : 'none'}`);
   console.log(`  Backup storage:    budget ${limits.maxBackupStorageMb > 0 ? memText(limits.maxBackupStorageMb) : 'none'}`);
+  // A panel older than the budget leaves the field out.
+  if (limits.maxVolumeStorageMb !== undefined) {
+    console.log(`  Volume storage:    budget ${limits.maxVolumeStorageMb > 0 ? memText(limits.maxVolumeStorageMb) : 'none'} (soft — the Doctor reports a workspace over it)`);
+  }
   // A panel older than the switch leaves the field out.
   if (limits.requireWorkspace !== undefined) {
     console.log(`  Require workspace:  ${limits.requireWorkspace ? 'on — a service in a workspace, a database in a project (operators are not bound)' : 'off'}`);

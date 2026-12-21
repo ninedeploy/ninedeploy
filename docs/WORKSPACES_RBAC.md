@@ -310,6 +310,16 @@ counted).
   volume's backups are charged to no workspace: the volume routes are
   instance-level, and an attached volume may serve several workspaces.
 
+**The volume storage budget** is the soft one, in megabytes on the page and
+the CLI (`--volume-storage <mb>`) and in MB in the API
+(`maxVolumeStorageMb`; `0` is none, the default). What a workspace holds
+against it is the newest hourly disk sample of each of its services' volumes
+within 25 hours; a sampled service whose sample is older or missing is named
+as unknown beside the meter. Nothing is refused on it — a volume's size is
+only an hourly sample — and the Doctor reports a workspace over it
+(`workspace_volume_budget`) with the figures; the operator trims or raises
+the budget.
+
 **A workspace's usage** (**Workspaces → Usage** on the page, or `ninedeploy
 workspaces usage <id>`; `GET /v1/workspaces/:id/usage?days=N`) is what the
 services tagged into the workspace used in the window — CPU in core-hours,

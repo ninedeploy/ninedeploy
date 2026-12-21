@@ -223,6 +223,11 @@ export const workspaces = sqliteTable('workspaces', {
   // upgrade's or a standby's copy); lib/workspaceLimits.ts refuses a backup
   // before it is taken and never deletes one already taken.
   maxBackupStorageMb: integer('max_backup_storage_mb').notNull().default(0),
+  // ── N17: the workspace's volume storage budget in MB (0 = none). What its
+  // volumes occupy is known only from the hourly disk samples
+  // (lib/diskUsage.ts), so nothing is refused: the Doctor says when a
+  // workspace is over, and the limits card shows the meter.
+  maxVolumeStorageMb: integer('max_volume_storage_mb').notNull().default(0),
   createdAt: ts('created_at'),
   updatedAt: tsUpdatable('updated_at'),
 });

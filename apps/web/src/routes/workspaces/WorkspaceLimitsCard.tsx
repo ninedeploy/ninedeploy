@@ -23,6 +23,7 @@ function Meter({
   format = String,
   undeclared = 0,
   undeclaredDatabases = 0,
+  note = null,
 }: {
   label: string;
   held: number;
@@ -33,6 +34,8 @@ function Meter({
   undeclared?: number;
   /** Databases of a budgeted workspace that declare no limit; same effect. */
   undeclaredDatabases?: number;
+  /** A quiet line under the meter: the part of the figure that is not known. */
+  note?: string | null;
 }) {
   const t = useT();
   const over = limit > 0 && held > limit;
@@ -77,6 +80,7 @@ function Meter({
       )}
       {declared && <p className="text-right text-xs text-amber-300">{declared}</p>}
       {declaredDatabases && <p className="text-right text-xs text-amber-300">{declaredDatabases}</p>}
+      {note && <p className="text-right text-xs text-slate-500">{note}</p>}
     </div>
   );
 }
@@ -107,6 +111,13 @@ export function WorkspaceLimitsCard({ workspaceId }: { workspaceId: number }) {
   if (q.isError || !q.data) return null;
   const view = q.data;
   const operator = user?.isOperator === true;
+  // N17: the volume budget's figures are hourly samples — a service whose newest sample is gone makes its share unknown.
+  const volumeUnknown =
+    view.volumeStorageUnknown > 0
+      ? view.volumeStorageUnknown === 1
+        ? t('One service has no fresh sample yet — its use is not counted.')
+        : t('{count} services have no fresh sample yet — their use is not counted.', { count: view.volumeStorageUnknown })
+      : null;
 
   return (
     <Card className="mt-6">
@@ -127,6 +138,7 @@ export function WorkspaceLimitsCard({ workspaceId }: { workspaceId: number }) {
         <Meter label={t('CPU budget')} held={view.cpuMilli} limit={view.maxCpuMilli} format={cpuText} undeclared={view.cpuUndeclared} undeclaredDatabases={view.cpuUndeclaredDatabases} />
         <Meter label={t('Memory budget')} held={view.memoryMb} limit={view.maxMemoryMb} format={memText} undeclared={view.memoryUndeclared} undeclaredDatabases={view.memoryUndeclaredDatabases} />
         <Meter label={t('Backup storage')} held={view.backupStorageBytes / (1024 * 1024)} limit={view.maxBackupStorageMb} format={memText} />
+        <Meter label={t('Volume storage')} held={view.volumeStorageBytes / (1024 * 1024)} limit={view.maxVolumeStorageMb} format={memText} note={volumeUnknown} />
         <p className="text-xs text-slate-500">
           {t('How many services and databases this workspace may hold, and how many of its deploys may run at once. Ephemeral pull-request previews are not counted.')}
           <span className="block">
@@ -135,6 +147,11 @@ export function WorkspaceLimitsCard({ workspaceId }: { workspaceId: number }) {
           <span className="block">
             {t(
               'The backup storage budget counts the completed backups of this workspace\'s databases — their dumps and the backups of their volumes. A backup over it is refused before it is taken; one already taken is never deleted.',
+            )}
+          </span>
+          <span className="block">
+            {t(
+              'The volume storage budget is soft: nothing is refused. It counts what this workspace\'s services\' volumes occupy at their newest hourly sample; a service whose sample is older or missing is not counted, and the Doctor reports a workspace over it.',
             )}
           </span>
           {!operator && <span className="block">{t('An instance operator sets these limits.')}</span>}

@@ -52,13 +52,13 @@ export const workspacesSpecs: RouteSpecMap = {
     summary: "The workspace's limits and what it holds now",
     tag: 'workspaces',
     description:
-      'N17. Each limit is 0 = none. `services` counts the services tagged into the workspace and `databases` those in its projects — ephemeral PR previews and their database copies are not counted — and `deploys` the building or deploying deploys of its services right now. `maxCpuMilli` and `maxMemoryMb` are budgets: `cpuMilli` and `memoryMb` are what the Docker services in the workspace hold against them (each declared limit times the most containers the service can run) plus what its databases declare, and `cpuUndeclared` and `memoryUndeclared` count the Docker services, `cpuUndeclaredDatabases` and `memoryUndeclaredDatabases` the databases, that declare no limit — while there is one, nothing joins or grows in that budget. `maxBackupStorageMb` is the backup storage budget: `backupStorageBytes` is what the completed backups of the workspace\'s databases occupy, their dumps and the backups of their volumes.',
+      'N17. Each limit is 0 = none. `services` counts the services tagged into the workspace and `databases` those in its projects — ephemeral PR previews and their database copies are not counted — and `deploys` the building or deploying deploys of its services right now. `maxCpuMilli` and `maxMemoryMb` are budgets: `cpuMilli` and `memoryMb` are what the Docker services in the workspace hold against them (each declared limit times the most containers the service can run) plus what its databases declare, and `cpuUndeclared` and `memoryUndeclared` count the Docker services, `cpuUndeclaredDatabases` and `memoryUndeclaredDatabases` the databases, that declare no limit — while there is one, nothing joins or grows in that budget. `maxBackupStorageMb` is the backup storage budget: `backupStorageBytes` is what the completed backups of the workspace\'s databases occupy, their dumps and the backups of their volumes. `maxVolumeStorageMb` is the volume storage budget — soft, nothing is refused: `volumeStorageBytes` is what the workspace\'s services\' volumes occupy at their newest hourly disk sample (within 25 hours), and `volumeStorageUnknown` counts the sampled services whose sample is older or missing.',
     floor: 'viewer',
     responseType: 'WorkspaceLimits',
     mcp: {
       name: 'get_workspace_limits',
       description:
-        'Workspace limits (services, databases, deploys at once, and the CPU, memory and backup storage budgets; 0 = none) and what the workspace holds against each, with how many of its Docker services and databases declare no limit. Read-only: an operator sets them from the panel or the CLI.',
+        'Workspace limits (services, databases, deploys at once, and the CPU, memory, backup and volume storage budgets; 0 = none) and what the workspace holds against each, with how many of its Docker services and databases declare no limit. The volume storage budget is soft (hourly samples; the Doctor reports a workspace over it). Read-only: an operator sets them from the panel or the CLI.',
       readOnly: true,
     },
   },
@@ -66,7 +66,7 @@ export const workspacesSpecs: RouteSpecMap = {
     summary: "Set a workspace's limits",
     tag: 'workspaces',
     description:
-      'N17. A field left out keeps its value; 0 removes the limit. The limits hold for every caller, operators included: a service joins the workspace, a database is filed in one of its projects and a deploy of its services starts only while the workspace is under them (409 `workspace_limit_reached`). The budgets are in milli-CPU and MB: a Docker service holds its declared limit times the most containers it can run, a service with no limit declared joins no workspace that has a budget for it, and a change that raises a charge needs room. The backup storage budget is in MB: a backup of a database in the workspace is refused before it is taken while its backups (their dumps, and the backups of their volumes) and the new one would not fit; one already taken is never deleted. A limit may be set below what the workspace holds; nothing new is admitted there until it is under the limit again. Audited workspace.limits.set.',
+      'N17. A field left out keeps its value; 0 removes the limit. The limits hold for every caller, operators included: a service joins the workspace, a database is filed in one of its projects and a deploy of its services starts only while the workspace is under them (409 `workspace_limit_reached`). The budgets are in milli-CPU and MB: a Docker service holds its declared limit times the most containers it can run, a service with no limit declared joins no workspace that has a budget for it, and a change that raises a charge needs room. The backup storage budget is in MB: a backup of a database in the workspace is refused before it is taken while its backups (their dumps, and the backups of their volumes) and the new one would not fit; one already taken is never deleted. The volume storage budget is in MB and soft: nothing is refused, and the Doctor reports a workspace over it. A limit may be set below what the workspace holds; nothing new is admitted there until it is under the limit again. Audited workspace.limits.set.',
     floor: 'operator',
     body: workspaceLimitsPatch,
     responseType: 'WorkspaceLimits',
@@ -82,7 +82,7 @@ export const workspacesSpecs: RouteSpecMap = {
     mcp: {
       name: 'get_workspace_default_limits',
       description:
-        'The limits (services, databases, deploys at once, and the CPU, memory and backup storage budgets; 0 = none) that every new workspace starts with, and `requireWorkspace`: on, a caller who is not an operator makes no resource outside every workspace (a service has to be tagged into a workspace, a database filed in a project). Read-only: an operator sets them from the panel or the CLI.',
+        'The limits (services, databases, deploys at once, and the CPU, memory, backup and volume storage budgets; 0 = none) that every new workspace starts with, and `requireWorkspace`: on, a caller who is not an operator makes no resource outside every workspace (a service has to be tagged into a workspace, a database filed in a project). Read-only: an operator sets them from the panel or the CLI.',
       readOnly: true,
     },
   },
