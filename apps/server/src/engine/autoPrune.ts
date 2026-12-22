@@ -1,7 +1,8 @@
 import { statfsSync } from 'node:fs';
 import type { DB } from '@ninedeploy/db';
 import type { AutoPruneConfig, AutoPruneRunResult, AutoPruneStatus } from '@ninedeploy/schemas';
-import { getSettingJson, getSettingString, setSettingJson, setSettingString } from '../lib/settings.js';
+import { setSettingJson, setSettingString } from '../lib/settings.js';
+import { readSingletonSetting } from '../lib/singletonSettings.js';
 import { run } from '../lib/exec.js';
 import { replicaNames } from './dockerNames.js';
 import { config } from '../config.js';
@@ -60,14 +61,17 @@ export function getDiskUsage(targetPath: string = config.paths.dataDir): {
 
 export async function getAutoPruneStatus(db: DB): Promise<AutoPruneStatus> {
   const disk = getDiskUsage();
-  const storedConfig = await getSettingJson<AutoPruneConfig>(db, 'autoprune_config');
-  const lastPrunedAt = await getSettingString(db, 'autoprune_last_at', '');
-  const lastFreedStr = await getSettingString(db, 'autoprune_last_freed', '');
+  // N20: read through the per-field declaration — a wrong-typed field reads as absent while its siblings keep theirs.
+  const storedConfig = await readSingletonSetting(db, 'autoprune_config');
+  const lastPrunedAt = await readSingletonSetting(db, 'autoprune_last_at');
+  const lastFreedStr = await readSingletonSetting(db, 'autoprune_last_freed');
   const lastFreedBytes = lastFreedStr ? Number(lastFreedStr) : null;
 
   const cfg: AutoPruneConfig = {
     ...DEFAULT_AUTOPRUNE_CONFIG,
-    ...(storedConfig ?? {}),
+    // The per-field read leaves absent-markers (`undefined`) behind for wrong-typed
+    // fields; a spread of those would erase the defaults they must fall back to.
+    ...Object.fromEntries(Object.entries(storedConfig ?? {}).filter(([, v]) => v !== undefined)),
   };
 
   return {

@@ -73,6 +73,27 @@ const panelBackupRunState = z.object({
   warning: z.string().nullable(),
 });
 
+/**
+ * A per-field-tolerant copy of an object schema: a field of the wrong type
+ * reads as absent while its siblings keep their values — the contract of the
+ * two readers that map each field over its own default (the panel backup
+ * config and the auto-prune config), where a legacy partial row must keep its
+ * stored fields instead of losing all of them.
+ */
+const perField = (full: z.ZodObject) =>
+  z.object(
+    Object.fromEntries(
+      Object.entries(full.shape).map(([name, field]) => [name, (field as z.ZodType).optional().catch(undefined)]),
+    ),
+  );
+
+const panelBackupConfig = z.object({
+  enabled: z.boolean(),
+  cron: z.string(),
+  destinationId: z.number().int().nullable(),
+  retain: z.number().int(),
+});
+
 export const SINGLETON_SETTINGS = {
   // ── ACME and the panel's own routing ─────────────────────────────────────
   acme_email: { title: 'The ACME account email the certificate requests use', secret: false, schema: z.string() },
@@ -113,7 +134,7 @@ export const SINGLETON_SETTINGS = {
   onboarding_dismissed: { title: 'The onboarding was dismissed', secret: false, schema: z.boolean() },
   agent_enrolment_token: { title: 'The secret a node presents to enrol', secret: true, schema: encrypted },
   // ── Housekeeping and pruning ─────────────────────────────────────────────
-  autoprune_config: { title: 'The auto-prune switches and thresholds', secret: false, schema: autoPruneConfig },
+  autoprune_config: { title: 'The auto-prune switches and thresholds', secret: false, schema: perField(autoPruneConfig) },
   autoprune_last_at: { title: 'When auto-prune ran last (ISO text)', secret: false, schema: z.string() },
   autoprune_last_freed: { title: 'What auto-prune freed last, in bytes (text)', secret: false, schema: z.string() },
   // ── Deploy gating ────────────────────────────────────────────────────────
@@ -145,7 +166,7 @@ export const SINGLETON_SETTINGS = {
   swarm_enabled: { title: 'Whether the panel host runs as a Swarm manager', secret: false, schema: z.boolean() },
   swarm_advertise_addr: { title: 'The address Swarm advertises to workers', secret: false, schema: domainText },
   // ── Panel backup ─────────────────────────────────────────────────────────
-  panel_backup: { title: 'The panel backup schedule (enabled, cron, destination, retain)', secret: false, schema: z.object({ enabled: z.boolean(), cron: z.string(), destinationId: z.number().int().nullable(), retain: z.number().int() }) },
+  panel_backup: { title: 'The panel backup schedule (enabled, cron, destination, retain)', secret: false, schema: perField(panelBackupConfig) },
   panel_backup_passphrase_encrypted: { title: 'The panel backup passphrase, encrypted', secret: true, schema: encrypted },
   panel_backup_state: { title: 'How the last panel backup run went', secret: false, schema: z.object({ lastRun: panelBackupRunState.nullable(), lastSuccessAt: z.string().nullable() }) },
   // ── Registry webhook hosts and AI diagnosis ──────────────────────────────

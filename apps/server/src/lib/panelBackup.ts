@@ -23,7 +23,7 @@ import { audit } from './audit.js';
 import { decrypt, encrypt } from './crypto.js';
 import { badRequest, conflict } from './errors.js';
 import { s3Delete, s3GetToFile, s3List, s3PutFile, type S3Config } from './s3.js';
-import { getSettingJson, getSettingString, setSettingJson, setSettingString } from './settings.js';
+import { setSettingJson, setSettingString } from './settings.js';
 import { readSingletonSetting } from './singletonSettings.js';
 import { createSystemArchive, importSystemArchive, systemImportInFlight, type SystemArchive, type SystemImportOutcome } from './systemArchive.js';
 
@@ -84,10 +84,9 @@ export function isValidPanelBackupCron(expr: string): boolean {
   }
 }
 
-/** The stored configuration, each field falling back to its default. */
+/** The stored configuration, each field falling back to its default. N20: read through its per-field declaration — a wrong-typed field reads as absent while its siblings keep their values. */
 export async function getPanelBackupConfig(db: DB): Promise<PanelBackupConfig> {
-  const raw = await getSettingJson<Partial<Record<keyof PanelBackupConfig, unknown>>>(db, PANEL_BACKUP_SETTINGS_KEY, null);
-  if (!raw || typeof raw !== 'object') return { ...DEFAULTS };
+  const raw = (await readSingletonSetting(db, PANEL_BACKUP_SETTINGS_KEY)) ?? {};
   const retain = typeof raw.retain === 'number' && Number.isInteger(raw.retain) ? raw.retain : DEFAULTS.retain;
   return {
     enabled: raw.enabled === true,
@@ -102,7 +101,7 @@ export async function setPanelBackupConfig(db: DB, cfg: PanelBackupConfig): Prom
 }
 
 export async function hasPanelBackupPassphrase(db: DB): Promise<boolean> {
-  return !!(await getSettingString(db, 'panel_backup_passphrase_encrypted', null));
+  return (await readSingletonSetting(db, 'panel_backup_passphrase_encrypted')) !== null;
 }
 
 export async function setPanelBackupPassphrase(db: DB, passphrase: string): Promise<void> {
@@ -110,7 +109,7 @@ export async function setPanelBackupPassphrase(db: DB, passphrase: string): Prom
 }
 
 async function getPanelBackupPassphrase(db: DB): Promise<string | null> {
-  const sealed = await getSettingString(db, 'panel_backup_passphrase_encrypted', null);
+  const sealed = await readSingletonSetting(db, 'panel_backup_passphrase_encrypted');
   if (!sealed) return null;
   try {
     return decrypt(sealed);
