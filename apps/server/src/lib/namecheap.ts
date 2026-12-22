@@ -1,7 +1,8 @@
 import type { DB } from '@ninedeploy/db';
 import type { DomainRecordType, DomainZone } from '../kernel/types.js';
 import { decrypt, encrypt } from './crypto.js';
-import { getSettingString, setSettingString } from './settings.js';
+import { setSettingString } from './settings.js';
+import { readSingletonSetting } from './singletonSettings.js';
 import { findChild, findChildren, parseXml } from './xml.js';
 import { guardedFetch } from './egressGuard.js';
 
@@ -61,10 +62,11 @@ const KEY_CLIENT_IP = 'namecheap_client_ip';
 /** Resolve the configured credentials, or return `null` when the operator
  *  has not finished the Namecheap onboarding (Settings → DNS). */
 export async function getNamecheapConfig(db: DB): Promise<NamecheapCredentials | null> {
+  // N20: the three rows read through their declared shapes.
   const [apiUser, clientIp, apiKeyEncrypted] = await Promise.all([
-    getSettingString(db, KEY_API_USER, ''),
-    getSettingString(db, KEY_CLIENT_IP, ''),
-    getSettingString(db, KEY_API_KEY, ''),
+    readSingletonSetting(db, KEY_API_USER),
+    readSingletonSetting(db, KEY_CLIENT_IP),
+    readSingletonSetting(db, KEY_API_KEY),
   ]);
   if (!apiUser || !clientIp || !apiKeyEncrypted) return null;
   try {

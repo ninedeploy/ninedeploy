@@ -3,7 +3,8 @@ import { services } from '@ninedeploy/db';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../lib/audit.js';
-import { getSetting, getSettingString, setSetting, setSettingJson, setSettingString } from '../lib/settings.js';
+import { setSetting, setSettingJson, setSettingString } from '../lib/settings.js';
+import { readSingletonSetting } from '../lib/singletonSettings.js';
 import { DOMAIN_POLICY_DEFAULTS, DOMAIN_POLICY_KEY, getDomainPolicy } from '../lib/domainPolicy.js';
 import { invalidateTemplateCache } from '../templates/registry.js';
 import {
@@ -160,17 +161,18 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get('/', async () => ({
-    allowRegistration: await getSetting(app.db, 'allow_registration', ALLOW_REGISTRATION_DEFAULT),
+    // N20: every stored row here reads through its declared shape; unset falls to the env.
+    allowRegistration: (await readSingletonSetting(app.db, 'allow_registration')) ?? ALLOW_REGISTRATION_DEFAULT,
     // Effective email: DB setting wins, env var is the fallback.
-    acmeEmail: (await getSettingString(app.db, 'acme_email', null)) ?? config.acmeEmail ?? null,
-    templatesSource: (await getSettingString(app.db, 'templates_source', null)) ?? config.templatesSource ?? null,
+    acmeEmail: (await readSingletonSetting(app.db, 'acme_email')) ?? config.acmeEmail ?? null,
+    templatesSource: (await readSingletonSetting(app.db, 'templates_source')) ?? config.templatesSource ?? null,
     // Read at request time (not import time) so env-only setups report it.
-    dnsProvider: (await getSettingString(app.db, 'dns_provider', null)) ?? process.env['NINEDEPLOY_DNS_PROVIDER'] ?? null,
+    dnsProvider: (await readSingletonSetting(app.db, 'dns_provider')) ?? process.env['NINEDEPLOY_DNS_PROVIDER'] ?? null,
     // Read at request time (not import time) so env-only setups report true.
-    hasDnsToken: (await getSettingString(app.db, 'dns_token_encrypted', null)) !== null || !!process.env['NINEDEPLOY_DNS_TOKEN'],
+    hasDnsToken: (await readSingletonSetting(app.db, 'dns_token_encrypted')) !== null || !!process.env['NINEDEPLOY_DNS_TOKEN'],
     // Read at request time (not import time) so env-only setups report it.
-    wildcardApex: (await getSettingString(app.db, 'wildcard_domain', null)) ?? (process.env['NINEDEPLOY_WILDCARD_DOMAIN'] || null),
-    panelDomain: (await getSettingString(app.db, 'panel_domain', null)) ?? process.env['NINEDEPLOY_DOMAIN'] ?? null,
+    wildcardApex: (await readSingletonSetting(app.db, 'wildcard_domain')) ?? (process.env['NINEDEPLOY_WILDCARD_DOMAIN'] || null),
+    panelDomain: (await readSingletonSetting(app.db, 'panel_domain')) ?? process.env['NINEDEPLOY_DOMAIN'] ?? null,
   }));
 
   app.put('/panel-domain', async (req) => {
@@ -232,9 +234,9 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
   app.get('/auto-url', async () => {
     const effective = await getAutoUrlConfig(app.db);
     const stored = {
-      mode: (await getSettingString(app.db, 'auto_url_mode', null)) ?? 'off',
-      domain: (await getSettingString(app.db, 'auto_url_domain', null)) || null,
-      ip: (await getSettingString(app.db, 'auto_url_ip', null)) || null,
+      mode: (await readSingletonSetting(app.db, 'auto_url_mode')) ?? 'off',
+      domain: (await readSingletonSetting(app.db, 'auto_url_domain')) || null,
+      ip: (await readSingletonSetting(app.db, 'auto_url_ip')) || null,
     };
     let suggestedIp: string | null = null;
     try {

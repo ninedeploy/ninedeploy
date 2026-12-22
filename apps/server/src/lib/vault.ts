@@ -13,7 +13,8 @@ import {
   resolveExternalRefs,
   type ConfiguredProvider,
 } from './secretProviders/index.js';
-import { getSettingJson, getSettingString, setSettingJson, setSettingString } from './settings.js';
+import { getSettingJson, setSettingJson, setSettingString } from './settings.js';
+import { readSingletonSetting } from './singletonSettings.js';
 
 /**
  * Vault-provider secret resolution (deploy-time). Env values may reference
@@ -39,11 +40,13 @@ export interface VaultConfig {
 }
 
 export async function getVaultConfig(db: DB): Promise<VaultConfig> {
-  const provider = getSettingString(db, 'vault_provider', null);
-  const tokenEncrypted = getSettingString(db, 'vault_token_encrypted', null);
-  const projectId = getSettingString(db, 'vault_project_id', null);
-  const environment = getSettingString(db, 'vault_environment', null);
-  const [p, t, pi, e] = await Promise.all([provider, tokenEncrypted, projectId, environment]);
+  // N20: the four rows read through their declared shapes.
+  const [p, t, pi, e] = await Promise.all([
+    readSingletonSetting(db, 'vault_provider'),
+    readSingletonSetting(db, 'vault_token_encrypted'),
+    readSingletonSetting(db, 'vault_project_id'),
+    readSingletonSetting(db, 'vault_environment'),
+  ]);
   if (!p || p !== 'infisical' && p !== 'doppler') return { provider: null, token: null, projectId: null, environment: null };
   return { provider: p, token: t ? decryptToken(t) : null, projectId: pi, environment: e };
 }

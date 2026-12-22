@@ -1,7 +1,8 @@
 import { eq } from 'drizzle-orm';
 import { servers, type DB } from '@ninedeploy/db';
 import { config } from '../config.js';
-import { getSettingString, setSettingString } from './settings.js';
+import { setSettingString } from './settings.js';
+import { readSingletonSetting } from './singletonSettings.js';
 
 /**
  * Automatic service URLs (0.16.1).
@@ -85,10 +86,11 @@ export function cachedAutoUrlConfig(): AutoUrlConfig {
 
 export async function getAutoUrlConfig(db: DB): Promise<AutoUrlConfig> {
   const env = envWildcard();
-  const rawMode = await getSettingString(db, AUTO_URL_MODE_KEY, null);
-  const mode: AutoUrlMode = rawMode === 'domain' || rawMode === 'sslip' ? rawMode : 'off';
-  const domain = normalizeDomain(await getSettingString(db, AUTO_URL_DOMAIN_KEY, null)) || null;
-  const ipRaw = ((await getSettingString(db, AUTO_URL_IP_KEY, null)) ?? '').trim();
+  // N20: the three rows read through their declared shapes — the mode's enum takes the place of the manual check.
+  const rawMode = await readSingletonSetting(db, AUTO_URL_MODE_KEY);
+  const mode: AutoUrlMode = rawMode ?? 'off';
+  const domain = normalizeDomain(await readSingletonSetting(db, AUTO_URL_DOMAIN_KEY)) || null;
+  const ipRaw = ((await readSingletonSetting(db, AUTO_URL_IP_KEY)) ?? '').trim();
   const ip = isIpv4(ipRaw) ? ipRaw : null;
   // A half-configured mode (domain mode without a domain) is off.
   const effective: AutoUrlMode = mode === 'domain' && !domain ? 'off' : mode === 'sslip' && !ip ? 'off' : mode;
@@ -190,7 +192,7 @@ export function autoUrlRelativeLabel(hostname: string): string | null {
 export async function seedFreshInstallAutoUrl(db: DB): Promise<void> {
   try {
     if (envWildcard()) return;
-    if ((await getSettingString(db, AUTO_URL_MODE_KEY, null)) !== null) return;
+    if ((await readSingletonSetting(db, AUTO_URL_MODE_KEY)) !== null) return;
     if (await db.query.services.findFirst({ columns: { id: true } })) return;
     let host = '';
     try {

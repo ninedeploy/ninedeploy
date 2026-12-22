@@ -187,9 +187,10 @@ export async function getDnsConfig(db: DB): Promise<DnsConfig> {
     wildcardApex: config.wildcardDomain ? config.wildcardDomain.replace(/^\*\./, '') : null,
   };
   try {
-    const provider = (await getSettingString(db, 'dns_provider', null)) ?? envCfg.provider;
-    const encToken = await getSettingString(db, 'dns_token_encrypted', null);
-    const apex = (await getSettingString(db, 'wildcard_domain', null)) ?? envCfg.wildcardApex ?? null;
+    // N20: the three rows read through their declared shapes.
+    const provider = (await readSingletonSetting(db, 'dns_provider')) ?? envCfg.provider;
+    const encToken = await readSingletonSetting(db, 'dns_token_encrypted');
+    const apex = (await readSingletonSetting(db, 'wildcard_domain')) ?? envCfg.wildcardApex ?? null;
     const token = encToken
       ? decrypt(encToken)
       : provider === envCfg.provider
@@ -1631,7 +1632,7 @@ export async function renderDynamicConfig(
   let panelDomain: string | null = forNode ? null : null;
   if (!forNode) {
     try {
-      panelDomain = (await getSettingString(db, 'panel_domain', null)) ?? process.env['NINEDEPLOY_DOMAIN'] ?? null;
+      panelDomain = (await readSingletonSetting(db, 'panel_domain')) ?? process.env['NINEDEPLOY_DOMAIN'] ?? null;
     } catch {
       panelDomain = process.env['NINEDEPLOY_DOMAIN'] ?? null;
     }

@@ -19,6 +19,18 @@ const settingsMock = vi.hoisted(() => {
   };
 });
 vi.mock('../src/lib/settings.js', () => settingsMock);
+// N20: the migrated reads go through the singleton registry — intercept it with the same bag and defaults.
+vi.mock('../src/lib/singletonSettings.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/singletonSettings.js')>();
+  return {
+    ...actual,
+    readSingletonSetting: async (_db: unknown, key: string) => {
+      // Read the bag directly (not through the vi.fn: a `mockResolvedValueOnce` is for one key, and the route reads several).
+      const v = key in settingsMock.__values ? settingsMock.__values[key] : null;
+      return v ?? null;
+    },
+  };
+});
 
 const dnsMock = vi.hoisted(() => ({
   DNS_PROVIDERS: { cloudflare: 'CF_DNS_API_TOKEN', hetzner: 'HETZNER_API_TOKEN' },
@@ -67,7 +79,8 @@ describe('settings routes (admin-only)', () => {
     await app.register(settingsRoutes);
     const res = await app.inject({ method: 'GET', url: '/', headers: asUser() });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ allowRegistration: false, acmeEmail: null, templatesSource: null, dnsProvider: null, hasDnsToken: true, wildcardApex: null, panelDomain: null });
+    // N20: the empty bag is an empty DB — no stored token, and the env has none either, so `hasDnsToken` is false (the old true was the mock's own 'enc' default talking).
+    expect(res.json()).toEqual({ allowRegistration: false, acmeEmail: null, templatesSource: null, dnsProvider: null, hasDnsToken: false, wildcardApex: null, panelDomain: null });
     await app.close();
   });
 
@@ -168,13 +181,18 @@ describe('settings routes (admin-only)', () => {
   });
 
   it('exposes the DB-configured ACME email over the env fallback', async () => {
-    settingsMock.getSettingString.mockResolvedValueOnce('ops@example.com');
-    const app = await buildTestApp({ db: createFakeDb() });
-    await app.register(settingsRoutes);
-    const res = await app.inject({ method: 'GET', url: '/', headers: asUser() });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().acmeEmail).toBe('ops@example.com');
-    await app.close();
+    // N20: the route reads through the singleton registry, so the value is seeded in the bag the interception reads.
+    settingsMock.__values['acme_email'] = 'ops@example.com';
+    try {
+      const app = await buildTestApp({ db: createFakeDb() });
+      await app.register(settingsRoutes);
+      const res = await app.inject({ method: 'GET', url: '/', headers: asUser() });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().acmeEmail).toBe('ops@example.com');
+      await app.close();
+    } finally {
+      delete settingsMock.__values['acme_email'];
+    }
   });
 
   it('saves the ACME email and audits it', async () => {
