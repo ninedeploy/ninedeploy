@@ -2,7 +2,8 @@ import { and, eq, isNotNull } from 'drizzle-orm';
 import { databases, projects, serviceWorkspaces, services, users, workspaceMembers, workspaces, type DB } from '@ninedeploy/db';
 import { audit } from './audit.js';
 import { isOperator } from './resourceAccess.js';
-import { getSettingString, setSettingString } from './settings.js';
+import { setSettingString } from './settings.js';
+import { readSingletonSetting } from './singletonSettings.js';
 
 /**
  * r710: one-shot upgrade backfill for r695.
@@ -150,7 +151,7 @@ export async function ensureOwnershipBackfilled(
   db: DB,
   log?: (msg: string, detail: Record<string, unknown>) => void,
 ): Promise<OwnershipBackfillResult | null> {
-  if ((await getSettingString(db, OWNERSHIP_BACKFILL_KEY, null)) !== null) return null;
+  if ((await readSingletonSetting(db, OWNERSHIP_BACKFILL_KEY)) !== null) return null;
   const result = await rehomeSeatlessOwners(db);
   if (result.services.length > 0 || result.databases.length > 0) {
     const summary = `re-homed to their workspace owner: services [${result.services.join(', ')}], databases [${result.databases.join(', ')}]`;
@@ -177,7 +178,7 @@ export async function ensureDeactivatedOwnersRepaired(
   db: DB,
   log?: (msg: string, detail: Record<string, unknown>) => void,
 ): Promise<OwnershipBackfillResult | null> {
-  if ((await getSettingString(db, DEACTIVATED_OWNER_REPAIR_KEY, null)) !== null) return null;
+  if ((await readSingletonSetting(db, DEACTIVATED_OWNER_REPAIR_KEY)) !== null) return null;
   const moves: OwnershipMove[] = [];
   const result = await rehomeSeatlessOwners(db, { onlyDeactivatedOwners: true, onMove: (m) => moves.push(m) });
   for (const m of moves) {

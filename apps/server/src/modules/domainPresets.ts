@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { audit } from '../lib/audit.js';
 import { detectPublicIp } from '../lib/cloudflare.js';
 import { badRequest, notFound } from '../lib/errors.js';
-import { getSettingString } from '../lib/settings.js';
+import { readSingletonSetting } from '../lib/singletonSettings.js';
 import type { FastifyPluginAsync } from 'fastify';
 
 /**
@@ -55,7 +55,7 @@ export const domainPresetsRoutes: FastifyPluginAsync = async (app) => {
   // operator's token can write.
   app.post('/apply', { preHandler: app.requireAdmin }, async (req) => {
     const input = applySchema.parse(req.body);
-    const providerName = await getSettingString(app.db, 'dns_records_provider', '');
+    const providerName = (await readSingletonSetting(app.db, 'dns_records_provider')) ?? '';
     if (!providerName) {
       throw badRequest('No DNS provider configured. Set dns_records_provider in settings.');
     }
@@ -67,7 +67,7 @@ export const domainPresetsRoutes: FastifyPluginAsync = async (app) => {
     if (!zone) {
       throw notFound(`No zone matches "${input.hostname}"`);
     }
-    const configured = await getSettingString(app.db, 'dns_records_content', null);
+    const configured = await readSingletonSetting(app.db, 'dns_records_content');
     const content = input.content ?? (configured && configured.length > 0 ? configured : await detectPublicIp());
     // F965: an IPv6 address is an AAAA record, never a CNAME target.
     const type: 'A' | 'AAAA' | 'CNAME' = /^\d{1,3}(\.\d{1,3}){3}$/.test(content)

@@ -2,7 +2,8 @@ import { isIP } from 'node:net';
 import type { DB } from '@ninedeploy/db';
 import type { DomainZone } from '../kernel/types.js';
 import { decrypt, encrypt } from './crypto.js';
-import { getSettingString, setSettingString } from './settings.js';
+import { setSettingString } from './settings.js';
+import { readSingletonSetting } from './singletonSettings.js';
 
 /**
  * Cloudflare DNS-record management (zero-dependency: plain fetch + Bearer).
@@ -56,10 +57,11 @@ export interface DnsRecordsConfig {
 }
 
 export async function getDnsRecordsConfig(db: DB): Promise<DnsRecordsConfig> {
+  // N20: the three rows read through their declared shapes.
   const [provider, tokenEnc, content] = await Promise.all([
-    getSettingString(db, 'dns_records_provider', null),
-    getSettingString(db, 'dns_records_token_encrypted', null),
-    getSettingString(db, 'dns_records_content', null),
+    readSingletonSetting(db, 'dns_records_provider'),
+    readSingletonSetting(db, 'dns_records_token_encrypted'),
+    readSingletonSetting(db, 'dns_records_content'),
   ]);
   return {
     enabled: provider === 'cloudflare' && !!tokenEnc,
@@ -74,7 +76,7 @@ export async function setDnsRecordsConfig(
 ): Promise<void> {
   // G3.5: saving the Cloudflare card switched off never deactivates another
   // provider (Route 53, Hetzner, …) that is the active one.
-  const active = await getSettingString(db, 'dns_records_provider', null);
+  const active = await readSingletonSetting(db, 'dns_records_provider');
   if (cfg.enabled || !active || active === 'cloudflare') {
     await setSettingString(db, 'dns_records_provider', cfg.enabled ? 'cloudflare' : '');
   }

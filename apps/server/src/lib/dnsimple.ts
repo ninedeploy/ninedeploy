@@ -1,7 +1,7 @@
 import type { DB } from '@ninedeploy/db';
 import type { DomainRecordSpec, DomainRecordType, DomainZone } from '../kernel/types.js';
 import { decrypt } from './crypto.js';
-import { getSettingString } from './settings.js';
+import { readSingletonSetting } from './singletonSettings.js';
 
 /**
  * DNSimple v2 DNS-record management (zero-dependency: plain fetch + Bearer).
@@ -176,10 +176,11 @@ export interface DnsimpleConfig {
  * has not opted in.
  */
 export async function getDnsimpleConfig(db: DB): Promise<DnsimpleConfig> {
+  // N20: the three rows read through their declared shapes.
   const [provider, tokenEnc, accountId] = await Promise.all([
-    getSettingString(db, 'dns_records_provider', null),
-    getSettingString(db, 'dns_records_token_encrypted', null),
-    getSettingString(db, 'dns_records_account_id', null),
+    readSingletonSetting(db, 'dns_records_provider'),
+    readSingletonSetting(db, 'dns_records_token_encrypted'),
+    readSingletonSetting(db, 'dns_records_account_id'),
   ]);
   return {
     enabled: provider === 'dnsimple' && !!tokenEnc && !!accountId,

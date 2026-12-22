@@ -17,6 +17,14 @@ vi.mock('../../src/lib/settings.js', () => ({
   getSettingString: vi.fn(async (_db: unknown, key: string, fallback: string | null) => store.get(key) ?? fallback),
   setSettingString: vi.fn(async (_db: unknown, key: string, value: string) => void store.set(key, value)),
 }));
+// N20: the migrated reads go through the singleton registry — intercept it with the same store.
+vi.mock('../../src/lib/singletonSettings.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/lib/singletonSettings.js')>();
+  return {
+    ...actual,
+    readSingletonSetting: async (_db: unknown, key: string) => store.get(key) ?? null,
+  };
+});
 
 const creds = await import('../../src/lib/dnsProviderCredentials.js');
 const { HetznerDnsProvider } = await import('../../src/kernel/drivers/hetznerDns.js');

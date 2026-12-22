@@ -181,8 +181,8 @@ export const SINGLETON_SETTINGS = {
   },
   // ── One-shot migration markers (read once, written once) ─────────────────
   mcp_http: { title: 'The MCP HTTP entry policy', secret: false, schema: mcpHttpPolicy },
-  ownership_backfill_r710: { title: 'That the r710 ownership backfill ran', secret: false, schema: z.boolean() },
-  ownership_repair_deactivated_owner_r976: { title: 'That the r976 deactivated-owner repair ran', secret: false, schema: z.boolean() },
+  ownership_backfill_r710: { title: 'When the r710 ownership backfill ran (ISO text)', secret: false, schema: z.string() },
+  ownership_repair_deactivated_owner_r976: { title: 'When the r976 deactivated-owner repair ran (ISO text)', secret: false, schema: z.string() },
 } satisfies Record<string, SingletonSetting>;
 
 export type SingletonKey = keyof typeof SINGLETON_SETTINGS;
@@ -206,26 +206,31 @@ export function resetSingletonWarningsForTests(): void {
 export async function readSingletonSetting<K extends SingletonKey>(db: Pick<DB, 'query'>, key: K): Promise<SingletonValue<K> | null> {
   // The registry entry's own schema, keyed: the generic only names its output for the caller.
   const schema = SINGLETON_SETTINGS[key].schema as unknown as ZodType<SingletonValue<K>, unknown>;
-  // The raw column, handled the way `getSettingJson` handles it: the driver
-  // returns objects parsed but scalars as the stored text, so a JSON-encoded
-  // scalar (`"2"`) is decoded here, and a plain-text row written by
-  // `setSettingString` (`/bundles/hub`) is judged as the text it is.
+  // The stored column is ambiguous for scalars: the driver returns objects
+  // parsed but scalars as text, so a JSON-written number arrives as `'42'`
+  // and a plain-text row written by `setSettingString` as `'1010'` — the same
+  // bytes with two meanings. The schema is what disambiguates them: the
+  // decoded form is tried first, and the stored text is tried as itself.
   const row = await db.query.settings.findFirst({ where: eq(settings.key, key) });
   const stored = row?.value;
   if (stored === null || stored === undefined) return null;
-  let raw: unknown = stored;
-  if (typeof stored !== 'object') {
+  const candidates: unknown[] = typeof stored === 'object' ? [stored] : [stored];
+  if (typeof stored === 'string') {
     try {
-      raw = JSON.parse(String(stored));
+      candidates.unshift(JSON.parse(stored));
     } catch {
-      raw = stored;
+      /* plain text — the stored form is the only candidate */
     }
   }
-  const parsed = schema.safeParse(raw);
-  if (parsed.success) return parsed.data;
+  let firstError: string | null = null;
+  for (const candidate of candidates) {
+    const parsed = schema.safeParse(candidate);
+    if (parsed.success) return parsed.data;
+    firstError = parsed.error.issues[0]?.message ?? 'invalid';
+  }
   if (!warned.has(key)) {
     warned.add(key);
-    log.warn(`settings row ${key} does not match its declared shape; it reads as unset (${parsed.error.issues[0]?.message ?? 'invalid'})`);
+    log.warn(`settings row ${key} does not match its declared shape; it reads as unset (${firstError ?? 'invalid'})`);
   }
   return null;
 }

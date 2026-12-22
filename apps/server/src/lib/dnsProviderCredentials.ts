@@ -2,7 +2,8 @@ import type { DB } from '@ninedeploy/db';
 import { z } from 'zod';
 import type { DomainZone } from '../kernel/types.js';
 import { decrypt, encrypt } from './crypto.js';
-import { getSettingString, setSettingString } from './settings.js';
+import { setSettingString } from './settings.js';
+import { readSingletonSetting } from './singletonSettings.js';
 
 /**
  * G3.5: credentials for the DNS record providers added after Cloudflare,
@@ -56,7 +57,7 @@ interface Stored {
 }
 
 async function readStored(db: DB): Promise<Stored | null> {
-  const raw = await getSettingString(db, CREDENTIALS_KEY, null);
+  const raw = await readSingletonSetting(db, CREDENTIALS_KEY);
   if (!raw) return null;
   try {
     const parsed = JSON.parse(decrypt(raw)) as Stored;
@@ -72,7 +73,7 @@ async function readStored(db: DB): Promise<Stored | null> {
  * switched away from fails "not configured" instead of using stale keys.
  */
 export async function getDnsCredentials<P extends DnsCredentialProvider>(db: DB, provider: P): Promise<DnsCredentials<P> | null> {
-  const active = await getSettingString(db, 'dns_records_provider', null);
+  const active = await readSingletonSetting(db, 'dns_records_provider');
   if (active !== provider) return null;
   const stored = await readStored(db);
   if (!stored || stored.provider !== provider) return null;
@@ -89,7 +90,7 @@ export async function setDnsCredentials(db: DB, provider: DnsCredentialProvider,
 
 /** Forget the stored credentials; deactivates the provider when it is one of these. */
 export async function clearDnsCredentials(db: DB): Promise<void> {
-  const active = await getSettingString(db, 'dns_records_provider', null);
+  const active = await readSingletonSetting(db, 'dns_records_provider');
   if (active && (DNS_CREDENTIAL_PROVIDERS as string[]).includes(active)) await setSettingString(db, 'dns_records_provider', '');
   await setSettingString(db, CREDENTIALS_KEY, '');
 }
@@ -100,7 +101,7 @@ export async function describeDnsCredentials(db: DB): Promise<{
   configured: DnsCredentialProvider | null;
   fields: Record<string, string>;
 }> {
-  const active = (await getSettingString(db, 'dns_records_provider', null)) || null;
+  const active = (await readSingletonSetting(db, 'dns_records_provider')) || null;
   const stored = await readStored(db);
   const fields: Record<string, string> = {};
   if (stored) for (const f of PUBLIC_FIELDS[stored.provider]) if (stored.credentials[f]) fields[f] = stored.credentials[f]!;
