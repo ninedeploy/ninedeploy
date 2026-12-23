@@ -9,12 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-23
+
 **Highlights**
 
+- 145 defects fixed across domains, backups, Git and CI, uptime checks, the panel and the CLI, each reproduced before its fix.
 - A database start no longer re-pulls an image the host already has, and a Compose deploy's pre-pull retries a registry that is away for a moment.
-- Deploy traces now carry per-stage timings: the pipeline's stages (prepare, dependencies, build, healthcheck, proxy swap, …) become child spans of the deploy's span on the OTLP trace, each with its duration and outcome (`success`, `failed`, `interrupted`).
+- Deploy traces carry the time and outcome of each stage, and a workspace can be given a volume storage budget that warns when it is exceeded.
 
-**Action needed:** No. Migration `0143_workspace_volume_budget` adds one column to `workspaces`, `0` by default, so the budget holds nothing until an operator sets one.
+**Action needed:** No. Two migrations run on their own: `0142` adds the deploy stages table, and `0143` adds the volume budget, `0` (none) by default. Scripts that add a SAML provider with the CLI use `--metadata-file` and `--email-domain` in place of `--metadata-url`.
 
 ### Added
 

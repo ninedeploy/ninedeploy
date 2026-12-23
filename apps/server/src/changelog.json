@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.24.1",
+    "date": "2026-12-23",
+    "title": "145 defects fixed across the server, the panel and the CLI, database starts that need no registry, and deploy traces with the time of each stage",
+    "changes": [
+      "145 defects are fixed, each reproduced before its fix. Among them: renaming a domain behind panel sign-in keeps the sign-in; a downloaded volume snapshot is decrypted; retention keeps the off-site backup when it is the only copy left; and a deploy queued while a service moves with its data waits for the whole copy.",
+      "Pushes to Gitea and Forgejo pull requests redeploy their preview, and a CI job cancelled before its container exists does not run.",
+      "The raw `.env` editor keeps quoted and multi-line values, and a limit such as `512m` is refused instead of removing the limit.",
+      "A database start no longer re-pulls an image the host already has, and a Compose deploy's pre-pull retries a registry that is away for a moment.",
+      "The OTLP deploy traces carry each stage's duration and outcome.",
+      "A workspace can be given a volume storage budget: `ninedeploy workspaces limits <id> --volume-storage <mb>`. Nothing is refused over it; the Doctor warns.",
+      "The Credentials page also lists the credentials the panel cannot see, with how each is rotated.",
+      "No action is needed for the upgrade: its two migrations change nothing until an operator sets a budget. A script that adds a SAML provider with the CLI uses `--metadata-file` and `--email-domain` in place of `--metadata-url`, which never made a working provider."
+    ]
+  },
+  {
     "version": "0.24.0",
     "date": "2026-12-20",
     "title": "Workspace limits, budgets and a billing export for agencies; the observability set — past-deployment logs, source-mapped errors, OTLP deploy traces; and a network of its own for every service and project, on the panel host and on nodes",
