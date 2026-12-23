@@ -307,7 +307,7 @@ export function createFakeApiModule() {
       testChannel: vi.fn(),
       log: vi.fn(),
     },
-    sources: { list: vi.fn().mockResolvedValue([]), create: vi.fn(), update: vi.fn(), remove: vi.fn() },
+    sources: { list: vi.fn().mockResolvedValue([]), reposWithDiagnostics: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() },
     // 0.13: GitHub App registration (Sources page panel, setup redirect pages).
     githubApps: {
       list: vi.fn().mockResolvedValue([]),

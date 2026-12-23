@@ -45,7 +45,7 @@ export function DeployQueueBadge() {
   return (
     <Link
       to="/deploys"
-      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium ring-1 ring-inset transition ${tone}`}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium ring-1 ring-inset transition ${tone}`}
       title={`${t('{n} building', { n: building })} · ${t('{n} deploying', { n: deploying })} · ${queuedText}${ci > 0 ? ` · ${ciText}` : ''}`}
     >
       {live > 0 ? <Loader2 size={12} className="animate-spin" /> : <Rocket size={12} />}

@@ -92,7 +92,8 @@ export async function assertNoHorizontalOverflow(page: Page, label: string) {
  * width one panel is always open; on a phone the panel is a drawer that
  * starts closed on every page.
  */
-export function sidebar(page: Page) {
+export function sidebar(page: Page, layout: 'classic' | 'compact' = 'classic') {
+  if (layout === 'compact') return compactMenu(page);
   // The rail comes first in the document and starts with its own New button.
   const rail = page.getByRole('button', { name: 'New resource', exact: true }).first().locator('..');
   const panel = page.getByRole('button', { name: 'Collapse', exact: true }).locator('..');
@@ -139,12 +140,52 @@ export function sidebar(page: Page) {
   };
 }
 
+/** The pages the compact menu keeps in sight; the rest is inside its group. */
+const PINNED = ['Dashboard', 'Services', 'Databases', 'Domains', 'Topology'];
+
+/**
+ * The compact layout's one menu, with the classic sidebar's names for things:
+ * five pinned links, then groups that open in place. On a phone the same menu
+ * is a drawer behind the bottom bar's Menu button.
+ */
+function compactMenu(page: Page) {
+  const panel = page.getByRole('navigation', { name: 'Main menu', exact: true });
+  const phoneMenu = page.getByRole('navigation', { name: 'Quick menu', exact: true }).getByRole('button', { name: 'Menu', exact: true });
+  const group = (label: string) => panel.getByRole('button', { name: label, exact: true });
+  const item = (label: string) => panel.getByRole('link', { name: label, exact: true });
+  /** Opens the group unless it is open. Every group closes the one before it. */
+  const openGroup = async (label: string): Promise<boolean> => {
+    if ((await group(label).getAttribute('aria-expanded')) === 'true') return false;
+    await group(label).click();
+    await expect(group(label)).toHaveAttribute('aria-expanded', 'true');
+    return true;
+  };
+  return {
+    rail: panel,
+    panel,
+    group,
+    item,
+    phoneMenu,
+    settled: () => expect(panel).toBeVisible(),
+    async links(groupLabel: string): Promise<string[]> {
+      await openGroup(groupLabel);
+      const id = await group(groupLabel).getAttribute('aria-controls');
+      return (await panel.locator(`[id="${id}"]`).getByRole('link').allTextContents()).map((text) => text.trim());
+    },
+    async open(groupLabel: string, itemLabel: string): Promise<number> {
+      const opened = !PINNED.includes(itemLabel) && (await openGroup(groupLabel));
+      await item(itemLabel).click();
+      return opened ? 2 : 1;
+    },
+  };
+}
+
 /** The sidebar groups, by the name of the panel header. */
 export const SIDEBAR_GROUPS = ['Deploy', 'Organize', 'Data', 'Network', 'System'] as const;
 
 /** N10: the buttons the activity rail offers and the links each group's panel holds, for whoever is signed in. */
-export async function sidebarInventory(page: Page): Promise<{ rail: string[]; groups: Record<string, string[]> }> {
-  const nav = sidebar(page);
+export async function sidebarInventory(page: Page, layout: 'classic' | 'compact' = 'classic'): Promise<{ rail: string[]; groups: Record<string, string[]> }> {
+  const nav = sidebar(page, layout);
   const groups: Record<string, string[]> = {};
   for (const label of SIDEBAR_GROUPS) groups[label] = await nav.links(label);
   const rail = (await nav.rail.getByRole('button').allTextContents()).map((text) => text.trim());

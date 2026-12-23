@@ -24,7 +24,8 @@ const w = vi.hoisted(() => {
 });
 vi.mock('../src/lib/api.js', () => w.mod);
 vi.mock('../src/lib/auth.js', () => ({ useAuth: () => ({ user: { id: 1, isOperator: true, email: 'a@test', name: 'A' } }) }));
-import { correction, DeployWizard } from '../src/components/DeployWizard.js';
+import { DeployWizard } from '../src/components/DeployWizard.js';
+import { correction } from '../src/lib/deployRun.js';
 import { ToastProvider } from '../src/components/Toast.js';
 import { ModeProvider } from '../src/lib/mode.js';
 

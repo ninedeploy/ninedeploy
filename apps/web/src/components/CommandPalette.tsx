@@ -11,7 +11,7 @@ import { useAuth } from '../lib/auth.js';
 import { menuTarget, usePluginMenus } from '../lib/pluginMenus.js';
 import { deployHref } from '../lib/deployLauncher.js';
 import { msg, useT } from '../lib/i18n.js';
-import { ICON_MAP } from './Layout.js';
+import { ICON_MAP } from './nav.js';
 import { cn, useDialogFocus } from './ui.js';
 
 interface Cmd {

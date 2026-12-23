@@ -9,16 +9,18 @@ export const DEPLOY_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'What you see here',
         bullets: [
-          'Service Health — one tile per service: healthy, unhealthy, asleep, on node (it runs on another server, so the panel does not probe it), or a state such as idle, deploying, stopped or error.',
+          'The picture is your server as a container yard. Each container is a service and each tank a database: green is running, red needs a look, a container on a crane is being deployed, blue is asleep and grey is stopped. A taller stack uses more memory. Small lights run from the gate to the services that have a domain, and from a service to its databases. They show the connection, not live traffic. Click a name to open it.',
+          'The box at the top starts a deploy: type a repository address, an image or the name of an app.',
+          'In the Classic layout you see tiles instead of the picture. Service Health — one tile per service: healthy, unhealthy, asleep, on node (it runs on another server, so the panel does not probe it), or a state such as idle, deploying, stopped or error.',
           'CPU, memory and disk of the panel server (operators only).',
-          'Recent Activity — the latest deployments with their status and time. Click a name to open the service.',
-          'Shortcuts: Deploy New Service, Managed Databases, Live Telemetry and, for operators, Cluster Nodes.',
+          'Classic only, Recent Activity — the latest deployments with their status and time. Click a name to open the service.',
+          'Classic only, shortcuts: Deploy New Service, Managed Databases, Live Telemetry and, for operators, Cluster Nodes.',
         ],
       },
       {
         heading: 'Typical next steps',
         steps: [
-          'Look for tiles that say unhealthy or error, and for failed deployments — open the service and check its Deploys tab.',
+          'Look at what is red first: open the service and check its Deploys tab.',
           'Use ⌘K / Ctrl+K to jump to a service, a database or most pages by name.',
           'Operators: follow the "Getting started" card until its steps are done. You can hide it; a link on this page brings it back.',
         ],
@@ -41,10 +43,20 @@ export const DEPLOY_TOPICS: Record<string, HelpTopic> = {
   new: {
     title: 'New resource',
     summary:
-      'The one place to start anything: deploy an application, start a managed database or install a one-click app. Pick a card and a wizard opens, already set up for that choice.',
+      'The one place to start anything: deploy an application, start a managed database or install a ready-made app. Paste what you have into the box; the panel reads it and asks only for what it cannot know.',
     sections: [
       {
-        heading: 'Which card do I need?',
+        heading: 'Deploying with the box',
+        steps: [
+          'Paste a repository address (github.com/you/app), an image name (nginx:1.27) or a whole Compose file. A command copied from a README, such as docker pull or git clone, works too.',
+          'Check the name and the port: the port has to be the one your app listens on. A repository is read for you, and the values its example .env file names are laid out to fill in.',
+          'Press Deploy. The same page shows each step, and ends with a button that opens your app or with the reason it stopped. You can leave the page; the deploy goes on.',
+          'After a failure, "Change and try again" brings your answers back and corrects the same service.',
+        ],
+        tip: 'Need a server, limits, a volume or another build pack? "Show every setting" opens the full wizard with what you already typed. The Classic layout has cards and the wizard only.',
+      },
+      {
+        heading: 'Which one do I need?',
         bullets: [
           'Your code is in a Git repository — Git repository. A public one needs nothing else; a private one needs a token or deploy key saved on the Sources page, and only an operator can use it for a service.',
           'You already have an image — Docker image, from Docker Hub, GHCR or a private registry.',
@@ -58,9 +70,9 @@ export const DEPLOY_TOPICS: Record<string, HelpTopic> = {
         ],
       },
       {
-        heading: 'From here to a running app',
+        heading: 'With a card and the wizard',
         steps: [
-          'Type in the search box, or narrow the list with the tabs beside it. The / key jumps to the search.',
+          'Type a name in the box to narrow the list. In the Classic layout the / key jumps to it.',
           'Pick a card and fill in the wizard. The defaults suit most apps; the port has to be the one your app listens on.',
           "Press Deploy (or Quick Deploy), and follow the build log on the service's Deploys tab.",
           "Add a domain on the service's Domains tab once it runs.",

@@ -12,16 +12,18 @@ export const DEPLOY_TOPICS_TR: Record<string, HelpTopic> = {
       {
         heading: 'Burada ne görürsünüz?',
         bullets: [
-          'Servis sağlığı — her servis için bir kutu: sağlıklı, sağlıksız, uykuda, düğümde (başka bir sunucuda çalışır, panel onu yoklamaz) ya da boşta, dağıtılıyor, durduruldu, hata gibi bir durum.',
+          'Resim, sunucunuzu bir konteyner sahası olarak gösterir. Her konteyner bir servis, her tank bir veritabanıdır: yeşil çalışıyor, kırmızı ilgi bekliyor, vinçteki konteyner dağıtılıyor, mavi uykuda, gri durduruldu. Yığın yükseldikçe kullanılan bellek artar. Küçük ışıklar kapıdan alan adı olan servislere, servislerden de veritabanlarına gider. Bağlantıyı gösterirler, canlı trafiği değil. Açmak için ada tıklayın.',
+          'Üstteki kutu dağıtım başlatır: depo adresini, imajı ya da bir uygulamanın adını yazın.',
+          'Klasik yerleşimde resmin yerinde kutular vardır. Servis sağlığı — her servis için bir kutu: sağlıklı, sağlıksız, uykuda, düğümde (başka bir sunucuda çalışır, panel onu yoklamaz) ya da boşta, dağıtılıyor, durduruldu, hata gibi bir durum.',
           'Panel sunucusunun CPU, bellek ve disk kullanımı (yalnızca operatörler görür).',
-          'Son etkinlik — en son dağıtımlar, durumları ve zamanları. Servisi açmak için adına tıklayın.',
-          'Kısayollar: Yeni servis dağıt, Yönetilen veritabanları, Canlı telemetri ve operatörler için Küme düğümleri.',
+          'Yalnızca Klasik yerleşimde, Son etkinlik — en son dağıtımlar, durumları ve zamanları. Servisi açmak için adına tıklayın.',
+          'Yalnızca Klasik yerleşimde, kısayollar: Yeni servis dağıt, Yönetilen veritabanları, Canlı telemetri ve operatörler için Küme düğümleri.',
         ],
       },
       {
         heading: 'Genelde sonra ne yapılır?',
         steps: [
-          '"sağlıksız" ya da "hata" yazan kutulara ve başarısız dağıtımlara bakın. Servisi açıp Dağıtımlar sekmesini inceleyin.',
+          'Önce kırmızı olana bakın: servisi açıp Dağıtımlar sekmesini inceleyin.',
           'Bir servise, veritabanına ya da çoğu sayfaya adıyla gitmek için ⌘K / Ctrl+K tuşlarını kullanın.',
           'Operatörseniz "Başlarken" kartındaki adımları tamamlayın. Kartı gizleyebilirsiniz; bu sayfadaki bir bağlantı onu geri getirir.',
         ],
@@ -44,10 +46,20 @@ export const DEPLOY_TOPICS_TR: Record<string, HelpTopic> = {
   new: {
     title: 'Yeni kaynak',
     summary:
-      'Her şeyi başlattığınız tek yer: uygulama dağıtın, yönetilen bir veritabanı başlatın ya da tek tıkla bir uygulama kurun. Bir kart seçin; o seçime göre hazırlanmış sihirbaz açılır.',
+      'Her şeyi başlattığınız tek yer: uygulama dağıtın, yönetilen bir veritabanı başlatın ya da hazır bir uygulama kurun. Elinizdekini kutuya yapıştırın; panel onu okur ve yalnızca bilemediğini sorar.',
     sections: [
       {
-        heading: 'Hangi kart bana göre?',
+        heading: 'Kutuyla dağıtmak',
+        steps: [
+          'Depo adresini (github.com/siz/uygulama), imaj adını (nginx:1.27) ya da Compose dosyasının tamamını yapıştırın. README dosyasından kopyalanan docker pull ya da git clone komutu da olur.',
+          'Adı ve portu kontrol edin: port, uygulamanızın dinlediği port olmalıdır. Depo sizin için okunur; örnek .env dosyasında adı geçen değerler doldurmanız için sıralanır.',
+          'Dağıt düğmesine basın. Aynı sayfa her adımı gösterir; sonunda uygulamanızı açan düğme ya da durma nedeni çıkar. Sayfadan ayrılabilirsiniz, dağıtım devam eder.',
+          'Başarısız olursa "Değiştirip yeniden dene" yanıtlarınızı geri getirir ve aynı servisi düzeltir.',
+        ],
+        tip: 'Sunucu, sınır, birim ya da başka bir derleme paketi mi gerekiyor? "Bütün ayarları göster", yazdıklarınızla birlikte sihirbazın tamamını açar. Klasik yerleşimde yalnızca kartlar ve sihirbaz vardır.',
+      },
+      {
+        heading: 'Hangisi bana göre?',
         bullets: [
           'Kodunuz bir Git deposunda — Git deposu. Herkese açık depo için başka bir şey gerekmez. Özel depo için Kaynaklar sayfasında kayıtlı bir token ya da dağıtım anahtarı gerekir; bunu bir servise yalnızca operatör bağlayabilir.',
           'Elinizde hazır bir imaj var — Docker imajı. Docker Hub, GHCR ya da özel bir kayıt deposundan olabilir.',
@@ -61,9 +73,9 @@ export const DEPLOY_TOPICS_TR: Record<string, HelpTopic> = {
         ],
       },
       {
-        heading: 'Buradan çalışan uygulamaya',
+        heading: 'Kart ve sihirbazla',
         steps: [
-          'Arama kutusuna yazın ya da yanındaki sekmelerle listeyi daraltın. / tuşu sizi aramaya götürür.',
+          'Listeyi daraltmak için kutuya bir ad yazın. Klasik yerleşimde / tuşu sizi kutuya götürür.',
           'Bir kart seçin ve sihirbazı doldurun. Varsayılanlar çoğu uygulamaya uyar; ancak port, uygulamanızın dinlediği port olmalıdır.',
           'Dağıt (ya da Hızlı dağıt) düğmesine basın ve derleme logunu servisin Dağıtımlar sekmesinden izleyin.',
           'Servis çalışınca Alan adları sekmesinden bir alan adı ekleyin.',

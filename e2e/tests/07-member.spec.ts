@@ -78,7 +78,7 @@ test('a workspace member signs in and deploys an app with member permissions', a
     await expect(member.getByText('operators only.', { exact: false })).toBeVisible();
     await member.waitForLoadState('networkidle');
   }
-  const view: MemberView = await sidebarInventory(member);
+  const view: MemberView = await sidebarInventory(member, layout);
   const offered = Object.values(view.groups).flat();
   expect(offered.filter((item) => OPERATOR_ONLY.includes(item)), 'operator pages offered to a member').toEqual([]);
   await record(testInfo, `n10-member-${layout}`, { layout, workspace: workspace.name, myRole: workspace.myRole, seat: workspace.members?.find((m) => m.email === email), ...view, requests: mw.requests });

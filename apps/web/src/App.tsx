@@ -5,6 +5,7 @@ import { Layout } from './components/Layout.js';
 import { TwoFactorGate } from './components/TwoFactorGate.js';
 import { Button, Card, EmptyState, FullScreenSpinner } from './components/ui.js';
 import { useAuth } from './lib/auth.js';
+import { usePanelLayout } from './lib/layout.js';
 import { WorkspaceProvider } from './lib/workspace.js';
 import { TagScopeProvider } from './lib/projects.js';
 import { ModeProvider } from './lib/mode.js';
@@ -31,6 +32,8 @@ const Domains = lazy(() => import('./routes/Domains.js').then((m) => ({ default:
 const DomainTransferAccept = lazy(() =>
   import('./routes/DomainTransferAccept.js').then((m) => ({ default: m.DomainTransferAccept })),
 );
+const Home = lazy(() => import('./routes/Home.js').then((m) => ({ default: m.Home })));
+const NewStart = lazy(() => import('./routes/NewStart.js').then((m) => ({ default: m.NewStart })));
 const NewResource = lazy(() => import('./routes/NewResource.js').then((m) => ({ default: m.NewResource })));
 const Hub = lazy(() => import('./routes/Hub.js').then((m) => ({ default: m.Hub })));
 const ManifestCreator = lazy(() => import('./routes/ManifestCreator.js').then((m) => ({ default: m.ManifestCreator })));
@@ -76,6 +79,12 @@ function SsoCallback() {
   const { user, ssoReturnTo } = useAuth();
   if (!user) return <Navigate to="/login" replace />;
   return <Navigate to={ssoReturnTo ?? '/'} replace />;
+}
+
+/** The two pages that the compact layout draws its own way. */
+function ByLayout({ compact, classic }: { compact: ReactNode; classic: ReactNode }) {
+  const { isCompact } = usePanelLayout();
+  return isCompact ? compact : classic;
 }
 
 /** Wildcard fallback for unknown paths. */
@@ -140,13 +149,13 @@ export default function App() {
             </RequireAuth>
           }
         >
-          <Route index element={<Dashboard />} />
+          <Route index element={<ByLayout compact={<Home />} classic={<Dashboard />} />} />
           <Route path="dashboard" element={<Navigate to="/" replace />} />
           <Route path="workspaces" element={<Workspaces />} />
           <Route path="projects" element={<Projects />} />
           <Route path="labels" element={<Labels />} />
           <Route path="services" element={<ServicesList />} />
-          <Route path="new" element={<NewResource />} />
+          <Route path="new" element={<ByLayout compact={<NewStart />} classic={<NewResource />} />} />
           <Route path="hub" element={<Hub />} />
           <Route path="manifest-creator" element={<ManifestCreator />} />
           <Route path="deploys" element={<Deploys />} />

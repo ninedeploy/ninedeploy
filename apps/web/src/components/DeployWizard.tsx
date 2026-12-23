@@ -2,9 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Download, GitBranch, Globe, Hammer, HeartPulse, Play, Plus, Rocket, Sparkles, Terminal, Wand2, X, Zap } from 'lucide-react';
 import { useNavigate } from 'react-router';
-import type { CreateServiceInput, UpdateServiceInput } from '@ninedeploy/schemas';
+import type { CreateServiceInput } from '@ninedeploy/schemas';
 import type { ComposePreviewResponse, RepoInsights, ServerListEntry, Template } from '@ninedeploy/sdk';
 import { api } from '../lib/api.js';
+import { cleanHost, type DeployProgress, type EnvRow, runServiceDeploy } from '../lib/deployRun.js';
 import { copyText, toInt } from '../lib/format.js';
 import { useAuth } from '../lib/auth.js';
 import { useExperienceMode } from '../lib/mode.js';
@@ -27,8 +28,6 @@ const COMPOSE_PLACEHOLDER = [
   '    image: redis:7-alpine',
 ].join('\n');
 
-interface EnvRow { key: string; value: string; secret: boolean }
-
 export type BuildPack = 'auto' | 'nixpacks' | 'railpack' | 'dockerfile' | 'static' | 'paketo' | 'heroku';
 
 /**
@@ -41,6 +40,8 @@ export interface DeployPreset {
   buildPack?: BuildPack;
   /** Pre-select the first credential of this kind once the list loads. */
   source?: 'github_app';
+  /** What the one-page deploy already knows, when the person asks for every setting. */
+  start?: { name?: string; repoUrl?: string; branch?: string; image?: string; composeContent?: string; port?: string; sourceId?: string; domain?: string; env?: EnvRow[] };
 }
 
 const BUILD_PACKS: { id: BuildPack; label: string; hint: string }[] = [
@@ -70,7 +71,7 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
   const servers = useQuery({ queryKey: ['servers'], queryFn: () => api.servers.list(), enabled: isAdmin });
 
   const [step, setStep] = useState(0);
-  const [name, setName] = useState(template?.name ?? '');
+  const [name, setName] = useState(template?.name ?? preset?.start?.name ?? '');
   const [showQuickAdd, setShowQuickAdd] = useState(false);
   const [quickAddName, setQuickAddName] = useState('');
   const [quickAddToken, setQuickAddToken] = useState('');
@@ -130,7 +131,7 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
   // r208: what a failed repo deploy already created. The create → env → trigger
   // sequence is not atomic; a retry after a failed env row or trigger used to
   // re-POST the service and die on `slug_taken`, stranding a half-made service.
-  const createdRef = useRef<{ serviceId: number; sent: CreateServiceInput; envDone: Map<string, string>; githubLinked?: string; domainDone?: string } | null>(null);
+  const createdRef = useRef<DeployProgress | null>(null);
   // Modal hygiene, through the hook every other dialog uses (N10): focus the
   // name field on open so keyboard and screen-reader users land IN the dialog,
   // keep Tab inside it, close on Escape, lock background scrolling, and hand
@@ -157,7 +158,7 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
   const [projectId, setProjectId] = useState('');
   const [environmentId, setEnvironmentId] = useState('');
   // A domain of the user's own, added right after the service is created.
-  const [customDomain, setCustomDomain] = useState('');
+  const [customDomain, setCustomDomain] = useState(preset?.start?.domain ?? '');
   const projects = useQuery({ queryKey: ['projects'], queryFn: () => api.projects.list(), enabled: !template || !!template.dbEngine });
   // N17: a template's database is filed in the service's project, in none when the service has none. Where the
   // instance requires a workspace, a member has to name a project for a template that makes a database.
@@ -174,11 +175,11 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
   // Inline compose stack: the pasted YAML and the service the router points
   // at. `composeService` starts empty and follows the server's suggestion
   // until the user picks one themselves.
-  const [composeContent, setComposeContent] = useState('');
+  const [composeContent, setComposeContent] = useState(preset?.start?.composeContent ?? '');
   const [composeService, setComposeService] = useState('');
-  const [repoUrl, setRepoUrl] = useState('');
-  const [branch, setBranch] = useState('main');
-  const [sourceId, setSourceId] = useState('');
+  const [repoUrl, setRepoUrl] = useState(preset?.start?.repoUrl ?? '');
+  const [branch, setBranch] = useState(preset?.start?.branch ?? 'main');
+  const [sourceId, setSourceId] = useState(preset?.start?.sourceId ?? '');
   // Preset "GitHub App": select the first installation once the list arrives
   // (only while the user has not picked a credential themselves).
   const presetSource = preset?.source;
@@ -208,11 +209,11 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
     queryFn: () => api.sources.branches(Number(sourceId), repoUrl),
     enabled: Boolean(sourceId && Number(sourceId) > 0 && repoUrl),
   });
-  const [image, setImage] = useState(template?.image ?? '');
+  const [image, setImage] = useState(template?.image ?? preset?.start?.image ?? '');
   // Source/buildpack apps conventionally listen on $PORT. A visible default
   // prevents a successful first deploy from ending up with no Traefik target;
   // image/template deploys retain their registry-declared port.
-  const [port, setPort] = useState(template ? String(template.port) : '3000');
+  const [port, setPort] = useState(template ? String(template.port) : (preset?.start?.port ?? '3000'));
   const [publishedPort, setPublishedPort] = useState('');
   const [volumeMount, setVolumeMount] = useState(template?.volumeMount ?? '');
   const [healthPath, setHealthPath] = useState('/');
@@ -222,7 +223,7 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
   // server route generates them on first install and preserves them on retry;
   // typing an explicit value here intentionally overrides the stored secret.
   const [envRows, setEnvRows] = useState<EnvRow[]>(
-    (template?.env ?? []).map((e) => ({ key: e.key, value: e.secret ? '' : e.value, secret: e.secret ?? false })),
+    template ? (template.env ?? []).map((e) => ({ key: e.key, value: e.secret ? '' : e.value, secret: e.secret ?? false })) : (preset?.start?.env ?? []),
   );
   // Database-backed templates are provisioned atomically by the server route.
   const dbEngine = template?.dbEngine ?? null;
@@ -496,68 +497,13 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
             }
           : {}),
       };
-      if (createdRef.current && JSON.stringify(wanted) !== JSON.stringify(createdRef.current.sent)) {
-        // The form was corrected after the service was made: it gets the correction before it is deployed.
-        const { serviceId, sent } = createdRef.current;
-        await api.services.update(serviceId, correction(sent, wanted));
-        if (JSON.stringify(sent.tagProjectIds) !== JSON.stringify(wanted.tagProjectIds)) {
-          // Best effort, like the domain below: a member may not retag a service, and the deploy does not depend on it.
-          try {
-            const tags = await api.serviceTags.get(serviceId);
-            await api.serviceTags.set(serviceId, {
-              projectIds: wanted.tagProjectIds ?? [],
-              workspaceIds: tags.workspaces.map((w) => w.id),
-              labelIds: tags.labels.map((l) => l.id),
-            });
-          } catch (err) {
-            toast(t('Project not changed: {error}', { error: err instanceof Error ? err.message : String(err) }), 'error');
-          }
-        }
-        createdRef.current.sent = wanted;
-      }
-      const svc = createdRef.current ? { id: createdRef.current.serviceId } : await api.services.create(wanted);
-      createdRef.current ??= { serviceId: svc.id, sent: wanted, envDone: new Map() };
-      const progress = createdRef.current;
-      // The user's own domain. Best effort, like the GitHub link below: the
-      // service exists either way, and the Network tab can add it later. A
-      // member's name outside the instance zone comes back pending a TXT proof.
-      const host = cleanHost(customDomain);
-      if (host && progress.domainDone !== host) {
-        try {
-          const created = await api.domains.create(svc.id, { hostname: host });
-          if (created.status === 'pending') toast(t("{host} needs a DNS TXT proof — see the service's Network tab", { host }), 'info');
-        } catch (err) {
-          toast(t('Domain {host} skipped: {error}', { host, error: err instanceof Error ? err.message : String(err) }), 'error');
-        }
-        progress.domainDone = host;
-      }
-      // 0.13: a GitHub App source links the service to the picked repository
-      // by its numeric id, so App webhooks route to it from the first push.
-      // Best effort: the first clone links it lazily anyway, so a refusal
-      // here (installation lost the repo, operator-only route) is a warning.
-      const appRepo = githubAppRepo();
-      if (appRepo && progress.githubLinked !== JSON.stringify(appRepo)) {
-        try {
-          await api.services.github.link(svc.id, appRepo);
-        } catch (err) {
-          toast(t('GitHub App link skipped: {error}', { error: err instanceof Error ? err.message : String(err) }), 'error');
-        }
-        progress.githubLinked = JSON.stringify(appRepo);
-      }
-      for (const e of effectiveEnvRows) {
-        // An existing variable is replaced, so a corrected value is sent again.
-        const sent = JSON.stringify([e.value, e.secret]);
-        if (e.key.trim() && progress.envDone.get(e.key) !== sent) {
-          await api.env.create(svc.id, {
-            key: e.key,
-            value: e.value,
-            isSecret: e.secret,
-          });
-          progress.envDone.set(e.key, sent);
-        }
-      }
-      const deployment = await api.deploys.trigger(svc.id);
-      return { serviceId: svc.id, deploymentId: deployment.deploymentId, canonical: false, background: false };
+      const { serviceId, deploymentId } = await runServiceDeploy(createdRef, {
+        wanted,
+        env: effectiveEnvRows,
+        domain: customDomain,
+        githubApp: githubAppRepo(),
+      }, { t, toast });
+      return { serviceId, deploymentId, canonical: false, background: false };
     },
     onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ['services'] });
@@ -1603,42 +1549,6 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
     </div>
   );
   return wizardContent;
-}
-
-/** A pasted URL or `host:port` reduced to the hostname the domains API takes. */
-/** What a service made from `sent` needs to become the one `wanted` describes; a field that was emptied since is cleared. */
-export function correction(sent: CreateServiceInput, wanted: CreateServiceInput): UpdateServiceInput {
-  const { tagProjectIds: _t, tagWorkspaceIds: _w, tagLabelIds: _l, templateId: _i, reuseExisting: _r, build, ...now } = wanted;
-  const emptied: UpdateServiceInput = {
-    ...(sent.sourceId != null && now.sourceId == null ? { sourceId: null } : {}),
-    ...(sent.serverId != null && now.serverId == null ? { serverId: null } : {}),
-    ...(sent.publishedPort != null && now.publishedPort == null ? { publishedPort: null } : {}),
-    ...(sent.environmentId != null && now.environmentId == null ? { environmentId: null } : {}),
-    ...(sent.volumeMount && !now.volumeMount ? { volumeMount: '' } : {}),
-    ...(sent.cpuShares && now.cpuShares == null ? { cpuShares: 0 } : {}),
-    ...(sent.memLimitMb && now.memLimitMb == null ? { memLimitMb: 0 } : {}),
-  };
-  const patch = Object.fromEntries(Object.entries(now).filter(([key, value]) => value !== undefined && value !== sent[key as keyof CreateServiceInput]));
-  const { buildPack = 'auto', baseDir = '/', installCmd = '', buildCmd = '', startCmd = '', ...paths } = build ?? {};
-  return {
-    ...patch,
-    ...emptied,
-    ...(JSON.stringify(build) === JSON.stringify(sent.build) ? {} : { build: { buildPack, baseDir, installCmd, buildCmd, startCmd, ...paths } }),
-  };
-}
-
-function cleanHost(raw: string): string {
-  let value = raw.trim().toLowerCase();
-  if (!value) return '';
-  if (/^[a-z][a-z0-9+.-]*:\/\//.test(value)) {
-    try {
-      value = new URL(value).hostname;
-    } catch {
-      // Malformed URL: fall through to the scheme-less cleanup below.
-    }
-  }
-  value = value.split(/[/?#]/)[0] ?? '';
-  return value.replace(/:\d+$/, '').replace(/\.$/, '');
 }
 
 function L({ label, children }: { label: string; children: React.ReactNode }) {

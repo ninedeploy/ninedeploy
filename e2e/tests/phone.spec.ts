@@ -5,7 +5,7 @@ import { assertNoHorizontalOverflow, record, serviceByName, sidebar, tabStrip, w
  * Phone width: every page the desktop journeys visit, plus the main lists,
  * must fit the screen and load without errors.
  */
-const ROUTES = ['/', '/services', '/deploys', '/databases', '/domains', '/backups', '/hub', '/settings?section=appearance', '/settings?section=security', '/about'];
+const ROUTES = ['/', '/new', '/services', '/deploys', '/databases', '/domains', '/backups', '/hub', '/settings?section=appearance', '/settings?section=security', '/about'];
 
 for (const route of ROUTES) {
   test(`phone: ${route} fits the screen and loads cleanly`, async ({ page }) => {
@@ -54,7 +54,7 @@ test('phone: switching layouts in Appearance survives reload', async ({ page, la
 test('phone: a group icon opens the drawer, which reaches the pages the operator tasks start from and closes behind', async ({ page, layout }, testInfo) => {
   test.setTimeout(300_000);
   const w = watch(page);
-  const nav = sidebar(page);
+  const nav = sidebar(page, layout);
   // One page load; each link then moves the panel inside the page.
   await page.goto('/');
   const walked: string[] = [];
@@ -67,7 +67,12 @@ test('phone: a group icon opens the drawer, which reaches the pages the operator
   ] as const) {
     // Closed on every page: the page has the whole width until an icon is tapped.
     await expect(nav.panel).toHaveCount(0);
-    await nav.group(group).click();
+    if ('phoneMenu' in nav) {
+      await nav.phoneMenu.click();
+      if (group !== 'Deploy' && item !== 'Databases') await nav.group(group).click();
+    } else {
+      await nav.group(group).click();
+    }
     await expect(nav.item(item)).toBeVisible();
     await nav.item(item).click();
     await expect(page).toHaveURL(route);
@@ -170,9 +175,9 @@ test('phone: the workspace member signs in and reaches a workspace service throu
   await assertNoHorizontalOverflow(member, 'member dashboard');
 
   // The drawer, then the service the operator deployed for this layout.
-  const nav = sidebar(member);
+  const nav = sidebar(member, layout);
   await member.goto('/');
-  await nav.group('Deploy').click();
+  await ('phoneMenu' in nav ? nav.phoneMenu : nav.group('Deploy')).click();
   await nav.item('Services').click();
   await expect(member).toHaveURL(/\/services$/);
   await member.getByText(webService(layout), { exact: true }).first().click();

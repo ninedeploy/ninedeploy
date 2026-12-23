@@ -25,7 +25,9 @@ export default defineConfig({
       // wrappers dragged the GLOBAL function coverage below threshold
       // while adding no signal — the route components themselves carry
       // their own test files.
-      exclude: ['src/vite-env.d.ts', 'src/App.tsx'],
+      // scene/yard.ts only draws with WebGL, which jsdom has not: the browser
+      // journeys run it, and its plan is tested in yardLayout.test.ts.
+      exclude: ['src/vite-env.d.ts', 'src/App.tsx', 'src/scene/yard.ts'],
       reporter: ['text'],
       thresholds: {
         // The dashboard surface is large (manifest creator alone

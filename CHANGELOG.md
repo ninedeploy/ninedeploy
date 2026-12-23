@@ -11,9 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Highlights**
 
+- The panel has a new design: one menu, your server drawn in 3D on the front page, and text and colours that are easier to read in both themes.
+- Deploying takes one page: paste a repository address, an image name or a Compose file, press **Deploy**, and watch it go live where you started it.
 - The Networks page protects the networks of projects and Compose stacks from deletion, so a stopped service can start again.
 
-**Action needed:** No.
+**Action needed:** No. If you prefer the earlier design, choose **Classic** under **Settings → Appearance**.
+
+### Added
+
+- The front page of the Compact layout, the default, shows the server as a container yard: every service and database in its real state, a taller stack for more memory, and the way from a domain to its service. Every name on it is a link. The scene rests when nobody is looking, stands still for people who ask for less motion, and is left out where the browser has no WebGL; the list of services below it is always there.
+- One-page deploy at **New** (Compact layout): the page recognises a repository, an image or a Compose file, reads the repository, lays out the variables its example `.env` file names, and turns into the running deploy. **Show every setting** opens the full wizard with what was typed so far.
+
+### Changed
+
+- The Compact layout has one menu instead of an icon bar and a side panel, one **New** button, and the list filters behind one button. On a phone the main pages are in a bar at the bottom. Classic is unchanged apart from the typeface.
+- The panel ships its own typefaces, so it looks the same on every computer. Nothing is loaded from another server.
 
 ### Fixed
 

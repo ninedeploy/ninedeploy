@@ -4,6 +4,12 @@ Snapshot of November 23, 2026. This is the record of package **N10** in the [Nov
 
 Starting state: local `main` at `841b2b270f6534e8fbf9525d66a46eede0f922fb`. Classic was the default and compact was opt-in under **Settings → Appearance → Layout**. The compact browser project repeated only the journeys that touch the service page (environment and rollback, approvals, the compact-only views, domain routing); first deploy, finding logs, backup and restore, team access and Turkish had never been measured in compact.
 
+> **December 2026 redesign.** Compact got its own frame, front page and one-page deploy. The tables below measured
+> the version before it. What changed in them: Compact has one menu with Dashboard, Services, Databases, Domains and
+> Topology always in sight and the other pages inside their group; **Hub** is reached through the **New** button; and a
+> PostgreSQL backup takes 2 clicks instead of 3. The service page's tabs, **More** and the folded settings are the same.
+> Classic did not change. `e2e/tests/11-task-paths.spec.ts` holds the current click counts.
+
 ## How to repeat the comparison
 
 The journeys run against one disposable panel. The compact projects repeat the desktop journeys on that same panel, each under its own service, database and member account, then walk the same pages at phone width.

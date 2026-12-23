@@ -1,18 +1,65 @@
-/* S7: no web-font @import. The panel's CSP (plugins/securityHeaders.ts) allows
-   styles and fonts from 'self' only, so a Google Fonts import was always
-   blocked (and logged); loading it would also send every visitor to Google.
-   Inter / JetBrains Mono are used when installed, else the system stack. */
 @import 'tailwindcss';
+
+/* S7: the panel's CSP (plugins/securityHeaders.ts) allows fonts from 'self'
+   only, so the two families ship with the panel. Latin and Latin Extended
+   (Turkish) are listed; a browser fetches a file only for letters it shows.
+   Onest is the text face, Bricolage Grotesque the headline face. */
+@font-face { font-family: 'Onest Variable'; font-style: normal; font-display: swap; font-weight: 100 900; src: url('@fontsource-variable/onest/files/onest-latin-wght-normal.woff2') format('woff2-variations'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Onest Variable'; font-style: normal; font-display: swap; font-weight: 100 900; src: url('@fontsource-variable/onest/files/onest-latin-ext-wght-normal.woff2') format('woff2-variations'); unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0; }
+@font-face { font-family: 'Bricolage Grotesque Variable'; font-style: normal; font-display: swap; font-weight: 200 800; src: url('@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-wght-normal.woff2') format('woff2-variations'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Bricolage Grotesque Variable'; font-style: normal; font-display: swap; font-weight: 200 800; src: url('@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-ext-wght-normal.woff2') format('woff2-variations'); unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0; }
 
 /* ── Accent palette — maps indigo-* utilities to dynamic CSS vars ──────── */
 @theme {
-  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Onest Variable', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   --color-indigo-300: var(--nd-accent-soft);
   --color-indigo-400: var(--nd-accent-bright);
   --color-indigo-500: var(--nd-accent);
   --color-indigo-600: var(--nd-accent-strong);
 }
+
+/* ── Names by meaning ─────────────────────────────────────────────────────
+   One utility per role (`text-ink`, `bg-surface`, `bg-bad`…), with a value
+   for each theme below, so what uses them needs no light-theme override. */
+@theme inline {
+  --font-display: 'Bricolage Grotesque Variable', 'Onest Variable', ui-sans-serif, system-ui, sans-serif;
+  --color-page: var(--nd-page);
+  --color-surface: var(--nd-surface);
+  --color-raised: var(--nd-raised);
+  --color-tag: var(--nd-tag);
+  --color-line: var(--nd-line);
+  --color-ink: var(--nd-ink);
+  --color-dim: var(--nd-dim);
+  --color-faint: var(--nd-faint);
+  --color-accent: var(--nd-fill);
+  --color-on-accent: var(--nd-on-fill);
+  --color-accent-ink: var(--nd-accent-soft-text);
+  --color-ok: var(--nd-ok);
+  --color-busy: var(--nd-busy);
+  --color-bad: var(--nd-bad);
+  --color-sleep: var(--nd-sleep);
+}
+:root {
+  --nd-page: #0a101b; --nd-surface: #111a2a; --nd-raised: #18243a; --nd-line: #1e2b42;
+  --nd-tag: rgba(10, 16, 27, .82);
+  --nd-ink: #e9eff8; --nd-dim: #a3b2c9; --nd-faint: #8293ad;
+  --nd-ok: #46d39a; --nd-busy: #ffc65c; --nd-bad: #ff7a7a; --nd-sleep: #7f9fdb;
+  --nd-fill: var(--nd-accent); --nd-on-fill: #06201d;
+  --nd-yard-ground: #17253d; --nd-yard-busy: #e8a33d; --nd-yard-bad: #e0384c;
+  --nd-yard-line: #3a5078; --nd-yard-live: #17948a; --nd-yard-asleep: #3f5f97; --nd-yard-off: #55647d; --nd-yard-database: #5b7fd6;
+}
+html[data-theme='light'] {
+  --nd-page: #eef2f7; --nd-surface: #ffffff; --nd-raised: #f3f6fa; --nd-line: #d8e0ea;
+  --nd-tag: rgba(255, 255, 255, .9);
+  --nd-ink: #0f1b2d; --nd-dim: #475a74; --nd-faint: #5c6d85;
+  --nd-ok: #0b7a55; --nd-busy: #925c00; --nd-bad: #c02a3a; --nd-sleep: #3d5fa8;
+  --nd-fill: var(--nd-accent-bright); --nd-on-fill: #ffffff;
+  --nd-yard-ground: #dde5ee; --nd-yard-busy: #e8a33d; --nd-yard-bad: #dd4153;
+  --nd-yard-line: #b4c2d4; --nd-yard-live: #4ecdc4; --nd-yard-asleep: #9db4dd; --nd-yard-off: #aab6c6; --nd-yard-database: #7f9cea;
+}
+/* Accents dark enough to need light text on them. */
+html:not([data-theme='light']):is([data-accent='indigo'], [data-accent='violet'], [data-accent='rose'], [data-accent='blue']) { --nd-on-fill: #ffffff; --nd-fill: var(--nd-accent-strong); }
 
 /* ── Theme tokens ─────────────────────────────────────────────────────────
    Every accent-driven color in the app resolves through these custom
@@ -545,6 +592,8 @@ html[data-theme='light'] *::-webkit-scrollbar-thumb { background: rgba(148, 163,
   from { opacity: 0; }
   to   { opacity: 1; }
 }
+@keyframes nd-slide-in { from { transform: translateX(-100%); } }
+.nd-slide { animation: nd-slide-in .22s cubic-bezier(.2, .7, .2, 1) both; }
 .nd-fade { animation: nd-fade-in .25s ease-out both; }
 
 /* Entrance: a short rise. Fill mode `backwards` only holds the start frame
@@ -605,7 +654,7 @@ html[data-theme='light'] .nd-shimmer { background-image: linear-gradient(90deg, 
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nd-fade, .nd-rise, .nd-stagger > :nth-child(n), .nd-shimmer, .nd-dot-busy, .nd-dot-live, .nd-float, .nd-orbit, .nd-orbit-rev, .nd-flow, .nd-twinkle, .nd-stripes {
+  .nd-fade, .nd-slide, .nd-rise, .nd-stagger > :nth-child(n), .nd-shimmer, .nd-dot-busy, .nd-dot-live, .nd-float, .nd-orbit, .nd-orbit-rev, .nd-flow, .nd-twinkle, .nd-stripes {
     animation: none;
   }
 }

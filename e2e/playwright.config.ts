@@ -17,8 +17,8 @@ if (!baseURL) throw new Error('ND_BASE_URL is not set: run scripts/smoke-browser
  * directory such as `n10-acceptance` matched `1[0-3]-` and put every file
  * into the desktop projects.
  */
-const JOURNEYS = /[/\\](?:0[2-9]|1[0-3])-[^/\\]*\.spec\.ts$/;
-const PHONE_OR_COMPACT_ONLY = /[/\\](?:phone|08-compact)[^/\\]*\.spec\.ts$/;
+const JOURNEYS = /[/\\](?:0[2-9]|1[0-4])-[^/\\]*\.spec\.ts$/;
+const PHONE_OR_COMPACT_ONLY = /[/\\](?:phone|08-compact|14-one-page-deploy)[^/\\]*\.spec\.ts$/;
 
 export default defineConfig({
   testDir: './tests',
@@ -60,13 +60,13 @@ export default defineConfig({
       name: 'desktop-compact',
       testMatch: JOURNEYS,
       dependencies: ['desktop'],
-      use: { ...devices['Desktop Chrome'], viewport: { width: 1366, height: 900 }, layout: 'compact' },
+      use: { ...devices['Desktop Chrome'], viewport: { width: 1366, height: 900 }, layout: 'compact', contextOptions: { reducedMotion: 'reduce' } },
     },
     {
       name: 'phone-compact',
       testMatch: /[/\\]phone\.spec\.ts$/,
       dependencies: ['desktop-compact'],
-      use: { ...devices['Pixel 7'], layout: 'compact' },
+      use: { ...devices['Pixel 7'], layout: 'compact', contextOptions: { reducedMotion: 'reduce' } },
     },
     // A5: README screenshots, only with ND_SCREENSHOTS=<dir> and --project=screens.
     // N10: the README shows the layout a browser gets until it chooses one, so this project stores none.

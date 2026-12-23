@@ -758,29 +758,118 @@ describe('Layout', () => {
     const advancedMode = { mode: 'advanced', isAdvanced: true, isSimple: false, setMode: vi.fn(), toggleMode: vi.fn() } as const;
     const simpleMode = { mode: 'simple', isAdvanced: false, isSimple: true, setMode: vi.fn(), toggleMode: vi.fn() } as const;
     const navLinks = () => within(screen.getByRole('navigation')).getAllByRole('link').map((a) => a.textContent);
-
-    it('merges Hub into New, keeps Queue, and lights New on the Hub', async () => {
+    const compact = async (path: string) => {
       localStorage.setItem(LAYOUT_STORAGE_KEY, 'compact');
-      const r = renderLayout('/hub');
+      const r = renderLayout(path);
+      const menu = await screen.findByRole('navigation', { name: 'Main menu' });
       await waitFor(() => expect(r.queryClient.getQueryState(['menus'])?.status).toBe('success'));
-      await waitFor(() => expect(navLinks()).toEqual(['New', 'Manifest Creator', 'Dashboard', 'Services', 'Queue']));
-      expect(within(screen.getByRole('navigation')).getByRole('link', { name: 'New' })).toHaveAttribute('href', '/new');
-      expect(within(screen.getByRole('navigation')).getByRole('link', { name: 'New' }).className).toContain('font-medium');
-      // The group's New item replaces the panel's New resource button.
-      expect(within(screen.getByRole('navigation')).queryByRole('button', { name: 'New resource' })).not.toBeInTheDocument();
+      /** The links a person can reach: a closed group's are inert. */
+      const reachable = () => within(menu).getAllByRole('link').filter((a) => !a.closest('[inert]')).map((a) => a.textContent);
+      return { ...r, menu, reachable };
+    };
+
+    it('keeps five pages in sight and everything else one group away', async () => {
+      const { menu, reachable } = await compact('/');
+      const pinned = ['Dashboard', 'Services', 'Databases', 'Domains', 'Topology'];
+      expect(reachable()).toEqual(pinned);
+      expect(within(menu).getByRole('link', { name: 'Dashboard' })).toHaveAttribute('aria-current', 'page');
+      const system = within(menu).getByRole('button', { name: 'System' });
+      expect(system).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(system);
+      expect(system).toHaveAttribute('aria-expanded', 'true');
+      expect(reachable()).toEqual([...pinned, 'Activity', 'Monitoring', 'Doctor', 'Sources', 'Terminals', 'Users', 'Settings', 'About']);
+      // One group at a time, and the same button closes it.
+      fireEvent.click(within(menu).getByRole('button', { name: 'Deploy' }));
+      expect(reachable()).toEqual([...pinned, 'Manifest Creator', 'Queue']);
+      fireEvent.click(within(menu).getByRole('button', { name: 'Deploy' }));
+      expect(reachable()).toEqual(pinned);
     });
 
-    it('moves Networks inside Topology, which /networks lights up, in Advanced mode too', async () => {
-      localStorage.setItem(LAYOUT_STORAGE_KEY, 'compact');
+    it('opens the group of the page it lands on, and there is one New button', async () => {
+      const { menu, reachable } = await compact('/users');
+      expect(reachable()).toContain('Users');
+      expect(within(menu).getByRole('link', { name: 'Users' })).toHaveAttribute('aria-current', 'page');
+      const add = screen.getAllByRole('button', { name: 'New resource' });
+      expect(add).toHaveLength(1);
+      fireEvent.click(add[0]!);
+      await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/new'));
+    });
+
+    it('/networks lights up Topology, in Advanced mode too', async () => {
       modeMock.useExperienceMode.mockReturnValue(advancedMode);
       try {
-        const r = renderLayout('/networks');
-        await waitFor(() => expect(r.queryClient.getQueryState(['menus'])?.status).toBe('success'));
-        await waitFor(() => expect(navLinks()).toEqual(['Domains', 'Traefik', 'Tunnels', 'Topology']));
-        expect(within(screen.getByRole('navigation')).getByRole('link', { name: 'Topology' }).className).toContain('font-medium');
+        const { menu } = await compact('/networks');
+        expect(within(menu).getByRole('link', { name: 'Topology' })).toHaveAttribute('aria-current', 'page');
+        expect(within(menu).queryByRole('link', { name: 'Networks' })).not.toBeInTheDocument();
       } finally {
         modeMock.useExperienceMode.mockReturnValue(simpleMode);
       }
+    });
+
+    it('the filters are behind one button, which Escape and a click elsewhere close', async () => {
+      await compact('/services');
+      expect(screen.queryByRole('group', { name: 'Scope filters' })).not.toBeInTheDocument();
+      const button = screen.getByRole('button', { name: 'Filter lists' });
+      fireEvent.click(button);
+      expect(screen.getByRole('group', { name: 'Scope filters' })).toBeInTheDocument();
+      fireEvent.keyDown(document, { key: 'a' });
+      fireEvent.pointerDown(screen.getByRole('group', { name: 'Scope filters' }));
+      expect(screen.getByRole('group', { name: 'Scope filters' })).toBeInTheDocument();
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(screen.queryByRole('group', { name: 'Scope filters' })).not.toBeInTheDocument();
+      expect(button).toHaveFocus();
+      fireEvent.click(button);
+      fireEvent.pointerDown(document.body);
+      expect(screen.queryByRole('group', { name: 'Scope filters' })).not.toBeInTheDocument();
+    });
+
+    it('the account menu holds the theme, the settings and signing out', async () => {
+      const logout = vi.fn();
+      const toggleTheme = vi.fn();
+      authMock.useAuth.mockReturnValue({ user: { id: 1, email: 'ada@example.com', isOperator: true }, logout, loading: false });
+      themeMock.useTheme.mockReturnValue({ theme: 'light', accent: 'indigo', setTheme: vi.fn(), setAccent: vi.fn(), toggleTheme });
+      apiMock.api.branding.get.mockResolvedValue({ logoUrl: 'https://cdn.example.com/l.png', primaryColor: null, supportEmail: 'help@example.com', footerHtml: null });
+      await compact('/services');
+      expect(await screen.findByRole('link', { name: /Contact support/ })).toHaveAttribute('href', 'mailto:help@example.com');
+      expect(screen.getByRole('img', { name: 'Logo' })).toHaveAttribute('src', 'https://cdn.example.com/l.png');
+      fireEvent.click(screen.getByRole('button', { name: 'Your account' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Dark mode' }));
+      expect(toggleTheme).toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+      expect(logout).toHaveBeenCalled();
+      const settings = screen.getAllByRole('link', { name: 'Settings' }).find((a) => !a.closest('[inert]'))!;
+      fireEvent.click(settings);
+      await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/settings'));
+    });
+
+    it('opens the search with its button and with Ctrl+K, and the events drawer', async () => {
+      await compact('/services');
+      fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+      expect(await screen.findByRole('dialog')).toBeInTheDocument();
+      fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      fireEvent.keyDown(window, { key: 'x', ctrlKey: true });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Activity' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Close events' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('on a phone: a bar at the bottom, and the whole menu in a drawer that closes on arrival', async () => {
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('767px'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+      localStorage.setItem(LAYOUT_STORAGE_KEY, 'compact');
+      renderLayout('/services');
+      const bar = await screen.findByRole('navigation', { name: 'Quick menu' });
+      expect(within(bar).getByRole('link', { name: 'Services' })).toHaveAttribute('aria-current', 'page');
+      expect(within(bar).getByRole('button', { name: 'New resource' })).toBeInTheDocument();
+      const openMenu = () => fireEvent.click(within(bar).getByRole('button', { name: 'Menu' }));
+      openMenu();
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'Main menu' })).getByRole('button', { name: 'Close the menu' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      openMenu();
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'Main menu' })).getByRole('link', { name: 'Domains' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(screen.getByTestId('location')).toHaveTextContent('/domains');
     });
 
     it('keeps the classic groups without the setting', async () => {

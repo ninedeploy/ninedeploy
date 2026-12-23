@@ -9,7 +9,7 @@ test('N10 keyboard: the rail, a group\'s links and the service tabs work from th
   const w = watch(page);
   // One page load; the rest is the panel's own navigation.
   await page.goto('/');
-  const nav = sidebar(page);
+  const nav = sidebar(page, layout);
   await nav.settled();
   const service = await serviceByName(page, webService(layout));
   const facts: Record<string, unknown> = { layout };
@@ -21,11 +21,13 @@ test('N10 keyboard: the rail, a group\'s links and the service tabs work from th
   facts.stopsToRailData = rail.map((stop) => stop.name);
   await page.keyboard.press('Enter');
   // The group's panel opens, and Tab carries on into its links.
-  const links = await tabTo(page, (stop) => stop.tag === 'a' && stop.name === 'Databases');
+  // Compact keeps Databases above the groups: its Data group starts with the rest.
+  const inside = layout === 'compact' ? 'Backups' : 'Databases';
+  const links = await tabTo(page, (stop) => stop.tag === 'a' && stop.name === inside);
   named(links, 'from the Data icon to its links');
   facts.tabStopsFromRailIconToItsLinks = links.length;
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/\/databases$/);
+  await expect(page).toHaveURL(new RegExp(`/${inside.toLowerCase()}$`));
 
   // The service page's tabs: one Tab stop each, up to the last one this layout shows up front.
   await nav.open('Deploy', 'Services');
@@ -75,7 +77,7 @@ test('N10 focus return: a dialog opened from the keyboard takes focus, keeps it,
   const w = watch(page);
   // One page load; the rest is the panel's own navigation.
   await page.goto('/');
-  const nav = sidebar(page);
+  const nav = sidebar(page, layout);
   await nav.settled();
   const service = await serviceByName(page, webService(layout));
   const checks: DialogCheck[] = [];
@@ -148,7 +150,7 @@ test('N10 accessible names: every control on the task pages and in their dialogs
   // One page load; the rest is the panel's own navigation, in the order of a
   // walk through the tasks' pages.
   await page.goto('/');
-  const nav = sidebar(page);
+  const nav = sidebar(page, layout);
   await nav.settled();
   const service = await serviceByName(page, webService(layout));
   const database = (await apiList<{ id: number; name: string }>(page, '/v1/databases'))[0]!;
@@ -234,12 +236,12 @@ test('N10 Turkish: the tabs, More and the sidebar read in Turkish, with the comp
     await expect(main.getByRole('button', { name: 'Diğer', exact: true })).toHaveCount(0);
   }
 
-  // The sidebar follows, and "New" is the compact name of the item that replaced Hub.
+  // The menu follows; in compact the New button replaced the Hub link.
   await page.goto('/services');
   const nav = page.getByRole('navigation');
   await expect(nav.getByRole('link', { name: 'Servisler', exact: true })).toBeVisible();
   if (layout === 'compact') {
-    await expect(nav.getByRole('link', { name: 'Yeni', exact: true })).toHaveAttribute('href', '/new');
+    await expect(page.getByRole('button', { name: 'Yeni kaynak', exact: true })).toBeVisible();
     await expect(nav.getByRole('link', { name: 'Hub', exact: true })).toHaveCount(0);
   } else {
     await expect(nav.getByRole('link', { name: 'Hub', exact: true })).toHaveAttribute('href', '/hub');

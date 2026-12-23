@@ -18,7 +18,7 @@ import { fill, msg, useT } from '../lib/i18n.js';
 
 type Category = 'all' | 'apps' | 'databases' | 'services';
 
-interface AppSource {
+export interface AppSource {
   /** `upload` (0.16.1) opens the archive upload, not the Deploy Wizard. */
   kind: DeployKind | 'upload';
   title: string;
@@ -29,7 +29,7 @@ interface AppSource {
 }
 
 /** The ways to bring an application in — Coolify's "Applications" column. */
-const APP_SOURCES: AppSource[] = [
+export const APP_SOURCES: AppSource[] = [
   { kind: 'git', title: msg('Git repository'), hint: msg('A public URL, or a private repo with a saved token or deploy key'), icon: GitBranch, keywords: 'github gitlab gitea bitbucket public private repo nixpacks railpack buildpacks paketo heroku node python go php ruby' },
   { kind: 'github-app', title: msg('GitHub App'), hint: msg('Private repos, push-to-deploy, PR previews and commit statuses'), icon: GitPullRequest, keywords: 'github app installation webhook preview pull request', operatorOnly: true },
   { kind: 'image', title: msg('Docker image'), hint: msg('Run any image from Docker Hub, GHCR or a private registry'), icon: Container, keywords: 'docker image registry ghcr dockerhub container prebuilt' },
@@ -47,7 +47,7 @@ const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'services', label: msg('One-click apps') },
 ];
 
-const matches = (q: string, ...fields: (string | undefined)[]) => {
+export const matches = (q: string, ...fields: (string | undefined)[]) => {
   if (!q) return true;
   const hay = fields.filter(Boolean).join(' ').toLowerCase();
   return q.split(/\s+/).every((word) => hay.includes(word));

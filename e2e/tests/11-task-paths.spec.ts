@@ -12,7 +12,7 @@ import { apiList, assetsFetchedForThisLoad, deploysOf, record, serviceByName, si
  * with, fails here and has to be read before it is accepted. The measured
  * facts are kept with the test (record) for the comparison in the docs.
  */
-const CLICKS = {
+const CLASSIC_CLICKS = {
   newDeployment: 2,
   environment: 3,
   deploymentLog: 3,
@@ -23,6 +23,11 @@ const CLICKS = {
   inviteUser: 2,
   grantSeat: 2,
 };
+/** Compact keeps Databases in sight, so a backup is one click nearer. */
+const CLICKS = {
+  classic: CLASSIC_CLICKS,
+  compact: { ...CLASSIC_CLICKS, backup: 2 },
+};
 
 const trim = (texts: string[]): string[] => texts.map((text) => text.trim());
 
@@ -32,7 +37,7 @@ test('N10 task paths: six operator tasks through the sidebar and the service tab
   // One page load. The rest is the panel's own navigation, the way a person
   // moves through it — and the panel admits 1,000 requests a minute.
   await page.goto('/');
-  const nav = sidebar(page);
+  const nav = sidebar(page, layout);
   await nav.settled();
   const service = await serviceByName(page, webService(layout));
   const tabs = tabStrip(page).getByRole('tab');
@@ -40,7 +45,7 @@ test('N10 task paths: six operator tasks through the sidebar and the service tab
   const facts: Record<string, unknown> = { layout };
 
   // The sidebar this layout offers the operator.
-  facts.sidebar = await sidebarInventory(page);
+  facts.sidebar = await sidebarInventory(page, layout);
 
   /** Back on the dashboard through its sidebar link. Not part of a task's count. */
   const dashboard = () => nav.open('Deploy', 'Dashboard');
@@ -166,7 +171,7 @@ test('N10 task paths: six operator tasks through the sidebar and the service tab
   facts.settingsSectionGroups = trim(await sections.getByRole('heading').allTextContents());
 
   await record(testInfo, `n10-task-paths-${layout}`, { layout, clicks, runtimeLogControl: facts.runtimeLogControl, settingsSections: facts.settingsSections, settingsSectionGroups: facts.settingsSectionGroups, requests: w.requests });
-  expect(clicks, 'clicks from the dashboard to the control that starts each task').toEqual(CLICKS);
+  expect(clicks, 'clicks from the dashboard to the control that starts each task').toEqual(CLICKS[layout]);
 
   // What each layout may hide: compact folds the rarely used tabs and the
   // settings cards whose feature is off; classic hides nothing.
@@ -175,7 +180,7 @@ test('N10 task paths: six operator tasks through the sidebar and the service tab
     expect(facts.primaryTabs).toEqual(['Overview', 'Deploys', 'Environment', 'Domains', 'Logs', 'Settings']);
     expect(facts.tabsUnderMore).toEqual(['Volumes & Storage', 'Terminal & Exec', 'File Browser', 'Manifest & Traefik', 'CI', 'Framework', 'Architecture', 'Danger Zone']);
     expect(facts.foldedSettings, 'cards folded under More settings').toBeGreaterThan(0);
-    expect(sidebarGroups.groups.Deploy).toContain('New');
+    expect(sidebarGroups.groups.Deploy).toEqual(['Manifest Creator', 'Queue']);
     expect(sidebarGroups.groups.Deploy).not.toContain('Hub');
   } else {
     expect(facts.primaryTabs).toHaveLength(14);

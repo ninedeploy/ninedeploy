@@ -56,7 +56,7 @@ export function AppearanceSection() {
             ))}
           </div>
           <p className="mt-2 text-xs text-slate-500">
-            {t('Compact is the default: six service tabs with the rest under More, rarely used service settings folded, and a shorter sidebar. Classic keeps every tab and setting in view. The choice is kept in this browser.')}
+            {t('Compact is the default: one menu, your server drawn on the front page, deploys on a single page, and rarely used tabs and settings folded away. Classic keeps the earlier design, with every tab and setting in view. The choice is kept in this browser.')}
           </p>
         </div>
         <div>

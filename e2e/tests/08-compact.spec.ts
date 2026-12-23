@@ -38,12 +38,14 @@ test('compact layout: six service tabs with More, runtime logs on the Logs tab, 
   await fold.click();
   await expect(fold).toHaveAttribute('aria-expanded', 'true');
 
-  // Sidebar: Hub is reached through New, which stays lit on the Hub.
-  await page.goto('/hub');
-  const nav = page.getByRole('navigation');
+  // The menu: one New button on the page, and the Hub is reached through it.
+  await page.goto('/deploys');
+  const nav = page.getByRole('navigation', { name: 'Main menu', exact: true });
+  await expect(nav.getByRole('link', { name: 'Queue', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(nav.getByRole('link', { name: 'Hub', exact: true })).toHaveCount(0);
-  await expect(nav.getByRole('link', { name: 'New', exact: true })).toHaveAttribute('href', '/new');
-  await expect(nav.getByRole('link', { name: 'Queue', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'New resource', exact: true }).click();
+  await expect(page).toHaveURL(/\/new$/);
+  await expect(page.getByRole('link', { name: /^Browse all/ })).toHaveAttribute('href', '/hub');
   w.assertClean();
 });
 
