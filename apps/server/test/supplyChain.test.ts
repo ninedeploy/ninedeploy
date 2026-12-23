@@ -16,12 +16,16 @@ describe('L-14: GitHub Actions are pinned to immutable commits', () => {
 
   it('has workflows to check', () => {
     expect(workflows.length).toBeGreaterThan(0);
+    expect(workflows.some((f) => readFileSync(new URL(f, workflowDir), 'utf8').includes('uses: actions/checkout@'))).toBe(true);
   });
 
   it.each(workflows)('%s pins every third-party action to a 40-hex SHA', (file) => {
     const body = readFileSync(new URL(file, workflowDir), 'utf8');
     const uses = [...body.matchAll(/^\s*(?:-\s*)?uses:\s*(\S+)/gm)].map((m) => m[1]!);
-    expect(uses.length).toBeGreaterThan(0);
+    // A workflow may use no action at all (refresh-site.yml only calls `gh`),
+    // but every `uses:` it has must be one the pattern above read.
+    const written = body.split('\n').filter((l) => !l.trimStart().startsWith('#') && /\buses:/.test(l)).length;
+    expect(uses.length, `${file}: a uses: line this test cannot read`).toBe(written);
     for (const ref of uses) {
       // A local composite action (./.github/…) has no upstream to pin.
       if (ref.startsWith('./')) continue;
