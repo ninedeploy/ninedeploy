@@ -1181,6 +1181,17 @@ jobs:
             echo "::notice::$RELEASE_TAG was already published — left as it is."
           fi
 
+  # GITHUB_TOKEN publications do not emit a second release workflow run.
+  # Refresh the website alongside npm, without waiting for package publishing.
+  refresh-site:
+    needs: [promote-release]
+    if: needs.promote-release.outputs.move_latest == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/refresh-site.yml
+    secrets:
+      SITE_DEPLOY_TOKEN: ${{ secrets.SITE_DEPLOY_TOKEN }}
+
   # 0.16: the npm packages (CLI `ninedeploy`, SDK, schemas, MCP, plugin SDK)
   # were published by hand and sat at 0.10.6 while the panel reached 0.15.8 —
   # `npx ninedeploy` (which the installer's summary tells operators to run)

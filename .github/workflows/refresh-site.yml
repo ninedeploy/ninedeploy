@@ -1,0 +1,33 @@
+name: Refresh ninedeploy.com
+
+on:
+  workflow_call:
+    secrets:
+      SITE_DEPLOY_TOKEN:
+        required: false
+  # Releases published outside release-publish.yml, including the GitHub UI.
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    if: github.repository == 'ninedeploy/ninedeploy' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Deploy the latest stable release from the website's main branch
+        env:
+          # Fine-grained token limited to Actions write on ninedeploy-com.
+          GH_TOKEN: ${{ secrets.SITE_DEPLOY_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::warning::SITE_DEPLOY_TOKEN is missing. The scheduled site refresh remains active."
+            exit 0
+          fi
+          # The site resolves releases/latest itself, including on old-tag retries.
+          gh api --method POST repos/ninedeploy/ninedeploy-com/actions/workflows/deploy.yml/dispatches -f ref=main
