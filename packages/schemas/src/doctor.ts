@@ -31,6 +31,10 @@ export const doctorFindingKind = z.enum([
   'orphan_volume',
   /** A per-slug bridge or compose-project network nothing uses any more. */
   'orphan_network',
+  /** X4: a node is close to the end of Docker's address pools; with none left a new service starts on the shared network. */
+  'node_networks_low',
+  /** X4: a bridge the panel made on a node for a service or a project that is not there any more. */
+  'node_orphan_network',
   /** Dangling `<none>` images (safe, uncontroversial reclaim). */
   'dangling_images',
   /** Builder cache beyond the noise threshold. */
@@ -128,6 +132,8 @@ export const doctorActionKind = z.enum([
   'remove_container',
   'delete_volume',
   'remove_network',
+  /** The same on a node, through its agent (re-validated against a fresh list of the node's networks). */
+  'remove_node_network',
   'prune_dangling_images',
   'prune_build_cache',
   'run_autoprune',

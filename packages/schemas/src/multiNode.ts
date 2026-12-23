@@ -103,6 +103,8 @@ export const MULTI_NODE_CAPABILITIES = [
   'db.dump.scope',
   // X4: `docker.runSpec` takes an `{ network, alias }` in its `extraNetworks` — a project's private network on a node, joined under the service's slug.
   'docker.networkAlias',
+  // X4: the node's Docker networks with their subnets and containers (`docker.networkList`), for the Doctor.
+  'docker.networkList',
 ] as const;
 export const multiNodeCapability = z.enum(MULTI_NODE_CAPABILITIES);
 export type MultiNodeCapability = z.infer<typeof multiNodeCapability>;

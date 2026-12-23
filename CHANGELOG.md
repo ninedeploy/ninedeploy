@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- The Doctor names a node that is close to running out of Docker networks, and a leftover network on a node, which it can remove.
+- A stopped service of a project with a private network starts again after another service of the project is deleted or moved.
+
+**Action needed:** No. The Doctor's findings about a node's networks need its agent at 0.24.2 or newer; an older agent's node is left out.
+
+### Added
+
+- The Doctor reads the Docker networks of every online node through its agent (`docker.networkList`, agent 0.24.2 or newer). A node with five address blocks left or fewer is named before the next new service would start on its shared network, counted from the daemon's own `default-address-pools` when it has them. A bridge the panel made there for a service or a project that is not on the node any more is named too, and **Fix** removes it through the agent; one a container still needs, running or stopped, stays.
+
+### Fixed
+
+- **A project's private network and stopped services:** deleting or moving a service, or deleting a project, no longer removes a project's bridge that a stopped container still needs — Docker lets such a bridge go, and the stopped service could then not be started ("network … not found") until it was deployed again. On a node the bridge stays while another service of the project is placed there. The Doctor no longer offers such a network for removal on the panel host either.
+- **Doctor and Compose:** the networks a Compose file names itself are recognized as the stack's; only the `_default` one was, and the others were reported without an owner, and offered for removal while the stack was stopped.
+- **Releasing:** `pnpm release:tag` makes a lightweight tag also when the git config signs tags; the stable channel accepts no other kind.
+
 ## [0.24.1] - 2026-12-23
 
 **Highlights**

@@ -352,6 +352,8 @@ export const AGENT_FILE_MOUNTS_VERSION = '0.16.5';
 export const AGENT_RUNTIME_OPTIONS_VERSION = '0.16.6';
 /** X4: `docker.networkAlias` (a container joins a network under a name of the panel's choosing) ships in the release after 0.23.0; an older agent refuses the entry, so the service is not joined and the log says to update. */
 export const AGENT_NETWORK_ALIAS_VERSION = '0.24.0';
+/** X4: `docker.networkList` (the node's networks, for the Doctor) ships in the release after 0.24.1; the Doctor says nothing about the networks of an older agent's node. */
+export const AGENT_NETWORK_LIST_VERSION = '0.24.2';
 /** N12: `db.upgrade` (a major upgrade of a node database) ships in the release after 0.20.0; an older agent has no such op and is told to update. */
 export const AGENT_DB_UPGRADE_VERSION = '0.21.0';
 /** N12: a standby that streams from its primary needs the agent to start it with `primary_conninfo` and to admit the connection on the primary (`db.standby`, `replicationRule`); both ship in 0.21.1, as do the rewind, a standby of a Redis or Valkey database and synchronous replication on a node, which ask for the same release. An older agent gets the standby on the archive alone. */
@@ -386,6 +388,7 @@ export const AGENT_CAPABILITY_VERSION: Readonly<Record<MultiNodeCapability, stri
   'docker.fileMounts': AGENT_FILE_MOUNTS_VERSION,
   'docker.runtimeOptions': AGENT_RUNTIME_OPTIONS_VERSION,
   'docker.networkAlias': AGENT_NETWORK_ALIAS_VERSION,
+  'docker.networkList': AGENT_NETWORK_LIST_VERSION,
   'docker.probe': '0.17.0',
   'docker.readiness': '0.18.0',
   'docker.metrics': '0.18.3',

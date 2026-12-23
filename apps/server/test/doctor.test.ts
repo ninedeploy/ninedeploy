@@ -13,6 +13,8 @@ const ap = vi.hoisted(() => ({
   executeAutoPrune: vi.fn(async () => ({ ok: true as const, freedBytes: 1234, diskUsedPercentAfter: 40, details: {} })),
 }));
 
+const nodeNets = vi.hoisted(() => ({ scan: vi.fn(async (): Promise<unknown[]> => []), remove: vi.fn(async (): Promise<string | null> => null) }));
+vi.mock('../src/lib/nodeNetworks.js', () => ({ scanNodeNetworks: nodeNets.scan, removeNodeNetwork: nodeNets.remove }));
 vi.mock('../src/lib/exec.js', () => ({ capture: ex.capture, run: ex.run, sleep: vi.fn() }));
 vi.mock('../src/engine/autoPrune.js', () => ({
   getDiskUsage: ap.getDiskUsage,
@@ -422,6 +424,22 @@ describe('doctor scan', () => {
     host.networks = 'ndcmp-web_frontend\tbridge\nndcmp-web_data_tier\tbridge\nndcmp-gone_frontend\tbridge\n';
     const report = await scanDoctor(createFakeDb({ select: { services: [svcRow()] } }));
     expect(report.findings.filter((f) => f.kind === 'orphan_network').map((f) => f.id)).toEqual(['orphan_network:ndcmp-gone_frontend']);
+  });
+
+  it('X4: a leftover network on a node is in the report, and its fix goes to that node, never to the panel host\'s Docker', async () => {
+    const leftover = { id: 'node_orphan_network:4:nd-svc-old', kind: 'node_orphan_network', severity: 'info', title: 't', detail: 'd', target: { type: 'network', name: 'nd-svc-old', id: 4 }, action: 'remove_node_network', sizeBytes: null };
+    nodeNets.scan.mockResolvedValue([leftover]);
+    try {
+      const db = createFakeDb();
+      expect((await scanDoctor(db)).findings).toContainEqual(leftover);
+      await expect(fixDoctorFinding(db, leftover.id, vi.fn())).resolves.toMatchObject({ fixed: true, action: 'remove_node_network' });
+      expect(nodeNets.remove).toHaveBeenCalledWith(db, 4, 'nd-svc-old', expect.any(Function));
+      expect(ex.run).not.toHaveBeenCalled();
+      nodeNets.remove.mockResolvedValueOnce('network nd-svc-old has active endpoints');
+      await expect(fixDoctorFinding(db, leftover.id, vi.fn())).rejects.toMatchObject({ statusCode: 409 });
+    } finally {
+      nodeNets.scan.mockResolvedValue([]);
+    }
   });
 
   it('counts dangling images and disk pressure as reclaimable findings', async () => {

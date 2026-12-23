@@ -20,6 +20,7 @@ import { pitrOps } from './pitr.js';
 import { fileMountOps } from './fileMounts.js';
 import { gitKeyOps } from './gitCredential.js';
 import { imageOps } from './images.js';
+import { networkOps } from './networks.js';
 import type { Params } from './operands.js';
 import { switchedOff } from './operands.js';
 import { runSpecOps } from './runSpec.js';
@@ -144,6 +145,8 @@ export const AGENT_OP_MODULES: readonly AgentOpModule[] = [
   databaseUpgradeOps,
   // N12 a standby replica of a node's database (agentOps/databaseStandby.ts)
   databaseStandbyOps,
+  // X4 the node's Docker networks, for the Doctor (agentOps/networks.ts)
+  networkOps,
 ];
 
 /**

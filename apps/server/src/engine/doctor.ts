@@ -37,6 +37,7 @@ import {
 } from '../lib/exec.js';
 import { conflict } from '../lib/errors.js';
 import { getSettingString } from '../lib/settings.js';
+import { removeNodeNetwork, scanNodeNetworks } from '../lib/nodeNetworks.js';
 import { config } from '../config.js';
 import { SandboxPlugin } from '../kernel/sandbox/sandboxPlugin.js';
 import { storedInsightsLeakSuspected } from './repoInsights.js';
@@ -701,6 +702,9 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
     });
   }
 
+  // X4: the same on the nodes, and a node close to the end of its address space.
+  findings.push(...await scanNodeNetworks(db));
+
   // ── bloat: dangling images, build cache, disk pressure ───────────────────
   let danglingBytes = 0;
   let danglingCount = 0;
@@ -958,6 +962,14 @@ export async function fixDoctorFinding(
       const name = finding.target.name ?? '';
       if (name === SHARED_NETWORK || BUILT_IN_NETWORKS.has(name)) throw conflict(`Network ${name} is protected and can never be removed here.`);
       await run('docker', ['network', 'rm', name], {}, collect);
+      break;
+    }
+    case 'remove_node_network': {
+      const { id, name } = finding.target;
+      if (id == null || !name) throw new Error('missing node network');
+      const kept = await removeNodeNetwork(db, id, name, collect);
+      if (kept !== null) throw conflict(`Network ${name} stays on the node: ${kept}`);
+      collect(`removed ${name} from node #${id}`);
       break;
     }
     case 'prune_dangling_images': {
