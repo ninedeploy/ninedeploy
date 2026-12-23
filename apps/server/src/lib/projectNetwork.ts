@@ -28,6 +28,7 @@
 import { and, eq } from 'drizzle-orm';
 import { type DB, projects, serviceProjects } from '@ninedeploy/db';
 import { capture, run } from './exec.js';
+import { networkContainers } from './inventory.js';
 
 const swallow = (): void => undefined;
 const reason = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -130,15 +131,21 @@ export async function joinProjectNetworks(
 }
 
 /**
- * Remove the project's bridge when nothing runs on it; a container on it
- * keeps it. Safe to call when the bridge is already gone. Never throws.
+ * Remove the project's bridge when no container needs it; one on it keeps it,
+ * a stopped one too — Docker would let the bridge go, and the container could
+ * not start again. Safe to call when the bridge is already gone. Never throws.
  */
 export async function removeProjectBridgeIfEmpty(projectSlug: string, log: (line: string) => void): Promise<void> {
   const name = projectBridgeName(projectSlug);
-  const members = await capture('docker', ['network', 'inspect', name, '--format', '{{range .Containers}}{{.Name}} {{end}}']).catch(() => '');
-  const running = members.split(/\s+/).filter(Boolean);
-  if (running.length > 0) {
-    log(`the project's bridge ${name} stays: ${running.slice(0, 5).join(', ')}${running.length > 5 ? ', …' : ''} still on it`);
+  let held: string[];
+  try {
+    held = await networkContainers(name);
+  } catch (err) {
+    log(`the project's bridge ${name} stays: could not read what is on it (${reason(err)})`);
+    return;
+  }
+  if (held.length > 0) {
+    log(`the project's bridge ${name} stays: ${held.slice(0, 5).join(', ')}${held.length > 5 ? ', …' : ''} still on it`);
     return;
   }
   try {

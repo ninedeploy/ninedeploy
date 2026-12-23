@@ -862,7 +862,8 @@ describe('services routes', () => {
   // nothing else runs on it, after the service's own bridge.
   const deleteWithProjectNetwork = async (members: string) => {
     execMocks.capture.mockImplementation(async (_c: unknown, args: string[]) => {
-      if (args[0] === 'network' && args[1] === 'inspect') return args[2] === 'nd-proj-shop' ? members : '';
+      if (args[0] === 'network' && args[1] === 'inspect') return '';
+      if (args[0] === 'ps' && args.includes('network=nd-proj-shop')) return members;
       return 'line1\nline2';
     });
     try {

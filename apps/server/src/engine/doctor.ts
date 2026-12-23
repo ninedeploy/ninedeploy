@@ -54,7 +54,7 @@ import {
   containerRunning,
   listManagedVolumeNames,
   listUserNetworks,
-  networkMembers,
+  networkContainers,
   resolveVolumeOwner,
   HELPER_IMAGE,
 } from '../lib/inventory.js';
@@ -663,14 +663,14 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
     if (net.name === SHARED_NETWORK || BUILT_IN_NETWORKS.has(net.name)) continue;
     const project = net.name.startsWith('nd-proj-') ? net.name.slice('nd-proj-'.length) : null;
     if (project !== null && networkProjects.has(project)) continue;
-    // Compose networks are `ndcmp-<slug>_default` (lib/serviceBridge.ts) —
-    // strip the project suffix before the ownership check or every healthy
-    // compose stack reads as an orphan, and a stopped-but-existing stack's
-    // network becomes an actionable delete.
+    // Compose networks are `ndcmp-<slug>_<network>` (`_default`, and every one
+    // the file names; a slug has no underscore) — strip the suffix before the
+    // ownership check or a healthy compose stack reads as an orphan, and a
+    // stopped-but-existing stack's network becomes an actionable delete.
     const slug = project ?? (net.name.startsWith('nd-svc-')
       ? net.name.slice('nd-svc-'.length)
       : net.name.startsWith('ndcmp-')
-        ? net.name.slice('ndcmp-'.length).replace(/_default$/, '')
+        ? net.name.slice('ndcmp-'.length).replace(/_.*$/, '')
         : null);
     if (project === null) {
       if (slug === null) continue;
@@ -678,7 +678,7 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
     }
     let members: string[] = [];
     try {
-      members = await networkMembers(net.name);
+      members = await networkContainers(net.name);
     } catch {
       continue; // already gone
     }

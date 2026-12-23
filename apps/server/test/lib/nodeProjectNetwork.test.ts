@@ -5,6 +5,7 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { createFakeDb } from '../helpers.js';
 import { nodeProjectJoins, removeNodeProjectBridges } from '../../src/lib/nodeProjectNetwork.js';
 
 type Reply = { exitCode: number; lines: string[] };
@@ -134,14 +135,14 @@ describe('nodeProjectJoins', () => {
 
 describe('removeNodeProjectBridges', () => {
   it('asks a node nothing when the service joined no project', async () => {
-    await removeNodeProjectBridges({} as never, 4, [], log.say, agent);
+    await removeNodeProjectBridges({} as never, 4, [], log.say, 1, agent);
     expect(node.calls).toEqual([]);
   });
 
   it('takes each bridge off the node', async () => {
     node.bridges.add('nd-proj-shop');
     node.bridges.add('nd-proj-internal');
-    await removeNodeProjectBridges({} as never, 4, ['shop', 'internal'], log.say, agent);
+    await removeNodeProjectBridges(createFakeDb(), 4, ['shop', 'internal'], log.say, 1, agent);
     expect(node.calls.map((call) => [call.op, call.params])).toEqual([
       ['docker.networkRm', { name: 'nd-proj-shop' }],
       ['docker.networkRm', { name: 'nd-proj-internal' }],
@@ -153,15 +154,26 @@ describe('removeNodeProjectBridges', () => {
   it('a bridge a container is still on stays, and the log says so; one that is already gone is silent', async () => {
     node.bridges.add('nd-proj-busy');
     node.removeRefusal = 'Error response from daemon: network nd-proj-busy has active endpoints';
-    await removeNodeProjectBridges({} as never, 4, ['busy', 'gone'], log.say, agent);
+    await removeNodeProjectBridges(createFakeDb(), 4, ['busy', 'gone'], log.say, 1, agent);
     expect(node.bridges.has('nd-proj-busy')).toBe(true);
     expect(said()).toBe('node #4: the project\'s bridge nd-proj-busy stays: Error response from daemon: network nd-proj-busy has active endpoints');
+  });
+
+  it('F2244: a bridge another service of the project needs there stays, and so does every one when that cannot be read', async () => {
+    node.bridges.add('nd-proj-shop');
+    node.bridges.add('nd-proj-internal');
+    await removeNodeProjectBridges(createFakeDb({ select: { projects: [{ slug: 'shop' }] } }), 4, ['shop', 'internal'], log.say, 1, agent);
+    expect([...node.bridges]).toEqual(['nd-proj-shop']);
+    expect(said()).toContain('nd-proj-shop stays: another service of the project is on this node');
+    await removeNodeProjectBridges({ select: () => { throw new Error('database is locked'); } } as never, 4, ['shop'], log.say, 1, agent);
+    expect([...node.bridges]).toEqual(['nd-proj-shop']);
+    expect(said()).toContain('database is locked');
   });
 
   it('never throws', async () => {
     node.throws = true;
     node.unreachable = true;
-    await expect(removeNodeProjectBridges({} as never, 4, ['shop'], log.say, agent)).resolves.toBeUndefined();
+    await expect(removeNodeProjectBridges(createFakeDb(), 4, ['shop'], log.say, 1, agent)).resolves.toBeUndefined();
     expect(said()).toBe('node #4: could not remove the project\'s bridge nd-proj-shop: connect ECONNREFUSED 10.0.0.5:4600');
   });
 });

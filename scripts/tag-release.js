@@ -140,5 +140,8 @@ try {
   die('test/version.test.ts failed — fill the changelog entry properly before tagging.');
 }
 
-sh('git', ['tag', tag, commitish], { stdio: 'inherit' });
+// A release tag is a lightweight tag: stable-channel.yml refuses an annotated
+// one, and `tag.gpgsign=true` in the maintainer's git config turns a plain
+// `git tag` into a signed annotated tag (which fails here, with no message).
+sh('git', ['tag', '--no-sign', tag, commitish], { stdio: 'inherit' });
 console.log(`✓ Tagged ${tag} on ${commitish} (provenance verified). Push it: git push origin ${tag}`);

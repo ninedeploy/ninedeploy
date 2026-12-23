@@ -1,4 +1,5 @@
-import type { DB } from '@ninedeploy/db';
+import { ne } from 'drizzle-orm';
+import { and, eq, or, projects, serviceProjects, serviceTargets, services, type DB } from '@ninedeploy/db';
 import { capabilityRefusal } from './agentCapabilities.js';
 import { agentOp } from './agentClient.js';
 import { projectBridgeName } from './projectNetwork.js';
@@ -89,21 +90,58 @@ export async function nodeProjectJoins(
 }
 
 /**
+ * The slugs of the projects whose bridge a node needs: private network on, and
+ * a Docker service of the project placed there, as its primary or as a fan-out
+ * target. `leaving` is a service on its way off the node, not counted.
+ */
+export async function nodeProjectsInUse(db: DB, serverId: number, leaving?: number): Promise<Set<string>> {
+  const rows = await db
+    .select({ slug: projects.slug })
+    .from(projects)
+    .innerJoin(serviceProjects, eq(serviceProjects.projectId, projects.id))
+    .innerJoin(services, eq(services.id, serviceProjects.serviceId))
+    .leftJoin(serviceTargets, eq(serviceTargets.serviceId, services.id))
+    .where(and(
+      eq(projects.privateNetwork, true),
+      eq(services.type, 'docker'),
+      or(eq(services.serverId, serverId), eq(serviceTargets.serverId, serverId)),
+      leaving === undefined ? undefined : ne(services.id, leaving),
+    ));
+  return new Set(rows.map((row) => row.slug));
+}
+
+/**
  * Take each project's bridge off a node the service no longer runs on — after
  * a delete, a move away, or a fan-out target removal. A container still on it
- * keeps it. Best effort and never throwing: the service is already gone from
- * the node, and a bridge that stays costs one slice of the node's address space.
+ * keeps it, and so does another service of the project placed on the node: its
+ * containers may be stopped, and Docker lets a bridge go that only stopped
+ * containers need — they could not start again. Best effort and never throwing:
+ * the service is already gone from the node, and a bridge that stays costs one
+ * slice of the node's address space.
  */
 export async function removeNodeProjectBridges(
   db: DB,
   serverId: number,
   projectSlugs: readonly string[],
   log: (line: string) => void,
+  leaving: number,
   agent: NodeNetworkCaller = (op, params, sink, options) => agentOp(db, serverId, op, params, sink, options),
 ): Promise<void> {
+  if (projectSlugs.length === 0) return;
+  const note = (text: string) => log(`node #${serverId}: ${text}`);
+  let needed: Set<string>;
+  try {
+    needed = await nodeProjectsInUse(db, serverId, leaving);
+  } catch (err) {
+    note(`the project bridges stay: could not read which services need them: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
   for (const projectSlug of projectSlugs) {
     const name = projectBridgeName(projectSlug);
-    const note = (text: string) => log(`node #${serverId}: ${text}`);
+    if (needed.has(projectSlug)) {
+      note(`the project's bridge ${name} stays: another service of the project is on this node`);
+      continue;
+    }
     try {
       const removed = await agent('docker.networkRm', { name }, () => undefined, { tolerateExit: true });
       if (removed.exitCode === 0) note(`removed the project's bridge ${name}`);

@@ -49,6 +49,8 @@ const host = {
   volumeLs: '',
   networks: 'ninedeploy\n',
   networkMembers: {} as Record<string, string>,
+  /** Stopped containers of a network: `docker ps -a` names them, `network inspect` does not. */
+  networkStopped: {} as Record<string, string>,
   images: '',
   df: '',
   /** Labels of every volume the scan inspects (JSON), for the version check of a database without one. */
@@ -64,6 +66,7 @@ beforeEach(() => {
   host.volumeLs = '';
   host.networks = 'ninedeploy\n';
   host.networkMembers = {};
+  host.networkStopped = {};
   host.images = '';
   host.df = JSON.stringify({ Type: 'Images', Size: '2.207GB' });
   host.volumeLabels = '{}';
@@ -75,6 +78,8 @@ beforeEach(() => {
   ex.capture.mockImplementation(async (_cmd: string, args: string[]) => {
     const a = args as string[];
     if (a[0] === 'ps') {
+      const network = a.find((x) => x.startsWith('network='))?.slice('network='.length);
+      if (network !== undefined) return `${host.networkMembers[network] ?? ''} ${host.networkStopped[network] ?? ''}`.split(/\s+/).filter(Boolean).join('\n');
       // `ps --filter name=^X$ -q` (containerRunning) answers bare ids for the
       // matching name only; the plain `ps -a --format` dump is JSON lines.
       if (a.includes('-q')) {
@@ -399,6 +404,24 @@ describe('doctor scan', () => {
     const f = report.findings.find((x) => x.kind === 'orphan_network');
     expect(f).toMatchObject({ id: 'orphan_network:nd-proj-shop', action: null });
     expect(f?.detail).toContain('next deploy');
+  });
+
+  it('F2244: a network a stopped container needs is named, not offered for removal', async () => {
+    host.networks = 'nd-proj-shop\tbridge\n';
+    host.networkMembers['nd-proj-shop'] = '';
+    host.networkStopped['nd-proj-shop'] = 'api-7';
+    const report = await scanDoctor(createFakeDb());
+    const f = report.findings.find((x) => x.kind === 'orphan_network');
+    expect(f).toMatchObject({ id: 'orphan_network:nd-proj-shop', action: null });
+    expect(f?.detail).toContain('api-7');
+    await expect(fixDoctorFinding(createFakeDb(), 'orphan_network:nd-proj-shop', vi.fn())).resolves.toBeNull();
+    expect(ex.run).not.toHaveBeenCalled();
+  });
+
+  it('F2245: a compose stack\'s own named networks belong to it, not only its default one', async () => {
+    host.networks = 'ndcmp-web_frontend\tbridge\nndcmp-web_data_tier\tbridge\nndcmp-gone_frontend\tbridge\n';
+    const report = await scanDoctor(createFakeDb({ select: { services: [svcRow()] } }));
+    expect(report.findings.filter((f) => f.kind === 'orphan_network').map((f) => f.id)).toEqual(['orphan_network:ndcmp-gone_frontend']);
   });
 
   it('counts dangling images and disk pressure as reclaimable findings', async () => {

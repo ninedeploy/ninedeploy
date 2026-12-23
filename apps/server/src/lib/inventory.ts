@@ -132,6 +132,19 @@ export async function networkMembers(network: string): Promise<string[]> {
   return raw.split(/\s+/).filter(Boolean);
 }
 
+/**
+ * Every container that names a docker network, stopped ones included. `docker
+ * network inspect` ({@link networkMembers}) lists running endpoints alone, and
+ * `docker network rm` goes through while a stopped container still needs the
+ * network — which then never starts again ("network … not found"). Ask this
+ * before removing one. A network that does not exist has none; throws when
+ * Docker does not answer.
+ */
+export async function networkContainers(network: string): Promise<string[]> {
+  const raw = await capture('docker', ['ps', '-a', '--filter', `network=${network}`, '--format', '{{.Names}}']);
+  return raw.split(/\s+/).filter(Boolean);
+}
+
 /** Whether a container with this exact name is running right now. Never throws —
  * a docker hiccup simply reads as "not running". */
 export async function containerRunning(containerName: string | null | undefined): Promise<boolean> {

@@ -1105,7 +1105,7 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
       // X4: and the bridge it had there — each one is a slice of the node's address space — and the project bridges it joined there.
       if (existing.type === 'docker') {
         await removeNodeServiceBridge(app.db, existing.serverId, existing.slug, (msg) => req.log.warn({ serviceId: id }, msg));
-        await removeNodeProjectBridges(app.db, existing.serverId, await privateNetworkProjects(app.db, existing.id).catch(() => []), (msg) => req.log.warn({ serviceId: id }, msg));
+        await removeNodeProjectBridges(app.db, existing.serverId, await privateNetworkProjects(app.db, existing.id).catch(() => []), (msg) => req.log.warn({ serviceId: id }, msg), existing.id);
       }
     }
     // updatedAt is always set: a PATCH carrying only `build` leaves the service
@@ -1339,7 +1339,7 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
       // X4: and its bridge on that node, and each project bridge it joined there when nothing else runs on it.
       if (svc.type === 'docker') {
         await removeNodeServiceBridge(app.db, serverId, svc.slug, (line) => req.log.warn({ serverId }, line));
-        if (projectNetworks.length > 0) await removeNodeProjectBridges(app.db, serverId, projectNetworks, (line) => req.log.warn({ serverId }, line));
+        if (projectNetworks.length > 0) await removeNodeProjectBridges(app.db, serverId, projectNetworks, (line) => req.log.warn({ serverId }, line), svc.id);
       }
       // 0.16.5: and the copies of its file mounts there (only a service that had files asks).
       if (hadFiles) await removeNodeFileMounts(app.db, serverId, svc.slug, (line) => req.log.warn({ serverId }, line));
@@ -1494,7 +1494,7 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
           // X4: nor its bridge (a container still on it keeps the bridge, and the log says so), nor a project bridge nothing else uses there.
           if (svc.type === 'docker') {
             await removeNodeServiceBridge(app.db, t.serverId, svc.slug, (line) => req.log.warn({ serverId: t.serverId }, line));
-            await removeNodeProjectBridges(app.db, t.serverId, await privateNetworkProjects(app.db, svc.id).catch(() => []), (line) => req.log.warn({ serverId: t.serverId }, line));
+            await removeNodeProjectBridges(app.db, t.serverId, await privateNetworkProjects(app.db, svc.id).catch(() => []), (line) => req.log.warn({ serverId: t.serverId }, line), svc.id);
           }
         }
       }

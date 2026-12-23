@@ -404,6 +404,13 @@ describe('release delivery invariants', () => {
     expect(bump).toContain("from './lib/package-list.mjs'");
     expect(tag).toContain("from './lib/package-list.mjs'");
   });
+
+  it('release:tag makes a lightweight tag whatever tag.gpgsign says: the stable channel refuses an annotated one', () => {
+    const tag = readFileSync(new URL('../../../scripts/tag-release.js', import.meta.url), 'utf8');
+    expect(tag).toContain("sh('git', ['tag', '--no-sign', tag, commitish]");
+    const stable = readFileSync(new URL('../../../.github/workflows/stable-channel.yml', import.meta.url), 'utf8');
+    expect(stable).toContain('is not a lightweight tag on a commit');
+  });
 });
 
 // ── r573: release tooling must never leave a half-done release behind ──

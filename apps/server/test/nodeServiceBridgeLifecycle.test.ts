@@ -166,6 +166,27 @@ describe("a project's bridge leaves the node with the service", () => {
     expect(opsOn(4)).not.toContain('docker.networkRm');
   });
 
+  // F2244: a stopped container is no endpoint, so Docker lets its bridge go, and the container never starts again.
+  it('F2244: a bridge another service of the project needs on that node stays, on every exit', async () => {
+    await privateProject();
+    await c.db.insert(services).values({ id: 2, name: 'Api', slug: 'api', type: 'docker', serverId: 4, ownerUserId: 1, status: 'stopped', runtimeId: 'api-7' });
+    await c.db.insert(serviceProjects).values({ projectId: 3, serviceId: 2 });
+    await c.db.insert(serviceTargets).values([{ serviceId: 1, serverId: 5, runtimeId: null }, { serviceId: 2, serverId: 5, runtimeId: 'api-7' }]);
+
+    const dropped = await (await app()).inject({ method: 'PATCH', url: '/1/targets', headers: asUser(), payload: { serverIds: [] } });
+    expect(dropped.statusCode, dropped.body).toBe(200);
+    expect(projectRms()).toEqual([]);
+
+    const moved = await (await app()).inject({ method: 'PATCH', url: '/1', headers: asUser(), payload: { serverId: 6 } });
+    expect(moved.statusCode, moved.body).toBe(200);
+    expect(projectRms()).toEqual([]);
+
+    // On node 6 nothing else of the project runs: the delete takes the bridge away there.
+    const deleted = await (await app()).inject({ method: 'DELETE', url: '/1', headers: asUser() });
+    expect(deleted.statusCode).toBe(204);
+    expect(projectRms()).toEqual([[6, 'docker.networkRm', { name: 'nd-proj-shop' }]]);
+  });
+
   it('a project with its network off names no bridge, on any exit', async () => {
     await c.db.insert(workspaces).values({ name: 'W', slug: 'w', ownerId: 1 });
     await c.db.insert(projects).values({ id: 3, workspaceId: 1, name: 'Shop', slug: 'shop', privateNetwork: false });

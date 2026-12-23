@@ -41,7 +41,7 @@ import {
 
 const LIST = 'docker network ls --filter name=^nd-proj-shop$ --format {{.Name}}';
 const CREATE = 'docker network create nd-proj-shop';
-const MEMBERS = 'docker network inspect nd-proj-shop --format {{range .Containers}}{{.Name}} {{end}}';
+const MEMBERS = 'docker ps -a --filter network=nd-proj-shop --format {{.Names}}';
 const INSPECT = 'docker inspect web-3 --format {{json .NetworkSettings.Networks}}';
 const JOIN = 'docker network connect --alias web --gw-priority -1 nd-proj-shop web-3';
 const JOIN_PLAIN = 'docker network connect --alias web nd-proj-shop web-3';
@@ -176,7 +176,7 @@ describe('joinProjectNetworks', () => {
 
 describe('removeProjectBridgeIfEmpty', () => {
   it('removes the bridge when nothing runs on it', async () => {
-    execState.byArgs.set(MEMBERS, { stdout: ' ' });
+    execState.byArgs.set(MEMBERS, { stdout: '' });
     const log = vi.fn();
     await removeProjectBridgeIfEmpty('shop', log);
     expect(execState.runCalls).toEqual([{ tool: 'docker', args: ['network', 'rm', 'nd-proj-shop'] }]);
@@ -184,15 +184,32 @@ describe('removeProjectBridgeIfEmpty', () => {
   });
 
   it('keeps the bridge while a container is on it, and names it', async () => {
-    execState.byArgs.set(MEMBERS, { stdout: 'web-3 api-2 ' });
+    execState.byArgs.set(MEMBERS, { stdout: 'web-3\napi-2\n' });
     const log = vi.fn();
     await removeProjectBridgeIfEmpty('shop', log);
     expect(execState.runCalls).toEqual([]);
     expect(log).toHaveBeenCalledWith('the project\'s bridge nd-proj-shop stays: web-3, api-2 still on it');
   });
 
+  it('F2244: a stopped container keeps the bridge — `network inspect` does not name it, and without the bridge it never starts again', async () => {
+    execState.byArgs.set('docker network inspect nd-proj-shop --format {{range .Containers}}{{.Name}} {{end}}', { stdout: ' ' });
+    execState.byArgs.set(MEMBERS, { stdout: 'stopped-api-7\n' });
+    const log = vi.fn();
+    await removeProjectBridgeIfEmpty('shop', log);
+    expect(execState.runCalls).toEqual([]);
+    expect(log).toHaveBeenCalledWith('the project\'s bridge nd-proj-shop stays: stopped-api-7 still on it');
+  });
+
+  it('F2244: keeps the bridge when Docker does not say what is on it', async () => {
+    execState.byArgs.set(MEMBERS, { throw: new Error('Cannot connect to the Docker daemon') });
+    const log = vi.fn();
+    await expect(removeProjectBridgeIfEmpty('shop', log)).resolves.toBeUndefined();
+    expect(execState.runCalls).toEqual([]);
+    expect(log.mock.calls.flat().join('\n')).toContain('Cannot connect to the Docker daemon');
+  });
+
   it('is silent when the bridge is already gone', async () => {
-    execState.byArgs.set(MEMBERS, { throw: new Error('Error response from daemon: network nd-proj-shop not found') });
+    execState.byArgs.set(MEMBERS, { stdout: '' });
     execState.byArgs.set('docker network rm nd-proj-shop', { throw: new Error('network nd-proj-shop not found') });
     const log = vi.fn();
     await expect(removeProjectBridgeIfEmpty('shop', log)).resolves.toBeUndefined();
