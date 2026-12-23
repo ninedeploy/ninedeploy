@@ -20,6 +20,7 @@ import {
   workspaces as workspacesTable,
 } from '@ninedeploy/db';
 import { databasesRoutes } from '../src/modules/databases.js';
+import { projectRoutes } from '../src/modules/projects.js';
 import { servicesRoutes } from '../src/modules/services.js';
 import { serviceTagRoutes } from '../src/modules/serviceTags.js';
 import { workspaceRoutes } from '../src/modules/workspaces.js';
@@ -423,5 +424,51 @@ describe('workspace limits routes', () => {
       expect(declared.statusCode).toBe(200);
       expect(insert).toHaveBeenCalled();
     });
+  });
+});
+
+describe('F2009: a project that moves to another workspace takes its databases along', () => {
+  async function world(limits: Partial<typeof workspacesTable.$inferInsert>, filed: Array<{ cpuLimitMilli?: number; memLimitMb?: number }>) {
+    const { db } = createDb({ url: ':memory:' });
+    await runMigrations(db);
+    await db.insert(users).values({ id: 1, email: 'op@x.test', passwordHash: 'x', isOperator: true });
+    await db.insert(workspacesTable).values([{ id: 1, name: 'From', slug: 'from', ownerId: 1 }, { id: 2, name: 'To', slug: 'to', ownerId: 1, ...limits }]);
+    await db.insert(workspaceMembers).values([1, 2].map((workspaceId) => ({ workspaceId, userId: 1, role: 'owner' as const })));
+    await db.insert(projects).values([{ id: 1, name: 'Moving', slug: 'moving', workspaceId: 1 }, { id: 2, name: 'There', slug: 'there', workspaceId: 2 }]);
+    if (filed.length) await db.insert(databasesTable).values(filed.map((d, i) => ({ name: `d${i}`, slug: `d${i}`, engine: 'postgres' as const, passwordEncrypted: 'x', projectId: 1, ...d })));
+    const app = await buildTestApp({ db });
+    await app.register(projectRoutes, { prefix: '/projects' });
+    const patch = (payload: object) => app.inject({ method: 'PATCH', url: '/projects/1', headers: asUser({ id: 1, isOperator: true }), payload });
+    const home = async () => (await db.select().from(projects).where(eq(projects.id, 1)))[0]!.workspaceId;
+    return { db, patch, home };
+  }
+
+  it('is refused, for an operator too, when the database limit has no room for all of them; and moves when it has', async () => {
+    const w = await world({ maxDatabases: 2 }, [{}, {}]);
+    await w.db.insert(databasesTable).values({ name: 'here', slug: 'here', engine: 'postgres', passwordEncrypted: 'x', projectId: 2 });
+    const refused = await w.patch({ workspaceId: 2, name: 'Renamed' });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ error: { code: 'workspace_limit_reached', message: expect.stringContaining('takes its 2 databases along') } });
+    expect(await w.home()).toBe(1);
+    await w.db.update(workspacesTable).set({ maxDatabases: 3 }).where(eq(workspacesTable.id, 2));
+    expect((await w.patch({ workspaceId: 2 })).statusCode).toBe(200);
+    expect(await w.home()).toBe(2);
+  });
+
+  it('is judged by the budgets on what the databases declare together', async () => {
+    const w = await world({ maxCpuMilli: 1000, maxMemoryMb: 1024 }, [{ cpuLimitMilli: 600, memLimitMb: 256 }, { cpuLimitMilli: 600, memLimitMb: 256 }]);
+    expect((await w.patch({ workspaceId: 2 })).statusCode).toBe(409);
+    await w.db.update(databasesTable).set({ cpuLimitMilli: 0 }).where(eq(databasesTable.slug, 'd1'));
+    expect((await w.patch({ workspaceId: 2 })).statusCode).toBe(409);
+    await w.db.update(databasesTable).set({ cpuLimitMilli: 400 }).where(eq(databasesTable.slug, 'd1'));
+    expect((await w.patch({ workspaceId: 2 })).statusCode).toBe(200);
+  });
+
+  it('asks nothing of a project without databases, of a change that keeps the workspace, or of a preview\'s copy', async () => {
+    const w = await world({ maxDatabases: 1, maxCpuMilli: 1000 }, [{}, {}]);
+    await w.db.update(workspacesTable).set({ maxDatabases: 1 }).where(eq(workspacesTable.id, 1));
+    expect((await w.patch({ workspaceId: 1, name: 'Same' })).statusCode).toBe(200);
+    await w.db.delete(databasesTable);
+    expect((await w.patch({ workspaceId: 2 })).statusCode).toBe(200);
   });
 });

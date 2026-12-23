@@ -99,6 +99,24 @@ describe('unfinished proxy writes', () => {
     expect(await db.query.settings.findFirst({ where: eq(settings.key, 'proxy_apply_domain:11:forward_auth') })).toBeDefined();
   });
 
+  it('F2082: a change made for a node that was removed since is undone against where the service is now', async () => {
+    await setSettingJson(db, 'maintenance:5', { title: 'new' });
+    await setSettingJson(db, 'proxy_apply_service:5:maintenance', { serverId: 3, previous: { present: false, value: null } });
+    await recoverProxySettings(db);
+    expect(vi.mocked(writeDynamicConfig).mock.calls.at(-1)![1]).toEqual({ confirmLocalRouting: true });
+    expect(await db.query.settings.findFirst({ where: eq(settings.key, 'proxy_apply_service:5:maintenance') })).toBeUndefined();
+    expect(await db.query.settings.findFirst({ where: eq(settings.key, 'maintenance:5') })).toBeUndefined();
+  });
+
+  it('F2083: a change that cannot be undone yet keeps no other from being undone, and is still said', async () => {
+    await setSettingJson(db, 'proxy_apply_domain:11:forward_auth', { broken: true });
+    await setSettingJson(db, 'proxy_apply_service:5:maintenance', { serverId: null, previous: { present: false, value: null } });
+    await setSettingJson(db, 'maintenance:5', { title: 'new' });
+    await expect(recoverProxySettings(db)).rejects.toMatchObject({ code: 'proxy_setting_unconfirmed' });
+    expect(await db.query.settings.findFirst({ where: eq(settings.key, 'proxy_apply_service:5:maintenance') })).toBeUndefined();
+    expect(await db.query.settings.findFirst({ where: eq(settings.key, 'proxy_apply_domain:11:forward_auth') })).toBeDefined();
+  });
+
   it('serializes an overlapping successful save behind a failed save and its rollback', async () => {
     const a = await app();
     let release!: () => void;

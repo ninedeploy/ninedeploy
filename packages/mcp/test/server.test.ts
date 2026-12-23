@@ -113,6 +113,14 @@ describe('buildServer', () => {
     expect(op).toContain('inspect_container');
   });
 
+  it('a read & write token is offered the scoped reads too, but not when a fine-grained scope narrows it', async () => {
+    const names = async (tokenScopes: string[]) => (await (await connected(fake(), { tokenScopes })).listTools()).tools.map((t) => t.name);
+    const write = await names(['write']);
+    for (const tool of await names(['read'])) expect(write).toContain(tool);
+    expect(write).toContain('deploy_service');
+    expect(await names(['write', 'nd://scope/read/databases'])).not.toContain('list_services');
+  });
+
   it('r333: list_queue is offered to a read/services token, not a read/deploys one', async () => {
     const svc = (await (await connected(fake(), { tokenScopes: ['nd://scope/read/services'] })).listTools()).tools.map((t) => t.name);
     expect(svc).toContain('list_queue');

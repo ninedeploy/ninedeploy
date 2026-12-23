@@ -42,7 +42,7 @@ export function VersionCard({ db }: { db: DatabaseDetail }) {
   });
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['database-version', db.id] });
-    void qc.invalidateQueries({ queryKey: ['database', db.id] });
+    void qc.invalidateQueries({ queryKey: ['database-detail', db.id] });
   };
   const set = useMutation({
     mutationFn: (version: string) => api.databases.version.set(db.id, { version }),

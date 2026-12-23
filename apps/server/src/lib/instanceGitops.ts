@@ -5,6 +5,7 @@ import { and, eq, isNull, isNotNull } from 'drizzle-orm';
 import { accessGrants, buildConfigs, databaseAttachments, databases, domains, envVars, projects, servers, serviceVolumeAttachments, serviceProjects, services, settings, users, workspaces, type DB } from '@ninedeploy/db';
 import {
   instanceSpec,
+  instanceSpecVolume,
   scanForSecrets,
   type GitopsCheck,
   type GitopsConfig,
@@ -18,7 +19,7 @@ import {
 } from '@ninedeploy/schemas';
 import { config } from '../config.js';
 import { aliasFor } from './databaseAlias.js';
-import { classifyCloneFailure, displayRepoUrl, redactGitOutput } from './cloneFailure.js';
+import { classifyCloneFailure, displayRepoUrl, redactGitOutput, repoAddress } from './cloneFailure.js';
 import { decrypt } from './crypto.js';
 import { checkoutCommit, type CloneCreds } from './git.js';
 import { findSecretRefs } from './secretRefs.js';
@@ -280,7 +281,8 @@ export function changedBuild(desired: InstanceSpecBuild | undefined, have: Insta
     const want = desired?.[key];
     if (want === undefined) continue; // not managed by the file
     const got = buildValue(have, key);
-    if (!sameValue(want, got)) out.push({ key, desired: want, actual: got });
+    // An empty one means the unset one, as the panel stores it.
+    if (!sameValue(want === '' ? BUILD_DEFAULTS[key] : want, got)) out.push({ key, desired: want, actual: got });
   }
   return out;
 }
@@ -313,7 +315,9 @@ function volumeAsWritten(volumeName: string, slug: string, slugs: string[], path
   // The longest service slug the name could belong to: `nd-svc-shop-api-uploads` is shop-api's, not shop's with the label `api-uploads`.
   const owner = slugs.filter((other) => volumeName.startsWith(`nd-svc-${other}-`)).sort((a, b) => b.length - a.length)[0];
   const rest = { path, ...(readOnly ? { readOnly: true } : {}) };
-  return owner === slug ? { create: volumeName.slice(`nd-svc-${slug}-`.length), ...rest } : { name: volumeName, ...rest };
+  const own = owner === slug ? { create: volumeName.slice(`nd-svc-${slug}-`.length), ...rest } : null;
+  // One of its own with a name no label makes (`nd-svc-api-user_files`, from the volumes panel) is written by that name.
+  return own && instanceSpecVolume.safeParse(own).success ? own : { name: volumeName, ...rest };
 }
 
 /** The live instance, with the ids applying needs. */
@@ -372,6 +376,7 @@ export async function loadLive(db: DB): Promise<LiveInstance> {
   const wsSlug = new Map(ws.map((w) => [w.id, w.slug]));
   const svcById = new Map(serviceRows.map((s) => [s.id, s]));
   const nodeNames = new Map(nodeRows.map((n) => [n.id, n.name]));
+  const dbSlug = new Map(databaseRows.map((d) => [d.id, d.slug]));
   const live: LiveInstance = {
     spec: { version: '1', projects: [] },
     projectIds: new Map(),
@@ -381,8 +386,8 @@ export async function loadLive(db: DB): Promise<LiveInstance> {
     databaseIds: new Map(databaseRows.map((d) => [d.slug, { id: d.id, projectId: d.projectId, engine: d.engine }])),
     attachmentIds: new Map(
       attachmentRows
-        .filter((a) => svcById.has(a.serviceId) && databaseRows.some((d) => d.id === a.databaseId))
-        .map((a) => [`${svcById.get(a.serviceId)!.slug}/${databaseRows.find((d) => d.id === a.databaseId)!.slug}`, { id: a.id, alias: a.alias }]),
+        .filter((a) => svcById.has(a.serviceId) && dbSlug.has(a.databaseId))
+        .map((a) => [`${svcById.get(a.serviceId)!.slug}/${dbSlug.get(a.databaseId)!}`, { id: a.id, alias: a.alias }]),
     ),
     nodeNames,
     volumeIds: new Map(),
@@ -409,12 +414,13 @@ export async function loadLive(db: DB): Promise<LiveInstance> {
     const svcs: InstanceSpecService[] = tags
       .filter((t) => t.projectId === p.id)
       .map((t) => svcById.get(t.serviceId))
-      .filter((s): s is NonNullable<typeof s> => !!s && (s.type === 'docker' || s.type === 'compose'))
+      // A preview is made and removed with its pull request: not the file's, like its database copies.
+      .filter((s): s is NonNullable<typeof s> => !!s && !s.isEphemeralPreview && (s.type === 'docker' || s.type === 'compose'))
       .sort((a, b) => a.slug.localeCompare(b.slug))
       .map((s) => {
         const attached = attachmentRows
-          .filter((a) => a.serviceId === s.id)
-          .map((a) => ({ slug: databaseRows.find((d) => d.id === a.databaseId)!.slug, alias: a.alias }))
+          .filter((a) => a.serviceId === s.id && dbSlug.has(a.databaseId))
+          .map((a) => ({ slug: dbSlug.get(a.databaseId)!, alias: a.alias }))
           .sort((a, b) => a.slug.localeCompare(b.slug));
         const build = exportBuild(buildByService.get(s.id));
         const secretRows = (secretsByService.get(s.id) ?? []).sort((a, b) => a[0].localeCompare(b[0]));
@@ -430,7 +436,7 @@ export async function loadLive(db: DB): Promise<LiveInstance> {
           name: s.name,
           type: s.type as 'docker' | 'compose',
           ...(s.image ? { image: s.image } : {}),
-          ...(s.repoUrl ? { repoUrl: s.repoUrl } : {}),
+          ...(s.repoUrl ? { repoUrl: repoAddress(s.repoUrl) } : {}),
           ...(s.repoUrl && s.branch ? { branch: s.branch } : {}),
           ...(s.port ? { port: s.port } : {}),
           ...(s.volumeMount ? { volumeMount: s.volumeMount } : {}),
@@ -475,9 +481,12 @@ export async function loadLive(db: DB): Promise<LiveInstance> {
   return live;
 }
 
-/** The live instance as the file, to commit (the write-back of UI edits). */
+/** The live instance as the file, to commit (the write-back of UI edits). A service in several projects is written in the first: the file names a service once. */
 export function renderInstanceSpec(spec: InstanceSpec): string {
-  return `# NineDeploy instance file (G5.3). Secrets stay in the panel.\n${yaml.dump(spec, { noRefs: true, lineWidth: 120, sortKeys: false })}`;
+  const written = new Set<string>();
+  const once = (s: InstanceSpecService) => !written.has(s.slug) && !!written.add(s.slug);
+  const file = { ...spec, projects: spec.projects.map((p) => ({ ...p, services: p.services.filter(once) })) };
+  return `# NineDeploy instance file (G5.3). Secrets stay in the panel.\n${yaml.dump(file, { noRefs: true, lineWidth: 120, sortKeys: false })}`;
 }
 
 const SERVICE_FIELDS = ['name', 'type', 'image', 'repoUrl', 'branch', 'port', 'volumeMount'] as const;
@@ -488,11 +497,14 @@ const secretNames = (s: InstanceSpecService): string[] => Object.keys(s.secrets 
 /** What is compared on a database. `name` is not among them: it is what a database is created with, never what renames it. */
 const DATABASE_FIELDS = ['engine', 'version', 'node'] as const;
 
+/** A value of the file as the instance would hold it, to compare and to say: an empty one is none, and a repository URL is its address (a credential in it is the panel's). */
+export const fileValue = (field: PropertyKey, value: unknown): unknown => (value === '' ? null : field === 'repoUrl' && typeof value === 'string' ? repoAddress(value) : value);
+
 function changedFields<T extends object>(desired: T, actual: T, fields: ReadonlyArray<keyof T>) {
   const out: Array<{ field: string; desired: unknown; actual: unknown }> = [];
   for (const f of fields) {
-    const want = desired[f];
-    if (want === undefined) continue; // not managed by the file
+    if (desired[f] === undefined) continue; // not managed by the file
+    const want = fileValue(f, desired[f]);
     const have = actual[f] ?? null;
     if (want !== have) out.push({ field: String(f), desired: want, actual: have });
   }
@@ -511,8 +523,8 @@ export function computeDrift(desired: InstanceSpec, live: InstanceSpec): GitopsD
   const drift: GitopsDriftItem[] = [];
   const liveProjects = new Map(live.projects.map((p) => [p.slug, p]));
   const desiredSlugs = new Set(desired.projects.map((p) => p.slug));
-  const liveServiceSlugs = new Map<string, InstanceSpecService>();
-  for (const p of live.projects) for (const s of p.services) liveServiceSlugs.set(s.slug, s);
+  // The services the file names in a project they are in: extra in no other project of theirs.
+  const placed = new Set(desired.projects.flatMap((p) => p.services.map((s) => s.slug).filter((slug) => liveProjects.get(p.slug)?.services.some((s) => s.slug === slug))));
 
   for (const want of desired.projects) {
     const have = liveProjects.get(want.slug);
@@ -583,7 +595,7 @@ export function computeDrift(desired: InstanceSpec, live: InstanceSpec): GitopsD
       for (const [name, v] of gotVolumes) if (!wanted.has(name)) drift.push({ kind: 'volume', key: `${key}/${volumeLabelOf(v)}`, change: 'extra' });
     }
     for (const hs of have?.services ?? []) {
-      if (!want.services.some((s) => s.slug === hs.slug)) drift.push({ kind: 'service', key: `${want.slug}/${hs.slug}`, change: 'extra' });
+      if (!placed.has(hs.slug)) drift.push({ kind: 'service', key: `${want.slug}/${hs.slug}`, change: 'extra' });
     }
     // N14: the project's databases. Everything compared is set when a database is made.
     const haveDbs = new Map((have?.databases ?? []).map((d) => [d.slug, d]));

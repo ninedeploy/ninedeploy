@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Building2, FolderKanban, Plus, Tag, X } from 'lucide-react';
 import { useAuth } from '../../lib/auth.js';
@@ -68,13 +68,21 @@ export function ServiceTagsCard({ serviceId, initial }: ServiceTagsCardProps) {
     queryFn: () => api.labels.list() ?? [],
   });
 
+  // Every write sends the whole set, so the next one waits for what this one left. A ref: a second click may come before a render.
+  const writing = useRef(false);
   const setMutation = useMutation({
+    onMutate: () => {
+      writing.current = true;
+    },
+    onSettled: () => {
+      writing.current = false;
+    },
     mutationFn: (next: { projectIds: number[]; workspaceIds: number[]; labelIds: number[] }) =>
       api.serviceTags.set(serviceId, next),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['service-tags', serviceId] });
       queryClient.invalidateQueries({ queryKey: ['services'] });
       toast(t('Tags updated'), 'success');
+      return queryClient.invalidateQueries({ queryKey: ['service-tags', serviceId] });
     },
     onError: (err: unknown) => {
       toast(err instanceof Error ? err.message : t('Could not update tags'), 'error');
@@ -98,7 +106,7 @@ export function ServiceTagsCard({ serviceId, initial }: ServiceTagsCardProps) {
   }, [data]);
 
   const toggle = (dimension: 'projectIds' | 'workspaceIds' | 'labelIds', id: number) => {
-    if (!data) return;
+    if (!data || writing.current) return;
     const next = { ...current };
     if (next[dimension].includes(id)) {
       next[dimension] = next[dimension].filter((x) => x !== id);
@@ -211,7 +219,7 @@ export function ServiceTagsCard({ serviceId, initial }: ServiceTagsCardProps) {
             </Field>
             <div className="flex justify-end gap-2 pt-1">
               <Button type="button" variant="secondary" onClick={() => setAdding(null)}>{t('Cancel')}</Button>
-              <Button onClick={createLabel} disabled={busy || !newLabel.name.trim()}>
+              <Button onClick={createLabel} disabled={busy || setMutation.isPending || !newLabel.name.trim()}>
                 {busy ? t('Creating…') : t('Create & add')}
               </Button>
             </div>

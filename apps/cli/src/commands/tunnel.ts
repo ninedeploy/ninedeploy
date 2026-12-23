@@ -94,19 +94,35 @@ function parseId(raw: string | undefined): number {
 
 /** Listen locally and carry each connection over its own tunnel WebSocket to `path`. Null when it cannot listen. */
 async function serveTunnel(path: string, host: string, requested: number | undefined, preferred: number, deps: TunnelDeps): Promise<number | null> {
-  const creds = await (deps.credentials ?? defaultCredentials)();
   const factory = deps.socketFactory ?? (await defaultSocketFactory());
-  const url = creds.url(path);
-  const open = () => factory(url, ['ninedeploy.tunnel.v1', `ninedeploy.bearer.${creds.token}`]);
+  // Asked for each connection: the access token lives 15 minutes, the tunnel as long as it is needed.
+  const open = async () => {
+    const creds = await (deps.credentials ?? defaultCredentials)();
+    return factory(creds.url(path), ['ninedeploy.tunnel.v1', `ninedeploy.bearer.${creds.token}`]);
+  };
 
   let reported = '';
-  const server = net.createServer((local) => {
-    pipeConnection(local, open(), (reason) => {
-      // One line per distinct refusal: a client retrying would print it for every attempt.
-      if (reason === reported) return;
-      reported = reason;
-      error(`Tunnel refused: ${plain(reason)}`);
-    });
+  const refused = (reason: string) => {
+    // One line per distinct refusal: a client retrying would print it for every attempt.
+    if (reason === reported) return;
+    reported = reason;
+    error(`Tunnel refused: ${plain(reason)}`);
+  };
+  // Paused until its WebSocket exists, so nothing the client sends first is lost.
+  const server = net.createServer({ pauseOnConnect: true }, (local) => {
+    local.on('error', () => undefined);
+    void open().then(
+      (ws) => {
+        pipeConnection(local, ws, refused);
+        // Gone meanwhile: its `close` was emitted before anything listened.
+        if (local.destroyed) ws.close(1000);
+        else local.resume();
+      },
+      (err: unknown) => {
+        refused(err instanceof Error ? err.message : String(err));
+        local.destroy();
+      },
+    );
   });
 
   const listen = (port: number) =>

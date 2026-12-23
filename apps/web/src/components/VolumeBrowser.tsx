@@ -21,7 +21,7 @@ import { useState } from 'react';
 import { api } from '../lib/api.js';
 import { useToast } from './Toast.js';
 import { Button, Card, ErrorCard, Skeleton, cn } from './ui.js';
-import { formatBytes } from '../lib/format.js';
+import { decodeTextFile, formatBytes } from '../lib/format.js';
 import { useT } from '../lib/i18n.js';
 
 export type FileCategory = 'text' | 'image' | 'binary';
@@ -149,13 +149,13 @@ function VolumeBrowserSession({ volume, serverId, onClose }: VolumeBrowserProps)
   const open = useMutation({
     mutationFn: (path: string) => api.volumes.readFile(volume, path, ...hostArgs),
     onSuccess: (res, path) => {
-      const category = getFileCategory(path);
+      let category = getFileCategory(path);
       let text = '';
       if (category === 'text') {
-        text =
-          res.encoding === 'base64'
-            ? new TextDecoder().decode(Uint8Array.from(atob(res.content), (c) => c.charCodeAt(0)))
-            : res.content;
+        const decoded = res.encoding === 'base64' ? decodeTextFile(res.content) : res.content;
+        // Bytes that are no UTF-8 would be replaced on save: shown as a binary file, not edited.
+        if (decoded === null) category = 'binary';
+        else text = decoded;
       }
       setEditing({
         path,

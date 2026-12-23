@@ -40,6 +40,10 @@ describe('manifest serialization regressions', () => {
     expectRoundTrip(blocks);
   });
 
+  it('preserves both thresholds an alert can carry', () => {
+    expectRoundTrip({ alerts: [{ when: 'slowResponses', channel: 'ops', thresholdMs: 1000 }, { when: 'highCpu', channel: 'ops', thresholdPct: 80 }] });
+  });
+
   it.each(['true', '123', 'foo: bar', 'foo # bar', 'line\nbreak', 'openssl'])(
     'preserves setup package %j as a string',
     (item) => {

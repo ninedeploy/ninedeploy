@@ -95,7 +95,8 @@ export const publicRegistryHookRoutes: FastifyPluginAsync = async (app) => {
     assertRemoteDeploySupported(svc);
     await assertRemoteDatabaseReachable(app.db, svc);
     await assertRemoteServiceSupported(app.db, svc);
-    await markRegistryPush(app.db, svc.id, hook);
+    // Deleted or replaced while this push was checked: its token is no credential any more.
+    if (!(await markRegistryPush(app.db, svc.id, hook))) throw notFound('No such registry webhook');
     // A deploy that has not pulled yet will pick the new image up; registries
     // also retry and send one event per tag, so answer with it.
     const pending = await app.db.query.deployments.findFirst({

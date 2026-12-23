@@ -135,6 +135,10 @@ export const monitorRoutes: FastifyPluginAsync = async (app) => {
     return serializeMonitor(row!);
   });
 
+  /** A monitor that leaves `down` by an edit never recovers by itself: say so, or the incident a channel opened for it stays open for good. */
+  const closeIncident = (m: typeof uptimeMonitors.$inferSelect, why: string) =>
+    void audit(app.db, null, 'alert.monitor_up', `${m.name} #${m.id} ${why}`, { monitorId: m.id, ...(m.serviceId != null ? { serviceId: m.serviceId } : {}) });
+
   app.patch('/:id', { preHandler: [app.requireAdmin] }, async (req) => {
     const id = parseId((req.params as { id: string }).id);
     const input = monitorPatch.parse(req.body ?? {});
@@ -150,14 +154,18 @@ export const monitorRoutes: FastifyPluginAsync = async (app) => {
     if (problem) throw badRequest(`target: ${problem}`);
     if (keyword && kind === 'tcp') throw badRequest('keyword: a keyword applies to HTTP checks');
     if (keyword && method === 'HEAD') throw badRequest('keyword: a HEAD request has no body to search; use GET');
-    const reprobe = input.kind !== undefined || input.target !== undefined;
+    // The panel's form sends every field: only a different target starts the monitor over.
+    const reprobe = kind !== current.kind || target !== current.target;
     const state: Partial<typeof uptimeMonitors.$inferInsert> = {};
     if (input.enabled === false && current.enabled) Object.assign(state, { status: 'paused', consecutiveFailures: 0, statusSince: new Date() });
     else if ((input.enabled === true && !current.enabled) || (reprobe && current.enabled)) {
       Object.assign(state, { status: 'pending', consecutiveFailures: 0, statusSince: new Date(), lastCheckedAt: null });
     }
+    // The certificate read last was the other target's.
+    if (reprobe) state.certExpiresAt = null;
     const [row] = await app.db.update(uptimeMonitors).set({ ...input, ...state }).where(eq(uptimeMonitors.id, id)).returning();
     clearStatusPageCache();
+    if (state.status && current.status === 'down') closeIncident(row!, state.status === 'paused' ? 'paused while it was down' : 'was given another target while it was down');
     void audit(app.db, req.user!.id, 'monitor.update', `${row!.name} #${row!.id}`, row!.serviceId != null ? { serviceId: row!.serviceId } : undefined);
     return serializeMonitor(row!, (await monitorUptimes(app.db, [row!.id])).get(row!.id));
   });
@@ -167,6 +175,7 @@ export const monitorRoutes: FastifyPluginAsync = async (app) => {
     const [gone] = await app.db.delete(uptimeMonitors).where(eq(uptimeMonitors.id, id)).returning();
     if (!gone) throw notFound('Monitor not found');
     clearStatusPageCache();
+    if (gone.status === 'down') closeIncident(gone, 'was deleted while it was down');
     void audit(app.db, req.user!.id, 'monitor.delete', `${gone.name} #${gone.id}`, gone.serviceId != null ? { serviceId: gone.serviceId } : undefined);
     return { ok: true };
   });

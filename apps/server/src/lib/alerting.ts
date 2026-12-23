@@ -42,7 +42,12 @@ interface StateRow {
   firedAt: Date | null;
   lastNotifiedAt: Date | null;
   lastValue: number | null;
+  /** When the rule last had a sample. */
+  updatedAt?: Date | null;
 }
+
+/** A rule without a sample for longer than this (its service was stopped, the panel was down) counts its breaching samples from one again. */
+const SAMPLE_GAP_MS = 5 * SAMPLE_INTERVAL_MS;
 
 function breaches(value: number, operator: string, threshold: number): boolean {
   return operator === '<' ? value < threshold : value > threshold;
@@ -111,7 +116,9 @@ export async function evaluateAlerts(db: DB, snapshots: MetricSnapshot[], now = 
     // sample IS sample #1 (breachSince), so the Nth arrives (N-1) intervals
     // later — the old `N × interval` elapsed bound fired one sample late
     // (durationWindows: 1 fired on the second sample, 60 s in).
-    const breachSince = asDate(state.breachSince) ?? now;
+    const lastSample = asDate(state.updatedAt);
+    const gap = prevStatus !== 'firing' && lastSample !== null && now.getTime() - lastSample.getTime() > SAMPLE_GAP_MS;
+    const breachSince = (gap ? null : asDate(state.breachSince)) ?? now;
     const requiredMs = (Math.max(1, rule.durationWindows) - 1) * SAMPLE_INTERVAL_MS;
     const elapsed = now.getTime() - breachSince.getTime();
 
@@ -157,6 +164,13 @@ export async function evaluateAlerts(db: DB, snapshots: MetricSnapshot[], now = 
 export async function ensureAlertState(db: DB, ruleId: number): Promise<void> {
   const [existing] = await db.select().from(alertState).where(eq(alertState.ruleId, ruleId));
   if (!existing) await db.insert(alertState).values({ ruleId });
+}
+
+/** A rule that is changed or deleted while it fires never recovers by itself: say so, or the incident a channel opened for it stays open for good. */
+export async function closeFiringAlert(db: DB, rule: Pick<RuleRow, 'id' | 'name' | 'serviceId'>, why: string): Promise<void> {
+  const [state] = await db.select().from(alertState).where(eq(alertState.ruleId, rule.id));
+  if (state?.status !== 'firing') return;
+  void audit(db, null, 'alert.recovered', `${rule.name} ${why}`, { ruleId: rule.id, ...(rule.serviceId != null ? { serviceId: rule.serviceId } : {}) });
 }
 
 /** Reset a rule's state (used after edits so stale breach data can't misfire). */

@@ -5,7 +5,7 @@
 import Fastify from 'fastify';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { services, settings, type DB } from '@ninedeploy/db';
+import { deployments, services, settings, type DB } from '@ninedeploy/db';
 
 vi.hoisted(() => {
   process.env['NINEDEPLOY_MASTER_KEY'] = 'ab'.repeat(32);
@@ -48,6 +48,22 @@ describe('recoverInterruptedMoves', () => {
     // The service row is not the recovery's to change: it is as it was.
     const service = await db.query.services.findFirst({ where: eq(services.id, 5) });
     expect(service).toMatchObject({ name: 'web', serverId: null, status: 'stopped' });
+  });
+
+  it('cancels the deploys held for a copy that never became whole, and only those', async () => {
+    await db.insert(services).values([
+      { id: 5, name: 'web', slug: 'web', type: 'docker', branch: 'main', status: 'stopped' },
+      { id: 6, name: 'api', slug: 'api', type: 'docker', branch: 'main', status: 'stopped' },
+    ] as never);
+    await setSettingJson(db, 'service_move:5', running('copying'));
+    await setSettingJson(db, 'service_move:6', running('deploying'));
+    await db.insert(deployments).values([
+      { id: 50, serviceId: 5, status: 'queued', trigger: 'webhook' },
+      { id: 60, serviceId: 6, status: 'queued', trigger: 'user' },
+    ]);
+    await recoverInterruptedMoves(db);
+    const rows = await db.query.deployments.findMany({ columns: { id: true, status: true } });
+    expect(rows).toEqual([{ id: 50, status: 'cancelled' }, { id: 60, status: 'queued' }]);
   });
 
   it('says the data was copied whole when the restart came while deploying, and names both hosts', async () => {

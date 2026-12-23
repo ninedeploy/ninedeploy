@@ -83,7 +83,7 @@ vi.mock('../../src/engine/database.js', async () => {
   };
 });
 
-import { archivingFailing, baseBackupLabel, contiguousRun, damagedSegments, lsnOrdinal, parseArchiveListing, parseSegment, PitrRefusal, pitrArchiverStats, pitrPreflight, planRecovery, prunePitrArchive, prunePitrRecoveryHelpers, readPitrInventory, readRecoveryLog, recoverableRanges, recoverPostgresToPoint, recoveryTargetTime, retentionPlan, segmentName, takePitrBaseBackup, lsnBytes } from '../../src/engine/postgresPitr.js';
+import { archivingFailing, baseBackupLabel, contiguousRun, damagedSegments, lsnOrdinal, parseArchiveListing, parseSegment, PitrRefusal, pitrArchiverStats, pitrPreflight, planRecovery, prunePitrArchive, prunePitrRecoveryHelpers, stopPitrRecoveryOn, readPitrInventory, readRecoveryLog, recoverableRanges, recoverPostgresToPoint, recoveryTargetTime, retentionPlan, segmentName, takePitrBaseBackup, lsnBytes } from '../../src/engine/postgresPitr.js';
 
 const at = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 const seg = (n: number) => segmentName(1, n);
@@ -308,6 +308,11 @@ describe('base backups, preflight and archiver health', () => {
     expect(docker.calls[0]!.args.slice(-2)).toEqual([seg(3), seg(4)]);
     await expect(damagedSegments(row(), ['$(reboot)'], () => undefined)).rejects.toThrow(/not a segment name/);
     expect(await damagedSegments(row(), [], () => undefined)).toEqual([]);
+  });
+  it('F2107: stops the replay that writes a volume, whatever its age', async () => {
+    await stopPitrRecoveryOn('nd-db-restored-data');
+    expect(docker.calls.find((c) => c.args[0] === 'ps')!.args).toEqual(expect.arrayContaining(['label=ninedeploy.role=pitr-recovery', 'volume=nd-db-restored-data']));
+    expect(docker.calls.filter((c) => c.args[0] === 'rm').map((c) => c.args)).toEqual([['rm', '-f', 'a'.repeat(64)], ['rm', '-f', 'b'.repeat(64)]]);
   });
   it('sweeps only labelled, exactly named helpers older than the cut-off', async () => {
     expect(await prunePitrRecoveryHelpers(7 * 60 * 60_000, Date.parse('2026-11-05T10:00:00Z'))).toBe(1);

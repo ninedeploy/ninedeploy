@@ -156,6 +156,13 @@ describe('runtime state reconciliation', () => {
     expect(execMocks.capture).not.toHaveBeenCalledWith('docker', ['start', 'web-7-r4']);
   });
 
+  it('after reviving the primary of an autoscaled service, starts the containers that serve and no spare', async () => {
+    mockDocker({ state: ['exited', 'running', 'exited', 'exited', 'exited'] });
+    await reconcileOnce(svcRow({ id: 35, status: 'running', runtimeId: 'web-7', replicas: 4, runtimeReplicas: 2, autoscale: { minReplicas: 1, maxReplicas: 4 } }));
+    expect(execMocks.capture).toHaveBeenCalledWith('docker', ['start', 'web-7-r2']);
+    expect(execMocks.capture).not.toHaveBeenCalledWith('docker', ['start', 'web-7-r3']);
+  });
+
   it('0.16.11: leaves a sleeping service alone — its containers are stopped on purpose', async () => {
     mockDocker({ state: ['exited'] });
     const { updates } = await reconcileOnce(svcRow({ id: 34, status: 'running', runtimeId: 'web-7', asleepAt: new Date(0) }));

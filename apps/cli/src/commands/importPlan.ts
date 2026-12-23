@@ -131,7 +131,8 @@ export async function importPlanAction(
   const json = `${JSON.stringify(plan, null, 2)}\n`;
   if (opts.out) {
     writeFileSync(opts.out, json);
-    success(`Plan written to ${opts.out}`);
+    // With --json, stdout is the JSON and nothing else.
+    if (!opts.json) success(`Plan written to ${opts.out}`);
   }
   if (opts.json) {
     process.stdout.write(json);

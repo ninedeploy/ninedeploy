@@ -231,9 +231,9 @@ const HAND_WRITTEN: ToolDef[] = [
   },
   {
     name: 'install_plugin',
-    description: 'Install a new plugin from the marketplace, NPM registry, Git repository or local manifest.',
+    description: 'Install a plugin from the official NineDeploy Marketplace catalog.',
     input: z.object({
-      source: z.enum(['marketplace', 'npm', 'git', 'local']).default('marketplace'),
+      source: z.enum(['marketplace']).default('marketplace'),
       target: z.string(),
       name: z.string().optional(),
       version: z.string().optional(),

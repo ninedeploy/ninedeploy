@@ -51,7 +51,8 @@ export async function configCenterSet(
   let parsedValue: unknown = value;
   if (value === 'true') parsedValue = true;
   else if (value === 'false') parsedValue = false;
-  else if (!Number.isNaN(Number(value)) && value.trim() !== '') parsedValue = Number(value);
+  // A secret must read back as typed: `004217`, a 20-digit key or `1e10` is not the number it looks like.
+  else if (!Number.isNaN(Number(value)) && value.trim() !== '' && (!opts.secret || String(Number(value)) === value)) parsedValue = Number(value);
 
   const tags = opts.tags ? opts.tags.split(',').map((t) => t.trim()).filter(Boolean) : undefined;
 

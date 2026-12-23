@@ -66,7 +66,7 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
   });
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['database-standby', db.id] });
-    void qc.invalidateQueries({ queryKey: ['database', db.id] });
+    void qc.invalidateQueries({ queryKey: ['database-detail', db.id] });
   };
   const settled = (done: string) => {
     refresh();

@@ -144,6 +144,24 @@ describe('registry hook routes', () => {
     await app.close();
   });
 
+  it('F2080: a push that was being answered does not bring back a webhook deleted or replaced meanwhile', async () => {
+    const { markRegistryPush, getRegistryHook, createRegistryHook, deleteRegistryHook } = await import('../src/lib/registryHooks.js');
+    const { app, id } = await setup();
+    const who = { id: OWNER, isOperator: false };
+    await createRegistryHook(db, id, who);
+    const read = (await getRegistryHook(db, id))!;
+    expect(await markRegistryPush(db, id, read)).toBe(true);
+    expect((await getRegistryHook(db, id))!.lastPushAt).toEqual(expect.any(String));
+    await createRegistryHook(db, id, who);
+    const fresh = (await getRegistryHook(db, id))!;
+    expect(await markRegistryPush(db, id, read)).toBe(false);
+    expect(await getRegistryHook(db, id)).toEqual(fresh);
+    await deleteRegistryHook(db, id);
+    expect(await markRegistryPush(db, id, fresh)).toBe(false);
+    expect(await getRegistryHook(db, id)).toBeNull();
+    await app.close();
+  });
+
   it('answers 404 once the member who made it is deleted, and for a malformed path', async () => {
     const { app, id } = await setup();
     const { url } = (await app.inject({ method: 'POST', url: `/services/${id}/registry-hook`, headers: member })).json() as { url: string };

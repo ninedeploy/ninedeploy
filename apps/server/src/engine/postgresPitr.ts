@@ -683,4 +683,4 @@ export async function recoverPostgresToPoint(
 }
 
 // The housekeeping sweep of leftover recovery helpers lives in a light module.
-export { prunePitrRecoveryHelpers } from '../lib/pitrHousekeeping.js';
+export { prunePitrRecoveryHelpers, stopPitrRecoveryOn } from '../lib/pitrHousekeeping.js';

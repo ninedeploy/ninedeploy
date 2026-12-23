@@ -12,7 +12,7 @@
  *   database again and keeps only the recovery row with a fixed diagnostic.
  */
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, gte, inArray } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, notExists } from 'drizzle-orm';
 import { databaseUpgrades, databases, pitrRecoveries, type Database, type DB } from '@ninedeploy/db';
 import { encrypt, randomToken } from './crypto.js';
 import { databaseRoom, isDatabaseLimitRefusal, racedLimit, withinDatabaseLimit } from './workspaceLimits.js';
@@ -41,6 +41,7 @@ import {
   type PitrArchiverStats,
   type PitrInventory,
   type PitrRecoveryOutcome,
+  stopPitrRecoveryOn,
 } from '../engine/postgresPitr.js';
 
 /** A new base backup once the newest is this old (the scheduler's interval). */
@@ -90,6 +91,8 @@ export interface PitrDeps {
   prune(d: Database, retentionDays: number, log: (line: string) => void, keepBases?: readonly string[]): Promise<{ removedBases: string[] }>;
   inventory(d: Database): Promise<PitrInventory>;
   archiver(d: Database): Promise<PitrArchiverStats | null>;
+  /** Stop a replay an earlier panel process left running into `volume` (it always runs on the panel host). */
+  stopReplay?(volume: string): Promise<void>;
   recover(source: Database, target: Database, targetTime: Date | null, log: (line: string) => void): Promise<PitrRecoveryOutcome>;
 }
 
@@ -110,6 +113,7 @@ export const pitrDeps: PitrDeps = {
   prune: (d, days, log, keepBases) => prunePitrArchive(d, days, log, new Date(), keepBases ?? []),
   inventory: (d) => readPitrInventory(d),
   archiver: (d) => pitrArchiverStats(d),
+  stopReplay: (volume) => stopPitrRecoveryOn(volume),
   recover: (source, target, at, log) => recoverPostgresToPoint(source, target, at, log),
 };
 
@@ -183,7 +187,11 @@ async function setPitrCore(
         `A WAL archive volume ${pitrArchiveOf(d) ?? ''} is left from an earlier database; delete it (Volumes) before enabling point-in-time recovery.`,
       );
     }
-    await db.update(databases).set({ pitrEnabled: true, pitrDisabledAt: null, pitrRetentionDays: retentionDays, pitrBaseBackupAt: null, pitrLastError: null }).where(eq(databases.id, d.id));
+    // In the statement itself: an upgrade admitted while the checks above ran stops this database and gives it another volume.
+    const enabled = await db.update(databases).set({ pitrEnabled: true, pitrDisabledAt: null, pitrRetentionDays: retentionDays, pitrBaseBackupAt: null, pitrLastError: null })
+      .where(and(eq(databases.id, d.id), notExists(db.select({ id: databaseUpgrades.id }).from(databaseUpgrades).where(and(eq(databaseUpgrades.databaseId, d.id), eq(databaseUpgrades.status, 'running'))))))
+      .returning({ id: databases.id });
+    if (!enabled.length) throw new HttpError(409, 'database_upgrade_running', 'A major version upgrade of this database is running. Wait for it to finish, then turn point-in-time recovery on.');
     const on = await reload(db, d.id);
     try {
       await recreate(on, log, deps);
@@ -216,7 +224,8 @@ async function setPitrCore(
       throw err;
     }
   }
-  await deps.removeArchive(off, log);
+  // By the name the row had: after a promotion the archive is still the first primary's, and the row has just let it go.
+  await deps.removeArchive({ ...off, pitrArchiveVolume: d.pitrArchiveVolume }, log);
   void audit(db, actor, 'database.pitr_disable', `${d.name}: WAL archive deleted`);
   return reload(db, d.id);
 }
@@ -449,6 +458,9 @@ export async function startPitrRecovery(
   return { recoveryId, databaseId: target.id };
 }
 
+/** How the row's error begins while WAL archiving fails. */
+const ARCHIVING_FAILING = 'WAL archiving is failing';
+
 export const INTERRUPTED_RECOVERY_ERROR = 'The panel restarted during the recovery.';
 
 /**
@@ -462,7 +474,10 @@ export async function failInterruptedPitrRecoveries(db: DB, log: (line: string) 
     const target = r.databaseId != null ? await db.query.databases.findFirst({ where: eq(databases.id, r.databaseId) }) : undefined;
     if (target && target.status === 'creating') {
       await deps.stop(target, log).catch(() => undefined);
-      if (target.volumeName) await deps.removeVolume(target.volumeName, log).catch(() => undefined);
+      if (target.volumeName) {
+        await deps.stopReplay?.(target.volumeName).catch(() => undefined);
+        await deps.removeVolume(target.volumeName, log).catch(() => undefined);
+      }
       await db.delete(databases).where(eq(databases.id, target.id));
     }
     await db
@@ -483,10 +498,11 @@ export async function pitrMaintenance(db: DB, d: Database, log: (line: string) =
   if (!d.pitrEnabled || pitrUnavailable(d) || d.status !== 'running') return;
   const stats = await deps.archiver(d).catch(() => null);
   if (archivingFailing(stats)) {
-    const message = `WAL archiving is failing (last failure ${stats!.lastFailedAt!.toISOString()}); see the database log.`;
+    const message = `${ARCHIVING_FAILING} (last failure ${stats!.lastFailedAt!.toISOString()}); see the database log.`;
     if (d.pitrLastError !== message) {
       await db.update(databases).set({ pitrLastError: message }).where(eq(databases.id, d.id));
-      void audit(db, null, 'database.pitr_failure', `${d.name}: ${message}`);
+      // PostgreSQL retries all the time and each try moves the date: one incident is said once.
+      if (!d.pitrLastError?.startsWith(ARCHIVING_FAILING)) void audit(db, null, 'database.pitr_failure', `${d.name}: ${message}`);
     }
     // A base backup would wait for an archive that does not move.
     return;
@@ -519,8 +535,9 @@ export async function pitrMaintenance(db: DB, d: Database, log: (line: string) =
       }
     }
   }
-  const fresh = await db.query.databases.findFirst({ where: eq(databases.id, d.id) });
-  if (fresh?.pitrLastError?.startsWith('WAL archiving is failing')) {
+  // It archives again: the incident is over, and the next one is another. A server that did not answer says neither.
+  const fresh = stats && await db.query.databases.findFirst({ where: eq(databases.id, d.id) });
+  if (fresh?.pitrLastError?.startsWith(ARCHIVING_FAILING)) {
     await db.update(databases).set({ pitrLastError: null }).where(eq(databases.id, d.id));
   }
 }

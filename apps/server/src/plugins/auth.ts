@@ -234,7 +234,10 @@ export default fp(
         // for its resource+method; anything the route map cannot classify is
         // out of reach (fail closed). Coarse-only tokens keep the behaviour
         // above.
-        if (scopes.some((s) => s.startsWith('nd://scope/'))) {
+        // One exception: a token may always read its own scopes, which is how
+        // the MCP server learns which tools to offer for it.
+        const readsItself = req.method === 'GET' && req.url.split('?')[0] === '/v1/auth/token';
+        if (!readsItself && scopes.some((s) => s.startsWith('nd://scope/'))) {
           const required = requiredFineGrainedScope(req.url, req.method);
           if (required === null || !scopeCovers(user, required)) {
             throw forbidden(

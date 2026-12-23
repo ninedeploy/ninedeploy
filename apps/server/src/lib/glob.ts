@@ -140,12 +140,12 @@ export function matchesAny(path: string, patterns: string[]): boolean {
   return patterns.some((p) => isSafeWatchPath(p) && globMatches(p.replace(/^\/+/, ''), clean));
 }
 
-/** Split a raw watchPaths field (newline or comma separated) into patterns. */
+/** Split a raw watchPaths field (newline or comma separated) into patterns; a manifest may declare 50. */
 export function parseWatchPaths(raw: string | null | undefined): string[] {
   if (!raw) return [];
   return raw
     .split(/[\n,]/)
     .map((p) => p.trim())
     .filter(isSafeWatchPath)
-    .slice(0, 32);
+    .slice(0, 50);
 }

@@ -93,14 +93,14 @@
  * large database may take longer than ten minutes to recover, and is given
  * as long as it needs.
  */
-import { and, eq, gt, inArray, isNotNull, lt } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, lt, or } from 'drizzle-orm';
 import { databases, databaseStandbys, type Database, type DatabaseStandby, type DB } from '@ninedeploy/db';
 import { audit } from './audit.js';
 import { conflict, type HttpError } from './errors.js';
 import { createLogger } from './log.js';
 import type { DatabaseStandbyInfo } from '@ninedeploy/schemas';
 // The engine-neutral part of a standby's journal (a leaf: this journal and the one of a Redis or Valkey standby share it without loading each other).
-import { asRefusal, attachedSlugs, DAY_MS, type FailoverPatch, type FailoverPlan, type FailoverSettings, failoverPlan, failoverSettings, lookAtPrimary, resetWatch, resetWatches, type KeptVolume, keptVolume, keepSynchronous, LIVE_STATUSES, liveStandby, load, loadDatabase, message, newestPromotion, newestStandby, refuse, refusalOf, set, standbyInfo, standbyRefusal, type SyncHands } from './standbyJournal.js';
+import { asRefusal, attachedSlugs, DAY_MS, type FailoverPatch, type FailoverPlan, type FailoverSettings, failoverPlan, failoverSettings, lookAtPrimary, resetWatch, resetWatches, type KeptVolume, keptVolume, keepSynchronous, LIVE_STATUSES, liveStandby, load, loadDatabase, message, newestKeptPromotion, newestPromotion, newestStandby, refuse, refusalOf, set, standbyInfo, standbyRefusal, type SyncHands } from './standbyJournal.js';
 import { assertNoRunningUpgrade } from './databaseUpgrade.js';
 import { isReplicaEngine } from '../engine/redisStandby.js';
 import {
@@ -268,7 +268,11 @@ export const standbyDeps: StandbyDeps = {
     return true;
   },
   volumeExists: (name) => volumeExists(name),
-  removeVolume: (name, log) => removeVolume(name, log),
+  // Resolves only when the volume is gone, as on a node: Docker keeps one that a container still uses.
+  removeVolume: async (name, log) => {
+    await removeVolume(name, log);
+    if (await volumeExists(name)) throw conflict(`Volume ${name} could not be removed: a container may still use it.`);
+  },
   dataDirBytes: async (d) => {
     const dir = standbySpec(d, 0).dataDir;
     const n = Number.parseInt((await inPrimary(d, ['du', '-sb', dir])).split(/\s+/)[0] ?? '', 10);
@@ -662,6 +666,10 @@ const STANDBY_DOWN = 'The standby\u2019s container is not running. Remove the st
 const streamingTried = new Map<number, number>();
 const STREAMING_RETRY_MS = 10 * 60_000;
 
+/** When a promotion left without its base backup was last taken up again (in memory): a base backup that fails is not repeated every pass. */
+const settleTried = new Map<number, number>();
+const SETTLE_RETRY_MS = 10 * 60_000;
+
 /**
  * A standby that is ready without streaming — built before a host could, or
  * on a node whose agent was too old then — is started again with it once its
@@ -690,7 +698,7 @@ export async function measureStandby(db: DB, s: DatabaseStandby, deps?: StandbyD
   if (!facts || facts.status !== 'running') {
     if (s.error !== STANDBY_DOWN) await set(db, s.id, { error: STANDBY_DOWN, lagBytes: null, streaming: false });
     // A standby that is down streams nothing: the primary's commits must not wait for it (synchronous replication).
-    if (s.synchronous) await keepSynchronous(hands, d, false, log);
+    await keepSynchronous(hands, d, false, log);
     return;
   }
   const lag = await lagOf(d, s, hands);
@@ -698,7 +706,8 @@ export async function measureStandby(db: DB, s: DatabaseStandby, deps?: StandbyD
   // Only a command without `primary_conninfo` is looked at because a standby that streams and fell back to the archive catches up by itself (measured).
   if (!facts.streaming) await startStreamingIfPossible(d, s, hands, log);
   // Synchronous replication: the primary's commits wait for this standby while it streams, and for none while it does not (asked what it holds, and told only when it differs).
-  if (s.synchronous) await keepSynchronous(hands, d, lag.streaming, log);
+  // The row is read again: the switch may have been turned since this pass read it. One turned off is told as well, whatever a cut left in the database.
+  await keepSynchronous(hands, d, lag.streaming && (await load(db, s.id)).synchronous, log);
 }
 
 /** Remove a standby that is ready: its container and its volume. The archive's base backup stays. */
@@ -797,7 +806,7 @@ export async function finalizeStandby(db: DB, d: Database, actor: number | null,
   // Whatever became of the standbys built since: a standby built again after a failover must not keep the old volume here for good.
   // A standby of a Redis or Valkey database has its own journal.
   if (isReplicaEngine(d.engine)) return finalizeCacheStandby(db, d, actor, log, deps as unknown as CacheStandbyDeps | undefined);
-  const s = await newestPromotion(db, d.id);
+  const s = (await newestKeptPromotion(db, d.id)) ?? (await newestPromotion(db, d.id));
   if (!s) throw conflict('There is no promoted standby to finalize.');
   // The volume the row names, whichever column keeps it.
   if (!s.previousVolume || hostView(d).volumeName === s.previousVolume) throw conflict('There is no previous volume to delete: it was deleted, or brought back as a standby.');
@@ -876,7 +885,9 @@ export function resumePromotion(db: DB, standbyId: number, log: (line: string) =
  * without repeating what was done. Until the primary is removed, a failure of
  * the planned handover brings the primary back and leaves the standby ready;
  * from the removal on, a failure leaves the row `promoting`, and the next
- * pass continues.
+ * pass continues. Once the database serves again the row is `promoted`, in the
+ * phase `backup` until {@link settlePromotion} is done: a run that finds it so
+ * continues there, and never starts the database again.
  */
 export async function finishPromotion(db: DB, standbyId: number, log: (line: string) => void, deps?: StandbyDeps): Promise<void> {
   const first = await loadDatabase(db, (await load(db, standbyId)).databaseId);
@@ -888,6 +899,11 @@ export async function finishPromotion(db: DB, standbyId: number, log: (line: str
     const phase = s.phase as StandbyPhase | null;
     const step = (name: StandbyPhase) => set(db, standbyId, { phase: name });
     const planned = s.handover === 'planned';
+    if (s.status !== 'promoting') {
+      // Read under the locks: a promotion finalized or done while this run waited for them is not touched.
+      if (s.status === 'promoted' && s.phase === 'backup') await settlePromotion(db, d, s, log, hands);
+      return;
+    }
 
     if (d.volumeName !== s.volumeName) {
       if (planned && (phase === null || phase === 'catchup' || phase === 'drain')) {
@@ -961,16 +977,49 @@ export async function finishPromotion(db: DB, standbyId: number, log: (line: str
     await hands.attachBridges(d, await attachedSlugs(db, d.id), log);
     await db.update(databases).set({ status: 'running' }).where(eq(databases.id, d.id));
     await set(db, standbyId, { status: 'promoted', promotedAt: new Date(), phase: 'backup', lagBytes: null, replayLsn: null, streaming: false, error: null });
-    log('Taking a base backup on the new timeline …');
-    const label = await hands.baseBackup(d, log);
-    await db.update(databases).set({ pitrBaseBackupAt: new Date() }).where(eq(databases.id, d.id));
-    await set(db, standbyId, { phase: null });
-    log(`Promotion done: base backup ${label} on the new timeline; the previous volume ${s.previousVolume ?? d.volumeName} is kept until finalized.`);
-    void audit(db, null, 'database.standby_promoted', `${d.name}: now on ${s.volumeName}`, { databaseId: d.id, standbyId, baseBackup: label });
-    // An armed standby means the database is to keep one: a new standby is built from the base backup just taken, and armed.
-    // Its build queues on the lock this promotion holds, and starts once the promotion is done.
-    if (s.autoFailover) await rebuildAfterPromotion(db, await loadDatabase(db, d.id), s, label, log, hands);
+    await settlePromotion(db, d, s, log, hands);
   });
+}
+
+/**
+ * The end of a promotion, once the database serves on the promoted volume: a
+ * base backup on the new timeline and, for a standby that was armed, a new one
+ * built from it. The caller holds the database's locks. A failure leaves the
+ * row in the phase `backup`, and the pass takes it up again.
+ */
+async function settlePromotion(db: DB, d: Database, s: DatabaseStandby, log: (line: string) => void, hands: StandbyDeps): Promise<void> {
+  log('Taking a base backup on the new timeline …');
+  const label = await hands.baseBackup(d, log);
+  await db.update(databases).set({ pitrBaseBackupAt: new Date() }).where(eq(databases.id, d.id));
+  await set(db, s.id, { phase: null, error: null });
+  log(`Promotion done: base backup ${label} on the new timeline; the previous volume ${s.previousVolume ?? d.volumeName} is kept until finalized.`);
+  void audit(db, null, 'database.standby_promoted', `${d.name}: now on ${s.volumeName}`, { databaseId: d.id, standbyId: s.id, baseBackup: label });
+  // An armed standby means the database is to keep one: a new standby is built from the base backup just taken, and armed.
+  // Its build queues on the lock this promotion holds, and starts once the promotion is done.
+  if (s.autoFailover) await rebuildAfterPromotion(db, await loadDatabase(db, d.id), s, label, log, hands);
+}
+
+/**
+ * The scheduler's pass over a promotion left without its base backup (it
+ * failed, or the panel was restarted during it): taken up again at once, then
+ * every ten minutes, for a day. Not after that — the daily base backup of the
+ * point-in-time recovery has been taken since, and nobody expects a standby to
+ * appear — nor once another promotion is the newest, or recovery is off.
+ */
+async function resumeSettle(db: DB, s: DatabaseStandby, log: (line: string) => void, deps?: StandbyDeps): Promise<void> {
+  if (promotionsRunning.has(s.id)) return;
+  const d = await loadDatabase(db, s.databaseId);
+  const hands = deps ?? (await standbyDepsFor(db, d));
+  const now = hands.now();
+  if (!d.pitrEnabled || now - (s.promotedAt?.getTime() ?? 0) > DAY_MS || (await newestPromotion(db, d.id))?.id !== s.id) {
+    await set(db, s.id, { phase: null });
+    settleTried.delete(s.id);
+    return;
+  }
+  const last = settleTried.get(s.id);
+  if (d.status !== 'running' || (last !== undefined && now - last < SETTLE_RETRY_MS)) return;
+  settleTried.set(s.id, now);
+  void resumePromotion(db, s.id, log, hands);
 }
 
 /**
@@ -1044,9 +1093,12 @@ async function abandonPromotion(db: DB, standbyId: number, log: (line: string) =
     return;
   }
   // No standby to keep: what was built goes, so that nothing lingers beside the next one.
-  await deps.stopStandby(s.containerName, log);
-  if (await deps.volumeExists(s.volumeName)) await deps.removeVolume(s.volumeName, log);
-  await set(db, standbyId, { status: 'failed', phase: null, lagBytes: null, streaming: false, error: `${note}; the standby was removed` });
+  let left = 'was removed';
+  await (async () => {
+    await deps.stopStandby(s.containerName, log);
+    if (await deps.volumeExists(s.volumeName)) await deps.removeVolume(s.volumeName, log);
+  })().catch((err: unknown) => { left = `could not be removed: ${message(err)}`; });
+  await set(db, standbyId, { status: 'failed', phase: null, lagBytes: null, streaming: false, error: `${note}; the standby ${left}` });
 }
 
 /** The first LSN of WAL segment number `ordinal` (16 MiB segments, 256 to a log id). */
@@ -1120,6 +1172,7 @@ export async function recoverInterruptedStandbys(db: DB, log: (line: string) => 
   // Nothing of the previous process is trusted about a primary that does not answer: the automatic failover's two minutes start again. Nor is a try at streaming remembered: this process may be the newer one.
   resetWatches();
   streamingTried.clear();
+  settleTried.clear();
   const rows = await db.select().from(databaseStandbys).where(inArray(databaseStandbys.status, [...LIVE_STATUSES]));
   let swept = 0;
   for (const s of rows) {
@@ -1145,7 +1198,7 @@ export async function recoverInterruptedStandbys(db: DB, log: (line: string) => 
  * The scheduler's pass: the lag of every ready standby (and whether it
  * streams, with a start again for one that lacks it where its host can; and,
  * for an armed one, a look at its primary), a promotion left `promoting` by a failure (it
- * continues), and a build that belongs to no process any more. Each standby
+ * continues) or without its base backup ({@link resumeSettle}), and a build that belongs to no process any more. Each standby
  * is cared for where it is: the hands are chosen for its database's host.
  *
  * A promotion is started here, not awaited: it takes minutes (its catch-up,
@@ -1153,7 +1206,8 @@ export async function recoverInterruptedStandbys(db: DB, log: (line: string) => 
  * and with it every other standby's lag and failover.
  */
 export async function standbyTick(db: DB, log: (line: string) => void, deps?: StandbyDeps): Promise<void> {
-  const rows = await db.select().from(databaseStandbys).where(inArray(databaseStandbys.status, [...LIVE_STATUSES]));
+  const rows = await db.select().from(databaseStandbys)
+    .where(or(inArray(databaseStandbys.status, [...LIVE_STATUSES]), and(eq(databaseStandbys.status, 'promoted'), eq(databaseStandbys.phase, 'backup'))));
   for (const s of rows) {
     // A standby of a Redis or Valkey database has its own journal.
     if (isReplicaEngine(await engineOf(db, s.databaseId))) {
@@ -1166,6 +1220,8 @@ export async function standbyTick(db: DB, log: (line: string) => void, deps?: St
     if (s.status === 'ready') {
       await measureStandby(db, s, await hands(), log).catch((err: unknown) => warn(s.id, 'could not measure a standby', err));
       if (s.autoFailover) await watchForFailover(db, s, log, await hands()).catch((err: unknown) => warn(s.id, 'automatic failover: the look at the primary failed', err));
+    } else if (s.status === 'promoted') {
+      await resumeSettle(db, s, log, deps).catch((err: unknown) => warn(s.id, 'could not take up a promotion again', err));
     } else if (s.status === 'promoting') {
       void resumePromotion(db, s.id, log, await hands());
     } else if (s.status === 'building' && !buildsRunning.has(s.id) && (await hands()).now() - s.updatedAt.getTime() > STALE_BUILD_MS) {
@@ -1185,6 +1241,7 @@ export async function pruneFinishedStandbys(db: DB, maxAgeMs = 180 * 24 * 60 * 6
   for (const g of gone) {
     resetWatch(g.id);
     streamingTried.delete(g.id);
+    settleTried.delete(g.id);
   }
   return gone.length;
 }

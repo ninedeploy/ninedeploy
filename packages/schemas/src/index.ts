@@ -28,6 +28,7 @@ export * from './databaseUpgrade.js';
 export * from './databaseStandby.js';
 export * from './volumeImport.js';
 export * from './importPlan.js';
+export * from './dotenv.js';
 export * from './secretProviders.js';
 export * from './terminals.js';
 export * from './traffic.js';

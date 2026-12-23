@@ -517,6 +517,12 @@ export async function planUpgrade(db: DB, row: Database, to: number | string, gi
   if (free < needed) {
     throw refuse('database_upgrade_disk', `Not enough free disk: the dump and the new volume need about ${Math.ceil(needed / 1024 / 1024)} MiB, ${Math.floor(free / 1024 / 1024)} MiB is free.`);
   }
+  // The new volume is made where the database's host keeps its volumes: the node's own disk for a database there.
+  const volumeFree = await deps.freeBytesIn(d.containerName!, postgresMountForImage(fromImage.tag, d.version));
+  const volumeNeeded = facts.sizeBytes + FREE_SPACE_MARGIN_BYTES;
+  if (volumeFree < volumeNeeded) {
+    throw refuse('database_upgrade_disk', `Not enough free disk where Docker keeps volumes: the new volume needs about ${Math.ceil(volumeNeeded / 1024 / 1024)} MiB, ${Math.floor(volumeFree / 1024 / 1024)} MiB is free.`);
+  }
   const targetVersion = String(toMajor);
   return { facts, fromImage, toImage: ENGINES.postgres!.image(targetVersion), targetVersion, fromSeries: String(facts.major), toSeries: targetVersion, steps: [targetVersion] };
 }
@@ -972,7 +978,7 @@ export async function runDatabaseUpgrade(
       // Admission happened before the lock: re-read, so an upgrade queued
       // behind another (or a rollback) never runs from a stale plan.
       const current = await db.query.databases.findFirst({ where: eq(databases.id, d0.id) });
-      if (!current || volumeOf(hostView(current)) !== up0.previousVolume || current.status !== 'running') {
+      if (!current || volumeOf(hostView(current)) !== up0.previousVolume || current.status !== 'running' || current.pitrEnabled) {
         throw new Error('the database changed since the upgrade was admitted; start it again');
       }
       if (spec.method === 'copy') {
@@ -1108,7 +1114,7 @@ export async function runDatabaseUpgrade(
       await deps.stopAndRemove(d0.containerName!, log).catch(() => undefined);
       await db.transaction(async (tx) => {
         await tx.update(databases).set({ version: up0.previousVersion, ...volumeSet(d0, up0.previousVolume) }).where(eq(databases.id, d0.id));
-        await tx.update(databaseUpgrades).set({ switched: false }).where(eq(databaseUpgrades.id, upgradeId));
+        await tx.update(databaseUpgrades).set({ switched: false, phase: POINTED_BACK_PHASE }).where(eq(databaseUpgrades.id, upgradeId));
       });
       switched = false;
     }
@@ -1137,6 +1143,13 @@ export async function runDatabaseUpgrade(
   }
 }
 
+/**
+ * The phase a row that is not switched can only have after it was, and was
+ * pointed back: `start` follows the switch. Its upgraded volume may hold
+ * writes made after the switch, so nothing deletes it on its own.
+ */
+const POINTED_BACK_PHASE = 'start';
+
 /** Point the row back at the previous volume. Writes made since the upgrade stay on the upgraded volume. */
 export async function rollbackDatabaseUpgrade(db: DB, upgrade: UpgradeRow, actorId: number | null, given?: DatabaseUpgradeDeps): Promise<void> {
   const stored = await db.query.databases.findFirst({ where: eq(databases.id, upgrade.databaseId) });
@@ -1155,13 +1168,24 @@ export async function rollbackDatabaseUpgrade(db: DB, upgrade: UpgradeRow, actor
     if (d.volumeName !== up.targetVolume) throw refuse('database_upgrade_state', `The database no longer uses ${up.targetVolume}.`);
     if (d.pitrEnabled) throw refuse('database_upgrade_pitr', 'Point-in-time recovery is on: its archive and base backups belong to the upgraded cluster. Turn it off before rolling back.');
     if (!(await deps.volumeExists(up.previousVolume))) throw refuse('database_upgrade_state', `The previous volume ${up.previousVolume} is gone; nothing to roll back to.`);
-    // Claim the rollback before anything stops: a racing finalize now finds it is no longer `completed`.
-    const claimed = await db.update(databaseUpgrades).set({ status: 'rolled_back', switched: false, rolledBackAt: new Date() })
-      .where(and(eq(databaseUpgrades.id, up.id), eq(databaseUpgrades.status, 'completed'))).returning({ id: databaseUpgrades.id });
-    if (claimed.length === 0) throw refuse('database_upgrade_state', 'The upgrade changed meanwhile; reload and try again.');
-    await db.update(databases).set({ status: 'stopped' }).where(eq(databases.id, d.id));
-    await deps.stopAndRemove(d.containerName!, log);
-    await db.update(databases).set({ version: up.previousVersion, ...volumeSet(d, up.previousVolume) }).where(eq(databases.id, d.id));
+    // Claim the rollback before anything stops: a racing finalize now finds it is no longer `completed`. The database's row moves
+    // with the claim, so that a panel that stops here leaves the two saying the same.
+    await db.transaction(async (tx) => {
+      const claimed = await tx.update(databaseUpgrades).set({ status: 'rolled_back', switched: false, rolledBackAt: new Date() })
+        .where(and(eq(databaseUpgrades.id, up.id), eq(databaseUpgrades.status, 'completed'))).returning({ id: databaseUpgrades.id });
+      if (claimed.length === 0) throw refuse('database_upgrade_state', 'The upgrade changed meanwhile; reload and try again.');
+      await tx.update(databases).set({ status: 'stopped', version: up.previousVersion, ...volumeSet(d, up.previousVolume) }).where(eq(databases.id, d.id));
+    });
+    try {
+      await deps.stopAndRemove(d.containerName!, log);
+    } catch (err) {
+      // The host did not answer: the upgraded cluster may still run, so the rows say so again and the rollback can be tried again.
+      await db.transaction(async (tx) => {
+        await tx.update(databaseUpgrades).set({ status: 'completed', switched: up.switched, rolledBackAt: up.rolledBackAt }).where(and(eq(databaseUpgrades.id, up.id), eq(databaseUpgrades.status, 'rolled_back')));
+        await tx.update(databases).set({ status: d.status, version: d.version, ...volumeSet(d, up.targetVolume) }).where(eq(databases.id, d.id));
+      });
+      throw err;
+    }
     const back = hostView((await db.query.databases.findFirst({ where: eq(databases.id, d.id) }))!);
     if (!(await bringUp(db, back, deps, log))) {
       throw new HttpError(500, 'database_upgrade_rollback_start', `The row points at ${up.previousVolume} again, but ${engineLabel(up.engine)} ${fromSeriesOf(up)} did not start; start it from the database page.`);
@@ -1263,14 +1287,18 @@ async function recoverUpgrade(db: DB, up: UpgradeRow, given?: DatabaseUpgradeDep
     if (up.engine !== 'postgres') await deps.stopAndRemove(helperName(d0, 'copier'), log).catch(() => undefined);
     let note: string;
     if (up.switched && volumeOf(d0) === up.targetVolume) {
+      // A host that does not answer throws here, and the row waits for it: its silence is not a cluster that did not start.
+      await deps.containerRunning(d0.containerName!);
       if (await bringUp(db, d0, deps, log)) {
         await db.update(databaseUpgrades).set({ status: 'completed', phase: null, completedAt: new Date(), error: 'The panel restarted during the final start; the verified copy started afterwards.' }).where(eq(databaseUpgrades.id, up.id));
         return;
       }
+      // The host may have gone during the start.
+      await deps.containerRunning(d0.containerName!);
       await deps.stopAndRemove(d0.containerName!, log).catch(() => undefined);
       await db.transaction(async (tx) => {
         await tx.update(databases).set({ version: up.previousVersion, ...volumeSet(d0, up.previousVolume) }).where(eq(databases.id, d.id));
-        await tx.update(databaseUpgrades).set({ switched: false }).where(eq(databaseUpgrades.id, up.id));
+        await tx.update(databaseUpgrades).set({ switched: false, phase: POINTED_BACK_PHASE }).where(eq(databaseUpgrades.id, up.id));
       });
       note = `the upgraded cluster did not start, so the database was pointed back; the upgraded volume ${up.targetVolume} is kept`;
     } else if (up.switched) {
@@ -1279,7 +1307,8 @@ async function recoverUpgrade(db: DB, up: UpgradeRow, given?: DatabaseUpgradeDep
     } else {
       note = 'the database was started on its previous volume';
       await db.update(databases).set({ version: up.previousVersion, ...volumeSet(d0, up.previousVolume) }).where(eq(databases.id, d.id));
-      if (up.targetVolume && (await deps.volumeExists(up.targetVolume))) await deps.removeVolume(up.targetVolume, log).catch(() => false);
+      if (up.phase === POINTED_BACK_PHASE) note += `; the upgraded volume ${up.targetVolume} is kept: it may hold writes made after the switch`;
+      else if (up.targetVolume && (await deps.volumeExists(up.targetVolume))) await deps.removeVolume(up.targetVolume, log).catch(() => false);
     }
     const back = hostView((await db.query.databases.findFirst({ where: eq(databases.id, d.id) }))!);
     const ok = (await deps.containerRunning(back.containerName!)) || (await bringUp(db, back, deps, log));

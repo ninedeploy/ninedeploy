@@ -572,7 +572,7 @@ export async function activityList(client: NineDeployClient): Promise<void> {
 
 /** `ninedeploy system export [file]` — downloads the full system bundle. */
 export async function systemExport(file?: string): Promise<void> {
-  const { writeFileSync } = await import('node:fs');
+  const { chmodSync, writeFileSync } = await import('node:fs');
   const { authedFetch } = await import('../client.js');
   // r192: the export is a gzip'd tar (`application/gzip`). It used to be read
   // with `res.text()` — UTF-8 decoding replaces every invalid byte with U+FFFD —
@@ -585,7 +585,9 @@ export async function systemExport(file?: string): Promise<void> {
       if (!res.ok) throw new Error(`Export failed (${res.status})`);
       return Buffer.from(await res.arrayBuffer());
     });
-    writeFileSync(filename, data);
+    // It holds the database and the master key: for its owner only, also when it replaces a file.
+    writeFileSync(filename, data, { mode: 0o600 });
+    chmodSync(filename, 0o600);
     success(`Exported to ${filename}`);
   } catch (err) { fail(err); }
 }
@@ -650,12 +652,16 @@ export async function deploysWatch(serviceIdStr: string, deployIdStr: string, ti
     // r550: the server accepts the upgrade and then closes 1008 "unauthorized"
     // for a dead token (a proxy may instead answer the handshake with 401).
     // Refresh once and reconnect; a second rejection is final.
-    const retryAfterRefresh = (why: string): boolean => {
-      if (!retryOn401) return false;
+    // An access token that ran out while the log streamed is not a rejection: the fresh one may run out as well.
+    const retryAfterRefresh = (why: string, expired = false): boolean => {
+      if (!retryOn401 && !expired) return false;
       retrying = true;
       void refreshAccessToken().then((ok) => {
         if (closed) return; // Ctrl-C while refreshing
-        if (ok) return connect(false);
+        if (ok) {
+          if (expired) info('Session renewed; the log follows from its start.');
+          return connect(expired);
+        }
         closed = true;
         error(`Stream rejected (${why}): the session expired. Run \`ninedeploy login\` again.`);
       });
@@ -670,6 +676,8 @@ export async function deploysWatch(serviceIdStr: string, deployIdStr: string, ti
         error('Stream rejected (unauthorized). Run `ninedeploy login` again.');
         return;
       }
+      // The server closes a stream whose access token expired as it closes a revoked session.
+      if (code === 1008 && String(reason ?? '') === 'session revoked' && tokenExpiresSoon(loadConfig().token) && retryAfterRefresh('session revoked', true)) return;
       // F956/F980: only a normal close (1000, the server's 'deploy finished')
       // is a clean end. A policy close (1008 'not found' for a wrong or foreign
       // deploy id, 'forbidden' for a scoped token, 'session revoked' / 'access

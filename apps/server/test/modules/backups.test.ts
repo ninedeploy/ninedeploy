@@ -583,7 +583,7 @@ describe('global backup routes', () => {
     expect(res.headers['content-disposition']).toContain('attachment;');
   });
 
-  it('GET /:bid/download returns the raw tar.gz for a volumes-scope backup', async () => {
+  it('GET /:bid/download decrypts a volumes-scope backup too, as gzip', async () => {
     fsMock.existsSync.mockReturnValue(true);
     // Write a real temp file on disk so the lib's
     // `readFileSync(b.path)` succeeds without a giant mock.
@@ -599,7 +599,8 @@ describe('global backup routes', () => {
       await app.register(backupRoutes);
       const res = await app.inject({ method: 'GET', url: '/7/download', headers: asUser({ isOperator: true }) });
       expect(res.statusCode).toBe(200);
-      expect(mocks.createBackupReadStream).not.toHaveBeenCalled();
+      // Snapshots are encrypted at rest; the reader passes an older plain archive through.
+      expect(mocks.createBackupReadStream).toHaveBeenCalledWith(tmp);
       expect(res.headers['content-type']).toContain('gzip');
     } finally {
       fs.rmSync(tmp, { force: true });

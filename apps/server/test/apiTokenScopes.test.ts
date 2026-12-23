@@ -76,6 +76,18 @@ describe('API token scopes', () => {
     await app.close();
   });
 
+  it('lets a fine-grained token read its own scopes, and nothing else outside them', async () => {
+    const app = await buildApp(makeDb(['nd://scope/read/services']));
+    app.get('/v1/auth/token', { preHandler: [app.authenticate] }, async (req) => ({ scopes: req.user!.tokenScopes }));
+    app.get('/v1/auth/tokens', { preHandler: [app.authenticate] }, async () => ({ ok: true }));
+    app.post('/v1/auth/token', { preHandler: [app.authenticate] }, async () => ({ ok: true }));
+    const own = await app.inject({ method: 'GET', url: '/v1/auth/token', headers: auth });
+    expect([own.statusCode, own.json().scopes]).toEqual([200, ['nd://scope/read/services']]);
+    expect((await app.inject({ method: 'GET', url: '/v1/auth/tokens', headers: auth })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: '/v1/auth/token', headers: auth })).statusCode).toBe(403);
+    await app.close();
+  });
+
   it('refuses any state-changing method for a read-scoped token', async () => {
     const app = await buildApp(makeDb(['read']));
     const res = await app.inject({ method: 'POST', url: '/write', headers: auth });

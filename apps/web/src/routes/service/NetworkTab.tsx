@@ -463,6 +463,9 @@ export function DomainItemRow({
   const [editPath, setEditPath] = useState<string>(d.path === '/' ? '' : d.path);
   const replace = useMutation({
     mutationFn: async ({ host, routePath }: { host: string; routePath: string }) => {
+      // Kept beside the row, so not on it: read first, a setting that cannot be read must not be lost.
+      const { forwardAuth } = await api.domains.forwardAuth.get(d.id);
+      const route = stack ? (await api.domains.composeRoute.get(d.id)).route : null;
       const created = await api.domains.create(serviceId, {
         hostname: host,
         path: routePath,
@@ -474,8 +477,16 @@ export function DomainItemRow({
         rateLimitAverage: d.rateLimitAverage ?? null,
         rateLimitBurst: d.rateLimitBurst ?? null,
       });
-      if (Array.isArray(d.redirects) && d.redirects.length > 0) {
-        await api.domains.update(serviceId, created.id, { redirects: d.redirects });
+      try {
+        if (forwardAuth) await api.domains.forwardAuth.set(created.id, forwardAuth);
+        if (route) await api.domains.composeRoute.set(created.id, route);
+        if (Array.isArray(d.redirects) && d.redirects.length > 0) {
+          await api.domains.update(serviceId, created.id, { redirects: d.redirects });
+        }
+      } catch (err) {
+        // The new host without the old one's sign-in or route is not a replacement for it.
+        await api.domains.remove(serviceId, created.id);
+        throw err;
       }
       const live = created.status !== 'pending';
       if (live) await api.domains.remove(serviceId, d.id);

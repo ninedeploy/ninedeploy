@@ -24,7 +24,7 @@
  * - Config var names come from app.json `env`; values only ever come from a
  *   .env file at apply time (`heroku config --shell`).
  */
-import { type ImportPlan, type PlanDatabase, type PlanEngine, type PlanIssue, type PlanService, emptyPlan } from './plan.js';
+import { type ImportPlan, type PlanDatabase, type PlanEngine, type PlanIssue, type PlanService, emptyPlan, stripUserinfo } from './plan.js';
 import { isPlainName } from './shell.js';
 
 type Obj = Record<string, unknown>;
@@ -80,11 +80,13 @@ export function planFromHeroku(files: HerokuFiles, opts: HerokuOptions): ImportP
   }
   const base = slugName(str(app['name']) ?? opts.dirName);
   const herokuApp = opts.app && isPlainName(opts.app) ? opts.app : undefined;
-  const plan = emptyPlan('heroku', opts.repoUrl, null, `the app.json and Procfile of ${opts.repoUrl}@${opts.branch}`);
+  const repoUrl = stripUserinfo(opts.repoUrl);
+  const plan = emptyPlan('heroku', repoUrl, null, `the app.json and Procfile of ${repoUrl}@${opts.branch}`);
   plan.notes.push('Heroku mapping: it follows Heroku\'s documented app.json and Procfile formats; no Heroku API is read.');
 
   // Add-ons → databases.
   const shared: PlanIssue[] = [];
+  if (repoUrl !== opts.repoUrl) shared.push({ level: 'manual', option: 'source', detail: 'Repository access does not transfer: the credentials in the URL are left out. Reconnect it in NineDeploy (GitHub App, token or deploy key).' });
   const attachments: Array<{ database: string; envAlias: string }> = [];
   for (const raw of Array.isArray(app['addons']) ? app['addons'] : []) {
     const plan_ = typeof raw === 'string' ? raw : str(obj(raw)['plan']);
@@ -140,7 +142,7 @@ export function planFromHeroku(files: HerokuFiles, opts: HerokuOptions): ImportP
     const name = isWeb ? base : `${base}-${slugName(p.type)}`;
     const issues: PlanIssue[] = [...shared];
     const create: PlanService['create'] = {
-      name, type: 'docker', repoUrl: opts.repoUrl, branch: opts.branch,
+      name, type: 'docker', repoUrl, branch: opts.branch,
       build: { buildPack: 'nixpacks', ...(p.command ? { startCmd: p.command } : {}) },
     };
     if (isWeb) {

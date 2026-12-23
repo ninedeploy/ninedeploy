@@ -12,7 +12,7 @@ import { deleteRemoteBackup, deleteRemoteBackupForRetention, fetchRemoteBackup, 
 import { findDrillById, listBackupDrills, runBackupDrill } from '../lib/backupDrill.js';
 import { assertDatabaseRole, type AuthedUser, loadDatabaseForUser, visibleDatabaseIds } from '../lib/resourceAccess.js';
 import { assertBackupRoom } from '../lib/workspaceLimits.js';
-import { badRequest, forbidden, HttpError, notFound, parseId as num } from '../lib/errors.js';
+import { badRequest, conflict, forbidden, HttpError, notFound, parseId as num } from '../lib/errors.js';
 
 function serialize(b: typeof backups.$inferSelect) {
   return {
@@ -310,6 +310,8 @@ export const backupRoutes: FastifyPluginAsync = async (app) => {
     const bid = num((req.params as { bid: string }).bid);
     const b = await app.db.query.backups.findFirst({ where: eq(backups.id, bid) });
     await assertMayManageBackup(app, b, req.user!);
+    // The dump is still being written: without its row nothing would point at the file (or the upload) it ends as.
+    if (b?.status === 'running') throw conflict('This backup is still running; delete it once it has finished');
     // F844: the row is the only pointer to the off-site copy (r542 contract).
     // Delete it remotely first, against the destination the row records, and
     // keep the row (and the local dump) when that fails so a retry can finish.
@@ -334,19 +336,10 @@ export const backupRoutes: FastifyPluginAsync = async (app) => {
     const b = await app.db.query.backups.findFirst({ where: eq(backups.id, bid) });
     await assertMayManageBackup(app, b, req.user!);
     if (!b || !existsSync(b.path)) throw notFound('Backup not found');
-    // DB backups: encrypted at rest — hand the user the PLAINTEXT dump.
-    // Volume backups: stored as plain tar.gz — stream the file directly
-    // (readFileSync here used to buffer the whole tar.gz into heap).
-    if (b.scope === 'volumes') {
-      const { createReadStream } = await import('node:fs');
-      return reply
-        .type('application/gzip')
-        .header('content-disposition', `attachment; filename="${path.basename(b.path)}"`)
-        .header('content-length', statSync(b.path).size)
-        .send(createReadStream(b.path));
-    }
+    // Dumps and volume snapshots alike are encrypted at rest: hand the user
+    // the PLAINTEXT. A snapshot from before that is streamed as it is.
     return reply
-      .type('application/octet-stream')
+      .type(b.scope === 'volumes' ? 'application/gzip' : 'application/octet-stream')
       .header('content-disposition', `attachment; filename="${path.basename(b.path)}"`)
       .send(await createBackupReadStream(b.path));
   });

@@ -2,7 +2,7 @@ import { resolveTxt } from 'node:dns/promises';
 import { createHmac, randomBytes } from 'node:crypto';
 import { domainToASCII } from 'node:url';
 import { eq } from 'drizzle-orm';
-import { services, type DB } from '@ninedeploy/db';
+import { services, type DB, type Domain, type Service } from '@ninedeploy/db';
 import { config } from '../config.js';
 import { DEFAULT_PREVIEW_DOMAIN_PATTERN, previewBaseDomain } from './previewDomain.js';
 import { autoUrlRelativeLabel, autoUrlZones, getAutoUrlConfig } from './autoUrl.js';
@@ -267,6 +267,26 @@ export function wwwCompanionHost(hostname: string): string | null {
   const stripped = host.replace(/^www\./, '');
   const apex = stripped.includes('.') ? stripped : host;
   return host === apex ? `www.${apex}` : apex;
+}
+
+/**
+ * Whether another domain keeps `d`'s router off its `companion` (the other half
+ * of the www pair): any row of another service, whatever its state, and an
+ * active one of the same service that is routed itself.
+ */
+export function companionTaken(
+  d: Pick<Domain, 'id' | 'serviceId'>,
+  companion: string,
+  all: ReadonlyArray<Pick<Domain, 'id' | 'serviceId' | 'hostname' | 'status'>>,
+  serviceOf: (id: number) => Pick<Service, 'port' | 'runtimeId'> | undefined,
+): boolean {
+  return all.some((o) => {
+    if (o.id === d.id || !hostsCollide(String(o.hostname ?? ''), companion)) return false;
+    if (o.serviceId !== d.serviceId) return true;
+    if (o.status !== 'active') return false;
+    const own = serviceOf(o.serviceId);
+    return !!own?.port && !!own.runtimeId;
+  });
 }
 
 /**

@@ -76,7 +76,13 @@ export async function uploadBackup(
     // The on-disk file is already the encrypted envelope, so a stolen bucket
     // alone can't leak database contents.
     await s3PutFile(cfg, key, localPath);
-    await db.update(backups).set({ remoteKey: key, destinationId: dest.id }).where(eq(backups.id, backupId));
+    const kept = await db.update(backups).set({ remoteKey: key, destinationId: dest.id }).where(eq(backups.id, backupId)).returning({ id: backups.id });
+    if (kept.length === 0) {
+      // Deleted while it was uploaded: nothing would point at the object any more.
+      await s3Delete(cfg, key);
+      log(`Backup #${backupId} was deleted during its upload; the copy in ${dest.bucket} is removed`);
+      return;
+    }
     log(`☁ Uploaded to ${dest.bucket}/${key}`);
   } catch (err) {
     log(`warning: remote upload failed: ${err instanceof Error ? err.message : err}`);

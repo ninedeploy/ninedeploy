@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { NineDeployClient } from '../client.js';
 import { error, info, spinner, success } from '../lib/format.js';
+import { resolveServiceRef } from './uptime.js';
 
 /** The panel's limit for one upload (POST /v1/services/:id/source). */
 export const UPLOAD_MAX_BYTES = 100 * 1024 * 1024;
@@ -84,14 +85,9 @@ export async function deployUp(
       serviceId = svc.id;
       info(`Service #${svc.id} (${svc.slug}) created.`);
     } else {
-      const ref = opts.service!;
-      if (/^\d+$/.test(ref)) {
-        serviceId = Number(ref);
-      } else {
-        const found = (await client.services.list()).find((s) => s.slug === ref || s.name === ref);
-        if (!found) return error(`No service named "${ref}".`);
-        serviceId = found.id;
-      }
+      const found = await resolveServiceRef(client, opts.service!);
+      if (found === null) return;
+      serviceId = found;
     }
 
     const sizeMiB = (archive.length / 1024 / 1024).toFixed(1);

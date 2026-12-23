@@ -1,7 +1,7 @@
 import { and, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { envVars, previewEnvVars, projects, services } from '@ninedeploy/db';
 import type { FastifyPluginAsync } from 'fastify';
-import { envImport, upsertEnvVar } from '@ninedeploy/schemas';
+import { envImport, multilineDotenvValue, upsertEnvVar } from '@ninedeploy/schemas';
 import { decrypt, encrypt } from '../lib/crypto.js';
 import {
   assertProjectRole,
@@ -19,7 +19,8 @@ import { assertMaySeeLaneSecrets, maySeeLaneSecrets } from '../lib/protectedLane
 
 /**
  * Parse a .env-formatted string into key/value pairs. Handles `export`
- * prefixes, single/double-quoted values, `#` comments, and blank lines.
+ * prefixes, single/double-quoted values (over several lines too), `#`
+ * comments, and blank lines.
  * Pure and exported for testing.
  */
 export function parseDotEnv(content: string): Array<{ key: string; value: string; line: number }> {
@@ -34,6 +35,12 @@ export function parseDotEnv(content: string): Array<{ key: string; value: string
     const key = stripped.slice(0, eq).trim();
     let value = stripped.slice(eq + 1).trim();
     if (!key || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+    const long = multilineDotenvValue(lines, i, lines[i]!.slice(lines[i]!.indexOf('=') + 1));
+    if (long) {
+      out.push({ key, value: long.value, line: i + 1 });
+      i = long.end;
+      continue;
+    }
     // Strip matching surrounding quotes.
     if ((value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
         (value.startsWith("'") && value.endsWith("'") && value.length >= 2)) {
@@ -255,7 +262,8 @@ export const envRoutes: FastifyPluginAsync = async (app) => {
         omitted.push(`# ${r.key}=<multi-line value not exported>`);
         continue;
       }
-      const guarded = value !== value.trim() || (value.length >= 2 && /^(["']).*\1$/s.test(value));
+      // One that opens with a quote is guarded too: unclosed, it could be read together with the lines after it.
+      const guarded = value !== value.trim() || /^["']/.test(value);
       lines.push(`${r.key}=${guarded ? `'${value}'` : value}`);
     }
     const count = lines.length;

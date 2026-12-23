@@ -216,12 +216,16 @@ async function runAttempt(opts: RunnerOptions, panel: Panel, claim: CiClaimRespo
 
   // Heartbeat: a "stop" (cancelled, superseded) or a lost lease kills the container.
   let stopReason: string | null = null;
+  let finished = false;
   const kill = (reason: string) => {
-    if (stopReason) return;
-    stopReason = reason;
+    // A job that ended is not stopped any more: only its last log lines are on their way.
+    if (finished) return;
+    stopReason ??= reason;
+    // Sent again at every beat: the container may not have existed the first time.
     void docker(opts, ['kill', `nd-ci-${claim.attemptId}`]);
   };
   const beat = setInterval(async () => {
+    if (stopReason) kill(stopReason);
     try {
       const res = await panel.call('POST', `${base}/heartbeat`, { lease });
       if (res.status === 401 || res.status === 404) return kill('the panel no longer knows this attempt');
@@ -259,6 +263,7 @@ async function runAttempt(opts: RunnerOptions, panel: Panel, claim: CiClaimRespo
       const made = await docker(opts, ['network', 'create', '--driver', 'bridge', '--label', `ninedeploy.ci-runner=${runnerLabel(opts.token)}`, net]);
       if (made !== 0) throw new Error(`could not create the job network ${net}`);
     }
+    if (stopReason) throw new Error('stopped before the job began');
     write(`▸ Running in ${claim.image} (attempt ${claim.number})\n`);
     // The docker client runs with the job's variables in its environment (values stay off the command line).
     // Names that would steer the client itself are dropped (the panel refuses them too), and the runner's
@@ -281,13 +286,15 @@ async function runAttempt(opts: RunnerOptions, panel: Panel, claim: CiClaimRespo
     error = err instanceof Error ? err.message : String(err);
     write(`✗ ${error}\n`);
   } finally {
-    clearInterval(beat);
+    finished = true;
     clearInterval(flushTimer);
   }
   if (stopReason) error = `Stopped: ${stopReason}`;
   write(stopReason ? `✗ ${error}\n` : exitCode === 0 ? '✓ Succeeded\n' : `✗ Exited with ${exitCode ?? 'no code'}\n`);
   if (pending) ship(pending);
+  // The lease is renewed until the last line is delivered: a backlog must not get a finished job declared lost.
   await shipping;
+  clearInterval(beat);
   await docker(opts, ['rm', '-f', `nd-ci-${claim.attemptId}`]);
   if (opts.network !== 'none') await docker(opts, ['network', 'rm', jobNetwork(claim.attemptId)]);
   rmSync(root, { recursive: true, force: true });

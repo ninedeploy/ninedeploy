@@ -11,7 +11,7 @@ import { deleteRemoteBackupForRetention, uploadBackup } from '../lib/backupRemot
 import { replicateBackup } from '../lib/backupReplicas.js';
 import { audit } from '../lib/audit.js';
 import { assertBackupRoom } from '../lib/workspaceLimits.js';
-import { backupPolicyEvents, cronPeriodMs, loadBackupPolicies, planRetention } from '../lib/backupPolicy.js';
+import { backupPolicyEvents, cronPeriodMs, nextCronRun, loadBackupPolicies, planRetention } from '../lib/backupPolicy.js';
 
 /** Built-in retention for a database without a backup policy (0.12). */
 const KEEP_PER_DB = 7;
@@ -282,6 +282,8 @@ export default fp(
             continue;
           }
           if (action === 'trim-remote') {
+            // The local dump went under an earlier policy: the remote copy is the only one left.
+            if (!existsSync(stale.path)) continue;
             if (stale.remoteKey && (await pruneRemote(stale, budget)) === 'deleted') {
               await fastify.db.update(backups).set({ remoteKey: null, destinationId: null }).where(eq(backups.id, stale.id));
             }
@@ -329,8 +331,12 @@ export default fp(
               const p = policies.get(id);
               if (!p) return MISSED_AFTER_MS;
               if (!p.enabled) return null;
+              // Two runs in a row without a backup, counted from the last one: a weekday schedule is not behind on a Monday.
+              const last = scheduled.find((r) => r.databaseId === id)?.createdAt;
               const period = cronPeriodMs(p.cron, new Date(now));
-              return period == null ? null : Math.max(MISSED_AFTER_MS, 2 * period);
+              if (period == null) return null;
+              const second = last ? nextCronRun(p.cron, nextCronRun(p.cron, new Date(last)) ?? new Date(now)) : null;
+              return Math.max(MISSED_AFTER_MS, 2 * period, last && second ? second.getTime() - new Date(last).getTime() : 0);
             },
           });
           for (const m of missed) {

@@ -110,6 +110,8 @@ function toolMeetsScope(required: string[] | undefined, scopes: string[] | null)
     }
     if (r.startsWith('nd://scope/read/')) {
       if (scopes.includes('read')) continue;
+      // The coarse `write` is "Read & write" on the server; beside a fine-grained entry the server judges each scope by itself.
+      if (scopes.includes('write') && !scopes.some((s) => s.startsWith('nd://scope/'))) continue;
     }
     if (r.startsWith('nd://scope/write/')) {
       const res = r.slice('nd://scope/write/'.length);

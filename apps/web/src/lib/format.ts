@@ -19,6 +19,20 @@ export function toInt(raw: string | undefined | null, fallback?: number): number
   return Number.isFinite(n) ? Math.trunc(n) : fallback;
 }
 
+/**
+ * A resource limit as typed: null for a blank field, a number (0 removes the
+ * limit), or undefined for text that is no number — "512m" must be refused,
+ * not saved as "no limit".
+ */
+export function parseLimit(raw: string): number | null | undefined {
+  const text = raw.trim();
+  if (text === '') return null;
+  return /^(\d+[.,]?\d*|[.,]\d+)$/.test(text) ? Number(text.replace(',', '.')) : undefined;
+}
+
+/** The whole part of a limit that takes whole numbers; null stays "no limit". */
+export const truncated = (limit: number | null | undefined): number | null => (limit == null ? null : Math.trunc(limit));
+
 /** Decimal (1000-based) byte formatting, 1 decimal for KB+, 0 for bytes. */
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -72,7 +86,11 @@ export function formatDuration(seconds: number): string {
 export function formatWait(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '—';
   if (seconds % 3600 === 0) return `${seconds / 3600} h`;
-  if (seconds >= 3600) return `${Math.floor(seconds / 3600)} h ${Math.round((seconds % 3600) / 60)} min`;
+  if (seconds >= 3600) {
+    // Rounded before it is split, so that 59.5 minutes carry into the hour.
+    const minutes = Math.round(seconds / 60);
+    return minutes % 60 === 0 ? `${minutes / 60} h` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+  }
   if (seconds % 60 === 0) return `${seconds / 60} min`;
   return `${seconds} s`;
 }
@@ -154,4 +172,13 @@ export function downloadBlob(data: BlobPart, filename: string, type = 'applicati
   // Revoking synchronously can cancel the download in some browsers (Safari
   // commits asynchronously) — give the download a beat before freeing.
   window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+}
+
+/** The text of a base64 file, or null when its bytes are not UTF-8. A byte order mark is kept, so that saving writes it back. */
+export function decodeTextFile(base64: string): string | null {
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)));
+  } catch {
+    return null;
+  }
 }

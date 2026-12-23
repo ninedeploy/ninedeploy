@@ -228,6 +228,7 @@ export function formatManifestYaml(manifest: NinedeployManifest): string {
       lines.push(`  - when: ${a.when}`);
       lines.push(`    channel: ${quote(a.channel)}`);
       if (a.thresholdPct != null) lines.push(`    thresholdPct: ${a.thresholdPct}`);
+      if (a.thresholdMs != null) lines.push(`    thresholdMs: ${a.thresholdMs}`);
     }
   }
 

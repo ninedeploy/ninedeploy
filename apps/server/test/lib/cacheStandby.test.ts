@@ -22,7 +22,7 @@ vi.mock('../../src/lib/audit.js', () => ({
 
 import type { HttpError } from '../../src/lib/errors.js';
 import {
-  cacheStandbyDeps, cacheStandbyStatus, createCacheStandby, finalizeCacheStandby, measureCacheStandby, promoteCacheStandby, removeCacheStandby, type CacheStandbyDeps,
+  cacheStandbyDeps, cacheStandbyStatus, createCacheStandby, finalizeCacheStandby, finishCachePromotion, measureCacheStandby, promoteCacheStandby, removeCacheStandby, type CacheStandbyDeps,
 } from '../../src/lib/cacheStandby.js';
 import {
   configureFailover, discardStandby, FAILOVER_GRACE_MS, finalizeStandby, liveStandby, newestStandby, recoverInterruptedStandbys, removeStandby, rewindStandby, standbyRefusal, standbyStatus, standbyTick,
@@ -440,14 +440,14 @@ describe('a promotion with the handover loses nothing the primary acknowledged',
     await until(async () => expect((await rowOf(first.standbyId)).status).toBe('ready'));
     expect((await rowOf(first.standbyId)).error).toBe('The primary does not answer. (the promotion was abandoned)');
     expect(dying.calls).toContain('resume');
-    // The primary refuses the hold: nothing was held, and nothing is released.
+    // The primary's answer to the hold is an error, or never came: whether it holds is not known, so it is told to let go (F2043).
     const refusing = await setup();
     refusing.w.fault = 'pause';
     const second = await readyStandby(refusing);
     await promoteCacheStandby(db, second.d, { handover: 'planned' }, 7, log, second.deps);
     await until(async () => expect((await rowOf(second.standbyId)).status).toBe('ready'));
     expect((await rowOf(second.standbyId)).error).toBe('NOAUTH Authentication required. (the promotion was abandoned)');
-    expect(refusing.calls).not.toContain('resume');
+    expect(refusing.calls).toContain('resume');
     // The standby was promoted by a run that was cut after its REPLICAOF NO ONE: the switch goes on, and it is not promoted twice.
     const cut = await setup();
     const third = await readyStandby(cut);
@@ -1112,5 +1112,65 @@ describe('synchronous replication', () => {
     s.calls.length = 0;
     await standbyTick(db, log, s.deps as never);
     expect(syncCalls(s.calls)).toEqual(['sync on']);
+  });
+});
+
+describe('what a failure, a restart or a slow pass must not leave behind', () => {
+  it('F2041: synchronous replication that was turned off is off in the database after the next pass, whatever a pass or a cut left there', async () => {
+    let atTheLook: (() => Promise<unknown>) | null = null;
+    const base = await setup();
+    const own = base.deps.replicaState;
+    base.deps.replicaState = async (d, c) => { const once = atTheLook; atTheLook = null; await once?.(); return own(d, c); };
+    const s = await readyStandby(base);
+    await configureFailover(db, s.d, 7, { synchronous: true }, log, s.deps as never);
+    expect(s.w.sync).toBe(1);
+    // Turned off while a pass that read the row before is at the standby.
+    atTheLook = () => configureFailover(db, s.d, 7, { synchronous: false }, log, s.deps as never);
+    await standbyTick(db, log, s.deps as never);
+    expect(s.w.sync).toBe(0);
+    // The row was written, and the panel stopped before the database was told.
+    s.w.sync = 1;
+    await standbyTick(db, log, s.deps as never);
+    expect(s.w.sync).toBe(0);
+    s.w.sync = 1;
+    s.w.replica.running = false;
+    await standbyTick(db, log, s.deps as never);
+    expect(s.w.sync).toBe(0);
+  });
+
+  it('F2042: a cut build that cannot be cleaned up is marked failed all the same, and the next one is looked at', async () => {
+    const both = [await readyStandby(await setup()), await readyStandby(await setup())];
+    for (const s of both) await crashedBuild(s.standbyId);
+    const hands = { ...both[0]!.deps, volumeExists: async () => true, removeVolume: async () => { throw new Error('Volume is still on node #3'); } };
+    await recoverInterruptedStandbys(db, log, hands as never);
+    for (const s of both) expect(await rowOf(s.standbyId)).toMatchObject({ status: 'failed', error: expect.stringContaining('Interrupted by a restart') });
+  });
+
+  it('F2043: writes held by a pause whose answer never came go again when the handover is abandoned', async () => {
+    const s = await readyStandby(await setup());
+    s.deps.pauseWrites = async () => { s.w.held = true; throw new Error('docker exec timed out'); };
+    await promoteCacheStandby(db, s.d, { handover: 'planned' }, 7, log, s.deps);
+    await until(async () => expect((await rowOf(s.standbyId)).status).toBe('ready'));
+    expect(s.w.held).toBe(false);
+  });
+
+  it('F2040: a pass that read the row before the promotion ended does not run it again', async () => {
+    const s = await promotedDb(await setup());
+    const before = s.calls.length;
+    await finishCachePromotion(db, s.standbyId, log, s.deps);
+    expect(s.calls.slice(before)).toEqual([]);
+  });
+
+  it('F2046: after the newest kept volume was brought back, an older one can still be deleted', async () => {
+    const s = await promotedDb(await setup());
+    const second = await promotedDb(s);
+    await rewindStandby(db, second.d, 7, log, second.deps as never);
+    await until(async () => expect((await liveStandby(db, s.d.id))?.status).toBe('ready'));
+    expect((await liveStandby(db, s.d.id))!.volumeName).toBe(s.sb);
+    await finalizeCacheStandby(db, await database(s.d.id), 7, log, s.deps);
+    expect(s.w.volumes.has(s.data)).toBe(false);
+    expect(s.w.volumes.has(s.sb)).toBe(true);
+    expect(await rowOf(s.standbyId)).toMatchObject({ status: 'finalized' });
+    await expect(finalizeCacheStandby(db, await database(s.d.id), 7, log, s.deps)).rejects.toThrow('There is no previous volume to delete');
   });
 });

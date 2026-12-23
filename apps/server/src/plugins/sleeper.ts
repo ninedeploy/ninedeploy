@@ -37,7 +37,9 @@ export function createSleeper(deps: {
       try {
         const list = await deps.load();
         if (list.length === 0) return 0;
-        const [inFlight, routed, analyticsOn] = await Promise.all([deps.inFlightDeploys(), deps.routedDomains(), deps.analyticsOn().catch(() => false)]);
+        const [inFlight, routed, analyticsOn] = await Promise.all([deps.inFlightDeploys(), deps.routedDomains(), deps.analyticsOn().catch(() => null)]);
+        // Not known this minute: nothing sleeps, and no idle window is lost for it.
+        if (analyticsOn === null) return 0;
         const now = (deps.now ?? Date.now)();
         for (const svc of list) {
           const hold = sleepHoldReason(svc, { now, analyticsOn, inFlight, routedDomains: routed.get(svc.id) ?? 0, canaryRunning: deps.canaryRunning(svc.id) });

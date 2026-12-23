@@ -6819,4 +6819,7 @@ export const TR: Readonly<Record<string, string>> = {
   'Up to {max}': 'En fazla {max}',
   'No limit': 'Sınır yok',
   'Every workspace made from now on starts with these limits, the personal one of a new sign-in included. Workspaces that exist keep their own.': 'Bugünden sonra oluşturulan her workspace bu sınırlarla başlar; yeni bir kaydın kişisel workspace\'i dahil. Var olan workspace\'ler kendi sınırlarını korur.',
+  'Project not changed: {error}': 'Proje değiştirilmedi: {error}',
+  'A limit is a plain number, without a unit; blank or 0 removes it': 'Sınır, birimsiz düz bir sayıdır; boş veya 0 sınırı kaldırır',
+  'A limit is a plain number, without a unit; blank means no limit': 'Sınır, birimsiz düz bir sayıdır; boş bırakılırsa sınır olmaz',
 };

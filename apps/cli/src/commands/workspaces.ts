@@ -2,6 +2,13 @@ import { InvalidOptionArgumentError } from 'commander';
 import type { NineDeployClient } from '@ninedeploy/sdk';
 import { c, spinner, table } from '../lib/format.js';
 
+/** A canonical decimal id only, as the server's `parseId` takes it: `parseInt` read `12-staging` as 12, and a delete hit an id nobody typed. */
+function workspaceId(raw: string): number {
+  const id = /^[1-9]\d*$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isSafeInteger(id)) throw new Error('Workspace ID must be an integer');
+  return id;
+}
+
 export async function workspacesList(client: NineDeployClient): Promise<void> {
   const list = await spinner('Fetching workspaces', () => client.workspaces.list());
   if (list.length === 0) {
@@ -23,10 +30,7 @@ export async function workspacesList(client: NineDeployClient): Promise<void> {
 }
 
 export async function workspacesGet(client: NineDeployClient, id: string): Promise<void> {
-  const wsId = Number.parseInt(id, 10);
-  if (Number.isNaN(wsId)) {
-    throw new Error('Workspace ID must be an integer');
-  }
+  const wsId = workspaceId(id);
   const ws = await spinner('Fetching workspace', () => client.workspaces.get(wsId));
   console.log(`\n  Workspace #${ws.id}: ${ws.name} (${ws.slug})`);
   console.log(`  Role:        ${ws.myRole}`);
@@ -55,10 +59,7 @@ export async function workspacesCreate(client: NineDeployClient, name: string, o
 }
 
 export async function workspacesDelete(client: NineDeployClient, id: string): Promise<void> {
-  const wsId = Number.parseInt(id, 10);
-  if (Number.isNaN(wsId)) {
-    throw new Error('Workspace ID must be an integer');
-  }
+  const wsId = workspaceId(id);
   await spinner('Deleting workspace', () => client.workspaces.delete(wsId));
   console.log(`  ✓ Workspace #${wsId} deleted.`);
 }
@@ -105,10 +106,7 @@ export async function workspacesLimits(
   id: string,
   opts: { services?: number; databases?: number; concurrentDeploys?: number; cpuMilli?: number; memoryMb?: number; backupStorageMb?: number; volumeStorageMb?: number } = {},
 ): Promise<void> {
-  const wsId = Number.parseInt(id, 10);
-  if (Number.isNaN(wsId)) {
-    throw new Error('Workspace ID must be an integer');
-  }
+  const wsId = workspaceId(id);
   const setting =
     opts.services !== undefined ||
     opts.databases !== undefined ||
@@ -205,10 +203,7 @@ const USAGE_COLUMNS = ['id', 'name', 'deploys', 'cpuHours', 'memGbHours', 'diskG
  * nothing else is, so it can be redirected into a file.
  */
 export async function workspacesUsage(client: NineDeployClient, id: string, opts: { days?: number; csv?: boolean } = {}): Promise<void> {
-  const wsId = Number.parseInt(id, 10);
-  if (Number.isNaN(wsId)) {
-    throw new Error('Workspace ID must be an integer');
-  }
+  const wsId = workspaceId(id);
   if (opts.csv) {
     process.stdout.write(await client.workspaces.usage.csv(wsId, { days: opts.days }));
     return;

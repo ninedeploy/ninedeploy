@@ -4,6 +4,7 @@
  * Operator-side wrapper for the SSO provider list. The CLI is the
  * canonical write path; the panel is the read + login surface.
  */
+import { readFileSync } from 'node:fs';
 import type { NineDeployClient } from '../client.js';
 import { error, header, info, success } from '../lib/format.js';
 
@@ -50,6 +51,20 @@ export async function ssoAdd(
   config: Record<string, unknown>,
 ): Promise<{ ok: boolean; id?: number; error?: string }> {
   return await client.sso.addProvider({ type, name, config });
+}
+
+/** What the server needs of a SAML provider: the IdP's metadata XML and the email domains it signs in. Null after printing what is missing. */
+export function samlConfigFrom(metadataFile: string | undefined, emailDomains: string[]): { idpMetadataXml: string; emailDomains: string[] } | null {
+  if (!metadataFile || emailDomains.length === 0) {
+    error('A SAML provider needs --metadata-file <file> and at least one --email-domain <domain>.');
+    return null;
+  }
+  try {
+    return { idpMetadataXml: readFileSync(metadataFile, 'utf8'), emailDomains };
+  } catch (err) {
+    error(`Could not read the IdP metadata: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
 }
 
 export async function ssoAddAction(

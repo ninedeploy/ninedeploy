@@ -111,8 +111,13 @@ function takeLine(): string | null {
 export function prompt(message: string, defaultValue?: string): Promise<string> {
   return new Promise((resolve) => {
     attach();
+    process.stdin.ref?.();
     process.stdin.resume();
     const deliver = (line: string): void => {
+      // As promptHidden does: a stdin left reading keeps the finished command from exiting at a terminal. The next prompt resumes it.
+      process.stdin.pause();
+      // A paused pipe still holds the process on Windows (its read stays pending).
+      process.stdin.unref?.();
       const t = line.trim();
       resolve(t.length ? t : (defaultValue ?? ''));
     };
@@ -134,6 +139,7 @@ export function prompt(message: string, defaultValue?: string): Promise<string> 
 export function promptHidden(message: string): Promise<string> {
   return new Promise((resolve) => {
     attach();
+    process.stdin.ref?.();
     process.stdin.resume();
     // A line already framed by a paste/piped write satisfies the prompt
     // without entering raw mode. Stars preserve the historical echo.

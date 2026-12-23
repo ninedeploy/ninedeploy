@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useMemo, useState } from 'react';
 import { FileCode, GitPullRequest, KeyRound, Layers, Lock, Plus, Rows3, Save, Trash2 } from 'lucide-react';
 import { api } from '../lib/api.js';
+import { multilineDotenvValue } from '@ninedeploy/schemas';
 import { downloadBlob } from '../lib/format.js';
 import { fill, useT } from '../lib/i18n.js';
 import { useToast } from './Toast.js';
@@ -23,22 +24,36 @@ interface EnvEntry {
 /**
  * Parses pasted/edited `.env` text into entries. Accepts blank lines,
  * `#` comments, an optional `export ` prefix, and one pair of surrounding
- * quotes around values (the pair itself is syntactic, not stored). Later
+ * quotes around values, over several lines too (the pair itself is
+ * syntactic, not stored). Later
  * duplicate keys win, matching dotenv-loader conventions.
  */
 export function parseEnvText(text: string): { entries: Array<{ key: string; value: string }>; errors: string[] } {
   const entries: Array<{ key: string; value: string }> = [];
   const errors: string[] = [];
-  text.split(/\r?\n/).forEach((rawLine, i) => {
+  const add = (key: string, value: string) => {
+    const existing = entries.find((e) => e.key === key);
+    if (existing) existing.value = value;
+    else entries.push({ key, value });
+  };
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
     const lineNo = i + 1;
-    let line = rawLine.trim();
-    if (!line || line.startsWith('#')) return;
+    let line = lines[i]!.trim();
+    if (!line || line.startsWith('#')) continue;
     if (line.startsWith('export ') || line.startsWith('export\t')) line = line.slice(6).trimStart();
 
     const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
     if (!match?.[1]) {
       errors.push(`Line ${lineNo}: expected KEY=VALUE`);
-      return;
+      continue;
+    }
+    // A quoted value may run over several lines, as the server's import reads it.
+    const long = multilineDotenvValue(lines, i, lines[i]!.slice(lines[i]!.indexOf('=') + 1));
+    if (long) {
+      add(match[1], long.value);
+      i = long.end;
+      continue;
     }
     let value = match[2] ?? '';
     const quoted =
@@ -46,15 +61,24 @@ export function parseEnvText(text: string): { entries: Array<{ key: string; valu
       (value.startsWith("'") && value.endsWith("'") && value.length >= 2);
     if (quoted) value = value.slice(1, -1);
 
-    const key = match[1];
-    const existing = entries.find((e) => e.key === key);
-    if (existing) {
-      existing.value = value;
-    } else {
-      entries.push({ key, value });
-    }
-  });
+    add(match[1], value);
+  }
   return { entries, errors };
+}
+
+/**
+ * The `.env` line(s) that read back as exactly this value: bare where that
+ * works, else quoted. Null for a value no quoting carries (one that spans
+ * lines and holds both kinds of quote, or a carriage return).
+ */
+export function envText(key: string, value: string): string | null {
+  // One that opens with a quote is never left bare: it could be read together with the lines after it.
+  const forms = [...(/^["']/.test(value) ? [] : [value]), `'${value}'`, `"${value}"`];
+  for (const form of forms) {
+    const { entries, errors } = parseEnvText(`${key}=${form}`);
+    if (errors.length === 0 && entries.length === 1 && entries[0]!.value === value) return `${key}=${form}`;
+  }
+  return null;
 }
 
 /**
@@ -103,7 +127,7 @@ export function EnvCard({
 
   const enterRaw = () => {
     if (!envLoaded) return;
-    setRawText((env.data ?? []).map((v) => `${v.key}=${v.value}`).join('\n'));
+    setRawText((env.data ?? []).map((v) => envText(v.key, v.value) ?? `# ${v.key}=<not editable as text, kept as it is>`).join('\n'));
     setDrafts({});
     setFilter('');
     setRawMode(true);
@@ -149,7 +173,8 @@ export function EnvCard({
       const updates = current
         .filter((v) => wanted.has(v.key) && wanted.get(v.key) !== v.value)
         .map((v) => envApi.update(serviceId, v.id, { key: v.key, value: wanted.get(v.key) ?? '' }));
-      const removes = current.filter((v) => !wanted.has(v.key)).map((v) => envApi.remove(serviceId, v.id));
+      // One the text could not carry was only a comment there: its absence is not a removal.
+      const removes = current.filter((v) => !wanted.has(v.key) && envText(v.key, v.value) !== null).map((v) => envApi.remove(serviceId, v.id));
       // Independent single-variable calls; one failure among many still leaves
       // a coherent subset persisted, which the refetch below renders truthfully.
       // r297: wait for every call to land (Promise.all rejected on the first
@@ -218,7 +243,7 @@ export function EnvCard({
               onClick={() => {
                 const content = `${(env.data ?? [])
                   .filter((v) => !v.isSecret && !v.hidden)
-                  .map((v) => `${v.key}=${v.value}`)
+                  .map((v) => envText(v.key, v.value) ?? `# ${v.key}=<value not exported>`)
                   .join('\n')}\n`;
                 // downloadBlob delays the URL revoke — a synchronous revoke
                 // cancels the download in Safari (r409).

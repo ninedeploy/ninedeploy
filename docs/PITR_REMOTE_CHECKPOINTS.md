@@ -71,6 +71,8 @@ Routine configuration saves retain `archiveId`. A different destination, changed
 
 `stream.protection` reports head/catalog keys, sequence, last protected segment and per-generation ranges. `archiveLagSeconds` ages the newest WAL archive timestamp. These are verified archive bounds, not transaction RPO guarantees. A pass ships at most 128 new segments; a backlog defers rollover until caught up. Continuous mode validates PostgreSQL's exact cluster identifier and the decompressed prior WAL boundary before extending a generation. Missing segments, a changed boundary/cluster, an index rollback or a missing known head stops publication. Latest-point restore never silently falls back to an older recovery point.
 
+One remote archive holds one PostgreSQL timeline. When a [standby is promoted](DATABASES_BACKUPS.md), the database writes on a new one: the segments left of the old timeline are still shipped, then every pass fails and says that a new remote archive is needed. Start it with `resetStream: true` (or a new passphrase) once the promotion's base backup is done. The old archive keeps the recovery points before the promotion.
+
 ## Safe retention and resources
 
 **Full-checkpoint mode never automatically deletes its objects.** Continuous retention manages only recorded objects in its archive UUID namespace; it never scans/deletes unrelated prefixes or legacy checkpoints. Disabling remote or local PITR pauses production and cleanup, preserving remote data. Deleting the managed database also stops its cleanup; retained remote archives require operator management.

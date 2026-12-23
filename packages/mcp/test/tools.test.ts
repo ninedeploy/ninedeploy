@@ -272,6 +272,8 @@ describe('MCP tools', () => {
     expect(byName('cancel_deploy').input.safeParse({ serviceId: 5, deploymentId: 9 }).success).toBe(true);
     expect(byName('list_services').input.safeParse({ projectId: 'x' }).success).toBe(false);
     expect(byName('install_plugin').input.safeParse({ target: 'pkg' }).success).toBe(true);
+    // The server loads no plugin code from these: they are not offered.
+    for (const source of ['npm', 'git', 'local']) expect(byName('install_plugin').input.safeParse({ source, target: 'pkg' }).success).toBe(false);
     expect(byName('set_config').input.safeParse({ key: 'k1', value: 123 }).success).toBe(true);
     expect(byName('update_service').input.safeParse({ serviceId: 1, publishedPort: 9000 }).success).toBe(true);
     expect(byName('get_workspace').input.safeParse({ id: 1 }).success).toBe(true);

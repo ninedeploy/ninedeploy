@@ -442,6 +442,75 @@ export async function databaseChargeChangeGuard(
   return databaseChargeFitsSeats(current.id, next, skip);
 }
 
+// ── a project that moves to another workspace ──────────────────────────────
+
+/** Over the counted databases of project `projectId`: the ones that change workspace with it. */
+const movedSum = (projectId: number, what: SQL): SQL<number> =>
+  sql`(select coalesce(sum(${what}), 0) from databases as d where d.project_id = ${projectId} and ${DB_CHARGED})`;
+
+/**
+ * The rule for `PATCH /projects/:id` with another workspace: a project takes
+ * its databases along, so the workspace it moves to needs room for all of them
+ * — in its database limit and in its CPU and memory budgets, judged as if they
+ * were filed there one by one. Throws 409 before anything is written and
+ * answers the WHERE the UPDATE must carry (`undefined` when no counted
+ * database moves: then nothing the limits count changes).
+ */
+export async function projectMoveGuard(db: Pick<DB, 'select'>, projectId: number, workspaceId: number): Promise<SQL | undefined> {
+  const [moved] = await db
+    .select({
+      count: movedSum(projectId, sql`1`),
+      cpuMilli: movedSum(projectId, sql`d.cpu_limit_milli`),
+      memMb: movedSum(projectId, sql`d.mem_limit_mb`),
+      cpuUndeclared: movedSum(projectId, sql`d.cpu_limit_milli = 0`),
+      memUndeclared: movedSum(projectId, sql`d.mem_limit_mb = 0`),
+    })
+    .from(projects)
+    .where(eq(projects.id, projectId));
+  const count = Number(moved?.count ?? 0);
+  if (!moved || !(count > 0)) return undefined;
+  const [target] = await db
+    .select({
+      workspaceId: workspaces.id,
+      workspace: workspaces.name,
+      maxDatabases: workspaces.maxDatabases,
+      count: databaseCount(WORKSPACE_ID),
+      maxCpuMilli: workspaces.maxCpuMilli,
+      maxMemoryMb: workspaces.maxMemoryMb,
+      cpuMilli: heldSum('database', WORKSPACE_ID, EXCLUDE_NONE, 'cpu'),
+      memoryMb: heldSum('database', WORKSPACE_ID, EXCLUDE_NONE, 'mem'),
+      cpuUndeclared: undeclaredCount('service', WORKSPACE_ID, EXCLUDE_NONE, 'cpu'),
+      memoryUndeclared: undeclaredCount('service', WORKSPACE_ID, EXCLUDE_NONE, 'mem'),
+      cpuUndeclaredDatabases: undeclaredCount('database', WORKSPACE_ID, EXCLUDE_NONE, 'cpu'),
+      memoryUndeclaredDatabases: undeclaredCount('database', WORKSPACE_ID, EXCLUDE_NONE, 'mem'),
+    })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId));
+  if (!target) return undefined;
+  const hint = `The project takes its ${count === 1 ? 'database' : `${count} databases`} along.`;
+  if (target.maxDatabases > 0 && Number(target.count) + count > target.maxDatabases) {
+    throw reached({ workspaceId, workspace: target.workspace, limit: target.maxDatabases, count: Number(target.count) }, 'database', hint);
+  }
+  // One that declares no limit leaves a budget open, whatever the others declare.
+  const charge: ServiceCharge = {
+    cpuMilli: Number(moved.cpuUndeclared) > 0 ? 0 : Number(moved.cpuMilli),
+    memMb: Number(moved.memUndeclared) > 0 ? 0 : Number(moved.memMb),
+  };
+  const refusal = budgetRefusal(target, charge, { cpu: false, mem: false });
+  if (refusal) throw budgetError(refusal, charge, true, 'database', hint);
+  return sql`exists (select 1 from workspaces as w where w.id = ${workspaceId}
+    and (w.max_databases = 0 or ${databaseCount(sql`w.id`)} + ${movedSum(projectId, sql`1`)} <= w.max_databases)
+    and ${budgetRule({
+      kind: 'database',
+      workspace: sql`w.id`,
+      exclude: EXCLUDE_NONE,
+      budgetCpu: sql`w.max_cpu_milli`,
+      budgetMem: sql`w.max_memory_mb`,
+      charge,
+      skip: { cpu: false, mem: false },
+    })})`;
+}
+
 /**
  * The precise refusal after `replaceServiceTags`'s guarded INSERT failed:
  * the service's row exists by then, so the count rule and the budgets are
@@ -676,11 +745,14 @@ export async function chargeChangeGuard(
   next: ServiceCharge,
   counted = budgetCounts(current),
 ): Promise<SQL | undefined> {
+  // A service no budget counts after the change holds nothing: there is nothing to judge, and no charge for the statement to find room for.
+  if (!counted) return undefined;
   const workspaceIds = await seatsOf(db, current.id);
   const skip = await assertServiceChargeRoom(db, {
     serviceId: current.id,
     workspaceIds,
-    current: serviceCharge(current),
+    // One no budget counted before (a PM2 or compose service that becomes a Docker one) is judged in full, as a join.
+    current: budgetCounts(current) ? serviceCharge(current) : null,
     next,
     counted,
   });
@@ -694,11 +766,21 @@ export const racedBudget = (): HttpError =>
 // ── backup storage budget ──────────────────────────────────────────────────
 
 /**
+ * Whether `volume` is a volume of the database `slug`: its main one, or one of
+ * its derived ones (lib/inventory.ts reads the same names). The whole shape is
+ * asked, not the prefix: `nd-db-shop-` also begins the volumes of a database
+ * `shop-eu`, which may be another workspace's.
+ */
+const isDatabaseVolume = (volume: string | SQLWrapper, slug: string | SQLWrapper): SQL =>
+  sql`(${volume} in ('nd-db-' || ${slug} || '-data', 'nd-db-' || ${slug} || '-data-wal')
+    or ((${volume} glob 'nd-db-' || ${slug} || '-data-u[0-9]*' or ${volume} glob 'nd-db-' || ${slug} || '-data-sb[0-9]*')
+      and ${volume} not glob 'nd-db-' || ${slug} || '-data-*-data*'))`;
+
+/**
  * What the workspace's backups occupy, in bytes: the completed backups of its
  * databases — their dumps, and the backups of their volumes (the main volume,
- * a WAL archive, an upgrade's or a standby's copy: every one is named
- * `nd-db-<slug>-…`, and a database's slug is unique on the instance, so the
- * prefix names exactly its volumes). A preview copy's backups are not
+ * a WAL archive, an upgrade's or a standby's copy: `isDatabaseVolume`). A
+ * preview copy's backups are not
  * counted, as the copy itself is not. A backup whose resource the workspace
  * cannot see — a service volume, a resource outside every workspace — is
  * charged to none.
@@ -708,7 +790,8 @@ const backupHeld = (workspace: number | SQLWrapper): SQL<number> =>
     where b.status = 'completed' and exists (select 1 from databases as d
       join projects as p on p.id = d.project_id
       where p.workspace_id = ${workspace} and d.preview_copy_of is null
-        and (b.database_id = d.id or (b.volume_name is not null and b.volume_name like 'nd-db-' || d.slug || '-%'))))`;
+        and (b.database_id = d.id or b.volume_name in (d.volume_name, d.node_volume_name)
+          or ${isDatabaseVolume(sql`b.volume_name`, sql`d.slug`)})))`;
 
 // ── N17: the volume storage budget — soft ─────────────────────────────────
 // What a workspace's services' volumes occupy is known only from the hourly
@@ -731,7 +814,7 @@ const volumeHeld = (workspace: number | SQLWrapper, cutoffSec: number): SQL<numb
 /** Services in the workspace whose volumes are sampled but have no sample in the window: their use is unknown for now. */
 const volumeUnknown = (workspace: number | SQLWrapper, cutoffSec: number): SQL<number> =>
   sql`(select count(*) from services as s
-    where s.volume_mount is not null
+    where (s.volume_mount is not null or exists (select 1 from service_volume_attachments as a where a.service_id = s.id))
       and s.id in (select sw.service_id from service_workspaces as sw where sw.workspace_id = ${workspace})
       and not exists (select 1 from metrics as m where m.service_id = s.id and m.kind = 'disk' and m.ts >= ${cutoffSec}))`;
 
@@ -740,7 +823,7 @@ async function databaseIdOfVolume(db: Pick<DB, 'select'>, name: string): Promise
   const rows = await db
     .select({ id: databases.id })
     .from(databases)
-    .where(or(eq(databases.volumeName, name), sql`${name} like 'nd-db-' || ${databases.slug} || '-%'`))
+    .where(or(eq(databases.volumeName, name), eq(databases.nodeVolumeName, name), isDatabaseVolume(name, databases.slug)))
     .limit(1);
   const id = rows[0]?.id;
   return typeof id === 'number' ? id : null;
@@ -756,7 +839,7 @@ async function backupEstimateBytes(db: Pick<DB, 'select'>, databaseId: number): 
   const volume = own[0];
   // A test double answers a SELECT by table, not by projection: without the slug the rule cannot be written, and no estimate is the safe answer.
   if (!volume || typeof volume.slug !== 'string') return 0;
-  const ofThisDatabase = [eq(backups.databaseId, databaseId), sql`${backups.volumeName} like 'nd-db-' || ${volume.slug} || '-%'`];
+  const ofThisDatabase = [eq(backups.databaseId, databaseId), isDatabaseVolume(backups.volumeName, volume.slug)];
   if (volume.volumeName != null) ofThisDatabase.splice(1, 0, eq(backups.volumeName, volume.volumeName));
   const rows = await db
     .select({ size: backups.sizeBytes })

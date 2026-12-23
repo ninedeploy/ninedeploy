@@ -4,7 +4,8 @@
  * deploy on the target. The volume helpers and the PATCH are stand-ins.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { serviceVolumeAttachments, services, users, type DB } from '@ninedeploy/db';
+import { eq } from 'drizzle-orm';
+import { deployments, serviceVolumeAttachments, services, users, type DB } from '@ninedeploy/db';
 
 vi.hoisted(() => {
   process.env['NINEDEPLOY_MASTER_KEY'] = 'ab'.repeat(32);
@@ -153,6 +154,49 @@ describe('move with data', () => {
     a = await app(fakeDeps(new Set(), []), patched);
     expect((await a.inject({ method: 'POST', url: '/services/8/move', headers: asUser(1), payload: { serverId: 3 } })).json().error.code).toBe('move_no_volume');
     expect(patched).toEqual([]);
+    await a.close();
+  });
+});
+
+describe('a move and the deploys of its service', () => {
+  const status = async (id: number) => (await db.query.deployments.findFirst({ where: eq(deployments.id, id) }))?.status;
+
+  it('accepts one of two moves that arrive together', async () => {
+    const calls: string[] = [];
+    const a = await app(fakeDeps(new Set(['local:nd-svc-api-data']), calls), []);
+    const move = () => a.inject({ method: 'POST', url: '/services/5/move', headers: asUser(1), payload: { serverId: 3 } });
+    const answers = await Promise.all([move(), move()]);
+    expect(answers.map((r) => r.statusCode).sort()).toEqual([202, 409]);
+    expect(answers.find((r) => r.statusCode === 409)!.json().error.code).toBe('move_running');
+    await settle(a, 5);
+    expect(calls.filter((c) => c.startsWith('restore'))).toHaveLength(1);
+    await a.close();
+  });
+
+  it('cancels what was queued during a copy that fails', async () => {
+    const deps = fakeDeps(new Set(['local:nd-svc-api-data']), []) as unknown as { restoreNode: ReturnType<typeof vi.fn> };
+    deps.restoreNode.mockImplementationOnce(async () => {
+      await db.insert(deployments).values({ id: 40, serviceId: 5, status: 'queued', trigger: 'webhook' });
+      throw new Error('checksum mismatch');
+    });
+    const a = await app(deps as never, []);
+    expect((await a.inject({ method: 'POST', url: '/services/5/move', headers: asUser(1), payload: { serverId: 3 } })).statusCode).toBe(202);
+    expect((await settle(a, 5)).state).toBe('failed');
+    expect(await status(40)).toBe('cancelled');
+    await a.close();
+  });
+
+  it('leaves no trace of a move whose host change is refused, and takes the next one', async () => {
+    const a = await buildTestApp({ db });
+    let refuse = true;
+    a.patch('/v1/services/:id', async (_req, reply) => (refuse ? reply.code(409).send({ error: { code: 'volume_retained', message: 'taken' } }) : {}));
+    await a.register(serviceMoveRoutes(fakeDeps(new Set(['local:nd-svc-api-data']), [])), { prefix: '/services' });
+    const move = () => a.inject({ method: 'POST', url: '/services/5/move', headers: asUser(1), payload: { serverId: 3 } });
+    expect((await move()).json().error.code).toBe('volume_retained');
+    expect((await a.inject({ method: 'GET', url: '/services/5/move', headers: asUser(1) })).json().state).toBe('none');
+    refuse = false;
+    expect((await move()).statusCode).toBe(202);
+    expect((await settle(a, 5)).state).toBe('done');
     await a.close();
   });
 });

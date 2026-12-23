@@ -63,6 +63,7 @@ vi.mock('../../src/engine/database.js', async () => {
 });
 
 const { cacheStandbyDeps } = await import('../../src/lib/cacheStandby.js');
+const { volumeExists } = await import('../../src/engine/database.js');
 const { primaryOffset } = await import('../../src/engine/redisStandby.js');
 
 const row = (over: Partial<Database> = {}): Database => ({
@@ -94,6 +95,9 @@ describe('the hands of a standby of a Redis or Valkey database', () => {
     expect(await cacheStandbyDeps.probe(d)).toBe(true);
     await cacheStandbyDeps.attachBridges(d, ['web'], log);
     expect(await cacheStandbyDeps.volumeExists('nd-db-cache-data')).toBe(true);
+    // A volume Docker kept is not a deleted one (F2047).
+    await expect(cacheStandbyDeps.removeVolume('nd-db-cache-data', log)).rejects.toThrow('Volume nd-db-cache-data could not be removed');
+    vi.mocked(volumeExists).mockResolvedValueOnce(false);
     await cacheStandbyDeps.removeVolume('nd-db-cache-data', log);
     expect(calls).toEqual([
       'containerRunning(nd-db-cache)',
@@ -115,6 +119,8 @@ describe('the hands of a standby of a Redis or Valkey database', () => {
       // The probe asks for as long as a server of these engines takes to come up after its promotion.
       'probeDatabaseCredentials(cache,45,2000)',
       'attachDatabaseToServiceBridges(cache,web)',
+      'volumeExists(nd-db-cache-data)',
+      'removeVolume(nd-db-cache-data)',
       'volumeExists(nd-db-cache-data)',
       'removeVolume(nd-db-cache-data)',
     ]);

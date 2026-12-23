@@ -715,7 +715,8 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
         // go with the database. The volume a promoted standby brought is the
         // database's own, and stays like any data volume.
         const standby = await liveStandby(app.db, d.id);
-        if (standby) await discardStandby(app.db, d, standby, dbLog);
+        // One Docker would not remove does not keep the database from going: it is an orphan, and said.
+        if (standby) await discardStandby(app.db, d, standby, dbLog).catch((err: unknown) => req.log.warn({ err }, 'failed to remove the standby of a deleted database'));
         // r183: the sidecars go with it. Only `nd-db-<slug>` used to be removed:
         // the studio (which holds the credentials) and PgBouncer kept running
         // with the old password, and a later database reusing the slug found

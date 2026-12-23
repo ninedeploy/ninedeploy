@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { migrate } from 'drizzle-orm/libsql/migrator';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createDb, metrics, serviceWorkspaces, services, users, workspaces, type DB } from '@ninedeploy/db';
+import { createDb, metrics, services, serviceVolumeAttachments, serviceWorkspaces, users, workspaces, type DB } from '@ninedeploy/db';
 import { readWorkspaceDefaultLimits, readWorkspaceLimits, saveWorkspaceDefaultLimits, VOLUME_SAMPLE_FRESH_SECONDS } from '../src/lib/workspaceLimits.js';
 import { replaceServiceTags } from '../src/modules/serviceTags.js';
 import { workspaceVolumeBudgetFinding } from '../src/engine/doctor.js';
@@ -138,5 +138,16 @@ describe('the default for new workspaces', () => {
       requireWorkspace: false,
     });
     expect((await readWorkspaceDefaultLimits(db)).maxVolumeStorageMb).toBe(4096);
+  });
+});
+
+describe('F2008: a service whose only volumes are attached ones', () => {
+  it('is unknown without a fresh sample, as the sampler measures it', async () => {
+    const { wsId } = await world(0);
+    const svc = await sampled(wsId, { volumeMount: null });
+    await db.insert(serviceVolumeAttachments).values({ serviceId: svc.id, volumeName: 'nd-svc-files-data', containerPath: '/files' });
+    expect((await readWorkspaceLimits(db, wsId))?.volumeStorageUnknown).toBe(1);
+    await diskSample(svc.id, 30, 5);
+    expect(await readWorkspaceLimits(db, wsId)).toMatchObject({ volumeStorageUnknown: 0, volumeStorageBytes: 30 });
   });
 });

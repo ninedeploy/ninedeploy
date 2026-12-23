@@ -3,7 +3,7 @@ import { type FormEvent, useId, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Database, HardDrive, Server, Sparkles, Terminal, X, Zap } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
-import { formatBytes } from '../lib/format.js';
+import { formatBytes, parseLimit, truncated } from '../lib/format.js';
 import { fill, msg, useT } from '../lib/i18n.js';
 import { useExperienceMode } from '../lib/mode.js';
 import { registeredNodes } from '../lib/multiNode.js';
@@ -102,6 +102,13 @@ export function DatabaseWizard({
     (v) => v.owner === null && !v.inUse && v.name.startsWith('nd-db-'),
   );
 
+  const submit = () => {
+    if (parseLimit(cpuLimit) === undefined || parseLimit(memLimit) === undefined) {
+      toast(t('A limit is a plain number, without a unit; blank means no limit'), 'error');
+      return;
+    }
+    create.mutate();
+  };
   const create = useMutation({
     mutationFn: () =>
       api.databases.create({
@@ -114,8 +121,8 @@ export function DatabaseWizard({
         version: version || undefined,
         existingVolume: selectedVolume || undefined,
         extensions: pgvector && engine === 'postgres' ? ['pgvector'] : undefined,
-        ...(cpuLimit !== '' && /^\d+(\.\d{1,3})?$/.test(cpuLimit) && Number(cpuLimit) > 0 ? { cpuLimitMilli: Math.round(Number(cpuLimit) * 1000) } : {}),
-        ...(memLimit !== '' && /^\d+$/.test(memLimit) && Number(memLimit) > 0 ? { memLimitMb: Number(memLimit) } : {}),
+        ...(parseLimit(cpuLimit) ? { cpuLimitMilli: Math.round(parseLimit(cpuLimit)! * 1000) } : {}),
+        ...(truncated(parseLimit(memLimit)) ? { memLimitMb: truncated(parseLimit(memLimit))! } : {}),
         ...(host === '' ? {} : { serverId: Number(host) }),
         ...(projectId === '' ? {} : { projectId: Number(projectId) }),
       }),
@@ -138,7 +145,7 @@ export function DatabaseWizard({
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (step < STEPS.length - 1) next();
-    else create.mutate();
+    else submit();
   };
 
   return (
@@ -209,7 +216,7 @@ export function DatabaseWizard({
                     type="button"
                     size="sm"
                     disabled={create.isPending}
-                    onClick={() => create.mutate()}
+                    onClick={submit}
                     className="bg-emerald-600 hover:bg-emerald-500 text-white"
                   >
                     {create.isPending ? t('Creating…') : t('Create Now')}

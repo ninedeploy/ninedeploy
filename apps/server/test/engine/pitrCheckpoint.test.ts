@@ -54,6 +54,10 @@ describe('portable checkpoint integrity', () => {
     await writeFile(plain, b);
     await expect(unpackCheckpoint(plain, path.join(dir, 'out'))).rejects.toThrow(/truncated|trailing|integrity|length/);
   });
+  it('F2108: carries a database with pgvector, whose version is the name of its image', () => {
+    expect(validateCheckpoint({ ...manifest, source: { ...manifest.source, version: 'vector' } }).source.version).toBe('vector');
+    expect(() => validateCheckpoint({ ...manifest, source: { ...manifest.source, version: 'latest' } })).toThrow();
+  });
   it.each(['../master.key', '/etc/passwd', 'base/x/link', 'wal/extra.gz'])('refuses unlisted archive path %s', (name) => {
     manifest.files[0]!.name = name;
     expect(() => validateCheckpoint(manifest)).toThrow(/file list/);

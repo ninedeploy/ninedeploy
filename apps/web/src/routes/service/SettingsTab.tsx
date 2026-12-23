@@ -7,7 +7,7 @@ import { dockerBuildTarget, formatDockerLabels, parseDockerLabels } from '@nined
 import type { Service, ServiceDetail } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { useAuth } from '../../lib/auth.js';
-import { toInt } from '../../lib/format.js';
+import { parseLimit, toInt, truncated } from '../../lib/format.js';
 import { fill, useT } from '../../lib/i18n.js';
 import { useToast } from '../../components/Toast.js';
 import { Button, Card, CardBody, cn, ErrorCard, Field, Input, Select, Skeleton, Switch, Textarea } from '../../components/ui.js';
@@ -953,11 +953,10 @@ function LimitsCard({ svc }: { svc: Service }) {
 
   const save = useMutation({
     mutationFn: () => {
-      const capCores = cpuCap.trim() ? Number(cpuCap.replace(',', '.')) : null;
       return api.limits.setService(svc.id, {
-        cpuShares: isDocker && cpu.trim() ? toInt(cpu, 0) : null,
-        cpuLimitMilli: isDocker && capCores != null && Number.isFinite(capCores) && capCores > 0 ? Math.round(capCores * 1000) : null,
-        memLimitMb: mem.trim() ? toInt(mem, 0) : null,
+        cpuShares: isDocker ? truncated(parseLimit(cpu)) : null,
+        cpuLimitMilli: isDocker ? Math.round((parseLimit(cpuCap) ?? 0) * 1000) || null : null,
+        memLimitMb: truncated(parseLimit(mem)),
       });
     },
     onSuccess: (res) => {
@@ -996,6 +995,10 @@ function LimitsCard({ svc }: { svc: Service }) {
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if ([...(isDocker ? [cpuCap, cpu] : []), mem].some((v) => parseLimit(v) === undefined)) {
+              toast(t('A limit is a plain number, without a unit; blank or 0 removes it'), 'error');
+              return;
+            }
             save.mutate();
           }}
           className="flex flex-wrap items-end gap-4"

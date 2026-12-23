@@ -28,6 +28,19 @@ describe('NineDeployError', () => {
       expect(err.details).toEqual({ field: 'name' });
     });
 
+    it('keeps the reason of a route that answers with a plain text error', () => {
+      const err = NineDeployError.fromBody(404, { error: 'Plugin "x" is not installed' });
+      expect(err).toMatchObject({ status: 404, code: 'unknown_error', message: 'Plugin "x" is not installed' });
+      expect(NineDeployError.fromBody(404, { error: '' }).message).toBe('Request failed with status 404');
+    });
+
+    it('names the parts that failed when a route reports them without an envelope', () => {
+      const failures = [{ key: 'smtp_host', status: 'failed', reason: 'refused' }, { key: 'b', status: 'failed' }];
+      const err = NineDeployError.fromBody(409, { ok: false, keyCount: 3, failures });
+      expect(err.message).toBe('2 change(s) could not be made: smtp_host (refused), b');
+      expect(err.details).toEqual({ failures });
+    });
+
     it('maps an envelope without details', () => {
       const err = NineDeployError.fromBody(400, { error: { code: 'bad_request', message: 'Invalid' } });
       expect(err.details).toBeUndefined();

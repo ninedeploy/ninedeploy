@@ -6,7 +6,7 @@
  * lib/cacheStandby.ts for Redis and Valkey) and what they hand out to the
  * rest of the server import it, and it imports neither.
  */
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm';
 import { databaseAttachments, databases, databaseStandbys, services, type Database, type DatabaseStandby, type DB } from '@ninedeploy/db';
 import type { DatabaseStandbyInfo } from '@ninedeploy/schemas';
 import { conflict, HttpError } from './errors.js';
@@ -57,7 +57,12 @@ export async function newestPromotion(db: DB, databaseId: number): Promise<Datab
   return (await db.query.databaseStandbys.findFirst({ where: and(eq(databaseStandbys.databaseId, databaseId), eq(databaseStandbys.status, 'promoted')), orderBy: [desc(databaseStandbys.id)] })) ?? null;
 }
 
-/** The volume the database ran on before its newest promotion, while it is kept. */
+/** The newest promotion whose previous volume is still kept: once that of the newest one is brought back or deleted, an older one is next. Null when none is kept. */
+export async function newestKeptPromotion(db: DB, databaseId: number): Promise<DatabaseStandby | null> {
+  return (await db.query.databaseStandbys.findFirst({ where: and(eq(databaseStandbys.databaseId, databaseId), eq(databaseStandbys.status, 'promoted'), isNotNull(databaseStandbys.previousVolume)), orderBy: [desc(databaseStandbys.id)] })) ?? null;
+}
+
+/** The volume the database ran on before the newest promotion that still keeps one. */
 export interface KeptVolume {
   standbyId: number;
   volumeName: string;
@@ -67,7 +72,7 @@ export interface KeptVolume {
 }
 
 export async function keptVolume(db: DB, d: Pick<Database, 'id' | 'slug' | 'volumeName' | 'nodeVolumeName'>): Promise<KeptVolume | null> {
-  const s = await newestPromotion(db, d.id);
+  const s = await newestKeptPromotion(db, d.id);
   // The volume the row names, whichever column keeps it.
   const current = d.volumeName ?? d.nodeVolumeName ?? `nd-db-${d.slug}-data`;
   if (!s?.previousVolume || s.previousVolume === current) return null;

@@ -24,6 +24,7 @@ import { badRequest, conflict, parseId } from '../lib/errors.js';
 import { removeProjectBridgeIfEmpty } from '../lib/projectNetwork.js';
 import { iso } from '../lib/serialize.js';
 import { slugify } from '../lib/slug.js';
+import { projectMoveGuard, racedLimit } from '../lib/workspaceLimits.js';
 
 function serialize(
   p: Project,
@@ -140,6 +141,11 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     if (input.workspaceId === null && !req.user!.isOperator) {
       throw badRequest('Only an operator can detach a project from its workspace');
     }
+    // N17: the project's databases are counted where it is filed, so the
+    // workspace it moves to needs room for them.
+    const moveGuard = input.workspaceId != null && input.workspaceId !== project.workspaceId
+      ? await projectMoveGuard(app.db, id, input.workspaceId)
+      : undefined;
     // X4: the private network is read at each deploy, so a service joins at
     // its next deploy after the switch is turned on and leaves at its next
     // deploy after it is turned off.
@@ -151,9 +157,9 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
         ...(input.workspaceId !== undefined && { workspaceId: input.workspaceId }),
         ...(input.privateNetwork !== undefined && { privateNetwork: input.privateNetwork }),
       })
-      .where(eq(projects.id, id))
+      .where(moveGuard ? and(eq(projects.id, id), moveGuard) : eq(projects.id, id))
       .returning();
-    if (!updated) throw badRequest('Could not update project');
+    if (!updated) throw moveGuard ? racedLimit('database') : badRequest('Could not update project');
     // 0.15 (M23): access grants on a project belong to the workspace that
     // issued them. A moved project already stops matching them (the grant
     // resolver joins on the project's current workspace); drop them too.

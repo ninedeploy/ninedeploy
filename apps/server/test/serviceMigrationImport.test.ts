@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/libsql/migrator';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDb, databaseAttachments, databases, domains, services, users, webhooks, type DB } from '@ninedeploy/db';
+import { buildConfigs, createDb, databaseAttachments, databases, domains, services, users, webhooks, type DB } from '@ninedeploy/db';
 
 // The retained-volume probe asks Docker.
 vi.mock('../src/lib/retainedSlugVolume.js', () => ({ assertSlugVolumeNotRetained: vi.fn(async () => undefined) }));
@@ -137,6 +137,59 @@ describe('POST /services/import (r656)', () => {
     expect(second.statusCode).toBe(200);
     const hooks = await db.select().from(webhooks);
     expect(hooks.map((w) => w.watchPaths)).toEqual(['apps/web/**', 'apps/web/**']);
+  });
+});
+
+describe('what a bundle carries of a service', () => {
+  const roundTrip = async (id: number) => {
+    const app = await buildTestApp({ db });
+    await app.register(serviceMigrationRoutes, { prefix: '/services' });
+    const exported = (await app.inject({ method: 'GET', url: `/services/${id}/export`, headers: asUser({ id: opId }) })).json();
+    await app.close();
+    await db.delete(services);
+    return { exported, res: await importBundle(exported) };
+  };
+
+  it('F2067: a domain keeps its allowlist, password, headers, rate limit and redirects; the www redirect is named', async () => {
+    const [s] = await db.insert(services).values({ name: 'admin', slug: 'admin', ownerUserId: opId }).returning();
+    const kept = { ipAllowlist: '10.0.0.0/8', headers: '[{"name":"X-Frame-Options","value":"DENY"}]', rateLimitAverage: 10, rateLimitBurst: 20, redirects: [{ regex: '^/old$', replacement: '/new', permanent: true }] };
+    // A password stored before passwords were hashed leaves the panel hashed.
+    await db.insert(domains).values({ serviceId: s!.id, hostname: 'admin.example.com', path: '/', status: 'active', basicAuth: '["ops:legacy-plain"]', redirectWww: true, ...kept });
+    const { exported, res } = await roundTrip(s!.id);
+    expect(JSON.stringify(exported)).not.toContain('legacy-plain');
+    expect(res.statusCode).toBe(200);
+    const [d] = await db.select().from(domains);
+    expect(d).toMatchObject({ status: 'active', redirectWww: false, ...kept });
+    expect(d!.basicAuth).toMatch(/^\["ops:\$apr1\$/);
+    expect(res.json().settings.skipped).toEqual([{ setting: 'admin.example.com www redirect', reason: expect.stringContaining('turn it on') }]);
+    const bad = await importBundle(bundle({ domains: [{ hostname: 'x.example.com', path: '/', ssl: true, routing: { ipAllowlist: 5 } }] }));
+    expect(bad.statusCode).toBe(400);
+  });
+
+  it('F2066: its build, health check, command, labels and replicas arrive; container options of the operator are named', async () => {
+    const own = { healthCheck: 'command' as const, healthCommand: 'pg_isready', healthTimeoutSeconds: 60, replicas: 3, cmd: ['serve', '--port', '80'], dockerLabels: { team: 'web' }, gitLfs: true };
+    const [s] = await db.insert(services).values({ name: 'site', slug: 'site', ownerUserId: opId, dockerSocket: true, ...own }).returning();
+    const build = { buildPack: 'static' as const, outputDir: 'build/client', staticSpa: false, buildArgs: ['API_BASE'], buildTarget: 'web', restartPolicy: 'on-failure:3', stopGraceSeconds: 60, preDeployCmd: 'a', postDeployCmd: 'b', preStopCmd: 'drain' };
+    await db.insert(buildConfigs).values({ serviceId: s!.id, ...build });
+    const { res } = await roundTrip(s!.id);
+    expect(res.statusCode).toBe(200);
+    expect((await db.select().from(services))[0]).toMatchObject({ ...own, dockerSocket: false });
+    expect((await db.select().from(buildConfigs))[0]).toMatchObject(build);
+    expect(res.json().notCarried.join()).toContain('Docker socket');
+    // What the ordinary routes refuse, a bundle cannot bring.
+    for (const over of [{ buildConfig: { buildPack: 'auto', restartPolicy: 'x; rm' } }, { service: { name: 'x', type: 'docker', branch: 'main', replicas: 99 } }, { service: { name: 'x', type: 'docker', branch: 'main', cmd: 'sh' } }]) {
+      expect((await importBundle(bundle({ domains: [], ...over }))).statusCode).toBe(400);
+    }
+    // A bundle of an older panel names none of it.
+    expect((await importBundle(bundle({ domains: [], buildConfig: { buildPack: 'auto', baseDir: '/', installCmd: null, buildCmd: null, startCmd: null, dockerfilePath: null } }))).statusCode).toBe(200);
+  });
+
+  it('F2068: an inline Dockerfile the panel would refuse is skipped with its reason', async () => {
+    for (const [content, ok] of [['FROM nginx:1\n', true], ['not a Dockerfile', false], [`FROM nginx\n${'#'.repeat(300_000)}`, false]] as const) {
+      const res = await importBundle(bundle({ domains: [], settings: { inlineDockerfile: content } }));
+      expect(res.json().settings.applied.includes('inline Dockerfile')).toBe(ok);
+      expect(res.json().settings.skipped).toHaveLength(ok ? 0 : 1);
+    }
   });
 });
 

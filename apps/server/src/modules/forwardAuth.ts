@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { domains, services, users, type Domain } from '@ninedeploy/db';
 import { forwardAuthGrantInput, forwardAuthInput, type ForwardAuthView } from '@ninedeploy/schemas';
 import { audit } from '../lib/audit.js';
+import { companionTaken, wwwCompanionHost } from '../lib/domainVerification.js';
 import { badRequest, forbidden, notFound, parseId } from '../lib/errors.js';
 import { assertServiceCapability } from '../lib/serviceCapabilities.js';
 import {
@@ -41,6 +42,21 @@ import { assertServiceRole, isOperator, loadServiceForUser, roleAtLeast, service
 
 async function loadDomain(db: Parameters<FastifyPluginAsync>[0]['db'], id: number): Promise<Domain | undefined> {
   return db.query.domains.findFirst({ where: eq(domains.id, id) });
+}
+
+/**
+ * Whether the domain's router serves `host`: its hostname, and with the www
+ * redirect the other half of the pair — the apex, for one stored as `www.` —
+ * unless another domain holds that host, as the render decides
+ * (engine/proxy.ts). No code may be handed to a host that is another service's.
+ */
+async function servesHost(db: Parameters<FastifyPluginAsync>[0]['db'], d: Domain, host: string): Promise<boolean> {
+  if (hostMatches(String(d.hostname), host)) return true;
+  const companion = d.redirectWww ? wwwCompanionHost(String(d.hostname)) : null;
+  if (companion === null || companion !== host.trim().toLowerCase()) return false;
+  const [all, own] = await Promise.all([db.query.domains.findMany(), db.query.services.findFirst({ where: eq(services.id, d.serviceId) })]);
+  // Only the domain's own service is asked for: any other's row holds the host whatever its state.
+  return !companionTaken(d, companion, all, () => own);
 }
 
 /** Management, mounted under `/domains`. */
@@ -96,7 +112,7 @@ export const forwardAuthGrantRoutes: FastifyPluginAsync = async (app) => {
       throw badRequest('returnTo is not a URL');
     }
     // Only back to the protected domain itself: never an open redirect.
-    if (!['http:', 'https:'].includes(target.protocol) || !hostMatches(String(d.hostname), target.hostname) || target.username || target.password) {
+    if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password || !(await servesHost(app.db, d, target.hostname))) {
       throw badRequest('returnTo must be a URL on the protected domain', 'forward_auth_bad_return');
     }
     const svc = await app.db.query.services.findFirst({ where: eq(services.id, d.serviceId) });
@@ -129,7 +145,7 @@ export const forwardAuthVerifyRoutes: FastifyPluginAsync = async (app) => {
     if (!d || protection === 'off' || protection === 'invalid' || d.status !== 'active') return deny(reply, 403, 'Forbidden');
     const fa = protection;
     const host = String(req.headers['x-forwarded-host'] ?? '').replace(/:\d+$/, '').toLowerCase();
-    if (!host || !hostMatches(String(d.hostname), host)) return deny(reply, 403, 'Forbidden');
+    if (!host || !(await servesHost(app.db, d, host))) return deny(reply, 403, 'Forbidden');
     const proto = req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
     const uri = String(req.headers['x-forwarded-uri'] ?? '/');
     const secure = proto === 'https';
@@ -143,7 +159,8 @@ export const forwardAuthVerifyRoutes: FastifyPluginAsync = async (app) => {
       const state = readCookie(req.headers.cookie, stateCookieName(d.id));
       if (!pending || pending.domainId !== d.id || !state || pending.state !== state) return deny(reply, 403, 'This sign-in link is invalid or expired. Open the page again.');
       const back = new URL(pending.returnTo);
-      if (!hostMatches(String(d.hostname), back.hostname) || back.hostname !== host) return deny(reply, 403, 'Forbidden');
+      // `host` is one of the domain's own (above).
+      if (back.hostname !== host) return deny(reply, 403, 'Forbidden');
       const user = await app.db.query.users.findFirst({ where: eq(users.id, pending.userId) });
       if (!user || user.deactivatedAt) return deny(reply, 403, 'Forbidden');
       const session = signSession({ u: user.id, d: d.id, v: user.tokenVersion, e: Math.floor(Date.now() / 1000) + SESSION_TTL_S });

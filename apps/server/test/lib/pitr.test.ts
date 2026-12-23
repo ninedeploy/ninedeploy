@@ -153,6 +153,24 @@ describe('setPitr', () => {
     expect(deps.calls).toEqual(['stop main', 'start main pitr=false', 'remove-archive main']);
     expect(audits.at(-1)).toMatchObject({ action: 'database.pitr_disable' });
   });
+  it('F2103: the archive that is deleted is the one the row names, also after a promotion', async () => {
+    const d = await insertDb({ pitrEnabled: true, volumeName: 'nd-db-main-data-sb1', pitrArchiveVolume: 'nd-db-main-data-wal' });
+    const deps = fakeDeps();
+    expect((await setPitr(db, d, { enabled: false }, userId, () => undefined, deps)).pitrArchiveVolume).toBeNull();
+    expect(vi.mocked(deps.removeArchive).mock.calls[0]![0]).toMatchObject({ pitrArchiveVolume: 'nd-db-main-data-wal' });
+  });
+  it('F2106: is not turned on under an upgrade that was admitted meanwhile', async () => {
+    const d = await insertDb({ version: '16' });
+    const deps = fakeDeps({
+      preflight: async () => {
+        await db.insert(databaseUpgrades).values({ databaseId: d.id, engine: 'postgres', fromMajor: 16, toMajor: 18, targetVersion: '18', fromImage: 'a', toImage: 'b', previousVolume: 'nd-db-main-data', targetVolume: 'nd-db-main-data-u1', status: 'running' });
+        return null;
+      },
+    });
+    await expect(setPitr(db, d, { enabled: true }, userId, () => undefined, deps)).rejects.toMatchObject({ statusCode: 409 });
+    expect(await reload(d.id)).toMatchObject({ pitrEnabled: false });
+    expect(deps.calls).toEqual([]);
+  });
   it('disables a stopped database without starting it, and marks a failed restart', async () => {
     const stopped = await insertDb({ slug: 's', name: 's', status: 'stopped', pitrEnabled: true });
     const deps = fakeDeps();
@@ -306,9 +324,10 @@ describe('a recovery', () => {
       { sourceDatabaseId: source.id, databaseId: kept.id, status: 'running' },
       { sourceDatabaseId: source.id, databaseId: null, status: 'completed' },
     ]);
-    const deps = fakeDeps();
+    // F2107: the replay runs in a container of its own that outlives the panel's process and holds the volume.
+    const deps = fakeDeps({ stopReplay: vi.fn(async (volume: string) => { deps.calls.push(`stop-replay ${volume}`); }) });
     expect(await failInterruptedPitrRecoveries(db, () => undefined, deps)).toBe(2);
-    expect(deps.calls).toEqual(['stop half', 'remove-volume nd-db-half-data']);
+    expect(deps.calls).toEqual(['stop half', 'stop-replay nd-db-half-data', 'remove-volume nd-db-half-data']);
     expect(await db.query.databases.findFirst({ where: eq(databases.id, half.id) })).toBeUndefined();
     const rows = await db.select().from(pitrRecoveries);
     expect(rows.map((r) => [r.status, r.databaseId, r.error])).toEqual([
@@ -406,6 +425,25 @@ describe('the scheduler pass', () => {
     const healthy = fakeDeps();
     await pitrMaintenance(db, await reload(d.id), () => undefined, healthy);
     expect((await reload(d.id)).pitrLastError).toBeNull();
+  });
+  it('F2104: one incident is reported once however often PostgreSQL retries, and the next one again', async () => {
+    const d = await insertDb({ pitrEnabled: true, pitrBaseBackupAt: new Date() });
+    const pass = async (failedAt: string | null) => pitrMaintenance(db, await reload(d.id), () => undefined, fakeDeps({
+      archiver: async () => ({ archivedCount: 4, lastArchivedAt: new Date('2026-11-05T09:00:00Z'), failedCount: 2, lastFailedAt: failedAt ? new Date(failedAt) : null }),
+    }));
+    const reported = () => audits.filter((a) => a.action === 'database.pitr_failure').length;
+    for (const at of ['2026-11-05T10:00:10Z', '2026-11-05T11:00:12Z', '2026-11-05T12:00:09Z']) await pass(at);
+    expect(reported()).toBe(1);
+    expect((await reload(d.id)).pitrLastError).toContain('2026-11-05T12:00:09.000Z');
+    // Archiving works again, long before the next base backup: the report goes, and another failure is another incident.
+    await pass(null);
+    expect((await reload(d.id)).pitrLastError).toBeNull();
+    await pass('2026-11-05T14:00:00Z');
+    expect(reported()).toBe(2);
+    // Another error on the row is not archiving's to clear.
+    await db.update(databases).set({ pitrLastError: 'The last base backup failed; see the panel log.' }).where(eq(databases.id, d.id));
+    await pass(null);
+    expect((await reload(d.id)).pitrLastError).toContain('base backup failed');
   });
   it('leaves alone what it does not look after, and keeps going when the retention fails', async () => {
     const deps = fakeDeps();

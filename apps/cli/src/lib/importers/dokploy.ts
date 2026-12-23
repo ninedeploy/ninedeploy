@@ -9,7 +9,7 @@
  * value into the plan.
  */
 import {
-  DATA_NOT_MOVED, emptyPlan, envNames, firstVolumeMount, memToMb, planDomain, replicasFor, stripUserinfo,
+  DATA_NOT_MOVED, domainNotCarried, emptyPlan, envNames, firstVolumeMount, HTTP_AUTH_NOT_CARRIED, memToMb, planDomain, replicasFor, stripUserinfo,
   type ImportPlan, type PlanDatabase, type PlanEngine, type PlanIssue, type PlanService, type SourceGet,
 } from './plan.js';
 
@@ -37,6 +37,23 @@ function repoOf(row: Obj, issues: PlanIssue[]): { repoUrl?: string; branch?: str
     issues.push({ level: 'manual', option: 'source', detail: 'Repository access does not transfer: reconnect it in NineDeploy (GitHub App, token or deploy key).' });
   }
   if (type === 'gitlab' || type === 'bitbucket') issues.push({ level: 'info', option: 'sourceType', detail: `Assumed the hosted ${type === 'gitlab' ? 'gitlab.com' : 'bitbucket.org'}; change the URL for a self-hosted instance.` });
+  return out;
+}
+
+/** Where each provider keeps the directory to build in; Dokploy has one column per source type. */
+const BUILD_PATH: Record<string, string> = { gitlab: 'gitlabBuildPath', bitbucket: 'bitbucketBuildPath', gitea: 'giteaBuildPath', git: 'customGitBuildPath' };
+
+/** The domains Dokploy serves as the cutover would route them: whole hosts. One that is turned off, or that serves a path only, is named instead. */
+function domainsOf(rows: unknown, issues: PlanIssue[]): Array<{ host: string; https: boolean; port: number }> {
+  const out: Array<{ host: string; https: boolean; port: number }> = [];
+  for (const d of list(rows)) {
+    const host = str(d['host']);
+    if (!host) continue;
+    const path = str(d['path']) ?? '/';
+    if (d['enabled'] === false) issues.push(domainNotCarried(host, 'it is turned off in Dokploy'));
+    else if (path !== '/') issues.push(domainNotCarried(`${host}${path}`, 'Dokploy serves only this path of the host from the app'));
+    else out.push({ host, https: d['https'] === true, port: Number(d['port']) });
+  }
   return out;
 }
 
@@ -75,19 +92,21 @@ async function applicationItem(get: SourceGet, id: string): Promise<PlanService>
     const buildPack = BUILD_PACKS[buildType] ?? 'auto';
     if (buildPack === 'auto') issues.push({ level: 'unsupported', option: 'buildType', detail: `Build type "${buildType}" has no NineDeploy equivalent; the plan uses auto-detect.` });
     const dockerfile = str(app['dockerfile']);
-    const base_dir = str(app['customGitBuildPath']) ?? str(app['buildPath']);
+    const base_dir = str(app[BUILD_PATH[sourceType ?? ''] ?? 'buildPath']) ?? str(app['buildPath']);
     create = {
       ...base, repoUrl, branch,
       build: {
         buildPack,
         ...(base_dir ? { baseDir: base_dir } : {}),
         ...(buildPack === 'dockerfile' && dockerfile ? { dockerfilePath: dockerfile.replace(/^\.?\/+/, '') } : {}),
+        ...(buildPack === 'dockerfile' && str(app['dockerBuildStage']) ? { buildTarget: str(app['dockerBuildStage']) } : {}),
         ...(buildPack === 'static' && str(app['publishDirectory']) ? { outputDir: str(app['publishDirectory'])!.replace(/^\.?\/+/, '') } : {}),
       },
     };
     if (!repoUrl && sourceType !== 'gitea') issues.push({ level: 'manual', option: 'repository', detail: 'No repository in the source.' });
   }
-  const domains = list(app['domains']).map((d) => ({ host: str(d['host']) ?? '', https: d['https'] === true, port: Number(d['port']) })).filter((d) => d.host);
+  const domains = domainsOf(app['domains'], issues);
+  if (list(app['security']).length) issues.push(HTTP_AUTH_NOT_CARRIED);
   const port = domains.find((d) => Number.isInteger(d.port) && d.port > 0)?.port;
   if (port) create.port = port;
   const portsList = list(app['ports']);
@@ -125,7 +144,7 @@ async function composeItem(get: SourceGet, id: string): Promise<PlanService> {
     issues.push({ level: 'info', option: 'composePath', detail: `Compose file ${str(row['composePath']) ?? './docker-compose.yml'} in the repository.` });
   }
   if (str(row['composeType']) === 'stack') issues.push({ level: 'info', option: 'composeType', detail: 'A Swarm stack; NineDeploy runs it as a Compose stack unless you choose Swarm.' });
-  const domains = list(row['domains']).map((d) => planDomain(str(d['host']) ?? '', d['https'] === true)).filter((d) => d.host);
+  const domains = domainsOf(row['domains'], issues).map(({ host, https }) => planDomain(host, https));
   return { ref: id, name, kind: 'compose', create, domains, env: envNames(str(row['env'])), volumes: volumesOf(row['mounts']), issues };
 }
 

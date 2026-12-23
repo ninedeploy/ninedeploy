@@ -34,3 +34,13 @@ for(const mode of ['exited','missing','blank','oversized','unexpected'])it(`auto
   expect(stops).toBe(expected);
   expect(h.githubApi.mock.calls.filter(call=>call[2]==='DELETE')).toHaveLength(0);
 });
+
+it('removes an idle runner after its App was turned off, and keeps a busy one',async()=>{
+  await setRunnerConfig(db,app.id,{...GITHUB_RUNNER_DEFAULTS,enabled:false,serverId:9});
+  const stops=()=>h.agentOp.mock.calls.filter(call=>call[2]==='gha.runner.stop').length;
+  await sweepGithubRunners(db,log,CREATED+30*60_000);
+  expect(stops()).toBe(0);
+  h.githubApi.mockResolvedValue({status:200,data:{busy:false},headers:new Headers()});
+  await sweepGithubRunners(db,log,CREATED+30*60_000);
+  expect(stops()).toBe(1);
+});

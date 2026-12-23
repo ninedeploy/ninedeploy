@@ -160,3 +160,29 @@ describe('the observability route and plugin carry the traces exporter', () => {
     expect(audited.find((row) => row.action === 'observability.export_tested')?.meta).toMatchObject({ tracesOk: true, spans: 1 });
   });
 });
+
+describe('what a real deploy leaves in the tables', () => {
+  it('F2011: a deploy that succeeded is an OK span — it is `running`, then `superseded` — and so is a completed transfer', async () => {
+    const f = await setup();
+    await seedDeploy(f, { id: 51, status: 'running', transfer: { status: 'completed' } });
+    await seedDeploy(f, { id: 52, status: 'superseded' });
+    await seedDeploy(f, { id: 53, status: 'cancelled' });
+    const now = Math.floor(Date.now() / 1000);
+    const spans = otlpTraces(await finishedDeploySpans(f.db, now - 600, now)).resourceSpans[0]!.scopeSpans[0]!.spans;
+    const codes = spans.map((s) => [s.name, s.attributes.find((a) => a.key === 'deployment.id')!.value['doubleValue'], s.status.code]).sort((a, b) => Number(a[1]) - Number(b[1]));
+    expect(codes).toEqual([['deploy web', 51, 1], ['image transfer', 51, 1], ['deploy web', 52, 1], ['deploy web', 53, 2]]);
+  });
+
+  it('F2012: the stages and transfers that ended cycles before their deploy did are exported with it', async () => {
+    const f = await setup();
+    await seedDeploy(f, { id: 54, status: 'running', minutesAgo: 0, seconds: 600 });
+    const ago = (s: number) => new Date(Date.now() - s * 1000);
+    const { deploymentStages, imageTransfers } = await import('@ninedeploy/db');
+    await f.db.insert(deploymentStages).values({ deploymentId: 54, stage: 'BUILD', outcome: 'success', startedAt: ago(500), finishedAt: ago(300) });
+    await f.db.insert(imageTransfers).values({ deploymentId: 54, serviceId: 1, method: 'stream', status: 'completed', bytes: 1, imageRef: 'x', startedAt: ago(280), finishedAt: ago(200) });
+    const now = Math.floor(Date.now() / 1000);
+    const [deploy] = await finishedDeploySpans(f.db, now - 30, now);
+    expect(deploy!.stages.map((s) => s.stage)).toEqual(['BUILD']);
+    expect(deploy!.transfers).toHaveLength(1);
+  });
+});

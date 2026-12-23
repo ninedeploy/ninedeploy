@@ -293,8 +293,8 @@ describe('source maps (N15)', () => {
     const left = new Set((await db.select().from(serviceSourceMaps)).map((row) => row.release));
     expect(left.has('aaaaaaa1111111111111111111111111111111aa')).toBe(false);
     expect(left.size).toBe(2);
-    // No event names ccc…, so its maps go; the others have none either — all go.
-    expect(await lib.pruneSourceMaps(db, Date.now())).toBeGreaterThan(0);
+    // No event ever named them: past the retention, all go.
+    expect(await lib.pruneSourceMaps(db, Date.now() + 31 * 86_400_000)).toBeGreaterThan(0);
     expect(await db.select().from(serviceSourceMaps)).toHaveLength(0);
   });
 
@@ -342,5 +342,78 @@ describe('source maps (N15)', () => {
     } finally {
       await a.close();
     }
+  });
+});
+
+describe('source maps as bundlers write them', () => {
+  const at = (map: object, lineno: number, colno: number) =>
+    lib.applySourceMaps({ exception: { values: [{ stacktrace: { frames: [{ filename: 'a.js', function: 'f', lineno, colno }] } }] } }, new Map([['a.js', map]]))[0];
+
+  it('F2013: every field but the generated column is relative to the segment before it, across lines; the column restarts on each line', () => {
+    // Line 1: column 0 → a.ts:1, 8 → a.ts:2, 16 → a.ts:3 (name one). Line 2: column 0 → a.ts:4, 8 → b.ts:5 (name two).
+    const map = { version: 3, sources: ['a.ts', 'b.ts'], names: ['one', 'two'], mappings: 'AAAA,QACA,QACAA;AACA,QCCAC' };
+    expect([at(map, 1, 1), at(map, 1, 9), at(map, 1, 20), at(map, 2, 1), at(map, 2, 30)]).toEqual(['f — a.ts:1', 'f — a.ts:2', 'one — a.ts:3', 'f — a.ts:4', 'two — b.ts:5']);
+  });
+
+  it('F2014: a frame\'s column counts from 1, as V8 and the browsers report it; a map\'s from 0', () => {
+    const map = { version: 3, sources: ['a.ts'], names: [], mappings: 'AAAA,IACA' };
+    expect([at(map, 1, 4), at(map, 1, 5)]).toEqual(['f — a.ts:1', 'f — a.ts:2']);
+  });
+
+  const SHA = { a: 'a'.repeat(40), b: 'b'.repeat(40), two: '2'.repeat(40) };
+  const DAY = 86_400_000;
+  const releases = async () => (await db.select().from(serviceSourceMaps)).map((row) => row.release).sort();
+
+  it('F2015: maps no event names yet are kept for the retention, and maps an event names by its short SHA as long as the event', async () => {
+    await lib.storeSourceMaps(db, 5, SHA.a, [{ url: 'a.js', map: '{}' }]);
+    await lib.storeSourceMaps(db, 5, SHA.b, [{ url: 'a.js', map: '{}' }]);
+    expect(await lib.pruneSourceMaps(db)).toBe(0);
+    await lib.recordEvent(db, 5, event({ release: SHA.b.slice(0, 7) }), new Date(Date.now() + 20 * DAY));
+    expect(await lib.pruneSourceMaps(db, Date.now() + 31 * DAY)).toBe(1);
+    expect(await releases()).toEqual([SHA.b]);
+    expect(await lib.pruneSourceMaps(db, Date.now() + 51 * DAY)).toBe(1);
+  });
+
+  it('F2016: an upload takes the maps its limits allow, and one release past the service\'s budget is refused and stores nothing', async () => {
+    const a = await app();
+    try {
+      const upload = (count: number) => a.inject({
+        method: 'POST', url: `/services/5/source-maps?release=${SHA.a}`, headers: asUser(1),
+        payload: { entries: Array.from({ length: count }, (_, i) => ({ url: `${i}.js`, map: '"'.repeat(1024 * 1024) })) },
+      });
+      expect((await upload(8)).statusCode).toBe(200);
+      await db.delete(serviceSourceMaps);
+      const files = Array.from({ length: 9 }, (_, i) => ({ url: `${i}.js`, map: 'x'.repeat(1024 * 1024) }));
+      await expect(lib.storeSourceMaps(db, 5, SHA.a, files)).rejects.toMatchObject({ statusCode: 400 });
+      expect(await releases()).toEqual([]);
+    } finally {
+      await a.close();
+    }
+  });
+
+  it('F2018: a release that is no commit SHA matches no map by prefix', async () => {
+    await lib.storeSourceMaps(db, 5, SHA.two, [{ url: 'a.js', map: '{"version":3}' }]);
+    for (const release of ['2', '%', '222222']) expect((await lib.releaseMapsFor(db, 5, release)).size).toBe(0);
+    for (const release of ['2222222', SHA.two]) expect((await lib.releaseMapsFor(db, 5, release)).size).toBe(1);
+  });
+});
+
+describe('F2017: events of one issue that arrive together', () => {
+  it('are all counted: both requests read the issue before either writes it', async () => {
+    await lib.recordEvent(db, 5, event({ id: '1'.repeat(32) }));
+    const table = db.query.errorIssues;
+    const real = table.findFirst.bind(table);
+    let reads = 0;
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => { open = resolve; });
+    const spy = vi.spyOn(table, 'findFirst').mockImplementation((async (args: never) => {
+      const row = await real(args);
+      if (++reads === 2) open();
+      await gate;
+      return row;
+    }) as never);
+    await Promise.all(['2', '3'].map((id) => lib.recordEvent(db, 5, event({ id: id.repeat(32) }))));
+    spy.mockRestore();
+    expect((await db.select().from(errorIssues))[0]!.count).toBe(3);
   });
 });

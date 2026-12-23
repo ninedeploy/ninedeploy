@@ -9,6 +9,7 @@
  * userinfo removed before it enters the plan. Step 2 (`import apply`, in
  * commands/importApply.ts) takes values only from .env files the person passes.
  */
+import { multilineDotenvValue } from '@ninedeploy/schemas';
 import type { ImportPlan, PlanDomain, PlanIssue, PlanService, SourceKind } from '@ninedeploy/schemas';
 export type { ImportPlan, IssueLevel, PlanDatabase, PlanDomain, PlanEngine, PlanIssue, PlanRuntime, PlanService, ServiceCreateFields, SourceKind } from '@ninedeploy/schemas';
 
@@ -43,7 +44,8 @@ export function stripUserinfo(raw: string): string {
       u.password = '';
       return u.toString();
     } catch {
-      /* fall through to the textual rule */
+      // It does not parse (`ssh://user:secret@host:owner/repo`): the userinfo goes by the text, up to the last @ before the path.
+      return raw.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/\s]*@/i, '$1');
     }
   }
   // scp-style remotes: `git@host:owner/repo.git` (no password) stays as it is;
@@ -54,12 +56,15 @@ export function stripUserinfo(raw: string): string {
 /** `KEY=VALUE` lines (Dokploy's env blob) → names only. Comments and blanks skipped. */
 export function envNames(blob: string | null | undefined): Array<{ key: string }> {
   const out: Array<{ key: string }> = [];
-  for (const line of (blob ?? '').split(/\r?\n/)) {
-    const t = line.trim();
+  const lines = (blob ?? '').split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i]!.trim();
     if (!t || t.startsWith('#')) continue;
     const eq = t.indexOf('=');
     const key = (eq === -1 ? t : t.slice(0, eq)).replace(/^export\s+/, '').trim();
     if (/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(key)) out.push({ key });
+    // The lines inside a quoted value are part of a secret, not names.
+    if (eq !== -1) i = multilineDotenvValue(lines, i, t.slice(eq + 1))?.end ?? i;
   }
   return out;
 }
@@ -119,6 +124,12 @@ export function firstVolumeMount(volumes: PlanService['volumes'], issues: PlanIs
   }
   return named[0]?.mountPath;
 }
+
+/** The source asked for a password in front of the app: the route NineDeploy adds has none until a person sets it. */
+export const HTTP_AUTH_NOT_CARRIED: PlanIssue = { level: 'manual', option: 'httpAuth', detail: 'HTTP basic auth is on in the source and is not carried: set it on the domain in NineDeploy before the cutover, or the app is open to anyone.' };
+
+/** A domain the cutover would route differently than the source does: it stays out of the plan's domains, and is named here. */
+export const domainNotCarried = (what: string, why: string): PlanIssue => ({ level: 'manual', option: 'domain', detail: `${what}: ${why}. The plan leaves it out; add it by hand under Service → Domains if you need it.` });
 
 export const DATA_NOT_MOVED: PlanIssue = { level: 'manual', option: 'data', detail: 'Data is not moved by this step: create the database, then restore a dump into it (step 3).' };
 

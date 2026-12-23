@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { appendFileSync, closeSync, fstatSync, ftruncateSync, mkdirSync, openSync, readFileSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { and, asc, DrizzleQueryError, eq, inArray, lt, sql } from 'drizzle-orm';
+import { and, asc, DrizzleQueryError, eq, gt, inArray, lt, sql } from 'drizzle-orm';
 import { ciAttempts, ciJobs, ciRunners, type DB, envVars, type services } from '@ninedeploy/db';
 import { CI_RESERVED_ENV, type CiClaimResponse, type CiPipeline, ciPipeline } from '@ninedeploy/schemas';
 import { config } from '../config.js';
@@ -256,6 +256,16 @@ async function jobEnv(db: DB, job: Job): Promise<Record<string, string>> {
   return env;
 }
 
+/** The queued jobs, oldest first, read a page at a time: jobs no runner can take must not hide the ones behind them. */
+async function* queuedJobs(db: DB) {
+  for (let after = 0; ; ) {
+    const page = await db.query.ciJobs.findMany({ where: and(eq(ciJobs.status, 'queued'), gt(ciJobs.id, after)), orderBy: [asc(ciJobs.id)], limit: 50 });
+    yield* page;
+    if (page.length < 50) return;
+    after = page.at(-1)!.id;
+  }
+}
+
 /**
  * Offer the oldest queued job this runner can take. `running` is what the
  * runner reports; the panel's own count of its live attempts is used when
@@ -274,8 +284,7 @@ export async function claimJob(
     .where(and(eq(ciAttempts.runnerId, runner.id), eq(ciAttempts.status, 'running')));
   if (Math.max(reported.running, Number(live[0]?.n ?? 0)) >= runner.capacity) return null;
 
-  const queued = await db.query.ciJobs.findMany({ where: eq(ciJobs.status, 'queued'), orderBy: [asc(ciJobs.id)], limit: 50 });
-  for (const job of queued) {
+  for await (const job of queuedJobs(db)) {
     if (!labelsFit(job.labels, runner.labels)) continue;
     const won = await db
       .update(ciJobs)
@@ -548,8 +557,18 @@ export async function pruneCiJobs(db: DB, olderThanDays: number, now = Date.now(
   });
   if (old.length === 0) return 0;
   await db.delete(ciJobs).where(inArray(ciJobs.id, old.map((j) => j.id)));
-  for (const j of old) rmSync(path.join(config.paths.logsDir, 'ci', String(j.id)), { recursive: true, force: true });
+  removeCiLogs(old.map((j) => j.id));
   return old.length;
+}
+
+/** The CI jobs of a service: read before its row goes, whose cascade takes theirs. */
+export async function ciJobIds(db: DB, serviceId: number): Promise<number[]> {
+  return (await db.select({ id: ciJobs.id }).from(ciJobs).where(eq(ciJobs.serviceId, serviceId))).map((j) => j.id);
+}
+
+/** Remove the log files of CI jobs whose rows are gone. */
+export function removeCiLogs(jobIds: number[]): void {
+  for (const id of jobIds) rmSync(path.join(config.paths.logsDir, 'ci', String(id)), { recursive: true, force: true });
 }
 
 /** A repository to check out, or an uploaded source archive. Image-only services have neither. */

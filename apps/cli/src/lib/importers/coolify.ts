@@ -6,7 +6,7 @@
  * lists, which leave out KeyDB, Dragonfly, ClickHouse and SQLite.
  */
 import {
-  cpusToMilli, DATA_NOT_MOVED, domainsFrom, emptyPlan, firstVolumeMount, memToMb, stripUserinfo,
+  cpusToMilli, DATA_NOT_MOVED, domainNotCarried, domainsFrom, emptyPlan, firstVolumeMount, HTTP_AUTH_NOT_CARRIED, memToMb, stripUserinfo,
   type ImportPlan, type PlanDatabase, type PlanEngine, type PlanIssue, type PlanService, type SourceGet,
 } from './plan.js';
 
@@ -36,6 +36,22 @@ function repoUrlOf(app: Obj, issues: PlanIssue[]): string | undefined {
     return `https://github.com/${full}`;
   }
   return stripUserinfo(full);
+}
+
+/** Coolify's comma-separated `fqdn` as whole hosts; an entry with a path serves only that path, which the cutover would widen, so it is named instead. */
+function hostsOf(fqdn: string | undefined, issues: PlanIssue[]): PlanService['domains'] {
+  const whole = (fqdn ?? '').split(',').filter((entry) => {
+    const text = entry.trim();
+    let path = '/';
+    try {
+      path = new URL(/^[a-z]+:\/\//i.test(text) ? text : `http://${text}`).pathname;
+    } catch {
+      /* no host: domainsFrom leaves it out */
+    }
+    if (path !== '/') issues.push(domainNotCarried(text, 'Coolify serves only this path of the host from the app'));
+    return path === '/';
+  });
+  return domainsFrom(whole.join(','));
 }
 
 async function envKeys(get: SourceGet, path: string): Promise<Array<{ key: string }>> {
@@ -92,6 +108,7 @@ async function applicationItem(get: SourceGet, app: Obj): Promise<PlanService> {
         buildPack,
         baseDir: str(app['base_directory']) ?? '/',
         ...(buildPack === 'dockerfile' && dockerfile ? { dockerfilePath: dockerfile } : {}),
+        ...(buildPack === 'dockerfile' && str(app['dockerfile_target_build']) ? { buildTarget: str(app['dockerfile_target_build']) } : {}),
         ...(buildPack === 'static' && str(app['publish_directory']) ? { outputDir: str(app['publish_directory'])!.replace(/^\/+/, '') } : {}),
       },
     };
@@ -119,12 +136,14 @@ async function applicationItem(get: SourceGet, app: Obj): Promise<PlanService> {
   const cpu = cpusToMilli(str(app['limits_cpus']));
   if (cpu) create.cpuLimitMilli = cpu;
 
+  if (app['is_http_basic_auth_enabled'] === true) issues.push(HTTP_AUTH_NOT_CARRIED);
+
   const volumes = kind === 'compose' ? [] : await volumesOf(get, `/api/v1/applications/${ref}/storages`);
   const mount = kind === 'compose' ? undefined : firstVolumeMount(volumes, issues);
   if (mount) create.volumeMount = mount;
   return {
     ref, name, kind, create,
-    domains: domainsFrom(str(app['fqdn'])),
+    domains: hostsOf(str(app['fqdn']), issues),
     env: await envKeys(get, `/api/v1/applications/${ref}/envs`),
     volumes, issues,
   };
@@ -139,7 +158,7 @@ async function serviceStackItem(get: SourceGet, svc: Obj): Promise<PlanService> 
   const template = str(svc['service_type']);
   if (template) issues.push({ level: 'info', option: 'service_type', detail: `Coolify one-click template "${template}"; the NineDeploy Hub may have an equivalent.` });
   const detail = (await get(`/api/v1/services/${ref}`)) as Obj | null;
-  const domains = list(detail?.['applications']).flatMap((a) => domainsFrom(str(a['fqdn'])));
+  const domains = list(detail?.['applications']).flatMap((a) => hostsOf(str(a['fqdn']), issues));
   return { ref, name, kind: 'compose', create: { name, type: 'compose' }, domains, env: await envKeys(get, `/api/v1/services/${ref}/envs`), volumes: [], issues };
 }
 

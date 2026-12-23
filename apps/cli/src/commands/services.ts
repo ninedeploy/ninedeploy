@@ -3,6 +3,7 @@ import { formatPortMapping, type PortMapping, parsePortMapping, portMappingsProb
 import type { NineDeployClient } from '../client.js';
 import { c, error, fmtTime, header, info, kv, spinner, statusColor, success, table } from '../lib/format.js';
 import { prompt } from '../prompts.js';
+import { terminalSafe } from './logs.js';
 
 /** `ninedeploy services list` */
 export async function servicesList(client: NineDeployClient): Promise<void> {
@@ -23,6 +24,13 @@ export async function servicesList(client: NineDeployClient): Promise<void> {
     );
   });
 }
+
+/** A typed port: undefined when left empty, null when it is not one (it must not be dropped in silence). */
+const portOf = (raw: string): number | undefined | null => {
+  if (!raw) return undefined;
+  const n = Number(raw);
+  return /^\d+$/.test(raw) && n >= 1 && n <= 65535 ? n : null;
+};
 
 /** `ninedeploy services create` — interactive wizard */
 export async function servicesCreate(client: NineDeployClient): Promise<void> {
@@ -48,9 +56,11 @@ export async function servicesCreate(client: NineDeployClient): Promise<void> {
   }
 
   const portStr = await prompt('Port (optional)', '');
-  const port = portStr ? Number(portStr) : undefined;
+  const port = portOf(portStr);
+  if (port === null) return error('Port must be a number from 1 to 65535');
   const pubPortStr = await prompt('Direct host port (optional)', '');
-  const publishedPort = pubPortStr ? Number(pubPortStr) : undefined;
+  const publishedPort = portOf(pubPortStr);
+  if (publishedPort === null) return error('Direct host port must be a number from 1 to 65535');
   const volume = await prompt('Persistent volume path (optional)', '');
 
   console.log();
@@ -136,7 +146,7 @@ export async function servicesLogs(client: NineDeployClient, idStr: string, opts
     // An older panel ignores `tail` and sends 300 lines: keep the newest.
     const shown = lines.split('\n').filter((l) => l.trim() && (!needle || l.toLowerCase().includes(needle))).slice(-tail);
     if (shown.length === 0) { info(needle ? `No line contains "${opts.grep}".` : 'No logs yet.'); return; }
-    console.log(shown.map((l) => `  ${c.dim(l)}`).join('\n'));
+    console.log(shown.map((l) => `  ${c.dim(terminalSafe(l))}`).join('\n'));
   } catch (err) { error(err instanceof Error ? err.message : String(err)); }
 }
 

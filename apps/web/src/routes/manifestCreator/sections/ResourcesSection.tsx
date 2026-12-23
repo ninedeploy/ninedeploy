@@ -1,6 +1,7 @@
 import type { Resources } from '@ninedeploy/schemas';
 import { cn, Field, Input } from '../../../components/ui.js';
 import { useT } from '../../../lib/i18n.js';
+import { DraftInput } from '../DraftInput.js';
 
 /** One-click memory caps — covers the sizes most small services use. */
 const MEM_CHIPS = [256, 512, 1024, 2048] as const;
@@ -71,15 +72,17 @@ export function ResourcesSection({
         label={t('CPU limit (cores, hard cap)')}
         hint={t('Caps the container even without contention; 0.5 = half a core (maps to docker --cpus)')}
       >
-        <Input
+        <DraftInput<number>
           type="text"
           inputMode="decimal"
-          value={value?.cpuLimitMilli ? String(value.cpuLimitMilli / 1000) : ''}
+          value={value?.cpuLimitMilli}
           placeholder={t('e.g. 0.5')}
-          onChange={(e) => {
-            const n = e.target.value ? Number(e.target.value.replace(',', '.')) : undefined;
-            patch({ cpuLimitMilli: n != null && Number.isFinite(n) && n > 0 ? Math.round(n * 1000) : undefined });
+          format={(milli) => (milli ? String(milli / 1000) : '')}
+          parse={(text) => {
+            const n = Number(text.replace(',', '.'));
+            return Number.isFinite(n) && n > 0 ? Math.round(n * 1000) : undefined;
           }}
+          onValue={(cpuLimitMilli) => patch({ cpuLimitMilli })}
         />
       </Field>
       <Field

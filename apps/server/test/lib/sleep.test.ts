@@ -79,6 +79,14 @@ describe('sleepHoldReason', () => {
     expect(sleepHoldReason({ ...svc, runtimeId: 'web-10' }, ctx({ now: 19 * MIN }))).toBe('just started; the idle window begins now');
   });
 
+  it('time without traffic analytics is not idle time: the window begins again when they are back', async () => {
+    const svc = await row();
+    sleepHoldReason(svc, ctx({ now: 0 }));
+    sleepHoldReason(svc, ctx({ now: 5 * MIN, analyticsOn: false }));
+    expect(sleepHoldReason(svc, ctx({ now: 60 * MIN }))).toBe('just started; the idle window begins now');
+    expect(sleepHoldReason(svc, ctx({ now: 70 * MIN }))).toBeNull();
+  });
+
   it('names every other reason', async () => {
     const svc = await row();
     expect(sleepHoldReason({ ...svc, sleepAfterMinutes: null }, ctx())).toBe('not set or already asleep');
@@ -158,6 +166,25 @@ describe('wakeService', () => {
     release();
     expect(await Promise.all([a, b])).toEqual([true, true]);
     expect(deps.docker).toHaveBeenCalledTimes(1);
+  });
+
+  it('a request during the stop wakes the service after it, so the containers end up running', async () => {
+    await db.update(services).set({ asleepAt: null });
+    const up = new Set(['web-9', 'web-9-r2']);
+    let release!: () => void;
+    const drain = new Promise<void>((resolve) => { release = resolve; });
+    const { deps } = fakeDeps({
+      docker: async (args) => { for (const n of args.filter((a) => a.startsWith('web-'))) if (args[0] === 'start') up.add(n); else up.delete(n); },
+      sleep: () => drain,
+    });
+    const sleeping = putToSleep(deps, await row());
+    await vi.waitFor(async () => expect((await row()).asleepAt).not.toBeNull());
+    const waking = wakeService(deps, await row(), 'request');
+    release();
+    expect(await sleeping).toBe(true);
+    expect(await waking).toBe(true);
+    expect((await row()).asleepAt).toBeNull();
+    expect([...up].sort()).toEqual(['web-9', 'web-9-r2']);
   });
 
   it('uses the service healthcheck timeout', async () => {

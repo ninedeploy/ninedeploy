@@ -120,7 +120,7 @@ describe('remote MCP over Streamable HTTP (R4)', () => {
     expect(await toolNames(MEMBER)).toContain('deploy_service');
     const refused = JSON.parse((await rpc(MEMBER, call('deploy_service', { serviceId: 9 }))).body).result;
     expect(refused.isError).toBe(true);
-    expect(refused.content[0].text).toContain('403');
+    expect(refused.content[0].text).toContain('Forbidden');
     expect(deploys).toEqual([]);
   });
 

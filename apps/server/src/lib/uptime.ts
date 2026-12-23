@@ -213,8 +213,17 @@ export function formatDuration(ms: number): string {
  * — on a transition — the `alert.monitor_down` / `alert.monitor_up` audit
  * event, which the notifier delivers to channels whose filter matches
  * (`alert.` or the action) and to a service's `alert` subscriptions.
+ *
+ * `monitor` is the row the probe was started from. The state is judged by the
+ * row as it is now: a monitor paused, resumed or pointed elsewhere meanwhile
+ * takes nothing from that probe, and of two checks that end together only one
+ * makes the transition.
  */
 export async function recordCheck(db: DB, monitor: UptimeMonitorRow, result: ProbeResult, at: Date = new Date()): Promise<UptimeMonitorRow> {
+  const read = () => db.query.uptimeMonitors.findFirst({ where: eq(uptimeMonitors.id, monitor.id) });
+  let live = await read();
+  if (!live) return monitor;
+  if (live.enabled !== monitor.enabled || live.kind !== monitor.kind || live.target !== monitor.target) return live;
   await db.insert(uptimeChecks).values({
     monitorId: monitor.id,
     ok: result.ok,
@@ -234,30 +243,41 @@ export async function recordCheck(db: DB, monitor: UptimeMonitorRow, result: Pro
         responseMsSum: sql`${uptimeDaily.responseMsSum} + ${result.ok ? (result.responseMs ?? 0) : 0}`,
       },
     });
-  const next = nextMonitorState(monitor, result.ok);
-  const changed = next.status !== monitor.status;
-  const [row] = await db
-    .update(uptimeMonitors)
-    .set({
-      status: next.status,
-      consecutiveFailures: next.consecutiveFailures,
-      lastCheckedAt: at,
-      lastResponseMs: result.responseMs,
-      lastStatusCode: result.statusCode,
-      lastError: result.error,
-      ...(result.certExpiresAt ? { certExpiresAt: result.certExpiresAt } : {}),
-      ...(changed ? { statusSince: at } : {}),
-    })
-    .where(eq(uptimeMonitors.id, monitor.id))
-    .returning();
-  const meta = { monitorId: monitor.id, ...(monitor.serviceId != null ? { serviceId: monitor.serviceId } : {}) };
-  if (next.transition === 'down') {
-    void audit(db, null, 'alert.monitor_down', `${monitor.name} #${monitor.id}: ${result.error ?? 'check failed'}`, meta);
-  } else if (next.transition === 'up') {
-    const since = monitor.statusSince ? at.getTime() - monitor.statusSince.getTime() : null;
-    void audit(db, null, 'alert.monitor_up', `${monitor.name} #${monitor.id}${since != null ? ` is up again after ${formatDuration(since)}` : ' is up again'}`, meta);
+  for (let tries = 0; tries < 10; tries++) {
+    const next = nextMonitorState(live, result.ok);
+    const changed = next.status !== live.status;
+    const [row]: UptimeMonitorRow[] = await db
+      .update(uptimeMonitors)
+      .set({
+        status: next.status,
+        consecutiveFailures: next.consecutiveFailures,
+        lastCheckedAt: at,
+        lastResponseMs: result.responseMs,
+        lastStatusCode: result.statusCode,
+        lastError: result.error,
+        ...(result.certExpiresAt ? { certExpiresAt: result.certExpiresAt } : {}),
+        ...(changed ? { statusSince: at } : {}),
+      })
+      .where(and(eq(uptimeMonitors.id, live.id), eq(uptimeMonitors.status, live.status), eq(uptimeMonitors.consecutiveFailures, live.consecutiveFailures),
+        eq(uptimeMonitors.enabled, live.enabled), eq(uptimeMonitors.kind, live.kind), eq(uptimeMonitors.target, live.target)))
+      .returning();
+    if (!row) {
+      // Something moved the row since it was read: judge the result against what it is now.
+      live = await read();
+      if (!live) return monitor;
+      if (live.enabled !== monitor.enabled || live.kind !== monitor.kind || live.target !== monitor.target) return live;
+      continue;
+    }
+    const meta = { monitorId: live.id, ...(live.serviceId != null ? { serviceId: live.serviceId } : {}) };
+    if (next.transition === 'down') {
+      void audit(db, null, 'alert.monitor_down', `${live.name} #${live.id}: ${result.error ?? 'check failed'}`, meta);
+    } else if (next.transition === 'up') {
+      const since = live.statusSince ? at.getTime() - live.statusSince.getTime() : null;
+      void audit(db, null, 'alert.monitor_up', `${live.name} #${live.id}${since != null ? ` is up again after ${formatDuration(since)}` : ' is up again'}`, meta);
+    }
+    return row;
   }
-  return row ?? monitor;
+  return live;
 }
 
 /** Whether a monitor is due at `nowMs`. */
@@ -313,7 +333,7 @@ export async function monitorUptimes(
 export async function pruneUptime(db: DB, now: number = Date.now(), batch = 5000): Promise<{ checks: number; daily: number }> {
   const cutoff = Math.floor(now / 1000) - UPTIME_CHECK_RETENTION_DAYS * 86_400;
   let checks = 0;
-  for (;;) {
+  for (let tries = 0; tries < 10; tries++) {
     const res = (await db.run(
       sql`DELETE FROM uptime_checks WHERE id IN (SELECT id FROM uptime_checks WHERE ts < ${cutoff} LIMIT ${batch})`,
     )) as unknown as { rowsAffected?: number };

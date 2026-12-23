@@ -379,13 +379,15 @@ describe('a standby of a database on a node', () => {
       'facts standby', 'sql standby.replayState@standby',
       `rule ${PRIMARY}`, `pull ${IMAGE}`, `env ${STANDBY}: PGPASSWORD,POSTGRES_DB,POSTGRES_PASSWORD,POSTGRES_USER`,
       `run ${STANDBY} [${SB_VOLUME}>${DATA_MOUNT} ${ARCHIVE}>/nd-wal-archive] on nd-dbnet-orders streaming`, 'sql standby.ping@standby',
+      // Synchronous replication is off: the primary is asked whether its commits still wait for this standby.
+      'sql standby.syncState@database',
     ]);
     expect(await standbyRow(s.id)).toMatchObject({ status: 'ready', streaming: false });
     expect(logs).toContain('Standby nd-db-orders-standby is started again, streaming from the primary.');
     // The next pass finds it streaming; the rule is already in the primary's file.
     h.trace.length = 0;
     await standbyTick(db, log);
-    expect(h.trace).toEqual(['facts standby', 'sql standby.replayState@standby']);
+    expect(h.trace).toEqual(['facts standby', 'sql standby.replayState@standby', 'sql standby.syncState@database']);
     expect(await standbyRow(s.id)).toMatchObject({ status: 'ready', streaming: true });
     expect((await standbyStatus(db, await rowOf(d.id))).streamingRefusal).toBeNull();
   });
@@ -525,10 +527,10 @@ describe('a standby of a database on a node', () => {
     await until(async () => expect((await standbyRow(s.id)).status).toBe('promoted'));
     await until(async () => expect((await standbyRow(s.id)).phase).toBeNull());
     // Three looks (the lag of the standby, then the primary asked and looked at), then the promotion.
-    expect(h.trace.slice(0, 15)).toEqual([
-      'facts standby', 'sql standby.replayState@standby', 'sql standby.currentLsn@database', 'facts database',
-      'facts standby', 'sql standby.replayState@standby', 'sql standby.currentLsn@database', 'facts database',
-      'facts standby', 'sql standby.replayState@standby', 'sql standby.currentLsn@database', 'facts database',
+    expect(h.trace.slice(0, 18)).toEqual([
+      'facts standby', 'sql standby.replayState@standby', 'sql standby.syncState@database', 'sql standby.currentLsn@database', 'facts database',
+      'facts standby', 'sql standby.replayState@standby', 'sql standby.syncState@database', 'sql standby.currentLsn@database', 'facts database',
+      'facts standby', 'sql standby.replayState@standby', 'sql standby.syncState@database', 'sql standby.currentLsn@database', 'facts database',
       'sql standby.replayState@standby', 'facts database', `stop ${PRIMARY}`,
     ]);
     expect(await standbyRow(s.id)).toMatchObject({ status: 'promoted', failoverReason: 'The primary did not answer: its container is restarting.', previousVolume: DATA });

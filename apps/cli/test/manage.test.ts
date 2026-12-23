@@ -13,12 +13,13 @@ vi.mock('../src/prompts.js', () => ({ prompt: h.prompt }));
 
 const sys = vi.hoisted(() => ({
   writeFileSync: vi.fn(),
+  chmodSync: vi.fn(),
   readFileSync: vi.fn(() => Buffer.from('bundle')),
   fetch: vi.fn(),
   WebSocket: vi.fn(),
   config: { baseUrl: 'http://srv.test', token: 'tok' } as { baseUrl: string; token?: string; refreshToken?: string },
 }));
-vi.mock('node:fs', () => ({ writeFileSync: sys.writeFileSync, readFileSync: sys.readFileSync }));
+vi.mock('node:fs', () => ({ writeFileSync: sys.writeFileSync, chmodSync: sys.chmodSync, readFileSync: sys.readFileSync }));
 vi.mock('../src/config.js', () => ({
   loadConfig: () => sys.config,
   saveConfig: (next: typeof sys.config) => { sys.config = next; },

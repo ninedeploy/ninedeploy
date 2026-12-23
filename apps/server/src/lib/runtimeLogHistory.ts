@@ -92,6 +92,22 @@ export function keepsRuntimeLogHistory(svc: LogSource): boolean {
 }
 
 /**
+ * The last lines of a runtime: RUNTIME_HISTORY_LINES of them or, when so many
+ * are past the read's byte bound (`capture` answers nothing then), ten times
+ * fewer until they fit. A generation that prints long lines keeps its newest
+ * ones instead of none. Told by its name: the error crosses modules.
+ */
+async function readLastLines(read: (tail: number) => Promise<string>): Promise<{ text: string; tail: number }> {
+  for (let tail = RUNTIME_HISTORY_LINES; ; tail = Math.floor(tail / 10)) {
+    try {
+      return { text: await read(tail), tail };
+    } catch (err) {
+      if (!(err instanceof Error) || err.name !== 'ExecOutputTooLargeError' || tail < 10) throw err;
+    }
+  }
+}
+
+/**
  * Keep the last lines of a generation's runtime logs, just before it is
  * removed. A Docker container's name says its deployment; a Swarm service or
  * a Compose project keeps its name across generations, so the builder passes
@@ -121,15 +137,17 @@ export async function keepRuntimeLogHistory(
     const dir = config.paths.logsDir;
     if (!path.isAbsolute(dir)) return { kept: false, reason: 'unreadable' };
     // A Swarm read asks every node for every task's lines: a deploy must not wait long on one.
-    const all = opts?.timeoutMs === undefined
-      ? await readRuntimeLogsOf(db, svc, runtimeId, RUNTIME_HISTORY_LINES)
-      : await readRuntimeLogsOf(db, svc, runtimeId, RUNTIME_HISTORY_LINES, { timeoutMs: opts.timeoutMs });
+    const { text: all, tail } = await readLastLines((n) => opts?.timeoutMs === undefined
+      ? readRuntimeLogsOf(db, svc, runtimeId, n)
+      : readRuntimeLogsOf(db, svc, runtimeId, n, { timeoutMs: opts.timeoutMs }));
     if (all.trim().length === 0) return { kept: false, reason: 'nothing-to-read' };
     const lines = all.split('\n');
     if (lines[lines.length - 1] === '') lines.pop(); // the output ends with a newline; an empty line inside stays
     const { text } = tailBytes(lines.join('\n'), RUNTIME_HISTORY_MAX_BYTES);
     const kept = text.split('\n');
-    const head = kept.length === lines.length ? '' : `… ${lines.length - kept.length} earlier lines of this deployment's log were not kept (the last ${kept.length} are)\n`;
+    const head = tail < RUNTIME_HISTORY_LINES
+      ? `… earlier lines of this deployment's log were not kept (the last ${kept.length} are)\n`
+      : kept.length === lines.length ? '' : `… ${lines.length - kept.length} earlier lines of this deployment's log were not kept (the last ${kept.length} are)\n`;
     writeFileSync(runtimeHistoryFile(deploymentId, dir), head + text + '\n');
     await trimRuntimeLogHistory(db, svc.id);
     return { kept: true, deploymentId, lines: kept.length, omittedLines: lines.length - kept.length };

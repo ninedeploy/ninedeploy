@@ -300,28 +300,53 @@ export async function persistDataset(engine: string, container: string, password
 export interface PersistenceAsks {
   /** `INFO persistence`; null while the server does not answer. */
   persistence(): Promise<Record<string, string> | null>;
-  /** `BGSAVE`; null while the server does not answer. */
+  /** `BGSAVE`; null while the server does not answer, and a throw with its words when it refuses. */
   save(): Promise<string | null>;
 }
 
-/** {@link persistDataset}'s work, for either host's asks: `BGSAVE`, then the wait for the save to end well and nothing to have changed since. */
+/** The refusal of a `BGSAVE` while another save runs (one of the server's own save points). */
+export const saveIsRunning = (err: unknown): boolean => err instanceof Error && /save already in progress/i.test(err.message);
+
+/**
+ * {@link persistDataset}'s work, for either host's asks: `BGSAVE`, then the
+ * wait for the save to end well and nothing to have changed since. A save that
+ * was running already is waited for; it may have begun before the last writes,
+ * so this one follows unless it left nothing out.
+ */
 export async function persistWith(asks: PersistenceAsks, wait: (ms: number) => Promise<void> = (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)), timeoutMs = PERSIST_TIMEOUT_MS): Promise<void> {
   const persistence = async () => {
     const info = await asks.persistence();
     if (!info) throw new Error('The server does not answer; its dataset cannot be saved.');
     return info;
   };
-  const before = await persistence();
-  const started = await asks.save();
-  // A save already running is the same work: it is waited for.
-  if (started === null) throw new Error('The server does not answer; its dataset cannot be saved.');
+  /** Whether the save that runs from here is this one: false while another was running already. */
+  const begin = async (): Promise<boolean> => {
+    let started: string | null;
+    try {
+      started = await asks.save();
+    } catch (err) {
+      if (saveIsRunning(err)) return false;
+      throw err;
+    }
+    if (started === null) throw new Error('The server does not answer; its dataset cannot be saved.');
+    return true;
+  };
+  let before = await persistence();
+  let own = await begin();
   for (let poll = 0; poll * PERSIST_POLL_MS <= timeoutMs; poll++) {
     if (poll > 0) await wait(PERSIST_POLL_MS);
     const info = await persistence();
-    const saved = info['rdb_bgsave_in_progress'] === '0' && info['rdb_changes_since_last_save'] === '0';
-    const dated = info['rdb_bgsave_in_progress'] === '0' && info['rdb_last_save_time'] !== before['rdb_last_save_time'];
-    if (info['rdb_last_bgsave_status'] === 'err') throw new Error('The server could not save its dataset: its last background save failed');
-    if (saved || dated) return;
+    // Until a save ends, the status and the time are those of the one before it.
+    if (info['rdb_bgsave_in_progress'] !== '0') continue;
+    const failed = info['rdb_last_bgsave_status'] === 'err';
+    if (!own) {
+      if (!failed && info['rdb_changes_since_last_save'] === '0') return;
+      before = info;
+      own = await begin();
+      continue;
+    }
+    if (failed) throw new Error('The server could not save its dataset: its last background save failed');
+    if (info['rdb_changes_since_last_save'] === '0' || info['rdb_last_save_time'] !== before['rdb_last_save_time']) return;
   }
   throw new Error(`The server did not save its dataset within ${Math.round(timeoutMs / 1000)} seconds`);
 }

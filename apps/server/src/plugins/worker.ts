@@ -13,6 +13,7 @@ import { holdForRunnerCiIfNeeded, settleRunnerCiGates } from '../lib/ciDeployGat
 import { anyDeployFreeze, freezeHolding, freezeLogLine } from '../lib/deployFreeze.js';
 import { AGENT_LONG_OP_TIMEOUT_MS } from '../lib/agentClient.js';
 import { createBuildSlots } from '../engine/buildSlots.js';
+import { noDataCopyRunning } from '../lib/serviceMoveHold.js';
 import { deployHold, deployHoldLine, limitedWorkspaces, serviceHasDeployRoom, workspaceSeats } from '../lib/workspaceLimits.js';
 
 /**
@@ -463,7 +464,7 @@ export default fp(
         })
         .from(deployments)
         .innerJoin(services, eq(services.id, deployments.serviceId))
-        .where(and(eq(deployments.status, 'queued'), notInArray(deployments.serviceId, buildingServices), noPendingNodeStopHandoff, sql`NOT EXISTS (
+        .where(and(eq(deployments.status, 'queued'), notInArray(deployments.serviceId, buildingServices), noPendingNodeStopHandoff, noDataCopyRunning, sql`NOT EXISTS (
           SELECT 1 FROM primary_transitions AS recovery WHERE recovery.service_id = ${deployments.serviceId} UNION ALL SELECT 1 FROM swarm_transitions AS swarm_recovery WHERE swarm_recovery.service_id = ${deployments.serviceId}
         )`))
         .orderBy(asc(deployments.createdAt));
@@ -594,6 +595,7 @@ export default fp(
               eq(deployments.id, queued.id),
               eq(deployments.status, 'queued'),
               noPendingNodeStopHandoff,
+              noDataCopyRunning,
               sql`NOT EXISTS (SELECT 1 FROM primary_transitions AS recovery WHERE recovery.service_id = ${deployments.serviceId} UNION ALL SELECT 1 FROM swarm_transitions AS swarm_recovery WHERE swarm_recovery.service_id = ${deployments.serviceId})`,
               // Selection and update are separate statements. Re-check the
               // service invariant inside the atomic write so two slots that

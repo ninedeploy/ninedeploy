@@ -330,6 +330,7 @@ const READERS: Record<string, { branch: true } | { exempt: string }> = {
   'engine/logShipper.ts': { branch: true },
   'engine/proxy.ts': { exempt: 'renders runtimeId:port — the Swarm VIP resolves on the overlay Traefik joined, so no change is needed (design §7.4 step 7)' },
   'engine/types.ts': { exempt: 'types only' },
+  'lib/domainVerification.ts': { exempt: 'asks only whether the other domain\'s service was deployed at all, as the router does; it never uses the id' },
   'lib/imageScan.ts': { exempt: 'scans only docker services on the panel host that are not on Swarm (scannableOnPanel)' },
   'modules/imageScans.ts': { exempt: 'refuses a Swarm service (scannableOnPanel) before it reads its runtime' },
   'lib/restartLimit.ts': { exempt: 'skips a Swarm service (orchestrator swarm) before it reads its runtime' },

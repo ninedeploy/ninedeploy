@@ -31,6 +31,7 @@ const serviceFields = z.object({
     dockerfilePath: z.string().optional(),
     outputDir: z.string().optional(),
     startCmd: z.string().optional(),
+    buildTarget: z.string().optional(),
   }).optional(),
 });
 

@@ -11,6 +11,7 @@
  */
 import type { Database } from '@ninedeploy/db';
 import { decrypt } from '../lib/crypto.js';
+import { confirmsMissingContainer } from '../lib/dockerContainerAbsence.js';
 import { ensureDockerImage } from '../lib/dockerPull.js';
 import { capture, run } from '../lib/exec.js';
 import { writeSecretFile } from '../lib/secretFile.js';
@@ -237,11 +238,15 @@ async function sqlOnPrimary(d: Database, statement: StandbyStatement): Promise<v
 /**
  * Stop and remove the standby's container; its volume stays. A clean stop,
  * because the volume is started again under the primary's name after a
- * promotion. `-v` removes only anonymous volumes.
+ * promotion. `-v` removes only anonymous volumes. A container that is still
+ * there afterwards is a failure: its volume must not run under two names.
  */
 export async function stopAndRemoveStandby(container: string, log: (line: string) => void): Promise<void> {
   await run('docker', ['stop', '--time', '120', container], {}, log).catch(() => undefined);
-  await run('docker', ['rm', '-f', '-v', container], {}, () => undefined).catch(() => undefined);
+  const said: string[] = [];
+  await run('docker', ['rm', '-f', '-v', container], {}, (line) => said.push(line)).catch((err: unknown) => {
+    if (!confirmsMissingContainer(said, container)) throw err;
+  });
 }
 
 /** Stop and remove the primary's container; its volume stays. A clean stop first: the shutdown archives the last segment. */

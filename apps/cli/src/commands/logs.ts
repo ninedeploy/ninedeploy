@@ -48,9 +48,9 @@ export async function logsSearch(
   const limit = opts.limit ? num(opts.limit, 'Usage: --limit <N>') : undefined;
   const drainId = opts.drain ? num(opts.drain, 'Usage: --drain <id>') : undefined;
   const serviceId = opts.service ? num(opts.service, 'Usage: --service <id>') : undefined;
-  const result = await spinner('Searching logs', () =>
-    client.logDrains.search({ query, serviceId, sinceMinutes, limit, drainId }),
-  );
+  const search = () => client.logDrains.search({ query, serviceId, sinceMinutes, limit, drainId });
+  // No progress line with `--json`: stdout stays parseable.
+  const result = await (opts.json ? search() : spinner('Searching logs', search));
   if (opts.json) {
     console.log(JSON.stringify(result, null, 2));
     return;
@@ -82,8 +82,8 @@ function parseSinceMinutes(input: string): number {
   }
   const n = Number(m[1]);
   switch (m[2]) {
-    case 's': return Math.max(1, Math.ceil(n / 60));
-    case 'm': return n;
+    case 's': return Math.min(7 * 24 * 60, Math.max(1, Math.ceil(n / 60)));
+    case 'm': return Math.min(7 * 24 * 60, n);
     case 'h': return Math.min(7 * 24 * 60, n * 60);
     case 'd': return Math.min(7 * 24 * 60, n * 24 * 60);
     default: return 15;

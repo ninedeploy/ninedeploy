@@ -122,6 +122,8 @@ export async function runVolumeImportJob(
       try {
         await deps.backupVolume(row.volumeName, file, log);
       } catch (err) {
+        // What a failed snapshot leaves is a partial, unencrypted archive.
+        await rm(file, { force: true }).catch(() => undefined);
         await db.update(backups).set({ status: 'failed' }).where(eq(backups.id, b!.id));
         throw new Error(`the snapshot before the import failed, so the volume was not touched: ${err instanceof Error ? err.message : String(err)}`);
       }

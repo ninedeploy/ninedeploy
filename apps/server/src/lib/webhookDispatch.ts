@@ -1,5 +1,5 @@
 import { removePreviewDatabaseCopies } from './previewDatabases.js';
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull } from 'drizzle-orm';
 import {
   buildConfigs,
   deployments,
@@ -15,7 +15,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { gitBranch, gitRepoUrl } from '@ninedeploy/schemas';
 import { matchesAny, parseWatchPaths } from './glob.js';
 import { isUniqueViolation, notFound } from './errors.js';
-import type { Provider, PullRequestEvent, PushEvent } from './webhooks.js';
+import { COMMIT_LIST_CAP, type Provider, type PullRequestEvent, type PushEvent } from './webhooks.js';
 import { assertMayDeployStoredService } from './hostPrivilege.js';
 import { isOperator } from './resourceAccess.js';
 import { dockerBuilder } from '../engine/builders/docker.js';
@@ -28,6 +28,7 @@ import { getServiceTags, replaceServiceTags } from '../modules/serviceTags.js';
 import { DEFAULT_PREVIEW_DOMAIN_PATTERN, previewHostSkipReason, renderPreviewHost } from './previewDomain.js';
 import { ownZoneClaimRefusal } from './domainVerification.js';
 import { previewDestroyedFeedback } from './githubFeedback.js';
+import { ciJobIds, removeCiLogs } from './ci.js';
 import { runCiOnPush } from './ciDeployGate.js';
 
 /**
@@ -46,9 +47,6 @@ import { runCiOnPush } from './ciDeployGate.js';
 /** A receiver's JSON answer. */
 export type DispatchResult = Record<string, unknown>;
 
-/** GitHub caps the push payload's `commits` array at this size; a list at the
- *  cap may be truncated, so watch-path filtering fails open (see below). */
-const COMMIT_LIST_CAP = 20;
 
 async function stopRuntimeFor(service: { runtimeId: string | null; type: string }) {
   if (!service.runtimeId) return;
@@ -128,8 +126,10 @@ export async function destroyPreviewService(
   } catch (err) {
     log.warn({ err, serviceId: preview.id }, 'could not remove the preview database copies; housekeeping sweeps them');
   }
+  const ciJobs = await ciJobIds(db, preview.id).catch(() => []);
   await db.delete(services).where(eq(services.id, preview.id));
   for (const row of previewLogs) deleteLog(row.id);
+  removeCiLogs(ciJobs);
   try {
     await writeDynamicConfig(db);
   } catch {
@@ -184,10 +184,6 @@ export async function handlePullRequest(
   /** The GitHub App knows a fork by repository id, which a look-alike URL cannot fake. */
   opts: { fromFork?: boolean } = {},
 ): Promise<DispatchResult> {
-  if (!parent.previewDeploymentsEnabled) {
-    return { ok: 'skipped', reason: 'preview_deployments_disabled' };
-  }
-
   const existingPreview = await db.query.services.findFirst({
     where: and(
       eq(services.previewParentServiceId, parent.id),
@@ -201,6 +197,11 @@ export async function handlePullRequest(
     }
     await destroyPreviewService(db, log, existingPreview);
     return { ok: true, action: 'preview_destroyed', prNumber: pr.prNumber, serviceId: existingPreview.id };
+  }
+
+  // After the close above: a preview made while they were on still goes with its PR.
+  if (!parent.previewDeploymentsEnabled) {
+    return { ok: 'skipped', reason: 'preview_deployments_disabled' };
   }
 
   // A verified webhook only proves that the provider sent the event; it
@@ -328,7 +329,7 @@ export async function handlePullRequest(
     // write a second build config. It only refreshes the preview, exactly as
     // a redelivery that sees the preview does.
     if (!created && targetService) {
-      await db.update(services).set({ branch: branch.data, commitSha: pr.sha }).where(eq(services.id, targetService.id));
+      await db.update(services).set({ branch: branch.data, commitSha: pr.sha, repoUrl: previewRepoUrl }).where(eq(services.id, targetService.id));
     }
 
     // Copy parent build config
@@ -436,7 +437,7 @@ export async function handlePullRequest(
       }
     }
   } else {
-    await db.update(services).set({ branch: branch.data, commitSha: pr.sha }).where(eq(services.id, targetService.id));
+    await db.update(services).set({ branch: branch.data, commitSha: pr.sha, repoUrl: previewRepoUrl }).where(eq(services.id, targetService.id));
   }
 
   if (!targetService) return { ok: 'error', reason: 'failed_to_create_preview' };
@@ -465,6 +466,22 @@ export async function handlePullRequest(
     ...(secretsNotInherited > 0 ? { secretsNotInheritedFromParent: secretsNotInherited } : {}),
     ...(previewDomainSkipped ? { previewDomainSkipped } : {}),
   };
+}
+
+/**
+ * Whether `running` is about to be replaced: a newer deploy of the service is
+ * under way. The branch was put back to this commit then, and skipping the push
+ * as a duplicate would leave the newer commit running. `own` is the deploy of
+ * the push itself.
+ */
+export async function replacedByActive(db: DB, serviceId: number, running: { id: number; status: string }, own?: number): Promise<boolean> {
+  if (running.status !== 'running') return false;
+  const newer = await db.query.deployments.findMany({
+    where: and(eq(deployments.serviceId, serviceId), gt(deployments.id, running.id),
+      inArray(deployments.status, ['queued', 'building', 'deploying', 'awaiting_approval', 'awaiting_ci'])),
+    columns: { id: true, status: true },
+  });
+  return newer.some((d) => d.id !== own && d.id > running.id && d.status !== 'running');
 }
 
 /**
@@ -521,7 +538,7 @@ export async function handlePush(
         inArray(deployments.status, ['queued', 'building', 'deploying', 'running', 'awaiting_approval', 'awaiting_ci']),
       ),
     });
-    if (existing) return { ok: 'skipped', reason: 'duplicate', deploymentId: existing.id };
+    if (existing && !(await replacedByActive(db, serviceId, existing))) return { ok: 'skipped', reason: 'duplicate', deploymentId: existing.id };
   }
 
   const [dep] = await db
@@ -546,7 +563,10 @@ export async function handlePush(
         inArray(deployments.status, ['queued', 'building', 'deploying', 'running', 'awaiting_approval', 'awaiting_ci']),
       ),
     });
-    const other = dups.filter((d) => d.id !== dep.id).sort((a, b) => a.id - b.id)[0];
+    const rivals = dups.filter((d) => d.id !== dep.id);
+    const standing: typeof rivals = [];
+    for (const d of rivals) if (!(await replacedByActive(db, serviceId, d, dep.id))) standing.push(d);
+    const other = standing.sort((a, b) => a.id - b.id)[0];
     // Keep the lowest id (both racers converge on the same winner).
     if (other && other.id < dep.id) {
       await db.delete(deployments).where(eq(deployments.id, dep.id));

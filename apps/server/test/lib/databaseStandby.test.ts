@@ -1466,6 +1466,77 @@ describe('after a promotion of an armed standby', () => {
     expect(await settled(finalizeStandby(db, await database(d.id), 7, () => undefined, deps))).toEqual([409, 'conflict', 'There is no promoted standby to finalize.']);
   });
 
+  it('F2019: a base backup that fails after the promotion is taken again by the pass, and the standby is built then', async () => {
+    let failures = 2;
+    const { deps, calls, w } = world();
+    const { d, standbyId } = await armed(deps);
+    deps.baseBackup = async () => {
+      calls.push('base-backup');
+      if (failures-- > 0) throw new Error('no space left on device');
+      return BASE;
+    };
+    await promoteStandby(db, d, { handover: 'planned' }, 7, () => undefined, deps);
+    await until(async () => expect(await standbyRow(standbyId)).toMatchObject({ status: 'promoted', phase: 'backup', error: 'no space left on device' }));
+    const starts = calls.filter((c) => c.startsWith('start nd-db')).length;
+    const taken = () => calls.filter((c) => c === 'base-backup').length;
+    // The next pass tries again at once, and fails; the passes of the next ten minutes leave it alone.
+    const before = taken();
+    await standbyTick(db, () => undefined, deps);
+    await until(async () => expect(taken()).toBe(before + 1));
+    await until(async () => expect((await standbyRow(standbyId)).error).toBe('no space left on device'));
+    w.clock += 5 * 60_000;
+    await standbyTick(db, () => undefined, deps);
+    expect(taken()).toBe(before + 1);
+    w.clock += 6 * 60_000;
+    await standbyTick(db, () => undefined, deps);
+    const next = await standbyBuiltAgain(d);
+    expect(next).toMatchObject({ autoFailover: true, baseBackup: BASE });
+    expect(await standbyRow(standbyId)).toMatchObject({ status: 'promoted', phase: null, error: null });
+    // The database that serves was not started again for it.
+    expect(calls.filter((c) => c.startsWith('start nd-db')).length).toBe(starts);
+  });
+
+  it('F2019: a promotion finalized while its retry waits for the database is left as it is: the database is not started again', async () => {
+    const { deps, calls } = world();
+    const { d, standbyId } = await armed(deps);
+    let fail = true;
+    deps.baseBackup = async () => {
+      calls.push('base-backup');
+      if (fail) throw new Error('no space left on device');
+      return BASE;
+    };
+    await promoteStandby(db, d, { handover: 'planned' }, 7, () => undefined, deps);
+    await until(async () => expect((await standbyRow(standbyId)).error).toBe('no space left on device'));
+    fail = false;
+    // Another operation holds the database's locks: the retry queues behind it, and an admin finalizes meanwhile.
+    let open!: () => void;
+    const held = new Promise<void>((resolve) => { open = resolve; });
+    let done!: () => void;
+    const ran = new Promise<void>((resolve) => { done = resolve; });
+    deps.maintenance = async (_d, _log, op) => {
+      await held;
+      try { return await op(); } finally { done(); }
+    };
+    await standbyTick(db, () => undefined, deps);
+    await finalizeStandby(db, await database(d.id), 7, () => undefined, deps);
+    const before = [...calls];
+    open();
+    await ran;
+    expect(calls).toEqual(before);
+    expect((await standbyRow(standbyId)).status).toBe('finalized');
+  });
+
+  it('F2019: a promotion left without its base backup is not taken up again a day later, nor once a newer one took its place', async () => {
+    const { deps, calls } = world();
+    const { d, standbyId } = await armed(deps);
+    await db.update(databaseStandbys).set({ status: 'promoted', phase: 'backup', promotedAt: new Date(T0 - 25 * 60 * 60_000) }).where(eq(databaseStandbys.id, standbyId));
+    const before = calls.length;
+    await standbyTick(db, () => undefined, deps);
+    await until(async () => expect((await standbyRow(standbyId)).phase).toBeNull());
+    expect(calls.length).toBe(before);
+    expect(await liveStandby(db, d.id)).toBeNull();
+  });
+
   it('with two promotions not finalized, the newest kept volume goes first', async () => {
     const { deps, calls, w } = world();
     const d = await insertDb();
@@ -1719,6 +1790,25 @@ describe('synchronous replication', () => {
     await measureStandby(db, (await liveStandby(db, d.id))!, deps, log);
     expect(calls).toEqual(['sync off']);
     expect(await liveStandby(db, d.id)).toMatchObject({ streaming: false, error: 'The standby\u2019s container is not running. Remove the standby and create it again.' });
+  });
+
+  it('F2041: a primary that kept the setting after it was turned off is told so by the next measure', async () => {
+    const { deps, w } = world();
+    const { d } = await readyStandby(deps);
+    await configureFailover(db, d, 7, { synchronous: true }, log, deps);
+    const stale = (await liveStandby(db, d.id))!;
+    await configureFailover(db, d, 7, { synchronous: false }, log, deps);
+    expect(w.sync).toBe('');
+    // A pass that read the row before it was turned off.
+    await measureStandby(db, stale, deps, log);
+    expect(w.sync).toBe('');
+    // The panel stopped between the row and the primary; then the same with the standby down.
+    for (const running of [true, false]) {
+      w.sync = 'FIRST 1 (walreceiver)';
+      w.standbyRunning = running;
+      await measureStandby(db, (await liveStandby(db, d.id))!, deps, log);
+      expect(w.sync).toBe('');
+    }
   });
 
   it('a primary that does not answer is told nothing, and nothing fails; a primary that lost the setting is told again', async () => {

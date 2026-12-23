@@ -1,6 +1,7 @@
 import type { Volume } from '@ninedeploy/schemas';
 import { cn, Field, Input } from '../../../components/ui.js';
 import { msg, useT } from '../../../lib/i18n.js';
+import { DraftInput } from '../DraftInput.js';
 
 /** One-click schedules for the most common backup cadences. */
 const SCHEDULE_CHIPS: ReadonlyArray<{ label: string; cron: string }> = [
@@ -69,11 +70,12 @@ export function VolumeSection({
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label={t('Cron schedule')}>
-            <Input
+            <DraftInput<string>
               value={schedule}
               placeholder="0 3 * * *"
-              onChange={(e) => {
-                const raw = e.target.value.trim();
+              format={(cron) => cron ?? ''}
+              parse={(text) => text.trim().replace(/\s+/g, ' ')}
+              onValue={(raw) => {
                 if (!raw) {
                   const { backups: _drop, ...rest } = value ?? {};
                   void _drop;

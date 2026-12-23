@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
-import { eq } from 'drizzle-orm';
-import { backupDestinations, type DB } from '@ninedeploy/db';
+import { and, eq } from 'drizzle-orm';
+import { backupDestinations, backups, type DB } from '@ninedeploy/db';
 import { backupReplica, type BackupReplica, type BackupReplicasView } from '@ninedeploy/schemas';
 import { decrypt } from './crypto.js';
 import { s3Delete, s3PutFile, type S3Config } from './s3.js';
@@ -11,6 +11,11 @@ import { getSettingJson, setSettingJson } from './settings.js';
  * after the primary upload, to up to three more destinations, each keeping
  * its own number of copies (newest first). The copy is the same encrypted
  * envelope the primary holds, at the same `<prefix>/<file>` key.
+ *
+ * A destination that already holds a dump as its own off-site copy (the
+ * active or the policy's destination, also listed here) gets no second one:
+ * the key would be the same, and the replica's retention would delete the
+ * object the backup's row points at.
  *
  * No migration: one settings row per database, `backup_replicas:<id>`,
  * holds the list and a log of the copies made (bounded by the retention
@@ -91,6 +96,15 @@ async function destination(db: DB, id: number): Promise<ResolvedDestination | nu
   };
 }
 
+/** Whether a backup's row says that its own off-site copy is at `destinationId`: the one of this dump, or the one under this key. */
+async function recorded(db: DB, destinationId: number, what: { path: string } | { key: string }): Promise<boolean> {
+  const row = await db.query.backups.findFirst({
+    where: and(eq(backups.destinationId, destinationId), 'path' in what ? eq(backups.path, what.path) : eq(backups.remoteKey, what.key)),
+    columns: { remoteKey: true },
+  });
+  return row?.remoteKey != null;
+}
+
 /**
  * Copy one completed dump to every replica destination of its database, then
  * prune each to its retention. Best-effort per destination: a failure is
@@ -108,6 +122,11 @@ export async function replicateBackup(db: DB, databaseId: number, file: string, 
   for (const replica of stored.replicas) {
     const id = String(replica.destinationId);
     try {
+      if (await recorded(db, replica.destinationId, { path: file })) {
+        log(`Replica at destination #${id} skipped: it already holds this backup's own copy`);
+        delete errors[id];
+        continue;
+      }
       const dest = await destination(db, replica.destinationId);
       if (!dest) throw new Error(`backup destination #${replica.destinationId} no longer exists`);
       const { prefix, ...cfg } = dest;
@@ -125,7 +144,7 @@ export async function replicateBackup(db: DB, databaseId: number, file: string, 
         const mine = copies.filter((c) => c.destinationId === replica.destinationId).sort((a, b) => b.at.localeCompare(a.at));
         const old = mine[current.retainCount];
         if (!old) break;
-        await remove(cfg, old.key);
+        if (!(await recorded(db, old.destinationId, { key: old.key }))) await remove(cfg, old.key);
         copies = copies.filter((c) => c !== old);
       }
       delete errors[id];

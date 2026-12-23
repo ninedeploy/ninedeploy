@@ -795,13 +795,15 @@ export async function downloadS3Import(
 ): Promise<void> {
   const file = row.stagingPath!;
   try {
-    await s3GetToFile(cfg, row.objectKey!, file);
+    // An object stored with a Content-Encoding arrives decoded: its reported size is that of the encoded bytes.
+    let decoded = false;
+    await s3GetToFile(cfg, row.objectKey!, file, undefined, { onResponse: (res) => { decoded = !/^(identity)?$/i.test(res.headers.get('content-encoding') ?? ''); } });
     const size = (await stat(file)).size;
-    if (size !== row.sizeBytes) throw new Error(`downloaded ${size} bytes, the object reported ${row.sizeBytes}`);
+    if (!decoded && size !== row.sizeBytes) throw new Error(`downloaded ${size} bytes, the object reported ${row.sizeBytes}`);
     await chmod(file, 0o600);
     const [promoted] = await db
       .update(databaseImports)
-      .set({ status: 'pending', receivedBytes: size })
+      .set({ status: 'pending', receivedBytes: size, ...(decoded ? { sizeBytes: size } : {}) })
       .where(and(eq(databaseImports.id, row.id), eq(databaseImports.status, 'uploading')))
       .returning({ id: databaseImports.id });
     if (!promoted) await removeStaging(file);

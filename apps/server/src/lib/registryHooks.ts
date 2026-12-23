@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { settings, type DB } from '@ninedeploy/db';
 import { isDockerHub, parseImageRef } from './imageRef.js';
 import { setSettingJson } from './settings.js';
@@ -50,8 +50,14 @@ export async function deleteRegistryHook(db: DB, serviceId: number): Promise<voi
   await db.delete(settings).where(eq(settings.key, key(serviceId)));
 }
 
-export async function markRegistryPush(db: DB, serviceId: number, hook: StoredRegistryHook): Promise<void> {
-  await setSettingJson<StoredRegistryHook>(db, key(serviceId), { ...hook, lastPushAt: new Date().toISOString() });
+/** Note the push on `hook`; false when it was deleted or replaced since it was read, which must stay so. */
+export async function markRegistryPush(db: DB, serviceId: number, hook: StoredRegistryHook): Promise<boolean> {
+  const marked = await db
+    .update(settings)
+    .set({ value: { ...hook, lastPushAt: new Date().toISOString() }, updatedAt: new Date() })
+    .where(and(eq(settings.key, key(serviceId)), sql`json_extract(${settings.value}, '$.tokenSha256') = ${hook.tokenSha256}`))
+    .returning({ key: settings.key });
+  return marked.length > 0;
 }
 
 /** Constant-time comparison of a presented token against the stored hash. */

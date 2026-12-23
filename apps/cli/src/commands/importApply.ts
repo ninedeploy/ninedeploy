@@ -30,11 +30,11 @@
  * The receipt holds ids, states and notes, never a value.
  */
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { hasImportServiceSource as hasSource, importDatabaseVersion as databaseVersion } from '@ninedeploy/schemas';
+import { hasImportServiceSource as hasSource, importDatabaseVersion as databaseVersion, slugifyResourceName } from '@ninedeploy/schemas';
 import { getClient, type NineDeployClient } from '../client.js';
 import { loadConfig } from '../config.js';
 import { c, error, header, info, success } from '../lib/format.js';
-import { type ConnectionHit, findConnections } from '../lib/importers/connections.js';
+import { type ConnectionHit, envFileEntries, findConnections } from '../lib/importers/connections.js';
 import type { ImportPlan, PlanIssue, PlanService } from '../lib/importers/plan.js';
 
 type CreateServiceInput = Parameters<NineDeployClient['services']['create']>[0];
@@ -117,12 +117,7 @@ export { databaseVersion };
 
 /** Variable names a .env file defines (values are never looked at). */
 export function envFileKeys(content: string): string[] {
-  const keys: string[] = [];
-  for (const line of content.split(/\r?\n/)) {
-    const m = /^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=/.exec(line);
-    if (m) keys.push(m[1]!);
-  }
-  return keys;
+  return envFileEntries(content).map((e) => e.key);
 }
 
 const issueNotes = (issues: PlanIssue[], skip: string[] = []): string[] =>
@@ -138,6 +133,25 @@ function domainNotes(s: PlanService): string[] {
 }
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
+/**
+ * Why the plan cannot be applied as it is: two services (or two databases) of
+ * one name — production's and staging's `web`, say. Creates are sent with
+ * `reuseExisting`, so the second would be answered with the first's row and
+ * both recorded as done. Null when every name is its own.
+ */
+export function repeatedNames(plan: ImportPlan): string | null {
+  const repeated = (names: string[]) => {
+    const slugs = names.map(slugifyResourceName);
+    return [...new Set(slugs.filter((slug, i) => slugs.indexOf(slug) !== i))];
+  };
+  const found = [
+    ['services', repeated(plan.services.filter(hasSource).map((s) => s.create.name ?? s.name))],
+    ['databases', repeated(plan.databases.filter((d) => d.engine).map((d) => d.name))],
+  ] as const;
+  const said = found.filter(([, names]) => names.length).map(([kind, names]) => `${kind} named ${names.join(', ')}`);
+  return said.length ? `The plan has more than one of these: ${said.join('; ')}. Each needs a name of its own: edit "name" (and "create.name" of a service) in the plan file.` : null;
+}
+
 /** Create what the plan describes, recording every step in the receipt. */
 export async function applyPlan(plan: ImportPlan, opts: ApplyOptions, deps: ApplyDeps): Promise<ImportReceipt> {
   const now = deps.now ?? (() => new Date());
@@ -152,6 +166,8 @@ export async function applyPlan(plan: ImportPlan, opts: ApplyOptions, deps: Appl
   const envFiles = opts.envFiles ?? {};
   const unknown = Object.keys(envFiles).filter((name) => !plan.services.some((s) => s.name === name));
   if (unknown.length) throw new Error(`--dotenv names no service in the plan: ${unknown.join(', ')}.`);
+  const repeated = repeatedNames(plan);
+  if (repeated) throw new Error(repeated);
 
   const put = (key: string, item: Omit<ReceiptItem, 'at'>): void => {
     receipt.items[key] = { ...item, at: now().toISOString() };
@@ -338,7 +354,8 @@ export function renderReceipt(receipt: ImportReceipt): string {
 /** What --yes would do, without calling the panel. */
 export function renderApplyPreview(plan: ImportPlan, receipt: ImportReceipt | null, envFiles: Record<string, string>): string {
   const done = (key: string) => receipt?.items[key]?.state === 'done';
-  const out: string[] = ['Services (created, not deployed):'];
+  const repeated = repeatedNames(plan);
+  const out: string[] = [...(repeated ? [`! ${repeated}`] : []), 'Services (created, not deployed):'];
   for (const s of plan.services) {
     if (done(`service:${s.ref}`)) out.push(`  ✓ ${s.name}: already created (#${receipt!.items[`service:${s.ref}`]!.id})`);
     else if (!hasSource(s)) out.push(`  – ${s.name}: skipped, no image and no repository`);

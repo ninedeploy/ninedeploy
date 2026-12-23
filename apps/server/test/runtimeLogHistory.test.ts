@@ -381,3 +381,31 @@ describe('the routes', () => {
     expect((await server.inject({ method: 'GET', url: '/services/999/log-history', headers: OPERATOR })).statusCode).toBe(404);
   });
 });
+
+describe('F2010: a generation whose last lines are past the read bound', () => {
+  const tooLarge = () => Object.assign(new Error('output exceeded 8388608 bytes'), { name: 'ExecOutputTooLargeError' });
+
+  it('keeps its newest lines: fewer are read until they fit, and the file says the log was longer', async () => {
+    reads.of.mockImplementation(async (...a: unknown[]) => {
+      if (Number(a[3]) > 500) throw tooLarge();
+      return `${Array.from({ length: Number(a[3]) }, (_, i) => `line ${i}`).join('\n')}\n`;
+    });
+    expect(await keepRuntimeLogHistory(db, web, 'web-12')).toMatchObject({ kept: true, deploymentId: 12, lines: 500 });
+    const text = readFileSync(runtimeHistoryFile(12, dir), 'utf8');
+    expect(text).toMatch(/^… earlier lines of this deployment's log were not kept/);
+    expect(text.trimEnd().endsWith('line 499')).toBe(true);
+  });
+
+  it('gives up when a handful of lines is still too large, and does not retry another failure', async () => {
+    reads.of.mockReset();
+    reads.of.mockRejectedValue(tooLarge());
+    expect(await keepRuntimeLogHistory(db, web, 'web-12')).toEqual({ kept: false, reason: 'unreadable' });
+    expect(reads.of.mock.calls.map((c) => c[3])).toEqual([5000, 500, 50, 5]);
+    reads.of.mockReset();
+    reads.of.mockRejectedValue(new Error('No such container'));
+    expect(await keepRuntimeLogHistory(db, web, 'web-12')).toEqual({ kept: false, reason: 'unreadable' });
+    expect(reads.of).toHaveBeenCalledTimes(1);
+    reads.of.mockReset();
+    reads.of.mockResolvedValue('');
+  });
+});

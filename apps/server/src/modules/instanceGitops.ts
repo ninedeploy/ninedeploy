@@ -14,11 +14,13 @@ import {
 } from '@ninedeploy/schemas';
 import { audit } from '../lib/audit.js';
 import { aliasFor } from '../lib/databaseAlias.js';
+import { repoAddress } from '../lib/cloneFailure.js';
 import { badRequest } from '../lib/errors.js';
 import {
   buildAfter,
   changedBuild,
   exportBuild,
+  fileValue,
   getGitopsConfig,
   getGitopsConfigSnapshot,
   getLastCheck,
@@ -233,7 +235,7 @@ export async function planInstance(db: DB, desired: InstanceSpec, call: Call | n
     }
     const patch: Record<string, unknown> = {};
     if (p.name !== have.name) patch['name'] = p.name;
-    if (p.description !== undefined && p.description !== (have.description ?? null)) patch['description'] = p.description;
+    if (p.description !== undefined && fileValue('description', p.description) !== (have.description ?? null)) patch['description'] = p.description;
     if (workspaceId !== undefined && p.workspace !== have.workspace) patch['workspaceId'] = workspaceId;
     if (Object.keys(patch).length) {
       // Said as the file says it, not as the route is asked.
@@ -291,7 +293,7 @@ export async function planInstance(db: DB, desired: InstanceSpec, call: Call | n
           item: `create service ${p.slug}/${s.slug}`,
           kind: 'service',
           action: 'create',
-          change: { name: created.name, type: s.type, ...(s.image ? { image: s.image } : {}), ...(s.repoUrl ? { repoUrl: s.repoUrl } : {}), ...(s.branch ? { branch: s.branch } : {}), ...(s.port ? { port: s.port } : {}), ...(s.volumeMount ? { volumeMount: s.volumeMount } : {}), ...(s.build ? { build: buildAtCreate } : {}) },
+          change: { name: created.name, type: s.type, ...(s.image ? { image: s.image } : {}), ...(s.repoUrl ? { repoUrl: repoAddress(s.repoUrl) } : {}), ...(s.branch ? { branch: s.branch } : {}), ...(s.port ? { port: s.port } : {}), ...(s.volumeMount ? { volumeMount: s.volumeMount } : {}), ...(s.build ? { build: buildAtCreate } : {}) },
           run: (call) => call(`create service ${p.slug}/${s.slug}`, 'POST', '/v1/services', payload),
         });
         made((instance) => {
@@ -303,14 +305,14 @@ export async function planInstance(db: DB, desired: InstanceSpec, call: Call | n
       }
       const patch: Record<string, unknown> = {};
       for (const f of SERVICE_PATCH_FIELDS) {
-        if (s[f] !== undefined && s[f] !== (have[f] ?? null)) patch[f] = s[f];
+        if (s[f] !== undefined && fileValue(f, s[f]) !== (have[f] ?? null)) patch[f] = s[f];
       }
       if (Object.keys(patch).length) {
         await add({
           item: `update service ${p.slug}/${s.slug}`,
           kind: 'service',
           action: 'update',
-          change: patch,
+          change: { ...patch, ...(s.repoUrl !== undefined && patch['repoUrl'] !== undefined ? { repoUrl: repoAddress(s.repoUrl) } : {}) },
           run: (call) => call(`update service ${p.slug}/${s.slug}`, 'PATCH', `/v1/services/${now.serviceIds.get(s.slug)}`, patch),
         });
         made((instance) => {
@@ -443,6 +445,18 @@ export async function planInstance(db: DB, desired: InstanceSpec, call: Call | n
     for (const s of p.services) {
       const have = serviceOf(now, p.slug, s.slug);
       const got = new Map((have?.databases ?? []).map((a) => [a.slug, a.alias]));
+      const engineAlias = (slug: string) => { const d = now.databaseIds.get(slug); return d ? aliasFor(d.engine) : undefined; };
+      const wanted = new Map((s.databases ?? []).map((a) => [a.slug, a.alias ?? engineAlias(a.slug)]));
+      // A variable holds one database. The one that has it now has to be moved by the file too, to a variable that is free or freed in turn (two databases may trade theirs).
+      const holderOf = (slug: string) => [...got].find(([other, alias]) => other !== slug && alias === wanted.get(slug))?.[0];
+      const keptBy = (slug: string, seen: ReadonlySet<string> = new Set()): string | null => {
+        const holder = holderOf(slug);
+        if (holder === undefined || seen.has(holder)) return null;
+        const to = wanted.get(holder);
+        return to === undefined || to === got.get(holder) || keptBy(holder, new Set([...seen, slug])) !== null ? holder : null;
+      };
+      /** The attachments let go so far, by database: one a trade let go is only attached again. */
+      const freed = new Set<string>();
       for (const a of s.databases ?? []) {
         const database = now.databaseIds.get(a.slug);
         const alias = a.alias ?? (database ? aliasFor(database.engine) : undefined);
@@ -458,20 +472,39 @@ export async function planInstance(db: DB, desired: InstanceSpec, call: Call | n
         }
         const has = got.get(a.slug);
         if (has === alias) continue;
-        const attach = (call: Call, item: string) => call(item, 'POST', `/v1/services/${now.serviceIds.get(s.slug)}/attachments`, { databaseId: now.databaseIds.get(a.slug)!.id, envAlias: alias });
+        const attach = (call: Call, item: string, slug = a.slug, envAlias = alias) => call(item, 'POST', `/v1/services/${now.serviceIds.get(s.slug)}/attachments`, { databaseId: now.databaseIds.get(slug)!.id, envAlias });
         if (has === undefined) {
           await add({ item, kind: 'attachment', action: 'attach', change, run: (call) => attach(call, item) });
         } else {
           // The one thing applying replaces: an attachment whose alias the file changes. Detach, then attach.
           const item = `reattach ${a.slug} to ${p.slug}/${s.slug} as ${alias} (now ${has})`;
+          const kept = keptBy(a.slug);
+          if (kept !== null) {
+            refuse('attachment', 'reattach', item, { ...change, was: has }, `${alias} is held by database ${kept} on ${p.slug}/${s.slug}`);
+            continue;
+          }
           await add({
             item,
             kind: 'attachment',
             action: 'reattach',
             change: { ...change, was: has },
             run: async (call) => {
-              await call(item, 'DELETE', `/v1/services/${now.serviceIds.get(s.slug)}/attachments/${now.attachmentIds.get(`${s.slug}/${a.slug}`)!.id}`);
-              await attach(call, item);
+              const letGo = [a.slug, holderOf(a.slug)].filter((slug): slug is string => slug !== undefined && !freed.has(slug));
+              const gone: string[] = [];
+              try {
+                for (const slug of letGo) {
+                  await call(item, 'DELETE', `/v1/services/${now.serviceIds.get(s.slug)}/attachments/${now.attachmentIds.get(`${s.slug}/${slug}`)!.id}`);
+                  gone.push(slug);
+                  freed.add(slug);
+                }
+                await attach(call, item);
+              } catch (err) {
+                // The service keeps what it had: an attachment that could not be changed is not lost with it.
+                for (const slug of gone) {
+                  await attach(call, item, slug, got.get(slug)!).then(() => freed.delete(slug), () => undefined);
+                }
+                throw err;
+              }
             },
           });
         }

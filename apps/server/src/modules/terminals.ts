@@ -538,6 +538,12 @@ export const terminalRoutes: FastifyPluginAsync = async (app) => {
       );
     }
     const slot = reserveLive({ id: row.id, userId: row.userId, targetKind: row.targetKind, legacy: false });
+    // Terminated after the ticket was spent and before the place above was taken: nothing was live to end, so the row says it.
+    const now = await app.db.query.terminalSessions.findFirst({ where: eq(terminalSessions.id, row.id), columns: { status: true } }).catch(() => undefined);
+    if (now?.status !== 'active') {
+      slot.release();
+      return close(TERMINAL_CLOSE.terminated, 'session terminated');
+    }
     const revalidate = () => revalidatePrincipal(app.db, ctxPending.principal, { host });
     const why = await revalidate().catch(() => 'session revoked');
     if (why) {

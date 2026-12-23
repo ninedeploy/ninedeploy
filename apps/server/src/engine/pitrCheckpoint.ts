@@ -22,7 +22,7 @@ const baseSchema = z.object({
 }).strict();
 export const checkpointManifest = z.object({
   format: z.literal('NDPITR1'), createdAt: iso,
-  source: z.object({ slug: z.string().min(1).max(100), version: z.string().regex(/^\d+(?:\.\d+)*(?:-(?:alpine[0-9.]*|bookworm|bullseye|trixie))?$/), username: z.string().min(1).max(100), dbName: z.string().min(1).max(100) }).strict(),
+  source: z.object({ slug: z.string().min(1).max(100), version: z.string().regex(/^(?:\d+(?:\.\d+)*(?:-(?:alpine[0-9.]*|bookworm|bullseye|trixie))?|vector|pgvector)$/), username: z.string().min(1).max(100), dbName: z.string().min(1).max(100) }).strict(),
   base: baseSchema,
   segments: z.array(z.object({ name: segment, archivedAt: iso, sizeBytes: z.number().int().nonnegative() }).strict()).min(1).max(20_000),
   files: z.array(z.object({ name: z.string().max(150), size: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER), sha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict()).min(4).max(20_003),

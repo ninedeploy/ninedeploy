@@ -213,7 +213,7 @@ export function createRuntimeStateReconciler(fastify: FastifyInstance) {
       const changed = await fastify.db
         .update(services)
         .set({ status })
-        .where(and(eq(services.id, svc.id), eq(services.runtimeId, svc.runtimeId), eq(services.status, 'running')))
+        .where(and(eq(services.id, svc.id), eq(services.runtimeId, svc.runtimeId), eq(services.status, 'running'), isNull(services.asleepAt)))
         .returning({ id: services.id });
       if (changed.length === 0) return;
       fastify.log.warn(
@@ -244,7 +244,8 @@ export function createRuntimeStateReconciler(fastify: FastifyInstance) {
       const rows = await fastify.db
         .select({ id: services.id })
         .from(services)
-        .where(and(eq(services.id, svc.id), eq(services.runtimeId, svc.runtimeId), eq(services.status, 'running')))
+        // A service that fell asleep during the pass is stopped on purpose.
+        .where(and(eq(services.id, svc.id), eq(services.runtimeId, svc.runtimeId), eq(services.status, 'running'), isNull(services.asleepAt)))
         .limit(1);
       return rows.length > 0 && !abort.signal.aborted;
     };
@@ -555,7 +556,7 @@ export function createRuntimeStateReconciler(fastify: FastifyInstance) {
                   }
                   await reviveReplicas(
                     runtimeId,
-                    svc.replicas ?? 1,
+                    svc.autoscale ? (svc.runtimeReplicas ?? 1) : (svc.replicas ?? 1),
                     (line) => fastify.log.warn({ serviceId: svc.id, name: svc.name, runtimeId }, line),
                     owned,
                   );

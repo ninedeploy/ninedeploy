@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { domains, services, settings, type DB } from '@ninedeploy/db';
+import { domains, servers, services, settings, type DB } from '@ninedeploy/db';
 import { writeDynamicConfig } from '../engine/proxy.js';
 import { HttpError } from './errors.js';
 import { proxySettingJournal } from './proxySettingState.js';
@@ -80,9 +80,14 @@ async function rollback(db: DB, s: ProxySetting): Promise<void> {
   if (owner) await restoreValue(db, s, saved.previous);
   else if (s.feature === 'error_pages') await setErrorPages(db, s.id, {});
   else if (!onColumn(s)) await db.delete(settings).where(eq(settings.key, keyOf(s)));
-  if (saved.serverId != null) clearNodePagesOutcome(saved.serverId);
-  await writeDynamicConfig(db, saved.serverId == null ? { confirmLocalRouting: true } : { requireNode: saved.serverId, confirmNodeRouting: true });
-  if (saved.serverId != null && s.owner === 'service' && await nodePagesFailure(db, saved.serverId, s.id) !== null) throw unconfirmed();
+  // A node that was removed since routes nothing any more: what counts is where the service is now.
+  let serverId = saved.serverId;
+  if (serverId != null && !(await db.query.servers.findFirst({ where: eq(servers.id, serverId), columns: { id: true } }))) {
+    serverId = owner && 'serverId' in owner ? owner.serverId : null;
+  }
+  if (serverId != null) clearNodePagesOutcome(serverId);
+  await writeDynamicConfig(db, serverId == null ? { confirmLocalRouting: true } : { requireNode: serverId, confirmNodeRouting: true });
+  if (serverId != null && s.owner === 'service' && await nodePagesFailure(db, serverId, s.id) !== null) throw unconfirmed();
   await db.delete(settings).where(eq(settings.key, journalOf(s)));
 }
 
@@ -124,7 +129,7 @@ export function applyProxySetting<T>(
 export function recoverProxySettings(db: DB): Promise<void> {
   return exclusive(db, async () => {
     const rows = await settingRowsWithPrefixes(db, ['proxy_apply_domain:', 'proxy_apply_service:']);
-    for (const row of rows) {
+    const undo = async (row: { key: string }) => {
       const m = /^proxy_apply_(domain|service):([1-9]\d*):(forward_auth|maintenance|error_pages)$/.exec(row.key);
       if (!m) throw unconfirmed();
       const id = Number(m[2]);
@@ -132,6 +137,10 @@ export function recoverProxySettings(db: DB): Promise<void> {
       if (m[1] === 'domain' && m[3] === 'forward_auth') await rollback(db, { owner: 'domain', id, feature: 'forward_auth' });
       else if (m[1] === 'service' && (m[3] === 'maintenance' || m[3] === 'error_pages')) await rollback(db, { owner: 'service', id, feature: m[3] });
       else throw unconfirmed();
-    }
+    };
+    // One that cannot be undone yet (its node is away) keeps no other waiting; the first failure is said at the end.
+    const failures: unknown[] = [];
+    for (const row of rows) await undo(row).catch((err: unknown) => failures.push(err));
+    if (failures.length) throw failures[0];
   });
 }

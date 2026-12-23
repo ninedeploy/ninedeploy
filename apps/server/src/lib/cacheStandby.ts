@@ -54,7 +54,7 @@ import {
 import { standbyContainerName, standbyVolumeName } from '../engine/standbySpec.js';
 import {
   asRefusal, attachedSlugs, DAY_MS, type FailoverPlan, type FailoverSettings, failoverPlan, failoverSettings, type KeptVolume, keptVolume, keepSynchronous, LIVE_STATUSES, liveStandby, load, loadDatabase, lookAtPrimary, message,
-  newestPromotion, newestStandby, refuse, refusalOf, resetWatch, set, standbyInfo, standbyRefusal, type WatchedContainer,
+  newestKeptPromotion, newestPromotion, newestStandby, refuse, refusalOf, resetWatch, set, standbyInfo, standbyRefusal, type WatchedContainer,
 } from './standbyJournal.js';
 // Docker's facts of a container (status, restart count, start time): the reader the PostgreSQL journal's watch uses.
 import { containerFacts } from '../engine/postgresStandby.js';
@@ -154,7 +154,11 @@ export const cacheStandbyDeps: CacheStandbyDeps = {
   probe: (d) => probeDatabaseCredentials(d, 45, 2_000),
   attachBridges: (d, slugs, log) => attachDatabaseToServiceBridges(d, slugs, log),
   volumeExists: (name) => volumeExists(name),
-  removeVolume: (name, log) => removeVolume(name, log),
+  // Resolves only when the volume is gone, as on a node: Docker keeps one that a container still uses.
+  removeVolume: async (name, log) => {
+    await removeVolume(name, log);
+    if (await volumeExists(name)) throw conflict(`Volume ${name} could not be removed: a container may still use it.`);
+  },
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now: () => Date.now(),
 };
@@ -386,9 +390,12 @@ export async function runCacheBuild(db: DB, standbyId: number, log: (line: strin
 async function failCacheBuild(db: DB, standbyId: number, log: (line: string) => void, deps: CacheStandbyDeps | undefined, removeOwnVolume: boolean, why: string): Promise<void> {
   const s = await load(db, standbyId).catch(() => null);
   if (s) {
-    const hands = await cacheHandsFor(db, await loadDatabase(db, s.databaseId), deps);
-    await hands.stopStandby(s.containerName, log).catch((err: unknown) => warn(standbyId, 'could not remove a failed standby', err));
-    if (removeOwnVolume && !broughtBack(s) && s.volumeName && (await hands.volumeExists(s.volumeName))) await hands.removeVolume(s.volumeName, log);
+    // What cannot be removed now (a node that is away) must not keep the row building: the next standby has a volume of its own.
+    await (async () => {
+      const hands = await cacheHandsFor(db, await loadDatabase(db, s.databaseId), deps);
+      await hands.stopStandby(s.containerName, log);
+      if (removeOwnVolume && !broughtBack(s) && s.volumeName && (await hands.volumeExists(s.volumeName))) await hands.removeVolume(s.volumeName, log);
+    })().catch((err: unknown) => warn(standbyId, 'could not remove a failed standby', err));
     if (broughtBack(s)) await keepPreviousVolumeAgain(db, s).catch((err: unknown) => warn(standbyId, 'could not give the previous volume back to the promotion', err));
   }
   await set(db, standbyId, { status: 'failed', error: why }).catch(() => undefined);
@@ -401,18 +408,19 @@ export async function measureCacheStandby(db: DB, s: DatabaseStandby, deps?: Cac
   if (!(await hands.containerRunning(s.containerName))) {
     if (s.error !== STANDBY_DOWN) await set(db, s.id, { error: STANDBY_DOWN, lagBytes: null, streaming: false });
     // A standby that is down is linked to nothing: the database must not refuse writes for it (synchronous replication).
-    if (s.synchronous) await keepSynchronous(hands, d, false, log);
+    await keepSynchronous(hands, d, false, log);
     return;
   }
   const state = await hands.replicaState(d, s.containerName);
   if (!state || state.role !== 'slave') {
     if (s.error !== NOT_A_REPLICA) await set(db, s.id, { error: NOT_A_REPLICA, lagBytes: null, streaming: false });
-    if (s.synchronous) await keepSynchronous(hands, d, false, log);
+    await keepSynchronous(hands, d, false, log);
     return;
   }
   await set(db, s.id, { ...lagOf(state), ...(s.error ? { error: null } : {}) });
   // Synchronous replication: asked what the database holds, and told only when it differs — so a database that restarted (and forgot the setting) is told again within one pass.
-  if (s.synchronous) await keepSynchronous(hands, d, state.linked, log);
+  // The row is read again: the switch may have been turned since this pass read it. One turned off is told as well, whatever a cut left in the database.
+  await keepSynchronous(hands, d, state.linked && (await load(db, s.id)).synchronous, log);
 }
 
 // ── promote ────────────────────────────────────────────────────────────────
@@ -489,6 +497,8 @@ export async function finishCachePromotion(db: DB, standbyId: number, log: (line
   const hands = await cacheHandsFor(db, first, deps);
   await hands.maintenance(first, log, async () => {
     const s = await load(db, standbyId);
+    // A pass that read the row before the promotion ended waited for the lock: there is nothing left to do.
+    if (s.status !== 'promoting') return;
     let d = await loadDatabase(db, s.databaseId);
     const step = (phase: CachePhase) => set(db, standbyId, { phase });
     // The volume the database ran on before the switch, for the last line: read before the row moves.
@@ -508,8 +518,9 @@ export async function finishCachePromotion(db: DB, standbyId: number, log: (line
           if (!before || before.role !== 'slave') throw new Error('The standby does not answer as a replica; it cannot be promoted with the handover.');
           await step('pause');
           // For longer than the stop of the primary can take: a held write is never executed, and the pause ends by itself if this process dies.
-          await hands.pauseWrites(d);
+          // Held from the asking on: an answer that does not come says nothing of whether they are, and letting go what is not held changes nothing.
           held = true;
+          await hands.pauseWrites(d);
           await step('catchup');
           await waitUntil(hands, async () => {
             const state = await hands.replicaState(d, s.containerName);
@@ -590,9 +601,12 @@ async function abandonCachePromotion(db: DB, standbyId: number, held: boolean, l
     return;
   }
   // No standby to keep: what was built goes, so that nothing lingers beside the next one.
-  await deps.stopStandby(s.containerName, log);
-  if (await deps.volumeExists(s.volumeName)) await deps.removeVolume(s.volumeName, log);
-  await set(db, standbyId, { status: 'failed', phase: null, lagBytes: null, streaming: false, error: `${note}; the standby was removed` });
+  let left = 'was removed';
+  await (async () => {
+    await deps.stopStandby(s.containerName, log);
+    if (await deps.volumeExists(s.volumeName)) await deps.removeVolume(s.volumeName, log);
+  })().catch((err: unknown) => { left = `could not be removed: ${message(err)}`; });
+  await set(db, standbyId, { status: 'failed', phase: null, lagBytes: null, streaming: false, error: `${note}; the standby ${left}` });
 }
 
 /** Remove a standby that is ready: its container and its volume — the previous volume of a promotion, when the standby is that volume brought back. Nothing else is kept for these engines. */
@@ -617,7 +631,7 @@ export async function removeCacheStandby(db: DB, given: Database, actor: number 
 /** Delete the volume the database ran on before its newest promotion (the old primary's, with its last RDB). Nothing leads back to it after this. */
 export async function finalizeCacheStandby(db: DB, given: Database, actor: number | null, log: (line: string) => void, deps?: CacheStandbyDeps): Promise<void> {
   const d = hostView(given);
-  const s = await newestPromotion(db, d.id);
+  const s = (await newestKeptPromotion(db, d.id)) ?? (await newestPromotion(db, d.id));
   if (!s) throw conflict('There is no promoted standby to finalize.');
   if (!s.previousVolume || d.volumeName === s.previousVolume) throw conflict('There is no previous volume to delete: it was deleted, or brought back as a standby.');
   const hands = await cacheHandsFor(db, d, deps);

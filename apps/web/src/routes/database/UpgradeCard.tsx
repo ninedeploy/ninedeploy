@@ -51,7 +51,7 @@ export function UpgradeCard({ db }: { db: DatabaseDetail }) {
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['database-upgrades', db.id] });
     void qc.invalidateQueries({ queryKey: ['database-upgrade-options', db.id] });
-    void qc.invalidateQueries({ queryKey: ['database', db.id] });
+    void qc.invalidateQueries({ queryKey: ['database-detail', db.id] });
   };
 
   const start = useMutation({

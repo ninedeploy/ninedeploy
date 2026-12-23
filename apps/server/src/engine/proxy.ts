@@ -13,7 +13,7 @@ import { readSingletonSetting } from '../lib/singletonSettings.js';
 import { decrypt, encrypt } from '../lib/crypto.js';
 import { audit } from '../lib/audit.js';
 import { ensureDockerImage } from '../lib/dockerPull.js';
-import { hostsCollide, wwwCompanionHost } from '../lib/domainVerification.js';
+import { companionTaken, hostsCollide, wwwCompanionHost } from '../lib/domainVerification.js';
 import { hashBasicAuthEntry, parseBasicAuth } from '../lib/htpasswd.js';
 import { reapTraefikNetworks } from '../lib/serviceBridge.js';
 import {
@@ -1277,15 +1277,6 @@ export async function renderDynamicConfig(
     const entry = d.ssl ? 'websecure' : 'web';
     // Per-domain middlewares: www→apex redirect + custom response headers + basicAuth + ipAllowlist + rateLimit.
     const mwList: string[] = [];
-    // G2.3: panel sign-in first, so nothing else runs for a visitor who is not let in.
-    if (forwardAuthIds.has(d.id)) {
-      const mw = `mw_${key}_fa`;
-      mwList.push(mw);
-      middlewares.push(
-        `    ${mw}:\n      forwardAuth:\n        address: "${traefikPanelUpstream()}${FA_PREFIX}/verify/${d.id}"\n        trustForwardHeader: false\n        authResponseHeaders:\n          - X-Forwarded-User\n`,
-      );
-    }
-
     // www→apex redirect. The router must claim BOTH hosts of the pair or the
     // feature is dead on the wire: a request for the `www.` form matches no
     // router, so the redirect middleware never runs AND Traefik never asks
@@ -1297,16 +1288,7 @@ export async function renderDynamicConfig(
     // a pending or not-yet-deployed claim is still someone else's claim, and
     // rows saved before the companion was claim-checked are guarded here.
     const companion = d.redirectWww && !host.startsWith('*.') ? wwwCompanionHost(host) : null;
-    const companionTaken =
-      companion != null &&
-      all.some((o) => {
-        if (o.id === d.id || !hostsCollide(String(o.hostname ?? ''), companion)) return false;
-        if (o.serviceId !== d.serviceId) return true;
-        if (o.status !== 'active') return false;
-        const osvc = servicesById.get(o.serviceId);
-        return !!osvc?.port && !!osvc.runtimeId;
-      });
-    const wwwPair = companion != null && !companionTaken;
+    const wwwPair = companion != null && !companionTaken(d, companion, all, (id) => servicesById.get(id));
     // The apex form of the pair — `www.` stripped when that left a real host.
     const stripped = host.replace(/^www\./, '');
     const apexHost = host.startsWith('*.') || !stripped.includes('.') ? host : stripped;
@@ -1321,6 +1303,15 @@ export async function renderDynamicConfig(
           '      redirectRegex:\n' +
           `        regex: "${yamlDoubleQuoted(`^https?://www\\.${escapeRegexp(apexHost)}(.*)`)}"\n` +
           `        replacement: "https://${apexHost}$1"\n`,
+      );
+    }
+    // G2.3: panel sign-in, so nothing else runs for a visitor who is not let in. After the www redirect alone:
+    // the session cookie belongs to one host, so the visitor signs in on the one the redirect leads to.
+    if (forwardAuthIds.has(d.id)) {
+      const mw = `mw_${key}_fa`;
+      mwList.push(mw);
+      middlewares.push(
+        `    ${mw}:\n      forwardAuth:\n        address: "${traefikPanelUpstream()}${FA_PREFIX}/verify/${d.id}"\n        trustForwardHeader: false\n        authResponseHeaders:\n          - X-Forwarded-User\n`,
       );
     }
     // TLS routers reference the ACME resolver when automatic HTTPS is enabled;

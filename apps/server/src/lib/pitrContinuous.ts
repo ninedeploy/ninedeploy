@@ -98,7 +98,11 @@ export async function runContinuousPitr(d: Database, input: ContinuousPitrInput,
         if (!s) throw new PitrRefusal(`Segment ${segmentName(last.timeline, n)} is missing from the local archive.`);
         tail.push(s);
       }
-      const rotate = latestBase.label !== active.manifest.base.label && end === latest;
+      // A promoted standby writes on a newer timeline, and one remote archive holds one timeline. What is left of this
+      // one is shipped; then the pass fails and says so, instead of confirming an archive that no longer grows.
+      const promoted = parseSegment(latestBase.startSegment)!.timeline > last.timeline || inv.segments.some((s) => s.timeline > last.timeline);
+      if (promoted && !tail.length) throw new PitrRefusal('The database was promoted and archives on a new timeline, which this remote archive cannot continue. Its verified recovery points are kept; start a new remote archive (resetStream, or a new passphrase).');
+      const rotate = !promoted && latestBase.label !== active.manifest.base.label && end === latest;
       const built = rotate ? await deps.anchor(d, dir, log, { throughSegment: segmentName(last.timeline, end) }) : null;
       const copied = await deps.wal(d, [generationLastSegment(active), ...tail.map((s) => s.name)], dir, log, latestBase.label);
       if (!copied.systemIdentifier || copied.systemIdentifier !== c!.systemIdentifier || built && built.systemIdentifier !== c!.systemIdentifier) throw new PitrRefusal('The PostgreSQL cluster identity changed; start a separate remote archive.');

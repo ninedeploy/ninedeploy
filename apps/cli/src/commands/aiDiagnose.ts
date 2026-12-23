@@ -80,8 +80,9 @@ export async function deploysDiagnose(
       return;
     }
     const settings = proposal.settings;
-    await spinner('Applying the change', () => client.services.update(id, settings as Parameters<typeof client.services.update>[1]));
-    const dep = await spinner('Starting a deploy', () => client.deploys.trigger(id));
+    const step = <T>(msg: string, fn: () => Promise<T>): Promise<T> => (opts.json ? fn() : spinner(msg, fn));
+    await step('Applying the change', () => client.services.update(id, settings as Parameters<typeof client.services.update>[1]));
+    const dep = await step('Starting a deploy', () => client.deploys.trigger(id));
     if (opts.json) {
       console.log(JSON.stringify({ ...res, applied: true, deploymentId: dep.deploymentId }, null, 2));
       return;

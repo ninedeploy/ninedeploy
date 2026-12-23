@@ -749,8 +749,9 @@ export async function handleWorkflowJob(
 export async function sweepGithubRunners(db: DB, log: FastifyBaseLogger, now: number = Date.now()): Promise<void> {
   // Nothing to do (and no Docker call) on a panel that never turned runners on.
   const apps = await db.query.githubApps.findMany({ columns: { id: true } });
-  const anyEnabled = (await Promise.all(apps.map((a) => getRunnerConfig(db, a.id)))).some((c) => c.enabled);
-  if (!anyEnabled && pending.size === 0) return;
+  // Turned off is not never turned on: runners started before that are still registered, and an idle one takes the next job.
+  const everConfigured = (await Promise.all(apps.map((a) => getSettingJson<unknown>(db, settingKey(a.id))))).some((stored) => stored !== null);
+  if (!everConfigured && pending.size === 0) return;
   await drainPending(db, log, { recheck: true });
   // A host that cannot answer has nothing to reap this time.
   const { containers } = await listAllRunnerContainers(db);

@@ -59,7 +59,8 @@ const declared = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 const FILE_KINDS = ['secrets', 'configs'] as const;
 type FileKind = (typeof FILE_KINDS)[number];
 const singular = (kind: FileKind): string => (kind === 'secrets' ? 'secret' : 'config');
-const FILE_KEY = /^(secrets|configs)\/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$/;
+/** The names Compose takes for a secret or a config, any of them: what the capture writes is what is read back. */
+const FILE_KEY = /^(secrets|configs)\/[A-Za-z0-9._-]+$/;
 const isFileKey = (key: string): boolean => FILE_KEY.test(key);
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 /** A size as a refusal says it: one decimal, so that a file just over a limit is not called by the limit's name. */
@@ -113,9 +114,9 @@ function targetOf(kind: FileKind, source: string, entry: unknown): string {
   return (written || (kind === 'secrets' ? `/run/secrets/${source}` : `/${source}`)).replace(/\/+$/, '');
 }
 
-/** An absolute path in a container, one that goes nowhere else: no empty, `.` or `..` segment. */
+/** An absolute path in a container, one that goes nowhere else (no empty, `.` or `..` segment) and that an archive entry can name. */
 const containerPath = (target: string): boolean =>
-  target.startsWith('/') && !target.includes('\0') && target.split('/').slice(1).every((segment) => segment !== '' && segment !== '.' && segment !== '..');
+  target.startsWith('/') && !target.includes('\0') && splitUstarName(target.slice(1)) !== null && target.split('/').slice(1).every((segment) => segment !== '' && segment !== '.' && segment !== '..');
 
 /** The first mount of a service, or its tmpfs, that covers a place in its container. */
 function coveringMount(service: Record<string, unknown>, target: string): string | null {
@@ -570,6 +571,13 @@ function tarEntry(name: string, file: ComposeReleaseFile, bytes: Buffer): Buffer
 
 /** A ustar name: up to 100 bytes, or a prefix of up to 155 and a name of up to 100, split at a separator. */
 function ustarName(name: string): { prefix: string; base: string } {
+  const split = splitUstarName(name);
+  if (!split) throw invalidRecord();
+  return split;
+}
+
+/** {@link ustarName}'s split; null when no entry can carry the name. */
+function splitUstarName(name: string): { prefix: string; base: string } | null {
   if (Buffer.byteLength(name) <= 100) return { prefix: '', base: name };
   for (let at = name.length - 1; at > 0; at--) {
     if (name[at] !== '/') continue;
@@ -577,7 +585,7 @@ function ustarName(name: string): { prefix: string; base: string } {
     const base = name.slice(at + 1);
     if (Buffer.byteLength(base) <= 100 && Buffer.byteLength(prefix) <= 155) return { prefix, base };
   }
-  throw invalidRecord();
+  return null;
 }
 
 // ── Before the deploy: the same rules, read from the file as written ────────
@@ -706,7 +714,7 @@ function inspect(file: { services?: unknown }): { outlook: ComposePreviewRelease
           else byTarget.set(mount.target, mount.named);
         }
       }
-      for (const entry of Array.isArray(def.tmpfs) ? def.tmpfs : []) {
+      for (const entry of Array.isArray(def.tmpfs) ? def.tmpfs : [def.tmpfs]) {
         if (typeof entry === 'string') places.push(entry);
         else if (object(entry) && typeof entry.target === 'string') places.push(entry.target);
       }
@@ -736,6 +744,12 @@ function inspect(file: { services?: unknown }): { outlook: ComposePreviewRelease
       // A restore puts a carried file into the container: a mount over its place would hide it.
       const kind = input.slice(0, slash);
       const source = input.slice(slash + 1);
+      // A target that holds a variable is known at the deploy only.
+      const place = targets.get(input) ?? '';
+      if (verdict.carried && !place.includes('$') && !containerPath(place)) {
+        blockers.push({ service: name, field: kind, message: `Service ${name} reads the ${singular(kind as FileKind)} ${source} at a place a restore could not write to` });
+        continue;
+      }
       const over = places.find((place) => place.replace(/\/$/, '') === targets.get(input) || (targets.get(input) ?? '').startsWith(`${place.replace(/\/$/, '')}/`));
       if (verdict.carried && over) blockers.push({ service: name, field: 'volumes', message: `Service ${name} mounts over the place it reads the ${singular(kind as FileKind)} ${source}: a restore could not put the file there` });
     }

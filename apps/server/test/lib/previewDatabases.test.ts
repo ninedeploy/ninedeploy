@@ -269,6 +269,28 @@ describe('ensurePreviewDatabaseCopies', () => {
     expect((await db.select().from(databaseAttachments)).filter((a) => a.serviceId === 2)).toHaveLength(1);
   });
 
+  it('F2049: a copy that was cut before its data was there is made again, not attached as it is', async () => {
+    const { eq, ne } = await import('drizzle-orm');
+    await db.delete(databaseAttachments).where(ne(databaseAttachments.databaseId, 10));
+    const { deps, calls } = fakeDeps();
+    for (const status of ['creating', 'error'] as const) {
+      expect(await ensurePreviewDatabaseCopies(db, await preview(), () => undefined, deps)).toBe(1);
+      const [cut] = await copies();
+      await db.update(databases).set({ status, initializedAt: null }).where(eq(databases.id, cut!.id));
+      await db.delete(databaseAttachments).where(eq(databaseAttachments.serviceId, 2));
+      expect(await ensurePreviewDatabaseCopies(db, await preview(), () => undefined, deps)).toBe(1);
+      const now = await copies();
+      expect(now).toHaveLength(1);
+      expect(now[0]).toMatchObject({ status: 'running' });
+      expect(now[0]!.slug).not.toBe(cut!.slug);
+      expect(calls).toContain(`rm volume ${cut!.volumeName}`);
+      // One that has its data and is down now keeps it.
+      await db.update(databases).set({ status: 'error' }).where(eq(databases.id, now[0]!.id));
+      expect(await ensurePreviewDatabaseCopies(db, await preview(), () => undefined, deps)).toBe(0);
+      await db.delete(databases).where(eq(databases.id, now[0]!.id));
+    }
+  });
+
   it('a copy that fails is removed and fails the deploy', async () => {
     await db.delete(databaseAttachments).where((await import('drizzle-orm')).ne(databaseAttachments.databaseId, 10));
     const { deps, calls } = fakeDeps({ restore: vi.fn(async () => Promise.reject(new Error('psql: syntax error'))) });

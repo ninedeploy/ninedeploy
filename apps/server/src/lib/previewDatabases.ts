@@ -183,7 +183,12 @@ export async function ensurePreviewDatabaseCopies(
   let made = 0;
   for (const { alias, d } of attached) {
     const existing = await db.query.databases.findFirst({ where: and(eq(databases.previewCopyOf, d.id), eq(databases.previewServiceId, preview.id)) });
-    if (existing) {
+    // One cut before its data was there (a restart of the panel) is no copy: it goes, and is made again.
+    const cut = existing != null && existing.initializedAt == null && (existing.status === 'creating' || existing.status === 'error');
+    if (cut) {
+      log(`Preview database: ${existing.name} was never finished; it is made again`);
+      await removeCopy(db, existing, deps, log);
+    } else if (existing) {
       await db.insert(databaseAttachments).values({ serviceId: preview.id, databaseId: existing.id, envAlias: alias }).onConflictDoNothing();
       continue;
     }

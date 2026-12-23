@@ -79,6 +79,9 @@ describe('the operands of a node’s archive operations', () => {
     expect(nodePitrIdentity.safeParse({ ...base, archive: 'nd-db-main-data-sb7-wal', password: 'x' }).success).toBe(false);
     for (const bad of ['/var/lib/postgresql', 'nd-db-main-data-wal; rm -rf /', 'nd-svc-x', '']) expect(nodePitrIdentity.safeParse({ ...base, archive: bad }).success, bad).toBe(false);
     expect(nodePitrIdentity.safeParse({ ...base, username: 'nine\nPOSTGRES_PASSWORD=x' }).success).toBe(false);
+    // F2108: the version a database with pgvector has.
+    for (const version of ['vector', 'pgvector', '16.4', '18-alpine']) expect(nodePitrIdentity.safeParse({ ...base, version }).success, version).toBe(true);
+    for (const version of ['vectors', 'latest', 'vector;x', '']) expect(nodePitrIdentity.safeParse({ ...base, version }).success, version).toBe(false);
   });
 
   it('take `keepBases` with `prune` only, with its retention, and nothing else', () => {

@@ -40,7 +40,8 @@ export function autoscaleFormFrom(cfg: AutoscaleConfig | null | undefined): Auto
     scaleUpSeconds: String(cfg?.scaleUpSeconds ?? DEFAULT_UP_SECONDS),
     scaleDownSeconds: String(cfg?.scaleDownSeconds ?? DEFAULT_DOWN_SECONDS),
     schedules: scheduleRowsFrom(cfg?.schedules),
-    timezone: cfg?.timezone ?? browserTimeZone(),
+    // Stored windows without a zone run in UTC (the schema's default); the browser's is only offered for new ones.
+    timezone: cfg?.timezone ?? (cfg?.schedules?.length ? 'UTC' : browserTimeZone()),
   };
 }
 

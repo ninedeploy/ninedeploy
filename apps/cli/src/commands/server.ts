@@ -3,6 +3,7 @@ import {
   getContainerState,
   getServerLogs,
   isDockerAvailable,
+  isDockerRunning,
   isServerReachable,
   startServerContainer,
   stopServerContainer,
@@ -68,6 +69,9 @@ export async function serverStopAction(opts: { name?: string } = {}): Promise<vo
 
   const containerName = opts.name ?? 'ninedeploy';
   const state = await getContainerState(containerName);
+  if (!state.exists && !(await isDockerRunning())) {
+    return error('Docker is not installed or the Docker daemon is not running.');
+  }
   if (!state.exists || !state.running) {
     info(`Server container (${containerName}) is not running.`);
     return;

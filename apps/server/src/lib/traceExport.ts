@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { deploymentStages, deployments, imageTransfers, services, type DB } from '@ninedeploy/db';
 import type { ObservabilitySettings } from '@ninedeploy/schemas';
@@ -14,8 +14,9 @@ import { guardedFetch } from './egressGuard.js';
  *
  * The spans are read at export time from the tables that already store both
  * ends — no trace storage of its own: each cycle exports the **deploys finished
- * since the last attempt** as one span each, and the image transfers finished in
- * the same window as child spans sharing the deploy's trace (a span cannot
+ * since the last attempt** as one span each, with all of their finished image
+ * transfers and pipeline stages — most of them ended in an earlier cycle, while
+ * the deploy still ran — as child spans sharing the deploy's trace (a span cannot
  * nest, so a transfer is a sibling span naming its deploy's span as the parent).
  * A queued deploy that never started has no span (it has no start to span from).
  * Trace and span ids are derived deterministically from the deployment id, so a
@@ -24,6 +25,11 @@ import { guardedFetch } from './egressGuard.js';
  */
 
 const MAX_SPANS = 200;
+
+/** How a deploy that succeeded reads: live, or replaced by a newer one since. */
+const DEPLOY_OK: readonly string[] = ['running', 'superseded', 'success'];
+const TRANSFER_OK: readonly string[] = ['completed', 'success'];
+const spanStatus = (ok: boolean, outcome: string) => (ok ? { code: 1 } : { code: 2, message: outcome });
 
 interface TransferSpan {
   id: number;
@@ -62,7 +68,7 @@ interface DeploySpan {
   stages: StageSpan[];
 }
 
-/** The deploys finished in `[since, now]`, with the image transfers finished in the same window beside each. */
+/** The deploys finished in `[since, now]`, each with its finished image transfers and pipeline stages. */
 export async function finishedDeploySpans(db: DB, since: number, now: number): Promise<DeploySpan[]> {
   const deploys = await db
     .select({
@@ -88,6 +94,7 @@ export async function finishedDeploySpans(db: DB, since: number, now: number): P
     .orderBy(desc(deployments.finishedAt))
     .limit(MAX_SPANS);
   if (deploys.length === 0) return [];
+  const ids = deploys.map((d) => d.id);
   const transfers = await db
     .select({
       id: imageTransfers.id,
@@ -102,13 +109,8 @@ export async function finishedDeploySpans(db: DB, since: number, now: number): P
       finishedAt: imageTransfers.finishedAt,
     })
     .from(imageTransfers)
-    .where(and(
-      isNotNull(imageTransfers.finishedAt),
-      gte(imageTransfers.finishedAt, new Date(since * 1000)),
-      sql`${imageTransfers.finishedAt} <= ${new Date(now * 1000)}`,
-    ))
-    .orderBy(desc(imageTransfers.finishedAt))
-    .limit(MAX_SPANS);
+    .where(and(isNotNull(imageTransfers.finishedAt), inArray(imageTransfers.deploymentId, ids)))
+    .orderBy(desc(imageTransfers.finishedAt));
   const byDeploy = new Map<number, TransferSpan[]>();
   for (const transfer of transfers) {
     if (transfer.finishedAt === null) continue;
@@ -128,13 +130,8 @@ export async function finishedDeploySpans(db: DB, since: number, now: number): P
       finishedAt: deploymentStages.finishedAt,
     })
     .from(deploymentStages)
-    .where(and(
-      isNotNull(deploymentStages.finishedAt),
-      gte(deploymentStages.finishedAt, new Date(since * 1000)),
-      sql`${deploymentStages.finishedAt} <= ${new Date(now * 1000)}`,
-    ))
-    .orderBy(asc(deploymentStages.finishedAt))
-    .limit(MAX_SPANS);
+    .where(inArray(deploymentStages.deploymentId, ids))
+    .orderBy(asc(deploymentStages.finishedAt));
   const stagesByDeploy = new Map<number, StageSpan[]>();
   for (const stage of stages) {
     const list = stagesByDeploy.get(stage.deploymentId) ?? [];
@@ -182,7 +179,7 @@ const transferSpan = (span: DeploySpan, transfer: TransferSpan) => ({
     ...(transfer.sourceServerId === null ? [] : [attr('transfer.source_server', transfer.sourceServerId)]),
     ...(transfer.targetServerId === null ? [] : [attr('transfer.target_server', transfer.targetServerId)]),
   ],
-  status: { code: transfer.status === 'success' ? 1 : 2, ...(transfer.status === 'success' ? {} : { message: transfer.status }) },
+  status: spanStatus(TRANSFER_OK.includes(transfer.status), transfer.status),
 });
 
 const stageSpan = (span: DeploySpan, stage: StageSpan) => ({
@@ -223,7 +220,7 @@ export function otlpTraces(spans: DeploySpan[]) {
         ...(span.buildHost ? [attr('build.host', span.buildHost)] : []),
         ...(span.serverId === null ? [] : [attr('server.id', span.serverId)]),
       ],
-      status: { code: span.status === 'success' ? 1 : 2, ...(span.status === 'success' ? {} : { message: span.status }) },
+      status: spanStatus(DEPLOY_OK.includes(span.status), span.status),
     },
     ...span.transfers.map((transfer) => transferSpan(span, transfer)),
     ...(span.stages ?? []).map((stage) => stageSpan(span, stage)),

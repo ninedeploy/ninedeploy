@@ -86,6 +86,7 @@ import { BUILDPACKS_NODE_REASON, isBuildpackPack } from '../lib/buildPacks.js';
 import { nodeHookRefusal } from '../lib/remoteDeploy.js';
 import { pm2Builder, pm2Restart, pm2Start, pm2Stop } from '../engine/builders/pm2.js';
 import { deleteLog } from '../engine/logs.js';
+import { ciJobIds, removeCiLogs } from '../lib/ci.js';
 import { writeDynamicConfig } from '../engine/proxy.js';
 import { removeServiceBridgeIfEmpty, serviceBridgeName } from '../lib/serviceBridge.js';
 import { removeNodeServiceBridge } from '../lib/nodeServiceBridge.js';
@@ -1034,8 +1035,9 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
     // Build-config keys are optional; null out omitted-but-cleared ones via `set` semantics.
     // Disabling the watch also clears the stored baseline digest, so a later
     // re-enable starts from a fresh first observation instead of a stale one.
+    // A different image has its own digest: the old one's baseline would read as a moved tag.
     const servicePatch =
-      patch.autoUpdate === false ? { ...patch, autoUpdateDigest: null as string | null } : patch;
+      patch.autoUpdate === false || (patch.image !== undefined && patch.image !== existing.image) ? { ...patch, autoUpdateDigest: null as string | null } : patch;
     // r225: moving a DEPLOYED service to another node (or back to the panel
     // host) retires the runtime where it runs now; the next deploy creates it
     // on the new node. Otherwise the old container kept serving, unmanaged.
@@ -1281,6 +1283,7 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
     // leave a live row whose runtime has already been destroyed.
     // S2: the cascade takes the domain rows, so note their ids for their settings rows.
     const domainIds = (await app.db.select({ id: domains.id }).from(domains).where(eq(domains.serviceId, id))).map((d) => d.id);
+    const ciLogs = await ciJobIds(app.db, id).catch(() => []);
     const removed = await app.db.delete(services).where(and(eq(services.id, id), sql`NOT (${nodePreparationForServiceExists()})`)).returning({ id: services.id });
     if (!removed.length) throw conflict('Service has pending node preparation recovery or changed state — resolve it before deleting');
     // S2: settings rows keyed by this service or its domains (restart limit,
@@ -1293,6 +1296,7 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
       req.log.warn({ err, serviceId: id }, 'could not remove the service settings rows');
     }
     for (const row of orphanLogs) deleteLog(row.id);
+    removeCiLogs(ciLogs);
     // 0.16.1: the allow-list port proxy goes with it (nothing when it never had one).
     if (existsSync(portProxyDir(svc.slug))) {
       await removePortProxy(svc.slug).catch((err: unknown) => req.log.warn({ err, serviceId: id }, 'could not remove the port proxy'));

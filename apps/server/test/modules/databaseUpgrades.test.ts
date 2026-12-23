@@ -60,6 +60,7 @@ function fakeDocker() {
     start: async (d: Database) => { calls.push(`start ${d.volumeName}`); },
     attachBridges: async () => undefined,
     freeBytes: async () => 100 * 1024 ** 3,
+    freeBytesIn: async () => 100 * 1024 ** 3,
     maintenance: async (_d: Database, _log: unknown, op: () => Promise<unknown>) => op(),
     fileSize: async () => 1,
   } satisfies Partial<typeof real>);

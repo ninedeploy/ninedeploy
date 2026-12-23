@@ -653,7 +653,17 @@ describe('S3 download', () => {
     m.s3Get.mockImplementation(async (_c, _k, f: string) => writeFileSync(f, '12345'));
     await L.downloadS3Import(db, row, cfg, OWNER);
     expect(await reload(row.id)).toMatchObject({ status: 'pending', receivedBytes: 5 });
-    expect(m.s3Get).toHaveBeenCalledWith(cfg, 'ninedeploy/a.sql', row.stagingPath);
+    expect(m.s3Get).toHaveBeenCalledWith(cfg, 'ninedeploy/a.sql', row.stagingPath, undefined, expect.anything());
+  });
+
+  it('takes the decoded size of an object stored with a Content-Encoding', async () => {
+    const row = await importRow('', { source: 's3', status: 'uploading', sizeBytes: 5, receivedBytes: 0, objectKey: 'a.sql.gz' });
+    m.s3Get.mockImplementation(async (_c, _k, f: string, _s?: number, o?: { onResponse?: (r: Response) => void }) => {
+      o?.onResponse?.(new Response('', { headers: { 'content-encoding': 'gzip' } }));
+      writeFileSync(f, '1234567890');
+    });
+    await L.downloadS3Import(db, row, cfg, OWNER);
+    expect(await reload(row.id)).toMatchObject({ status: 'pending', receivedBytes: 10, sizeBytes: 10 });
   });
 
   it('fails on a size mismatch or a download error, and drops the file', async () => {

@@ -21,6 +21,18 @@ export function displayRepoUrl(repoUrl: string): string {
   }
 }
 
+/**
+ * A repository URL as an address: without its credential. The user of an SSH
+ * remote (`ssh://git@host/…`) is part of the address and stays; its password,
+ * and all of an http(s) URL's userinfo (a token may be the user), go.
+ */
+export function repoAddress(repoUrl: string): string {
+  return repoUrl.replace(/^([a-z][a-z0-9+.-]*:\/\/)([^/\s]*)@/i, (_all, scheme: string, userinfo: string) => {
+    const user = /^ssh:/i.test(scheme) ? userinfo.split(':')[0] : '';
+    return user ? `${scheme}${user}@` : scheme;
+  });
+}
+
 /** git's stderr for a log, with any credential this checkout used removed. */
 export function redactGitOutput(text: string, creds: CloneCreds | undefined): string {
   let out = text.replace(/\/\/[^/@\s'"]+@/g, '//***@');

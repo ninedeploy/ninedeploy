@@ -173,7 +173,10 @@ export async function createBackupReadStream(file: string): Promise<Readable> {
     // An empty dump is a header and a tag with no data: createReadStream refuses end < start,
     // so feed the decipher nothing; its final() still checks the tag.
     const data = layout.dataEnd < layout.dataStart ? Readable.from([]) : createReadStream(file, { start: layout.dataStart, end: layout.dataEnd });
-    return data.pipe(createBackupDecipher(layout.header, layout.authTag));
+    const plain = createBackupDecipher(layout.header, layout.authTag);
+    // Not `pipe`: a download the client drops destroys the decipher, and the file has to be closed with it.
+    void pipeline(data, plain).catch(() => undefined);
+    return plain;
   }
   const head = await fileHead(file);
   if (ENVELOPE_RE.test(head)) return Readable.from(readBackupBytes(file));

@@ -1,5 +1,5 @@
-import { eq, inArray } from 'drizzle-orm';
-import { services, settings, type DB, type Service } from '@ninedeploy/db';
+import { and, eq, inArray } from 'drizzle-orm';
+import { deployments, services, settings, type DB, type Service } from '@ninedeploy/db';
 import { gitPollConfig, type GitPollConfig, type GitPollView } from '@ninedeploy/schemas';
 import { remoteBranchHead } from './git.js';
 import { gitPollStored, type GitPollStored } from './ownedSettingSchemas.js';
@@ -7,7 +7,7 @@ import { getSettingJson, setSettingJson } from './settings.js';
 import { settingRowsWithPrefix } from './settingRows.js';
 import { resolveCloneCreds } from './sourceCreds.js';
 import { type Provider } from './webhooks.js';
-import { handlePush } from './webhookDispatch.js';
+import { handlePush, replacedByActive } from './webhookDispatch.js';
 
 /**
  * X2 Git polling. Opt-in per service (`git_poll:<id>`), for a server that
@@ -147,7 +147,8 @@ export async function pollDueGitServices(db: DB, deps: GitPollDeps = {}): Promis
       let queued = false;
       // A head the service runs is left alone, whether the first poll found it there or a webhook
       // deployed it between two polls: the duplicate guard below only covers a deploy still in progress.
-      if (head !== svc.commitSha) {
+      // Unless a newer deploy is about to replace it: the branch was put back, and the guard below judges that.
+      if (head !== svc.commitSha || (await aboutToBeReplaced(db, svc.id, head))) {
         const result = await (deps.push ?? handlePush)(
           db,
           svc.id,
@@ -169,4 +170,12 @@ export async function pollDueGitServices(db: DB, deps: GitPollDeps = {}): Promis
     }
   }
   return summary;
+}
+
+/** Whether the deploy that runs `sha` is being replaced by a newer one. */
+async function aboutToBeReplaced(db: DB, serviceId: number, sha: string): Promise<boolean> {
+  const running = await db.query.deployments.findFirst({
+    where: and(eq(deployments.serviceId, serviceId), eq(deployments.commitSha, sha), eq(deployments.status, 'running')),
+  });
+  return running !== undefined && (await replacedByActive(db, serviceId, running));
 }

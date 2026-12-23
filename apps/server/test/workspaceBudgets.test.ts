@@ -431,3 +431,31 @@ describe('databases in the budgets', () => {
     await expect(databaseChargeChangeGuard(db, { id: row.id, projectId: null, cpuMilli: 800, memMb: 512 }, { cpuMilli: 9000, memMb: 9000 })).resolves.toBeUndefined();
   });
 });
+
+describe('a change of type in a budgeted workspace', () => {
+  /** As `PATCH /services/:id` does it: the guard, then the UPDATE that carries it. */
+  async function retype(row: ServiceRow, over: Partial<ServiceRow>): Promise<number> {
+    const after = { ...row, ...over };
+    const guard = await chargeChangeGuard(db, row, serviceCharge(after), budgetCounts(after));
+    return (await db.update(services).set(over).where(guard ? and(eq(services.id, row.id), guard) : eq(services.id, row.id)).returning({ id: services.id })).length;
+  }
+
+  it('F2006: a Docker service may become one no budget counts — it holds nothing afterwards', async () => {
+    const ws = await world({ maxCpuMilli: 1000, maxMemoryMb: 1024 });
+    for (const type of ['compose', 'pm2'] as const) {
+      const svc = await service({ cpuLimitMilli: 500, memLimitMb: 256 });
+      await join(svc.id, ws.id);
+      expect(await retype(svc, { type })).toBe(1);
+    }
+    expect(await readWorkspaceLimits(db, ws.id)).toMatchObject({ cpuMilli: 0, memoryMb: 0 });
+  });
+
+  it('F2007: a service that becomes a Docker one is judged in full, as a join is', async () => {
+    const ws = await world({ maxCpuMilli: 1000, maxMemoryMb: 1024 });
+    const pm2 = await service({ type: 'pm2' });
+    await join(pm2.id, ws.id);
+    await expect(retype(pm2, { type: 'docker', cpuLimitMilli: 8000, memLimitMb: 512 })).rejects.toMatchObject({ statusCode: 409, code: 'workspace_limit_reached' });
+    await expect(retype(pm2, { type: 'docker' })).rejects.toMatchObject({ statusCode: 409, code: 'workspace_limit_reached' });
+    expect(await retype(pm2, { type: 'docker', cpuLimitMilli: 1000, memLimitMb: 512 })).toBe(1);
+  });
+});

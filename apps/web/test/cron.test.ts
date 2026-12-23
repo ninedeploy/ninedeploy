@@ -18,6 +18,11 @@ describe('parseCron / isValidCron', () => {
     ['15,45 2 * * 0-6', true],
     ['0 0 29 2 *', true],
     ['7 9 * * 7', true], // Sunday as 7 is normalized to 0
+    ['0 3 * * MON-FRI', true], // names, as the server's scheduler takes them
+    ['0 3 1 jan,JUL *', true],
+    ['0 3 L * *', true], // the last day of the month
+    ['0 3 * * FOO', false],
+    ['0 L * * *', false],
     ['* * * *', false], // four fields
     ['* * * * * *', false], // six fields
     ['61 * * * *', false], // minute out of range
@@ -65,6 +70,8 @@ describe('describeCron', () => {
     expect(describeCron('0,15,30 * * * *')).toBeNull();
     // Multi-day day-of-month sets fire on more than one day a month — a
     // "monthly on the Nth" summary would be factually wrong (r022).
+    // Steps that do not divide the hour or the day start over at its end.
+    for (const expr of ['*/45 * * * *', '*/7 * * * *', '0 */5 * * *']) expect(describeCron(expr)).toBeNull();
     expect(describeCron('0 0 1,15 * *')).toBeNull();
     expect(describeCron('0 0 */7 * *')).toBeNull();
     expect(describeCron('0 0 1-15 * *')).toBeNull();

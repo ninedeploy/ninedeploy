@@ -371,3 +371,34 @@ describe('safe remote retention', () => {
     expect((await catalog()).generations).toHaveLength(1);
   });
 });
+
+describe('after a promotion', () => {
+  /** The archive as a promoted standby leaves it (docs/DATABASES_BACKUPS.md:455): timeline 1 ends at `fork`, timeline 2 goes on after it, and the promotion's base backup is on timeline 2. */
+  function promoted(fork: number, through: number) {
+    const t2 = (n: number) => seg(n).replace(/^00000001/, '00000002');
+    source(0, fork);
+    const lines = [h.listing];
+    for (let n = fork + 1; n <= through; n++) { h.copies.set(`wal/${t2(n)}.gz`, gzipSync(Buffer.alloc(16 * 1024 * 1024, n))); lines.push(`W wal/${t2(n)}.gz ${h.copies.get(`wal/${t2(n)}.gz`)!.length} ${Math.floor(at(0, 100 + n).getTime() / 1000)}`); }
+    const label = 'nd-20261101T090130000Z', start = t2(fork + 1), base = gzipSync(Buffer.from('base-t2'));
+    h.copies.set(`base/${label}/base.tar.gz`, base); h.copies.set(`base/${label}/backup_manifest`, Buffer.from('{"System-Identifier":12345678901234567890,"Files":[]}')); h.copies.set(`wal/${start}.00000028.backup.gz`, gzipSync(Buffer.from('history')));
+    lines.push(`B base/${label}/base.tar.gz ${base.length} ${Math.floor(at(0, 95).getTime() / 1000)}`, `H wal/${start}.00000028.backup.gz`, `| START WAL LOCATION: 0/3000028 (file ${start})`, '| START TIME: 2026-11-01 09:01:30 UTC', `| LABEL: ${label}`, '| START TIMELINE: 2', '| STOP TIME: 2026-11-01 09:01:35 UTC');
+    h.listing = lines.join('\n');
+  }
+
+  it('ships what is left of the old timeline, then fails each pass without a new upload, and keeps the old recovery points', async () => {
+    await sync();
+    promoted(6, 9);
+    clock = at(0, 120);
+    await sync();
+    expect(state).toMatchObject({ status: 'completed', protection: { lastSegment: seg(6) } });
+    const uploads = putLog.filter((key) => !key.includes('/probe/')).length;
+    clock = at(0, 180);
+    await expect(sync()).rejects.toThrow(/start a new remote archive/);
+    expect(state).toMatchObject({ status: 'failed', error: expect.stringContaining('new timeline'), missingSegment: null, protection: { lastSegment: seg(6) } });
+    expect(putLog.filter((key) => !key.includes('/probe/'))).toHaveLength(uploads);
+    // A new archive starts from the base backup of the promotion.
+    archiveId = randomUUID(); state = null;
+    await sync();
+    expect(state).toMatchObject({ status: 'completed', protection: { lastSegment: '000000020000000000000009' } });
+  });
+});

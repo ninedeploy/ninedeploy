@@ -138,9 +138,10 @@ import { importApplyAction } from './commands/importApply.js';
 import { importDataAction } from './commands/importData.js';
 import { type ImportCutoverOpts, importCutoverAction } from './commands/importCutover.js';
 import { ipsForgetAction, ipsListAction, ipsSetAction } from './commands/hostIps.js';
-import {
+import { samlConfigFrom,
   ssoAddAction, ssoListAction, ssoRemoveAction,
 } from './commands/sso.js';
+import { normalizeServerUrl } from './lib/serverRunner.js';
 import {
   panelBackupDecryptAction, panelBackupListAction, panelBackupNowAction, panelBackupSetAction, panelBackupStatusAction,
   type PanelBackupSetOptions,
@@ -251,16 +252,18 @@ program
   .action((opts: { server?: string }) => {
     if (opts.server) {
       const cfg = loadConfig();
+      // As `login` and `setup` store it: with a scheme and without a trailing slash.
+      const server = normalizeServerUrl(opts.server);
       // Tokens are issuer-scoped: carrying credentials (especially the
       // refresh token) across a server switch would replay server A's
       // bearer at B. Keep them only when the URL is genuinely unchanged.
-      const same = cfg.baseUrl === opts.server;
+      const same = normalizeServerUrl(cfg.baseUrl) === server;
       saveConfig({
-        baseUrl: opts.server,
+        baseUrl: server,
         token: same ? cfg.token : undefined,
         refreshToken: same ? cfg.refreshToken : undefined,
       });
-      console.log(`  ✓ Server set to ${opts.server}`);
+      console.log(`  ✓ Server set to ${server}`);
     } else {
       const cfg = loadConfig();
       console.log(`  Server:  ${cfg.baseUrl}`);
@@ -835,16 +838,19 @@ ssoCmd
   .option('--client-id <id>', 'OIDC client id (OIDC only)')
   .option('--client-secret <secret>', 'OIDC client secret (OIDC only)')
   .option('--redirect-uri <uri>', 'OIDC redirect URI (OIDC only)')
-  .option('--metadata-url <url>', 'SAML IdP metadata URL (SAML only)')
-  .action((type: string, name: string, opts: { issuer?: string; clientId?: string; clientSecret?: string; redirectUri?: string; metadataUrl?: string }) => {
+  .option('--metadata-file <file>', 'File with the SAML IdP metadata XML (SAML only)')
+  .option('--email-domain <domain>', 'Email domain whose accounts may sign in through the provider (SAML only, repeatable)', (v: string, prev: string[]) => [...prev, v], [] as string[])
+  .action((type: string, name: string, opts: { issuer?: string; clientId?: string; clientSecret?: string; redirectUri?: string; metadataFile?: string; emailDomain: string[] }) => {
     const config: Record<string, unknown> = {};
     if (type === 'oidc') {
       if (opts.issuer) config.issuer = opts.issuer;
       if (opts.clientId) config.clientId = opts.clientId;
       if (opts.clientSecret) config.clientSecret = opts.clientSecret;
       if (opts.redirectUri) config.redirectUri = opts.redirectUri;
-    } else {
-      if (opts.metadataUrl) config.metadataUrl = opts.metadataUrl;
+    } else if (type === 'saml') {
+      const saml = samlConfigFrom(opts.metadataFile, opts.emailDomain);
+      if (!saml) return;
+      Object.assign(config, saml);
     }
     void ssoAddAction(getClient(), type, name, config);
   });

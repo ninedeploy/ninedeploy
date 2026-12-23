@@ -52,7 +52,11 @@ export function sleepHoldReason(
   if (svc.serverId != null) return 'scale to zero runs on the panel host only for now; this service runs on a node';
   if (svc.orchestrator === 'swarm') return 'scale to zero does not apply to Swarm services';
   if (svc.status !== 'running' || !svc.runtimeId) return 'the service is not running';
-  if (!ctx.analyticsOn) return 'scale to zero needs traffic analytics (Traefik → Traffic) to see requests';
+  if (!ctx.analyticsOn) {
+    // Requests are not seen meanwhile, so that time is not idle time: the window begins again once they are.
+    awake.delete(svc.id);
+    return 'scale to zero needs traffic analytics (Traefik → Traffic) to see requests';
+  }
   if (ctx.routedDomains === 0) return 'no domain routes to the service, so no request could wake it';
   if (ctx.inFlight.has(svc.id)) return 'a deploy is in progress';
   if (ctx.canaryRunning) return 'a canary release is in progress';
@@ -79,11 +83,22 @@ export interface SleepDeps {
   now?: () => number;
 }
 
+/** Sleeps in progress: a wake that comes while the containers are being stopped starts them after that, not before. */
+const fallingAsleep = new Map<number, Promise<boolean>>();
+
 /**
  * Put `svc` to sleep: route its domains to the wake endpoint, then stop its
  * containers. False when the row moved on meanwhile (a deploy, a stop).
  */
-export async function putToSleep(deps: SleepDeps, svc: Service): Promise<boolean> {
+export function putToSleep(deps: SleepDeps, svc: Service): Promise<boolean> {
+  const p: Promise<boolean> = fallAsleep(deps, svc).finally(() => {
+    if (fallingAsleep.get(svc.id) === p) fallingAsleep.delete(svc.id);
+  });
+  fallingAsleep.set(svc.id, p);
+  return p;
+}
+
+async function fallAsleep(deps: SleepDeps, svc: Service): Promise<boolean> {
   const now = (deps.now ?? Date.now)();
   const marked = await deps.db
     .update(services)
@@ -123,6 +138,7 @@ export function wakeService(deps: SleepDeps, svc: Service, trigger: string): Pro
   if (running) return running;
   const p = (async () => {
     const started = (deps.now ?? Date.now)();
+    await fallingAsleep.get(svc.id)?.catch(() => undefined);
     const names = servingContainers(svc);
     try {
       await deps.docker(['start', ...names]);
@@ -157,4 +173,5 @@ export function wakeService(deps: SleepDeps, svc: Service, trigger: string): Pro
 export function resetSleepState(): void {
   awake.clear();
   waking.clear();
+  fallingAsleep.clear();
 }

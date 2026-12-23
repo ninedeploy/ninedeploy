@@ -4,6 +4,9 @@ import { forgetReplayKind, rememberReplayKeys } from './replayWindow.js';
 
 export type Provider = 'github' | 'gitlab' | 'gitea' | 'bitbucket';
 
+/** At this many listed commits a push's list may be incomplete (GitHub and GitLab stop near 20). */
+export const COMMIT_LIST_CAP = 20;
+
 export interface PushEvent {
   branch: string;
   sha: string;
@@ -249,6 +252,8 @@ export function parsePush(body: unknown, provider: Provider): PushEvent | null {
   const repo = (b['repository'] as Record<string, unknown> | undefined);
   const commits = (b['commits'] as Array<Record<string, unknown>> | undefined) ?? [];
   const withHead = [...commits, ...(Object.keys(head).length > 0 ? [head] : [])];
+  // Gitea lists the first few commits and says how many there were: the file list is incomplete then.
+  const truncated = Number(b['total_commits']) > commits.length;
   return {
     branch,
     sha: String(head['id'] ?? ''),
@@ -256,7 +261,7 @@ export function parsePush(body: unknown, provider: Provider): PushEvent | null {
     author: String(author?.['username'] ?? ''),
     repoUrl: typeof repo?.['clone_url'] === 'string' ? (repo['clone_url'] as string) : undefined,
     changedFiles: changedFilesFrom(withHead),
-    commitsListed: withHead.length,
+    commitsListed: truncated ? COMMIT_LIST_CAP : withHead.length,
   };
 }
 
@@ -339,8 +344,11 @@ export function parsePullRequest(
     const rawAction = String(attrs['action'] ?? '');
     let action: PullRequestEvent['action'] = 'opened';
     if (rawAction === 'close' || rawAction === 'merge') action = 'closed';
-    else if (rawAction === 'update') action = 'synchronize';
-    else if (rawAction === 'reopen') action = 'reopened';
+    else if (rawAction === 'update') {
+      // A label or title edited after the end is not a new state of the branch.
+      if (['closed', 'merged', 'locked'].includes(String(attrs['state'] ?? ''))) return null;
+      action = 'synchronize';
+    } else if (rawAction === 'reopen') action = 'reopened';
     else if (rawAction === 'open') action = 'opened';
     else return null;
 
@@ -377,7 +385,8 @@ export function parsePullRequest(
   const rawAction = String(b['action'] ?? '');
   let action: PullRequestEvent['action'] = 'opened';
   if (rawAction === 'closed') action = 'closed';
-  else if (rawAction === 'synchronize') action = 'synchronize';
+  // Gitea and Forgejo say `synchronized`.
+  else if (rawAction === 'synchronize' || rawAction === 'synchronized') action = 'synchronize';
   else if (rawAction === 'reopened') action = 'reopened';
   else if (rawAction === 'opened') action = 'opened';
   else return null;

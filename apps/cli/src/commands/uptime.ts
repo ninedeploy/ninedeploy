@@ -42,15 +42,26 @@ function positiveInt(raw: string | undefined, what: string): number | null {
 /** Skip the spinner for `--json` so stdout stays parseable. */
 const load = <T>(json: boolean | undefined, msg: string, fn: () => Promise<T>): Promise<T> => (json ? fn() : spinner(msg, fn));
 
-/** A service id, or the id of the service with that slug (or name); null after printing why not. */
+/**
+ * A service id, or the id of the service with that slug (or name); null after
+ * printing why not. A slug is unique and wins over another service's name; a
+ * name that several services share is refused, so no command acts on the wrong one.
+ */
 export async function resolveServiceRef(client: NineDeployClient, ref: string): Promise<number | null> {
   if (/^\d+$/.test(ref)) return positiveInt(ref, '--service');
-  const found = (await client.services.list()).find((s) => s.slug === ref || s.name === ref);
-  if (!found) {
+  const list = await client.services.list();
+  const bySlug = list.find((s) => s.slug === ref);
+  if (bySlug) return bySlug.id;
+  const named = list.filter((s) => s.name === ref);
+  if (named.length > 1) {
+    error(`Several services are named "${plain(ref)}": ${named.map((s) => `${plain(s.slug)} (#${s.id})`).join(', ')}. Use the slug or the id.`);
+    return null;
+  }
+  if (!named[0]) {
     error(`No service named "${plain(ref)}".`);
     return null;
   }
-  return found.id;
+  return named[0].id;
 }
 
 const pct = (v: number | null): string => (v === null ? c.gray('—') : `${v.toFixed(2)}%`);

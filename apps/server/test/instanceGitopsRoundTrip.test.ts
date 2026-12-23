@@ -16,7 +16,7 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, expect, it, vi } from 'vitest';
-import { databases, users, workspaces, type DB } from '@ninedeploy/db';
+import { databaseAttachments, databases, serviceProjects, services, serviceVolumeAttachments, users, workspaces, type DB } from '@ninedeploy/db';
 
 vi.hoisted(() => {
   process.env['NINEDEPLOY_MASTER_KEY'] = 'ab'.repeat(32);
@@ -356,3 +356,108 @@ async function serviceAttachments(db: DB): Promise<Array<[string, string]>> {
   }
   return out.sort((x, y) => x[0].localeCompare(y[0]));
 }
+
+/** An instance of one project and one service, whose repository file the test writes. */
+async function shop(service: object = { image: 'nginx:1.27' }) {
+  const db = await migratedDb();
+  open.push(db);
+  await seed(db);
+  const a = await app(db, null);
+  await call(a, 'POST', '/projects', { name: 'Shop', slug: 'shop', workspaceId: 1 });
+  await call(a, 'POST', '/services', { name: 'api', slug: 'api', type: 'docker', tagProjectIds: [1], ...service });
+  const exported = async () => ((await call(a, 'GET', '/gitops/export?format=json')) as { file: string }).file;
+  type Answer = { steps: Array<Parameters<typeof line>[0]>; check: { drift: unknown[]; error: string | null } };
+  /** Apply (or plan) `file`. */
+  const run = async (file: string, what: 'plan' | 'apply' = 'apply'): Promise<Answer> => {
+    const b = await app(db, file);
+    await call(b, 'PUT', '/gitops', { enabled: true, repoUrl: 'https://github.com/acme/instance' });
+    const res = (await call(b, 'POST', `/gitops/${what}`)) as Answer;
+    await b.close();
+    return res;
+  };
+  return { db, a, exported, run };
+}
+const fileOf = (service: string, project = '') => `version: "1"\nprojects:\n  - slug: shop\n    name: Shop\n${project}    services:\n      - ${service}\n`;
+
+it('F2060: a preview of a service, and the database copy attached to it, are not the file\u2019s and do not stop it', async () => {
+  const { db, a, exported, run } = await shop();
+  await call(a, 'POST', '/databases', { name: 'orders', engine: 'postgres', projectId: 1 });
+  await db.insert(services).values({ id: 2, name: 'api-pr-7', slug: 'api-pr-7', type: 'docker', ownerUserId: 1, isEphemeralPreview: true, previewParentServiceId: 1, prNumber: 7 } as never);
+  await db.insert(serviceProjects).values({ serviceId: 2, projectId: 1 });
+  await db.insert(databases).values({ id: 9, name: 'copy', slug: 'orders-pr7', engine: 'postgres', passwordEncrypted: 'x', projectId: 1, previewCopyOf: 1, previewServiceId: 2 } as never);
+  // Attached to the preview, and (by hand) to an ordinary service: neither may be looked up in vain.
+  await db.insert(databaseAttachments).values([{ serviceId: 2, databaseId: 9, envAlias: 'DATABASE_URL' }, { serviceId: 1, databaseId: 9, envAlias: 'COPY_URL' }]);
+  const file = await exported();
+  expect(file).toContain('slug: api\n');
+  expect(file).not.toContain('pr-7');
+  expect(file).not.toContain('orders-pr7');
+  expect((await run(file)).check.drift).toEqual([]);
+});
+
+it('F2061: a service in two projects is in the file once, and is extra in neither', async () => {
+  const { db, a, exported, run } = await shop();
+  await call(a, 'POST', '/projects', { name: 'Tools', slug: 'tools', workspaceId: 1 });
+  await db.insert(serviceProjects).values({ serviceId: 1, projectId: 2 });
+  const file = await exported();
+  expect(file.match(/slug: api\n/g)).toHaveLength(1);
+  const { steps, check } = await run(file);
+  expect({ steps, drift: check.drift }).toEqual({ steps: [], drift: [] });
+  // One the file names in neither is extra in both.
+  const none = await run('version: "1"\nprojects:\n  - { slug: shop, name: Shop }\n  - { slug: tools, name: Tools }\n', 'plan');
+  expect(none.check.drift).toEqual([{ kind: 'service', key: 'shop/api', change: 'extra' }, { kind: 'service', key: 'tools/api', change: 'extra' }]);
+});
+
+it('F2062: an alias another database holds is refused before the attachment is let go; two databases can trade theirs', async () => {
+  const { db, a, run } = await shop();
+  for (const name of ['orders', 'reports']) await call(a, 'POST', '/databases', { name, engine: 'postgres', projectId: 1 });
+  await call(a, 'POST', '/services/1/attachments', { databaseId: 1, envAlias: 'ORDERS_URL' });
+  await call(a, 'POST', '/services/1/attachments', { databaseId: 2, envAlias: 'DATABASE_URL' });
+  const taken = fileOf('{ slug: api, databases: [{ slug: orders, alias: DATABASE_URL }] }');
+  const said = '\u2717 reattach orders to shop/api as DATABASE_URL (now ORDERS_URL) \u2014 DATABASE_URL is held by database reports on shop/api';
+  expect((await run(taken, 'plan')).steps.map(line)).toEqual([said]);
+  expect((await run(taken)).steps.map(line)).toEqual([said]);
+  expect(await serviceAttachments(db)).toEqual([['orders', 'ORDERS_URL'], ['reports', 'DATABASE_URL']]);
+  const trade = await run(fileOf('{ slug: api, databases: [{ slug: orders, alias: DATABASE_URL }, { slug: reports, alias: ORDERS_URL }] }'));
+  expect(trade.steps.every((s) => s.ok)).toBe(true);
+  expect((trade.check.drift as Array<{ kind: string }>).filter((d) => d.kind === 'attachment')).toEqual([]);
+  expect(await serviceAttachments(db)).toEqual([['orders', 'DATABASE_URL'], ['reports', 'ORDERS_URL']]);
+});
+
+it('F2064: a value the file empties is empty after one apply', async () => {
+  const { db, a, run } = await shop({ image: 'nginx:1.27', build: { buildCmd: 'make' } });
+  await call(a, 'PATCH', '/projects/1', { description: 'old' });
+  const file = fileOf("{ slug: api, build: { buildCmd: '' } }", "    description: ''\n");
+  const first = await run(file);
+  expect(first.steps.map(line)).toEqual(['\u2192 update project shop', '\u2192 update build of shop/api']);
+  expect(first.check.drift).toEqual([]);
+  expect((await run(file)).steps).toEqual([]);
+  expect((await db.query.buildConfigs.findFirst())!.buildCmd).toBeNull();
+});
+
+it('F2065: an own volume whose name is no label the file takes is written by its whole name', async () => {
+  const { db, exported, run } = await shop();
+  await db.insert(serviceVolumeAttachments).values(['uploads', 'user_files', 'a.b', 'x'.repeat(41)].map((l, i) => ({ serviceId: 1, volumeName: `nd-svc-api-${l}`, containerPath: `/v${i}` })));
+  const file = await exported();
+  expect(file).toContain('create: uploads');
+  expect(file).toContain('name: nd-svc-api-user_files');
+  const { steps, check } = await run(file);
+  expect({ steps, drift: check.drift }).toEqual({ steps: [], drift: [] });
+});
+
+it('F2069: a credential in a repository URL is in no file, drift, plan or stored check, and applying does not erase it', async () => {
+  const url = 'https://bob:p4ss-value@git.example.com/a/b.git';
+  const { db, exported, run, a } = await shop({ repoUrl: url });
+  const file = await exported();
+  expect(file).toContain('repoUrl: https://git.example.com/a/b.git');
+  const same = await run(file);
+  expect({ steps: same.steps, drift: same.check.drift }).toEqual({ steps: [], drift: [] });
+  expect((await db.query.services.findFirst())!.repoUrl).toBe(url);
+  const moved = await run(file.replace('a/b.git', 'a/c.git'), 'plan');
+  expect(moved.check.drift).toHaveLength(1);
+  // A file that carries one is not repeated either.
+  const carried = await run(file.replace('https://git.', 'https://bob:p4ss-value@git.').replace('a/b.git', 'a/c.git'), 'plan').catch((e: Error) => e.message);
+  expect(JSON.stringify([file, same, moved, carried, await call(a, 'GET', '/gitops')])).not.toContain('p4ss-value');
+  // The user of an SSH remote is part of the address, no secret.
+  await db.update(services).set({ repoUrl: 'ssh://git@git.example.com/a/b.git' });
+  expect(await exported()).toContain('ssh://git@git.example.com/a/b.git');
+});

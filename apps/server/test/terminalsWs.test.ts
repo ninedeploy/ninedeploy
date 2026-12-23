@@ -50,6 +50,17 @@ vi.mock('../src/lib/notifier.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/lib/notifier.js')>()),
   notifyEvent: async () => undefined,
 }));
+/** Runs once while an attach is between its ticket and its place among the live terminals. */
+const between = vi.hoisted(() => ({ run: null as null | (() => Promise<unknown>) }));
+vi.mock('../src/lib/terminalSessions.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/terminalSessions.js')>();
+  return { ...actual, readTerminalSettings: async (...a: Parameters<typeof actual.readTerminalSettings>) => {
+    const run = between.run;
+    between.run = null;
+    await run?.();
+    return actual.readTerminalSettings(...a);
+  } };
+});
 vi.mock('../src/lib/dockerTty.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/lib/dockerTty.js')>()),
   dockerTransport: () => ({ kind: 'socket', socketPath: '/var/run/docker.sock' }),
@@ -319,6 +330,18 @@ describe('attach: limits, revalidation and failures', () => {
     expect(await c.closed).toEqual({ code: TERMINAL_CLOSE.terminated, reason: 'session terminated' });
     expect(c.texts.at(-1)).toEqual({ t: 'exit', code: null, reason: 'terminated' });
     await vi.waitFor(async () => expect(await row(s.session.id)).toMatchObject({ status: 'ended', endReason: 'terminated', terminatedByUserId: 1 }));
+  });
+
+  it('F2084: one terminated while it was being attached opens no shell', async () => {
+    const s = await createSession();
+    between.run = async () => {
+      const res = await fetch(`http://127.0.0.1:${port}/v1/terminals/${s.session.id}`, { method: 'DELETE', headers: headers() });
+      expect(await res.json()).toEqual({ ok: true, wasLive: false });
+    };
+    expect(await attach(s).closed).toEqual({ code: TERMINAL_CLOSE.terminated, reason: 'session terminated' });
+    expect(fakes.ttys).toHaveLength(0);
+    expect(S.liveTerminalCount()).toBe(0);
+    expect(await row(s.session.id)).toMatchObject({ status: 'ended', endReason: 'terminated', terminatedByUserId: 1 });
   });
 
   it('a frame over 64 KiB closes 1009', async () => {

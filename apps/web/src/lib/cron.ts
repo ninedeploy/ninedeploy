@@ -11,6 +11,13 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 /** For day-of-week pickers; index === cron dow number (0 = Sunday). */
 export const WEEKDAY_LABELS: readonly string[] = WEEKDAYS;
 
+const MONTH_NAMES = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+const DAY_NAMES = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+
+/** The server's scheduler takes names for months and weekdays: MON-FRI is 1-5. */
+const byNumber = (field: string, names: readonly string[], first: number) =>
+  field.replace(/[a-z]{3}/gi, (name) => (names.includes(name.toUpperCase()) ? String(names.indexOf(name.toUpperCase()) + first) : name));
+
 /** Expands one cron field into a set of matching values, or null if unsupported. */
 function parseField(field: string, min: number, max: number): Set<number> | null {
   const values = new Set<number>();
@@ -55,9 +62,9 @@ export function parseCron(expr: string): CronParts | null {
   const minutes = parseField(m, 0, 59);
   const hours = parseField(h, 0, 23);
   const daysOfMonth = parseField(dom, 1, 31);
-  const months = parseField(mon, 1, 12);
+  const months = parseField(byNumber(mon, MONTH_NAMES, 1), 1, 12);
   // Most implementations accept Sunday as both 0 and 7; normalize 7 → 0.
-  const weekdays = parseField(dow, 0, 7);
+  const weekdays = parseField(byNumber(dow, DAY_NAMES, 0), 0, 7);
   if (!minutes || !hours || !daysOfMonth || !months || !weekdays) return null;
   if (weekdays.has(7)) {
     weekdays.delete(7);
@@ -73,7 +80,8 @@ export function parseCron(expr: string): CronParts | null {
 }
 
 export function isValidCron(expr: string): boolean {
-  return parseCron(expr) !== null;
+  // `L`, the last day of the month, is the server's to work out: valid, with no next run shown.
+  return parseCron(expr.trim().replace(/^(\S+\s+\S+\s+)L(\s)/i, (_all, before: string, after: string) => `${before}31${after}`)) !== null;
 }
 
 /**
@@ -208,7 +216,8 @@ function uniformStep(set: Set<number>, min: number, max: number): number | null 
   if (set.size < 2) return null;
   const sorted = [...set].sort((a, b) => a - b);
   const gap = sorted[1]! - sorted[0]!;
-  if (sorted[0] !== min || !Number.isInteger(gap)) return null;
+  // One that does not divide the hour (or the day) starts over at its end: */45 runs after 45 minutes, then after 15.
+  if (sorted[0] !== min || (max - min + 1) % gap !== 0) return null;
   for (let i = 1; i < sorted.length; i++) {
     if (sorted[i]! - sorted[i - 1]! !== gap) return null;
   }

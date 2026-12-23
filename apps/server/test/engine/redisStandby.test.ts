@@ -227,6 +227,29 @@ describe('what is asked of the servers', () => {
   });
 });
 
+describe('a save that is not this one', () => {
+  const at = (over: Record<string, string>) => info({ rdb_bgsave_in_progress: '0', rdb_changes_since_last_save: '3', rdb_last_save_time: '100', rdb_last_bgsave_status: 'ok', ...over });
+  const RUNNING = '(error) ERR Background save already in progress';
+  const saves = () => execs().filter((c) => c.args.includes('BGSAVE')).length;
+
+  it('F2044: one that was running already is waited for, and this one follows when it left changes out or failed', async () => {
+    h.queue = [at({ rdb_bgsave_in_progress: '1' }), RUNNING, at({ rdb_bgsave_in_progress: '1' }), at({ rdb_changes_since_last_save: '0', rdb_last_save_time: '101' })];
+    await persistDataset('redis', 'c', 'secret', async () => undefined);
+    expect(saves()).toBe(1);
+    for (const left of [at({ rdb_last_save_time: '101' }), at({ rdb_last_bgsave_status: 'err' })]) {
+      h.calls.length = 0;
+      h.queue = [at({ rdb_bgsave_in_progress: '1' }), RUNNING, left, 'Background saving started', at({ rdb_bgsave_in_progress: '1' }), at({ rdb_changes_since_last_save: '0', rdb_last_save_time: '102' })];
+      await persistDataset('redis', 'c', 'secret', async () => undefined);
+      expect(saves()).toBe(2);
+    }
+  });
+
+  it('F2045: the failure of an earlier save is not this one\u2019s, which is waited for', async () => {
+    h.queue = [at({ rdb_last_bgsave_status: 'err' }), 'Background saving started', at({ rdb_bgsave_in_progress: '1', rdb_last_bgsave_status: 'err' }), at({ rdb_changes_since_last_save: '0', rdb_last_save_time: '101' })];
+    await persistDataset('redis', 'c', 'secret', async () => undefined);
+  });
+});
+
 describe('synchronous replication', () => {
   it('the database refuses writes without its replica, or writes alone, by CONFIG SET; what it holds is read from the list the cli prints', async () => {
     h.answer = 'OK';

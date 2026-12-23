@@ -9,7 +9,7 @@ import {
   type AlertInvestigation,
   type AlertMetric,
 } from '@ninedeploy/schemas';
-import { ensureAlertState, resetAlertState } from '../lib/alerting.js';
+import { closeFiringAlert, ensureAlertState, resetAlertState } from '../lib/alerting.js';
 import { ALERT_INVESTIGATION_PREFIX, loadAlertInvestigations } from '../lib/alertInvestigation.js';
 import { badRequest, notFound, parseId } from '../lib/errors.js';
 import { audit } from '../lib/audit.js';
@@ -126,6 +126,7 @@ export const alertRoutes: FastifyPluginAsync = async (app) => {
     const [rule] = await app.db.update(alertRules).set(patch).where(eq(alertRules.id, id)).returning();
     if (!rule) throw notFound('Alert rule not found');
     // Edits invalidate stale breach state so the rule re-evaluates from scratch.
+    await closeFiringAlert(app.db, rule, 'was changed while it fired');
     await resetAlertState(app.db, rule.id);
     await ensureAlertState(app.db, rule.id);
     void audit(app.db, req.user!.id, 'alert.update', rule.name);
@@ -134,6 +135,8 @@ export const alertRoutes: FastifyPluginAsync = async (app) => {
 
   app.delete('/:id', { preHandler: [app.requireAdmin] }, async (req) => {
     const id = parseId((req.params as { id: string }).id);
+    const rule = await app.db.query.alertRules.findFirst({ where: eq(alertRules.id, id) });
+    if (rule) await closeFiringAlert(app.db, rule, 'was deleted while it fired');
     const [gone] = await app.db.delete(alertRules).where(eq(alertRules.id, id)).returning();
     await app.db.delete(settings).where(eq(settings.key, `${ALERT_INVESTIGATION_PREFIX}${id}`));
     if (gone) void audit(app.db, req.user!.id, 'alert.delete', gone.name);

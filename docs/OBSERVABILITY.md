@@ -165,8 +165,8 @@ reaches the traces receiver at `/v1/traces`.
 
 Each 30-second cycle exports the **deploys finished since the last attempt** as one
 span each (`deploy <service>`, attributes: service id and name, deployment id, trigger,
-status, commit, build host, server), and each **image transfer** finished in the same
-window as a child span of its deploy on the same trace (method, status, bytes, image,
+status, commit, build host, server), and each finished **image transfer** of those
+deploys as a child span of its deploy on the same trace (method, status, bytes, image,
 source and target server). Each finished **pipeline stage** is a child span too
 (`stage build`, `stage healthcheck`, … — the deploy log's `##[stage:…]` markers, timed
 when they are written, with a `stage.outcome` of `success`, `failed` or

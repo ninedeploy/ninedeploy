@@ -100,7 +100,8 @@ export async function templatesInit(
   cwd: string = process.cwd(),
   opts: TemplatesInitOptions = {},
 ): Promise<void> {
-  header('Templates init');
+  // Without --write the manifest is what stdout carries: nothing else may go there, or a redirected file does not load.
+  if (opts.write) header('Templates init');
 
   if (!templateId) {
     error('Usage: ninedeploy templates init <template-id>');
@@ -134,7 +135,13 @@ export async function templatesInit(
   if (opts.write) {
     const filename = opts.filename ?? '.ninedeploy';
     const out = resolve(cwd, filename);
-    writeFileSync(out, yaml, 'utf8');
+    try {
+      writeFileSync(out, yaml, { encoding: 'utf8', flag: 'wx' });
+    } catch (err) {
+      error((err as NodeJS.ErrnoException).code === 'EEXIST' ? `A file already exists at ${out}. Refusing to overwrite.` : `Could not write ${out}: ${err instanceof Error ? err.message : String(err)}`);
+      process.exitCode = 1;
+      return;
+    }
     success(`Wrote ${filename}`);
     // v8 ignore next -- the post-write banner lines are reached only
     // when the user runs the action via the CLI; the only test that
@@ -152,7 +159,7 @@ export async function templatesInit(
     process.stdout.write(yaml);
     if (!process.stdout.isTTY) {
       // v8 ignore next -- see note above.
-      info(`(rendered from template "${entry.id}" — pipe to a file or diff with --write)`);
+      console.error(`(rendered from template "${entry.id}" — pipe to a file or diff with --write)`);
     }
   }
 }

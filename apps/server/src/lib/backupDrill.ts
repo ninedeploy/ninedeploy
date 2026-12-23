@@ -103,7 +103,7 @@ export async function runBackupDrill(
   }
   if (restoreProbe) {
     if (!isRestoreVerificationEngine(dRow.engine)) throw new Error(`Isolated restore verification is not available for the ${dRow.engine} engine`);
-    if (bRow.status !== 'completed' || bRow.scope !== 'db') throw new Error('Restore verification requires a completed database backup');
+    if (bRow.status !== 'completed' || bRow.scope === 'volumes') throw new Error('Restore verification requires a completed database backup');
     if (!restoreProbe.query.trim() || Buffer.byteLength(restoreProbe.query) > 16_384 || Buffer.byteLength(restoreProbe.expected) > 16_384) {
       throw new Error('Restore verification requires a bounded query and expected result');
     }

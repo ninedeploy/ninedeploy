@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs';
 import path from 'node:path';
 import type { FastifyPluginAsync } from 'fastify';
 import { and, eq, inArray } from 'drizzle-orm';
-import { deployments, serviceVolumeAttachments, services, type DB } from '@ninedeploy/db';
+import { deployments, serviceVolumeAttachments, services, settings, type DB } from '@ninedeploy/db';
 import { serviceMoveInput, type ServiceMoveView } from '@ninedeploy/schemas';
 import { config } from '../config.js';
 import { backupVolume, restoreVolume, volumeExists } from '../engine/database.js';
@@ -15,6 +15,7 @@ import { backupNodeVolume, createNodeVolume, nodeVolumeExists, restoreNodeVolume
 import { loadServiceForUser } from '../lib/resourceAccess.js';
 import { composeVolumes, createComposeVolume, type ComposeVolume } from '../lib/composeVolumes.js';
 import { primaryServiceVolumeName } from '../lib/retainedSlugVolume.js';
+import { cancelDeploysHeldForMove } from '../lib/serviceMoveHold.js';
 import { setSettingJson } from '../lib/settings.js';
 import type { AuthUser } from '../plugins/auth.js';
 import { readOwnedSettingJson } from '../lib/ownedSettingSchemas.js';
@@ -42,7 +43,9 @@ import { readOwnedSettingJson } from '../lib/ownedSettingSchemas.js';
  *
  * The source volume is kept until the operator removes it (Volumes page).
  * A failed copy leaves the service on the target, undeployed, with the
- * reason on `GET …/move`; moving it back is a plain move.
+ * reason on `GET …/move`; moving it back is a plain move. A deploy queued
+ * while the data is copied waits for the copy (lib/serviceMoveHold.ts), and
+ * is cancelled when the copy fails.
  *
  * No migration: the progress is the settings row `service_move:<id>`.
  */
@@ -135,68 +138,90 @@ export function serviceMoveRoutes(deps: MoveDeps = defaultMoveDeps): FastifyPlug
       if (!compose && !svc.volumeMount) throw badRequest('This service has no data volume; move it with a plain host change instead', 'move_no_volume');
       if (svc.status !== 'stopped') throw new HttpError(409, 'move_stop_first', 'Stop the service first, so its data does not change while it is copied');
       if (running.has(svc.id)) throw new HttpError(409, 'move_running', 'A move of this service is already running');
-      const busy = await app.db.query.deployments.findFirst({
-        where: and(eq(deployments.serviceId, svc.id), inArray(deployments.status, ['queued', 'building', 'deploying'])),
-      });
-      if (busy) throw new HttpError(409, 'move_deploying', 'Wait for the running deployment to finish');
-      const extra = await app.db.query.serviceVolumeAttachments.findFirst({ where: eq(serviceVolumeAttachments.serviceId, svc.id) });
-      if (extra) throw badRequest('Only the primary data volume moves; detach the extra volumes first', 'move_extra_volumes');
-      let volumes: string[];
-      if (compose) {
-        const listed = await deps.composeVolumes(app.db, from, svc.slug);
-        const fixed = listed.filter((v) => v.fixed).map((v) => v.name);
-        if (fixed.length) throw badRequest(`Volumes with a fixed name cannot move with the stack: ${fixed.join(', ')}`, 'move_fixed_volume_names');
-        if (!listed.length) throw badRequest('This stack has no named volumes on the current host; move it with a plain host change instead', 'move_no_volume');
-        // The target must be able to take them before anything changes.
-        if (to !== null) await deps.composeVolumes(app.db, to, svc.slug);
-        volumes = listed.map((v) => v.name);
-      } else {
-        const volume = primaryServiceVolumeName(svc.slug);
-        const present = from === null ? await deps.localExists(volume) : await deps.nodeExists(app.db, from, volume);
-        if (!present) throw badRequest(`The data volume ${volume} is not on the current host; move it with a plain host change instead`, 'move_no_volume');
-        volumes = [volume];
-      }
-
-      // The move itself, with every check the plain host change makes.
-      const headers: Record<string, string> = { 'content-type': 'application/json' };
-      for (const h of ['authorization', 'cookie']) {
-        const v = req.headers[h];
-        if (typeof v === 'string') headers[h] = v;
-      }
-      const moved = await app.inject({ method: 'PATCH', url: `/v1/services/${svc.id}`, headers, payload: { serverId: to } });
-      if (moved.statusCode >= 400) {
-        const body = moved.json() as { error?: { code?: string; message?: string } };
-        throw new HttpError(moved.statusCode, body.error?.code ?? 'move_refused', body.error?.message ?? 'The move was refused');
-      }
-
-      const startedAt = new Date().toISOString();
-      const state: ServiceMoveView = { state: 'running', from, to, step: 'copying', error: null, startedAt, finishedAt: null, deploymentId: null, volumes, copied: 0 };
-      await setState(app.db, svc.id, state);
-      void audit(app.db, req.user!.id, 'service.move_with_data', `${svc.name}: ${from ?? 'panel host'} → ${to ?? 'panel host'}`, { serviceId: svc.id, from, to, volumes });
+      const noDeploy = async () => {
+        const busy = await app.db.query.deployments.findFirst({
+          where: and(eq(deployments.serviceId, svc.id), inArray(deployments.status, ['queued', 'building', 'deploying'])),
+        });
+        if (busy) throw new HttpError(409, 'move_deploying', 'Wait for the running deployment to finish');
+      };
+      // Taken before anything is awaited: of two requests that arrive together, one is refused.
       running.add(svc.id);
-      const user: AuthUser = { ...req.user! };
-      const log = (line: string) => req.log.info({ serviceId: svc.id, component: 'move' }, line);
-      void (async () => {
-        try {
-          for (const [i, volume] of volumes.entries()) {
-            await copyVolume(app.db, volume, from, to, log, deps, compose);
-            state.copied = i + 1;
-            await setState(app.db, svc.id, state);
-          }
-          await setState(app.db, svc.id, { ...state, step: 'deploying' });
-          const fresh = await app.db.query.services.findFirst({ where: eq(services.id, svc.id) });
-          const deploymentId = fresh ? await enqueueUserDeploy(app.db, user, fresh, { message: 'Moved with its data' }) : null;
-          await setState(app.db, svc.id, { ...state, state: 'done', step: null, finishedAt: new Date().toISOString(), deploymentId });
-        } catch (err) {
-          const error = err instanceof Error ? err.message : String(err);
-          await setState(app.db, svc.id, { ...state, state: 'failed', error, finishedAt: new Date().toISOString() }).catch(() => undefined);
-          void audit(app.db, user.id, 'service.move_with_data_failed', `${svc.name}: ${error}`.slice(0, 300), { serviceId: svc.id });
-        } finally {
-          running.delete(svc.id);
+      let started = false;
+      try {
+        await noDeploy();
+        const extra = await app.db.query.serviceVolumeAttachments.findFirst({ where: eq(serviceVolumeAttachments.serviceId, svc.id) });
+        if (extra) throw badRequest('Only the primary data volume moves; detach the extra volumes first', 'move_extra_volumes');
+        let volumes: string[];
+        if (compose) {
+          const listed = await deps.composeVolumes(app.db, from, svc.slug);
+          const fixed = listed.filter((v) => v.fixed).map((v) => v.name);
+          if (fixed.length) throw badRequest(`Volumes with a fixed name cannot move with the stack: ${fixed.join(', ')}`, 'move_fixed_volume_names');
+          if (!listed.length) throw badRequest('This stack has no named volumes on the current host; move it with a plain host change instead', 'move_no_volume');
+          // The target must be able to take them before anything changes.
+          if (to !== null) await deps.composeVolumes(app.db, to, svc.slug);
+          volumes = listed.map((v) => v.name);
+        } else {
+          const volume = primaryServiceVolumeName(svc.slug);
+          const present = from === null ? await deps.localExists(volume) : await deps.nodeExists(app.db, from, volume);
+          if (!present) throw badRequest(`The data volume ${volume} is not on the current host; move it with a plain host change instead`, 'move_no_volume');
+          volumes = [volume];
         }
-      })();
-      reply.code(202);
-      return { ...state, volumes: [...volumes] };
+
+        const startedAt = new Date().toISOString();
+        const state: ServiceMoveView = { state: 'running', from, to, step: 'copying', error: null, startedAt, finishedAt: null, deploymentId: null, volumes, copied: 0 };
+        const before = await app.db.query.settings.findFirst({ where: eq(settings.key, key(svc.id)) });
+        await setState(app.db, svc.id, state);
+        try {
+          // Asked again: from the state above on the worker starts none, and one may have started since the first look.
+          await noDeploy();
+          // The move itself, with every check the plain host change makes.
+          const headers: Record<string, string> = { 'content-type': 'application/json' };
+          for (const h of ['authorization', 'cookie']) {
+            const v = req.headers[h];
+            if (typeof v === 'string') headers[h] = v;
+          }
+          const moved = await app.inject({ method: 'PATCH', url: `/v1/services/${svc.id}`, headers, payload: { serverId: to } });
+          if (moved.statusCode >= 400) {
+            const body = moved.json() as { error?: { code?: string; message?: string } };
+            throw new HttpError(moved.statusCode, body.error?.code ?? 'move_refused', body.error?.message ?? 'The move was refused');
+          }
+        } catch (err) {
+          if (before) await setSettingJson(app.db, before.key, before.value);
+          else await app.db.delete(settings).where(eq(settings.key, key(svc.id)));
+          throw err;
+        }
+        void audit(app.db, req.user!.id, 'service.move_with_data', `${svc.name}: ${from ?? 'panel host'} → ${to ?? 'panel host'}`, { serviceId: svc.id, from, to, volumes });
+        const user: AuthUser = { ...req.user! };
+        const log = (line: string) => req.log.info({ serviceId: svc.id, component: 'move' }, line);
+        started = true;
+        void (async () => {
+          let copying = true;
+          try {
+            for (const [i, volume] of volumes.entries()) {
+              await copyVolume(app.db, volume, from, to, log, deps, compose);
+              state.copied = i + 1;
+              await setState(app.db, svc.id, state);
+            }
+            copying = false;
+            await setState(app.db, svc.id, { ...state, step: 'deploying' });
+            const fresh = await app.db.query.services.findFirst({ where: eq(services.id, svc.id) });
+            const deploymentId = fresh ? await enqueueUserDeploy(app.db, user, fresh, { message: 'Moved with its data' }) : null;
+            await setState(app.db, svc.id, { ...state, state: 'done', step: null, finishedAt: new Date().toISOString(), deploymentId });
+          } catch (err) {
+            const error = err instanceof Error ? err.message : String(err);
+            // Before the state changes: from then on the worker holds nothing.
+            if (copying) await cancelDeploysHeldForMove(app.db, svc.id).catch(() => undefined);
+            await setState(app.db, svc.id, { ...state, state: 'failed', error, finishedAt: new Date().toISOString() }).catch(() => undefined);
+            void audit(app.db, user.id, 'service.move_with_data_failed', `${svc.name}: ${error}`.slice(0, 300), { serviceId: svc.id });
+          } finally {
+            running.delete(svc.id);
+          }
+        })();
+        reply.code(202);
+        return { ...state, volumes: [...volumes] };
+      } finally {
+        if (!started) running.delete(svc.id);
+      }
     });
   };
 }

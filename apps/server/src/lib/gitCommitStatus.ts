@@ -136,7 +136,8 @@ async function target(db: DB, serviceId: number): Promise<Target | null> {
 
 async function firstDomainUrl(db: DB, serviceId: number): Promise<string | null> {
   const row = await db.query.domains.findFirst({ where: eq(domains.serviceId, serviceId), orderBy: [asc(domains.id)] });
-  return row?.hostname ? `https://${row.hostname}` : null;
+  // Served on one entry point, chosen by `ssl`: a preview's host is plain http.
+  return row?.hostname ? `${row.ssl ? 'https' : 'http'}://${row.hostname}` : null;
 }
 
 /** Test seam: how a status is sent. */

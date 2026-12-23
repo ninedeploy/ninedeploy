@@ -1,6 +1,7 @@
 import type { DB } from '@ninedeploy/db';
 import type { ServiceMoveView } from '@ninedeploy/schemas';
 import { audit } from './audit.js';
+import { cancelDeploysHeldForMove } from './serviceMoveHold.js';
 import { setSettingJson } from './settings.js';
 import { settingRowsWithPrefix } from './settingRows.js';
 
@@ -17,7 +18,8 @@ import { settingRowsWithPrefix } from './settingRows.js';
  *
  * - `copying`: the service is on the target, undeployed, and the data copied
  *   there may be incomplete. The source volume is kept by design, so the move
- *   starts again from it.
+ *   starts again from it. The deploys the worker held for the copy are
+ *   cancelled.
  * - `deploying`: every volume was copied whole. The deployment is the worker's
  *   to recover (plugins/worker.ts), and the Deploys tab says how it ended.
  */
@@ -51,6 +53,7 @@ export async function recoverInterruptedMoves(db: DB): Promise<RecoveredMove[]> 
       step === 'copying'
         ? `Interrupted by a panel restart: the data copied to ${to} may be incomplete, and nothing was deployed. The source volume on ${from} is untouched. Move the service back to ${from} with a plain host change, then start the move again.`
         : `Interrupted by a panel restart while deploying on ${to}: the data was copied whole. The panel's own recovery decided how that deployment ended; look at the Deploys tab and deploy again if it did not finish.`;
+    if (step === 'copying') await cancelDeploysHeldForMove(db, serviceId);
     await setSettingJson(db, row.key, { ...state, state: 'failed', error, finishedAt: new Date().toISOString() });
     recovered.push({ serviceId, step });
   }

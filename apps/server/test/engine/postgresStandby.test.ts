@@ -32,7 +32,9 @@ vi.mock('../../src/lib/exec.js', async () => {
   return {
     ...actual,
     capture: vi.fn(async (cmd: string, args: string[], _opts?: unknown, input?: Buffer) => answer(cmd, args, input)),
-    run: vi.fn(async (cmd: string, args: string[]) => { answer(cmd, args); }),
+    run: vi.fn(async (cmd: string, args: string[], _opts?: unknown, sink?: (line: string) => void) => {
+      try { answer(cmd, args); } catch (err) { sink?.((err as Error).message); throw err; }
+    }),
   };
 });
 
@@ -168,6 +170,11 @@ describe('the standby’s container', () => {
     await removePrimaryContainer(row(), () => undefined);
     expect(h.calls.map((c) => c.args)).toEqual([['stop', '--time', '120', 'nd-db-main'], ['rm', '-f', '-v', 'nd-db-main']]);
     expect(h.calls.some((c) => c.args[0] === 'volume')).toBe(false);
+    // F2048: a container that is still there would share its volume with the next one: said, not swallowed. One that was gone already is no failure.
+    h.answers = { 'rm -f -v nd-db-main-standby': '!Docker kept it' };
+    await expect(stopAndRemoveStandby('nd-db-main-standby', () => undefined)).rejects.toThrow('Docker kept it');
+    h.answers = { 'rm -f -v nd-db-main-standby': '!Error response from daemon: No such container: nd-db-main-standby' };
+    await stopAndRemoveStandby('nd-db-main-standby', () => undefined);
   });
 });
 

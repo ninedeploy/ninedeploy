@@ -142,7 +142,7 @@ Checked on Traefik 3:
 
 ### Panel sign-in in front of an app (forward auth, G2.3)
 
-Any domain of a service on the panel host can require panel sign-in. Turn it on under **Service → Settings → Panel sign-in**, or with `PUT /v1/domains/:id/forward-auth` and `{ "forwardAuth": { "minRole": "viewer" } }`. No extra container runs: Traefik's `forwardAuth` middleware asks the panel about every request. It is the first middleware on the domain's router.
+Any domain of a service on the panel host can require panel sign-in. Turn it on under **Service → Settings → Panel sign-in**, or with `PUT /v1/domains/:id/forward-auth` and `{ "forwardAuth": { "minRole": "viewer" } }`. No extra container runs: Traefik's `forwardAuth` middleware asks the panel about every request. It is the first middleware on the domain's router, after the www redirect only: a visitor signs in on the host the redirect leads to.
 
 **How a visitor gets in**
 1. Without a valid session cookie, a browser is redirected to the panel's `/forward-auth` page. The domain sets a short-lived `state` cookie on the way. API clients get `401`.

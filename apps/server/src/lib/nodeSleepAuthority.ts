@@ -43,9 +43,12 @@ const eligible = (svc: Service) => {
  * wake until someone pressed Wake by hand; health-setting edits did the same.
  * `legacy` is the 0.18.17 formula, which hashed the whole domain rows. A journal
  * written by that release still matches it while its domains are unchanged, so
- * services asleep across the upgrade can still wake.
+ * services asleep across the upgrade can still wake. The same holds for `v2`,
+ * which hashed the attached databases: an attachment reaches the containers at
+ * the next deploy, so attaching one must not refuse the wake. That every
+ * attached database runs on the service's node is still checked below.
  */
-async function configuration(db: ReadDB, service: Service): Promise<{ current: string; legacy: string }> {
+async function configuration(db: ReadDB, service: Service): Promise<{ current: string; v2: string; legacy: string }> {
   // Cosmetic fields and next-deploy replica/autoscale preferences do not change
   // the immutable serving generation a visitor is allowed to wake.
   const generation = [service.type, service.orchestrator, service.slug, service.serverId, service.runtimeId, service.runtimeReplicas, service.port],
@@ -64,7 +67,7 @@ async function configuration(db: ReadDB, service: Service): Promise<{ current: s
   // Saved limits apply on the next deploy: while a journal is active the live
   // node apply refuses (nodeLimitsAuthority), and wake starts the same captured
   // containers, so a limits edit must not refuse the wake either.
-  return { current: hash(['v2', generation, attached, capacity]), legacy: hash([config, attached, routes, capacity]) };
+  return { current: hash(['v3', generation, capacity]), v2: hash(['v2', generation, attached, capacity]), legacy: hash([config, attached, routes, capacity]) };
 }
 
 async function unblocked(db: ReadDB, serviceId: number): Promise<boolean> {

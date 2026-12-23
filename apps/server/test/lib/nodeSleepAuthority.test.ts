@@ -253,6 +253,29 @@ it('a journal written by 0.18.17 (whole domain rows in the configuration) still 
   await f.c.db.update(nodeSleepTransitions).set({ configuration: legacy, binding });
   expect(await admitNodeWake(f.c.db, await selected(), await demand())).not.toBeNull();
 });
+it('a database attached to a sleeping service applies at its next deploy and does not refuse the wake, unless it is on another host', async () => {
+  await asleep();
+  await f.c.db.insert(databases).values([
+    { id: 81, name: 'pg', slug: 'pg', engine: 'postgres', passwordEncrypted: 'x', status: 'running', serverId: 4 },
+    { id: 82, name: 'away', slug: 'away', engine: 'postgres', passwordEncrypted: 'x', status: 'running', serverId: null },
+  ] as never);
+  await f.c.db.insert(databaseAttachments).values({ databaseId: 82, serviceId: 1, envAlias: 'DATABASE_URL' } as never);
+  await expect(admitNodeWake(f.c.db, await selected(), await demand())).rejects.toThrow(/configuration/);
+  await f.c.db.delete(databaseAttachments);
+  await f.c.db.insert(databaseAttachments).values({ databaseId: 81, serviceId: 1, envAlias: 'DATABASE_URL' } as never);
+  expect(await admitNodeWake(f.c.db, await selected(), await demand())).not.toBeNull();
+});
+it('a journal of the v2 configuration (which hashed the attached databases) still wakes after the upgrade', async () => {
+  await asleep();
+  const sha = (parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+  const svc = await selected(), row = await journal();
+  const capacity = await f.c.db.query.nodeAutoscaleCapacity.findFirst({ where: eq(nodeAutoscaleCapacity.deploymentId, row.deploymentId) });
+  const v2 = sha(['v2', [svc.type, svc.orchestrator, svc.slug, svc.serverId, svc.runtimeId, svc.runtimeReplicas, svc.port], [], capacity]);
+  expect(v2).not.toBe(row.configuration);
+  const binding = sha([row.serviceId, row.serverId, row.deploymentId, row.runtimeId, row.ownerEpoch, row.requestId, row.action, v2, row.watermark, row.wakeToken, row.targets, row.idleEvidence]);
+  await f.c.db.update(nodeSleepTransitions).set({ configuration: v2, binding });
+  expect(await admitNodeWake(f.c.db, await selected(), await demand())).not.toBeNull();
+});
 it('a serving-generation change on a sleeping service still refuses its wake', async () => {
   await asleep();
   await f.c.db.update(services).set({ port: 4000 });

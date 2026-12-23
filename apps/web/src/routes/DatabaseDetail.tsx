@@ -44,7 +44,7 @@ import {
   cn,
 } from '../components/ui.js';
 import { PluginSlot } from '../components/PluginSlot.js';
-import { downloadBlob, formatBytes, formatDateTime, formatDuration, useCopy } from '../lib/format.js';
+import { downloadBlob, formatBytes, formatDateTime, formatDuration, parseLimit, truncated, useCopy } from '../lib/format.js';
 import { ContainerFileBrowser } from '../components/ContainerFileBrowser.js';
 import { DatabaseTopologyTab } from './database/DatabaseTopologyTab.js';
 import { BackupScheduleCard } from './database/BackupScheduleCard.js';
@@ -1007,11 +1007,10 @@ function SettingsPanel({ db, onDeleted }: { db: IDatabaseDetail; onDeleted: () =
 
   const limitsMutation = useMutation({
     mutationFn: () => {
-      const capCores = cpuCap.trim() ? Number(cpuCap.replace(',', '.')) : null;
       return api.databases.setLimits(db.id, {
-        cpuShares: cpuShares.trim() ? Number(cpuShares) : null,
-        cpuLimitMilli: capCores != null && Number.isFinite(capCores) && capCores > 0 ? Math.round(capCores * 1000) : null,
-        memLimitMb: memLimitMb.trim() ? Number(memLimitMb) : null,
+        cpuShares: truncated(parseLimit(cpuShares)),
+        cpuLimitMilli: Math.round((parseLimit(cpuCap) ?? 0) * 1000) || null,
+        memLimitMb: truncated(parseLimit(memLimitMb)),
       });
     },
     onSuccess: () => {
@@ -1068,7 +1067,13 @@ function SettingsPanel({ db, onDeleted }: { db: IDatabaseDetail; onDeleted: () =
         <div className="flex justify-end">
           <Button
             size="sm"
-            onClick={() => limitsMutation.mutate()}
+            onClick={() => {
+              if ([cpuCap, cpuShares, memLimitMb].some((v) => parseLimit(v) === undefined)) {
+                toast(t('A limit is a plain number, without a unit; blank or 0 removes it'), 'error');
+                return;
+              }
+              limitsMutation.mutate();
+            }}
             disabled={limitsMutation.isPending}
           >
             {t('Save resource limits')}

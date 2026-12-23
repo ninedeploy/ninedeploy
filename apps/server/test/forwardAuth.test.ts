@@ -138,6 +138,29 @@ describe('forward auth', () => {
     expect(yaml).toMatch(/grafana_11:\n[\s\S]*?middlewares:\n {8}- mw_grafana_11_fa/);
   });
 
+  it('F2081: with the www redirect, the redirect comes before the sign-in, and the sign-in serves the host it leads to', async () => {
+    const a = await app();
+    // Stored as `www.`: the pair leads to the apex, which is not the stored hostname.
+    await db.update(domains).set({ hostname: 'www.example.com', redirectWww: true }).where(eq(domains.id, 11));
+    await a.inject({ method: 'PUT', url: '/domains/11/forward-auth', headers: member, payload: { forwardAuth: {} } });
+    expect(await renderDynamicConfig(db, { serverId: null })).toMatch(/middlewares:\n {8}- mw_grafana_11_www\n {8}- mw_grafana_11_fa/);
+    const on = (host: string) => a.inject({ method: 'GET', url: '/_nd/fa/verify/11', headers: traefik('/', { accept: 'text/html', 'x-forwarded-host': host }) });
+    const grant = (host: string) => a.inject({ method: 'POST', url: '/forward-auth/grant', headers: member, payload: { domainId: 11, returnTo: `https://${host}/`, state: 'abcdefghijklmnopqrstuv' } });
+    expect((await on('example.com')).statusCode).toBe(302);
+    expect((await grant('example.com')).statusCode).toBe(200);
+    expect((await on('evil.example.com')).statusCode).toBe(403);
+    // Another service holds the apex: the pair is not routed, and no code is handed to that service.
+    await db.insert(services).values({ id: 6, name: 'other', slug: 'other', type: 'docker', ownerUserId: OUTSIDER } as never);
+    await db.insert(domains).values({ id: 12, serviceId: 6, hostname: 'example.com', path: '/', status: 'pending' } as never);
+    expect((await on('example.com')).statusCode).toBe(403);
+    expect((await grant('example.com')).statusCode).toBe(400);
+    await db.delete(domains).where(eq(domains.id, 12));
+    // Nor without the redirect.
+    await db.update(domains).set({ redirectWww: false }).where(eq(domains.id, 11));
+    expect((await on('example.com')).statusCode).toBe(403);
+    await a.close();
+  });
+
   it('fails closed: a node proxy does not route a protected domain, a service on nodes is refused, and an unreadable value denies', async () => {
     // A service that also runs on a node: its node proxy routes the domain, unless protected.
     await db.run(sql`insert into servers (id, name, host, status, token_encrypted) values (3, 'n1', '10.0.0.3', 'online', 'x')`);

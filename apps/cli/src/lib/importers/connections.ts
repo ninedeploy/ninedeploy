@@ -13,7 +13,7 @@
  *   Redis database index), and replacing a value that differs would change
  *   what the app connects to without anyone seeing it.
  */
-import { sourceDatabaseHosts as sourceHosts } from '@ninedeploy/schemas';
+import { multilineDotenvValue, sourceDatabaseHosts as sourceHosts } from '@ninedeploy/schemas';
 import type { ImportPlan, PlanDatabase, PlanEngine } from './plan.js';
 
 export { sourceHosts };
@@ -28,10 +28,18 @@ const REDIS_FAMILY = new Set<PlanEngine>(['redis', 'keydb', 'dragonfly']);
 /** `KEY=value` pairs of a .env file: quotes removed, `# comments` after an unquoted value dropped. */
 export function envFileEntries(content: string): Array<{ key: string; value: string }> {
   const out: Array<{ key: string; value: string }> = [];
-  for (const line of content.split(/\r?\n/)) {
+  const lines = content.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
     const m = /^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(.*)$/.exec(line);
     if (!m) continue;
     let value = m[2]!;
+    const long = multilineDotenvValue(lines, i, value);
+    if (long) {
+      out.push({ key: m[1]!, value: long.value });
+      i = long.end;
+      continue;
+    }
     const q = value[0];
     if ((q === '"' || q === "'") && value.indexOf(q, 1) > 0) value = value.slice(1, value.indexOf(q, 1));
     else value = value.replace(/[ \t]+#.*$/, '').trim();

@@ -18,6 +18,8 @@ const apiMock = vi.hoisted(() => ({
       dnsCheck: vi.fn(),
       verify: vi.fn(),
       generate: vi.fn(),
+      forwardAuth: { get: vi.fn(async (domainId: number) => ({ domainId, forwardAuth: null })), set: vi.fn() },
+      composeRoute: { get: vi.fn(async (domainId: number) => ({ domainId, route: null, services: [] })), set: vi.fn() },
     },
     services: {
       update: vi.fn(),
@@ -238,6 +240,20 @@ describe('NetworkTab — changing a hostname', () => {
     const form = path.closest('form')!;
     fireEvent.click(within(form).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByLabelText('New path')).not.toBeInTheDocument();
+  });
+
+  it('takes the new hostname back when it cannot be put behind the same sign-in', async () => {
+    mockOf(api.domains.list).mockResolvedValue([row] as never);
+    mockOf(api.domains.forwardAuth.get).mockResolvedValueOnce({ domainId: 9, forwardAuth: { minRole: 'member' } } as never);
+    mockOf(api.domains.forwardAuth.set).mockRejectedValueOnce(new Error('the panel has no public address'));
+    mockOf(api.domains.create).mockResolvedValue({ id: 20, hostname: 'shop.example.com', path: '/', status: 'active', verification: null } as never);
+    mockOf(api.domains.remove).mockResolvedValue(undefined as never);
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit app.example.com' }));
+    fireEvent.change(screen.getByLabelText('New hostname'), { target: { value: 'shop.example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('the panel has no public address')).toBeInTheDocument();
+    expect(mockOf(api.domains.remove).mock.calls).toEqual([[1, 20]]);
   });
 
   it('carries redirect rules to the new hostname and removes the old one once it is live', async () => {

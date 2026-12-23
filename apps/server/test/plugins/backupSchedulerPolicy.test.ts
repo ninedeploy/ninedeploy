@@ -4,7 +4,7 @@
  * without keeps the built-in daily run (covered by backupScheduler.test.ts,
  * which runs on a DB with no policy table at all).
  */
-import { mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import Fastify from 'fastify';
@@ -238,6 +238,7 @@ describe('backup scheduler — per-database policy', () => {
       id: i + 1, databaseId: 2, scope: 'scheduled', status: 'completed', remoteKey: `k/${i}`,
       path: path.join(tmp, `r-${i}.dump`), createdAt: new Date(Date.now() - i * HOUR),
     }));
+    for (const r of rows) writeFileSync(r.path as string, 'dump');
     const { db, del, setFn } = makeDb({
       dbs: [{ id: 2, slug: 'b', name: 'B', status: 'running' }],
       policies: [policy({ databaseId: 2, retainCount: 3, retainRemoteCount: 1 })],
@@ -249,6 +250,28 @@ describe('backup scheduler — per-database policy', () => {
       await vi.advanceTimersByTimeAsync(6 * HOUR);
       expect(remoteMock.deleteRemoteBackupForRetention).toHaveBeenCalledTimes(2);
       expect(setFn).toHaveBeenCalledWith({ remoteKey: null, destinationId: null });
+      expect(del).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('keeps the remote copy of a dump whose local file an earlier policy trimmed', async () => {
+    const rows: Row[] = Array.from({ length: 3 }, (_, i) => ({
+      id: i + 1, databaseId: 2, scope: 'scheduled', status: 'completed', remoteKey: `k/${i}`,
+      path: path.join(tmp, `gone-${i}.dump`), createdAt: new Date(Date.now() - i * HOUR),
+    }));
+    expect(rows.some((r) => existsSync(r.path as string))).toBe(false);
+    const { db, del } = makeDb({
+      dbs: [{ id: 2, slug: 'b', name: 'B', status: 'running' }],
+      policies: [policy({ databaseId: 2, retainCount: 3, retainRemoteCount: 1 })],
+      rows,
+    });
+    currentFire.id = 2;
+    const app = await boot(db);
+    try {
+      await vi.advanceTimersByTimeAsync(6 * HOUR);
+      expect(remoteMock.deleteRemoteBackupForRetention).not.toHaveBeenCalled();
       expect(del).not.toHaveBeenCalled();
     } finally {
       await app.close();

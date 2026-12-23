@@ -9,6 +9,7 @@ import * as serverRunner from '../src/lib/serverRunner.js';
 
 vi.mock('../src/lib/serverRunner.js', () => ({
   isDockerAvailable: vi.fn(),
+  isDockerRunning: vi.fn(async () => true),
   isServerReachable: vi.fn(),
   getContainerState: vi.fn(),
   startServerContainer: vi.fn(),
@@ -85,6 +86,16 @@ describe('server commands', () => {
       vi.mocked(serverRunner.getContainerState).mockResolvedValue({ exists: false, running: false, status: 'not found' });
       await serverStopAction();
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('is not running'));
+    });
+
+    it('fails, rather than calling the server stopped, when the Docker daemon does not answer', async () => {
+      vi.mocked(serverRunner.isDockerAvailable).mockResolvedValue(true);
+      vi.mocked(serverRunner.isDockerRunning).mockResolvedValueOnce(false);
+      vi.mocked(serverRunner.getContainerState).mockResolvedValue({ exists: false, running: false, status: 'not found' });
+      await serverStopAction();
+      expect(process.exitCode).toBe(1);
+      expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining('is not running'));
+      process.exitCode = 0;
     });
 
     it('stops container successfully', async () => {

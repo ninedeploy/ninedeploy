@@ -1,10 +1,11 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull, ne, or } from 'drizzle-orm';
 import {
   alertRules,
   databases,
   databaseAttachments,
   domains,
   scheduledJobs,
+  serviceGithubLinks,
   serviceNotificationChannels,
   services,
   webhooks,
@@ -155,7 +156,8 @@ export async function applyManifestToService(
  * Apply the manifest's `watch` section: set the watch-path filter on every
  * active webhook for this service. The paths are joined with newlines to
  * match the webhook's storage format. Only webhooks owned by this service
- * are updated — webhooks on other services are untouched.
+ * are updated — webhooks on other services are untouched. A service the GitHub
+ * App deploys keeps its filter on its link, which is updated the same way.
  */
 async function syncWatchPaths(
   db: DB,
@@ -178,6 +180,12 @@ async function syncWatchPaths(
       .where(eq(webhooks.id, hook.id));
     result.watchPathsSynced++;
   }
+  const linked = await db
+    .update(serviceGithubLinks)
+    .set({ watchPaths: joined })
+    .where(and(eq(serviceGithubLinks.serviceId, serviceId), eq(serviceGithubLinks.enabled, true), or(isNull(serviceGithubLinks.watchPaths), ne(serviceGithubLinks.watchPaths, joined))))
+    .returning({ id: serviceGithubLinks.id });
+  result.watchPathsSynced += linked.length;
 }
 
 // ── Previews ──────────────────────────────────────────────────────────────
@@ -359,7 +367,8 @@ async function wireVolumeBackupSchedule(
   try {
     // Validate BEFORE writing: the job scheduler only logs invalid cron
     // expressions at arm time, which would look like a silently dead backup.
-    new Cron(backups.schedule);
+    // The scheduler's own mode: it arms five fields only.
+    new Cron(backups.schedule, { paused: true, mode: '5-part' });
     cron = backups.schedule;
   } catch {
     result.warnings.push(

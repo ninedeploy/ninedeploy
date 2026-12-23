@@ -120,11 +120,21 @@ describe('templatesInit (filesystem side-effects)', () => {
     expect(h.errorSpy).toHaveBeenCalled();
   });
 
+  it('refuses to overwrite a file named with --filename', async () => {
+    const { writeFileSync } = await import('node:fs');
+    const out = join(tmpDir, 'custom.yml');
+    writeFileSync(out, 'mine', 'utf8');
+    await templatesInit(makeClient(TEMPLATE), 'n8n', tmpDir, { write: true, filename: 'custom.yml' });
+    expect(readFileSync(out, 'utf8')).toBe('mine');
+    expect(process.exitCode).toBe(1);
+  });
+
   it('prints to stdout (and never touches disk) when --write is not set', async () => {
     const client = makeClient(TEMPLATE);
     // Make sure we are in the non-TTY branch so the banner line is hit.
     Object.defineProperty(process.stdout, 'isTTY', { value: false, configurable: true });
     const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const stderrSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { existsSync } = await import('node:fs');
 
     try {
@@ -133,7 +143,10 @@ describe('templatesInit (filesystem side-effects)', () => {
       expect(stdoutSpy).toHaveBeenCalled();
       expect(existsSync(join(tmpDir, '.ninedeploy'))).toBe(false);
       // The non-TTY banner only fires when stdout is not a terminal.
-      expect(h.infoSpy).toHaveBeenCalledWith(expect.stringContaining('rendered from template'));
+      expect(stderrSpy).toHaveBeenCalledWith(expect.stringContaining('rendered from template'));
+      // Nothing but the manifest goes to stdout, or `> .ninedeploy` writes a file that does not load.
+      expect(h.infoSpy).not.toHaveBeenCalled();
+      expect(stdoutSpy.mock.calls.map((call) => String(call[0])).join('')).toMatch(/^# .*\nversion:|^version:/s);
     } finally {
       Object.defineProperty(process.stdout, 'isTTY', { value: undefined, configurable: true });
     }

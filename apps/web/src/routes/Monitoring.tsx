@@ -40,7 +40,7 @@ import { Sparkline } from '../components/Sparkline.js';
 import { UptimeSection } from '../components/uptime/UptimeSection.js';
 import { UsageCostCard } from '../components/UsageCostCard.js';
 import { ObservabilityCard } from '../components/ObservabilityCard.js';
-import { formatBytes, formatRelative, toInt } from '../lib/format.js';
+import { formatBytes, formatRelative, parseLimit, toInt, truncated } from '../lib/format.js';
 import { fill, msg, useT } from '../lib/i18n.js';
 
 export function Monitoring() {
@@ -186,9 +186,9 @@ export function Monitoring() {
                 {/* Both arms are rendered by the host-present and host-null
                     snapshot tests; the instrumenter cannot see this span. */}
                 {/* v8 ignore start */}
-                <span>{host ? t('{n} cores', { n: host.cpuCores }) : '—'}</span>
+                <span>{stats.data?.host ? t('{n} cores', { n: stats.data.host.cpuCores }) : '—'}</span>
                 {/* v8 ignore stop */}
-                <span>{t('{n} workloads', { n: containers.length })}</span>
+                <span>{t('{n} workloads', { n: stats.data?.containers.length ?? 0 })}</span>
               </div>
             </button>
 
@@ -1002,13 +1002,10 @@ function LimitsRow({ kind, id, memLimitMb }: { kind: 'service' | 'database'; id:
       // silently wiped the service's CPU cap and shares. Type 0 to clear.
       // Memory IS prefilled, so blanking it is a deliberate clear.
       const input: { cpuShares?: number | null; cpuLimitMilli?: number | null; memLimitMb: number | null } = {
-        memLimitMb: mem.trim() ? (toInt(mem, 0) ?? null) : null,
+        memLimitMb: truncated(parseLimit(mem)),
       };
-      if (cpu.trim()) input.cpuShares = toInt(cpu, 0) || null;
-      if (cpuCap.trim()) {
-        const capCores = Number(cpuCap.replace(',', '.'));
-        input.cpuLimitMilli = Number.isFinite(capCores) && capCores > 0 ? Math.round(capCores * 1000) : null;
-      }
+      if (cpu.trim()) input.cpuShares = truncated(parseLimit(cpu)) || null;
+      if (cpuCap.trim()) input.cpuLimitMilli = Math.round((parseLimit(cpuCap) ?? 0) * 1000) || null;
       return kind === 'service' ? api.limits.setService(id, input) : api.limits.setDatabase(id, input);
     },
     onSuccess: () => {
@@ -1028,6 +1025,10 @@ function LimitsRow({ kind, id, memLimitMb }: { kind: 'service' | 'database'; id:
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if ([cpuCap, cpu, mem].some((v) => parseLimit(v) === undefined)) {
+      toast(t('A limit is a plain number, without a unit; blank or 0 removes it'), 'error');
+      return;
+    }
     save.mutate();
   };
 

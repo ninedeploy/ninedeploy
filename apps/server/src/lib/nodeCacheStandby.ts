@@ -9,7 +9,7 @@ import { nodeContainerOf, nodeDatabaseNetwork, nodeDatabaseRuntime, nodeDatabase
 import { heardAgentVersion } from './nodeDatabaseStandby.js';
 import { agentReplyOf } from './nodeAgentReply.js';
 import { ENGINES, resolveVolumePath, withDatabaseOperationLock } from '../engine/database.js';
-import { PAUSE_MS, infoOf, minReplicasOf, offsetOf, readReply, replicaArgs, replicaStateOf, persistWith, type ReplicaState } from '../engine/redisStandby.js';
+import { PAUSE_MS, infoOf, minReplicasOf, offsetOf, readReply, replicaArgs, replicaStateOf, persistWith, saveIsRunning, type ReplicaState } from '../engine/redisStandby.js';
 import { standbyContainerName, standbyLabels, standbyVolumeName } from '../engine/standbySpec.js';
 import type { WatchedContainer } from './standbyJournal.js';
 import type { CacheStandbyDeps } from './cacheStandby.js';
@@ -205,7 +205,8 @@ export function nodeCacheStandbyDeps(db: DB, row: Database, opts: NodeCacheStand
           save: async () => {
             try {
               return readReply(await command(container, 'replica.save'), 'BGSAVE');
-            } catch {
+            } catch (err) {
+              if (saveIsRunning(err)) throw err;
               return null;
             }
           },

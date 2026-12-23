@@ -276,6 +276,22 @@ describe('files a recorded release carries (N14)', () => {
     expect(written({ tmpfs: ['/run'] })).toEqual([over]);
     expect(written({ tmpfs: [{ target: '/run/secrets' }] })).toEqual([over]);
     expect(written({ tmpfs: ['/data'] })).toEqual([]);
+    // F2085: a tmpfs may be written as one string.
+    expect(written({ tmpfs: '/run' })).toEqual([over]);
+    expect(written({ tmpfs: '/data' })).toEqual([]);
+    // F2087: a place whose name no archive entry holds is refused here, not while the stack is down.
+    const long = (name: number, depth = 0) => ({ secrets: [{ source: 'cert', target: `/etc/${'d/'.repeat(depth)}${'n'.repeat(name)}` }] });
+    for (const say of [reasons, written]) {
+      expect([say(long(96)), say(long(100)), say(long(101)), say(long(90, 60)), say(long(90, 90))]).toEqual([[], [], [place], [], [place]]);
+    }
+  });
+
+  it('F2086: every name Compose takes for a secret or a config is one the record reads back', async () => {
+    for (const name of ['_key', '-k', '.k', 'k'.repeat(65), 'K9_a.b-c']) {
+      const json = JSON.stringify({ services: { web: { image: 'x', secrets: [{ source: name, target: '/run/secrets/k' }] } }, secrets: { [name]: { file: '/etc/k' } } });
+      const record = await createComposeRelease(identity, json, { web: image }, async () => file(small));
+      expect(Object.keys(parseComposeRelease(JSON.stringify(record)).files!)).toEqual([`secrets/${name}`]);
+    }
   });
 
   it('reads back only a record whose carried files are the ones its model reads, with the bytes their digest says', async () => {

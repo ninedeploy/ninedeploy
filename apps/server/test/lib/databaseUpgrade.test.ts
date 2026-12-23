@@ -44,7 +44,7 @@ beforeEach(async () => {
 interface Cluster { version: string; rows: string; seq: string; objects: string }
 const OLD: Cluster = { version: '160004', rows: `public.orders${SEP}42`, seq: `public.orders_id_seq${SEP}42`, objects: ['3', '2', '0', '0', '1', 'plpgsql'].join(SEP) };
 
-function fakeDeps(opts: { staging?: Partial<Cluster>; otherDatabases?: string; otherRoles?: string; postgresDbTables?: string; free?: number; failPull?: boolean; failStartOf?: string; volumes?: string[] } = {}) {
+function fakeDeps(opts: { staging?: Partial<Cluster>; otherDatabases?: string; otherRoles?: string; postgresDbTables?: string; free?: number; volumeFree?: number; failPull?: boolean; failStartOf?: string; volumes?: string[] } = {}) {
   const calls: string[] = [];
   const volumes = new Set(opts.volumes ?? ['nd-db-orders-data']);
   const NEW: Cluster = { ...OLD, version: '180001', ...opts.staging };
@@ -96,6 +96,7 @@ function fakeDeps(opts: { staging?: Partial<Cluster>; otherDatabases?: string; o
     }),
     attachBridges: vi.fn(async (_d: Database, slugs: string[]) => { calls.push(`bridges ${slugs.join(',')}`); }),
     freeBytes: vi.fn(async () => opts.free ?? 100 * 1024 ** 3),
+    freeBytesIn: vi.fn(async () => opts.volumeFree ?? 100 * 1024 ** 3),
     maintenance: vi.fn(async (_d, _log, op) => op()),
     fileSize: vi.fn(async () => 4),
   };
@@ -147,6 +148,10 @@ describe('refusals before anything stops', () => {
 
   it('refuses without room for the dump and the new volume', async () => {
     await expect(planUpgrade(db, await row(), 18, fakeDeps({ free: 1024 }).deps)).rejects.toMatchObject({ code: 'database_upgrade_disk' });
+    // F2105: the new volume is made where the database's host keeps its volumes, a node's own disk for a database there.
+    const small = fakeDeps({ volumeFree: 1024 });
+    await expect(planUpgrade(db, await row(), 18, small.deps)).rejects.toMatchObject({ code: 'database_upgrade_disk', message: expect.stringContaining('where Docker keeps volumes') });
+    expect(small.deps.freeBytesIn).toHaveBeenCalledWith('nd-db-orders', '/var/lib/postgresql/data');
   });
 
   it('refuses a second upgrade while one runs or still keeps the previous volume', async () => {
@@ -314,6 +319,35 @@ describe('rollback and finalize', () => {
     expect(deps.maintenance).toHaveBeenCalledTimes(4);
   });
 
+  it('F2102: a rollback that cannot stop the container leaves the upgrade as it was, to be tried again', async () => {
+    const { deps, calls } = fakeDeps();
+    const up = await admitAndRun(deps);
+    const stop = deps.stopAndRemove;
+    deps.stopAndRemove = vi.fn(async () => { throw new Error('the node could not be reached'); });
+    await expect(rollbackDatabaseUpgrade(db, up, 7, deps)).rejects.toThrow('the node could not be reached');
+    expect(await upgradeRow(up.id)).toMatchObject({ status: 'completed', switched: true, rolledBackAt: null });
+    expect(await row()).toMatchObject({ status: 'running', version: '18', volumeName: up.targetVolume });
+    // The panel stops between the two: the row is on the previous volume from the claim on.
+    deps.stopAndRemove = vi.fn(async () => {
+      expect(await upgradeRow(up.id)).toMatchObject({ status: 'rolled_back' });
+      expect(await row()).toMatchObject({ version: '16', volumeName: 'nd-db-orders-data' });
+    });
+    calls.length = 0;
+    await rollbackDatabaseUpgrade(db, await upgradeRow(up.id), 7, deps);
+    expect(calls).toEqual(['start nd-db-orders v16 nd-db-orders-data', 'bridges web']);
+    deps.stopAndRemove = stop;
+  });
+
+  it('F2106: an upgrade finds that point-in-time recovery was turned on after it was admitted, and stops nothing', async () => {
+    const { deps, calls } = fakeDeps();
+    const d = await row();
+    const admitted = await admitUpgrade(db, d, await planUpgrade(db, d, 18, deps), 7);
+    await db.update(databases).set({ pitrEnabled: true }).where(eq(databases.id, 10));
+    await runDatabaseUpgrade(db, admitted.id, { actorId: 7, fromImageTag: admitted.fromImageTag }, deps);
+    expect(await upgradeRow(admitted.id)).toMatchObject({ status: 'failed', switched: false });
+    expect(calls).toEqual([]);
+  });
+
   it('rollback is refused while PITR is on', async () => {
     const { deps } = fakeDeps();
     const up = await admitAndRun(deps);
@@ -361,6 +395,53 @@ describe('boot recovery and retention', () => {
     await recoverInterruptedUpgrades(db, deps);
     expect(calls).not.toContain(`volume- ${admitted.targetVolume}`);
     expect(calls.at(-2)).toBe('start nd-db-orders v16 nd-db-orders-data');
+    expect((await upgradeRow(admitted.id)).error).toContain(`${admitted.targetVolume} is kept`);
+  });
+
+  it('F2100: a host that does not answer at boot says nothing about the upgraded cluster: the row waits, and the switch stands', async () => {
+    const { deps, calls, volumes } = fakeDeps();
+    const d = await row();
+    const admitted = await admitUpgrade(db, d, await planUpgrade(db, d, 18, deps), 7);
+    volumes.add(admitted.targetVolume);
+    const seed = async () => {
+      await db.update(databases).set({ status: 'stopped', version: '18', volumeName: admitted.targetVolume }).where(eq(databases.id, 10));
+      await db.update(databaseUpgrades).set({ status: 'running', switched: true, phase: 'start', error: null }).where(eq(databaseUpgrades.id, admitted.id));
+    };
+    const away = async () => { throw new Error('the node could not be reached'); };
+    const { start, containerRunning } = deps;
+    // Away from the start, and gone in the middle of the start.
+    for (const cut of [() => { deps.containerRunning = away; }, () => { deps.start = vi.fn(async () => { deps.containerRunning = away; throw new Error('the node could not be reached'); }); }]) {
+      await seed();
+      cut();
+      await recoverInterruptedUpgrades(db, deps);
+      expect(await upgradeRow(admitted.id)).toMatchObject({ status: 'running', switched: true, error: expect.stringContaining('could not be reached') });
+      expect(await row()).toMatchObject({ version: '18', volumeName: admitted.targetVolume });
+      Object.assign(deps, { start, containerRunning });
+    }
+    await recoverInterruptedUpgrades(db, deps);
+    expect(await upgradeRow(admitted.id)).toMatchObject({ status: 'completed' });
+    expect(calls.some((c) => c.startsWith('volume-'))).toBe(false);
+  });
+
+  it('F2101: an upgrade that was pointed back when the panel stopped keeps its upgraded volume at the next boot', async () => {
+    const { deps, volumes } = fakeDeps();
+    const d = await row();
+    const admitted = await admitUpgrade(db, d, await planUpgrade(db, d, 18, deps), 7);
+    let oldStarts!: () => void;
+    const atTheOldStart = new Promise<void>((resolve) => { oldStarts = resolve; });
+    // The new cluster does not start; the panel is gone while the old one is started again.
+    deps.start = vi.fn(async (x: Database) => {
+      if (x.volumeName === admitted.targetVolume) throw new Error('did not start');
+      oldStarts();
+      await new Promise<never>(() => undefined);
+    });
+    void runDatabaseUpgrade(db, admitted.id, { actorId: 7, fromImageTag: admitted.fromImageTag }, deps);
+    await atTheOldStart;
+    expect(await upgradeRow(admitted.id)).toMatchObject({ status: 'running', switched: false });
+    const { deps: after } = fakeDeps();
+    after.volumeExists = vi.fn(async (name: string) => volumes.has(name));
+    await recoverInterruptedUpgrades(db, after);
+    expect(after.removeVolume).not.toHaveBeenCalled();
     expect((await upgradeRow(admitted.id)).error).toContain(`${admitted.targetVolume} is kept`);
   });
 

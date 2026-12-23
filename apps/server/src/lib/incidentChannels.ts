@@ -81,6 +81,11 @@ export function incidentActionFor(event: AppEvent): IncidentAction | null {
       const key = captureKey(event);
       return key ? { kind: 'resolve', key, severity: 'info' } : null;
     }
+    // What someone did to a rule, not a problem.
+    case 'alert.create':
+    case 'alert.update':
+    case 'alert.delete':
+      return null;
     case 'notification.test':
       return { kind: 'trigger', key: `test-${event.ts}`, severity: 'info' };
     default:

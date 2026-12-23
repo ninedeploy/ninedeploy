@@ -3,7 +3,8 @@ import {
   buildConfigs, buildPack as buildPackValues, databaseAttachments, databases, type DB, type dbEngine, domains, envVars, services, webhooks,
 } from '@ninedeploy/db';
 import type { FastifyPluginAsync } from 'fastify';
-import { createDomain, envVarName, gitBranch, gitRepoUrl, webhookCreate } from '@ninedeploy/schemas';
+import { createDomain, domainPatch, envVarName, gitBranch, gitRepoUrl, updateService, webhookCreate } from '@ninedeploy/schemas';
+import { z } from 'zod';
 import { decrypt, encrypt } from '../lib/crypto.js';
 import { badRequest, conflict, isUniqueViolation, notFound, parseId as num } from '../lib/errors.js';
 import { audit } from '../lib/audit.js';
@@ -23,7 +24,43 @@ import {
   type PortableReport,
   type PortableServiceSettings,
 } from '../lib/portableSettings.js';
+import { basicAuthForDisplay, basicAuthForStorage } from '../lib/htpasswd.js';
+import { parseHeaders } from '../engine/proxy.js';
 import { hostsCollide, normalizeHost, ownZoneClaimRefusal } from '../lib/domainVerification.js';
+
+// What a bundle carries beside the fields it always had: each optional, so one
+// of an older panel still imports, and each by the rule of the route that sets it.
+const runtimeFields = updateService.shape;
+const bundleRuntime = z.object({
+  healthCheck: runtimeFields.healthCheck,
+  healthCommand: runtimeFields.healthCommand,
+  healthTimeoutSeconds: runtimeFields.healthTimeoutSeconds,
+  replicas: runtimeFields.replicas,
+  dockerLabels: runtimeFields.dockerLabels,
+  gitLfs: runtimeFields.gitLfs,
+  cmd: z.array(z.string()).min(1).nullable().optional(),
+});
+type BundleRuntime = z.infer<typeof bundleRuntime>;
+const buildFields = updateService.shape.build.unwrap().shape;
+const bundleBuild = z.object({
+  outputDir: buildFields.outputDir,
+  staticSpa: buildFields.staticSpa,
+  buildArgs: buildFields.buildArgs,
+  buildTarget: buildFields.buildTarget,
+  preDeployCmd: buildFields.preDeployCmd,
+  postDeployCmd: buildFields.postDeployCmd,
+  preStopCmd: buildFields.preStopCmd,
+  restartPolicy: buildFields.restartPolicy,
+  stopGraceSeconds: buildFields.stopGraceSeconds,
+});
+type BundleBuild = z.infer<typeof bundleBuild>;
+/** A domain's routing extras: who may reach it, among them. */
+const bundleRouting = domainPatch.omit({ ssl: true });
+type BundleRouting = z.infer<typeof bundleRouting>;
+
+/** `fields` without the ones that are not set. */
+const setOnly = <T extends object>(fields: T): { [K in keyof T]?: NonNullable<T[K]> } =>
+  Object.fromEntries(Object.entries(fields).filter(([, value]) => value != null)) as { [K in keyof T]?: NonNullable<T[K]> };
 
 interface ServiceBundle {
   version: string;
@@ -44,17 +81,17 @@ interface ServiceBundle {
     cpuShares: number;
     cpuLimitMilli: number;
     memLimitMb: number;
-  };
-  buildConfig: {
+  } & BundleRuntime;
+  buildConfig: ({
     buildPack: string;
     baseDir: string;
     installCmd: string | null;
     buildCmd: string | null;
     startCmd: string | null;
     dockerfilePath: string | null;
-  } | null;
+  } & BundleBuild) | null;
   envVars: Array<{ key: string; value: string; isSecret: boolean }>;
-  domains: Array<{ hostname: string; path: string; ssl: boolean; settings?: PortableDomainSettings }>;
+  domains: Array<{ hostname: string; path: string; ssl: boolean; settings?: PortableDomainSettings; routing?: BundleRouting }>;
   /** S3: configuration kept in settings rows (restart limit, error pages, CI pipeline, …). Absent in older bundles. */
   settings?: PortableServiceSettings;
   /** S3: secrets the source had that are not in the bundle; the import repeats them so the operator creates new ones. */
@@ -109,6 +146,7 @@ export const serviceMigrationRoutes: FastifyPluginAsync = async (app) => {
         cpuShares: svc.cpuShares,
         cpuLimitMilli: svc.cpuLimitMilli,
         memLimitMb: svc.memLimitMb,
+        ...setOnly({ healthCheck: svc.healthCheck, healthCommand: svc.healthCommand, healthTimeoutSeconds: svc.healthTimeoutSeconds, replicas: svc.replicas, dockerLabels: svc.dockerLabels, gitLfs: svc.gitLfs, cmd: svc.cmd }),
       },
       buildConfig: bc ? {
         buildPack: bc.buildPack,
@@ -117,16 +155,29 @@ export const serviceMigrationRoutes: FastifyPluginAsync = async (app) => {
         buildCmd: bc.buildCmd,
         startCmd: bc.startCmd,
         dockerfilePath: bc.dockerfilePath,
+        ...setOnly({
+          outputDir: bc.outputDir, staticSpa: bc.staticSpa, buildArgs: bc.buildArgs, buildTarget: bc.buildTarget, preDeployCmd: bc.preDeployCmd,
+          postDeployCmd: bc.postDeployCmd, preStopCmd: bc.preStopCmd, restartPolicy: bc.restartPolicy, stopGraceSeconds: bc.stopGraceSeconds,
+        }),
       } : null,
       envVars: envs.map((e) => ({ key: e.key, value: decrypt(e.valueEncrypted), isSecret: e.isSecret })),
       domains: await Promise.all(
         doms.map(async (d) => {
           const settings = await readPortableDomainSettings(app.db, d.id);
-          return { hostname: d.hostname, path: d.path, ssl: d.ssl, ...(Object.keys(settings).length > 0 && { settings }) };
+          const routing = setOnly({
+            redirectWww: d.redirectWww || null, headers: d.headers, basicAuth: basicAuthForDisplay(d.basicAuth), ipAllowlist: d.ipAllowlist,
+            rateLimitAverage: d.rateLimitAverage, rateLimitBurst: d.rateLimitBurst, redirects: d.redirects,
+          });
+          return { hostname: d.hostname, path: d.path, ssl: d.ssl, ...(Object.keys(routing).length > 0 && { routing }), ...(Object.keys(settings).length > 0 && { settings }) };
         }),
       ),
       settings: await readPortableServiceSettings(app.db, id),
-      notCarried: await notCarriedSecrets(app.db, id),
+      notCarried: [
+        ...(await notCarriedSecrets(app.db, id)),
+        // What an operator granted the container on this host is granted again on the next one.
+        ...(svc.dockerSocket ? ['Docker socket access (grant it again under Service → Settings)'] : []),
+        ...(svc.runtimeOptions ? ['advanced container options (set them again under Service → Settings)'] : []),
+      ],
       // F193: the path filter decides which pushes deploy — dropping it made
       // every push redeploy the service after the move.
       webhooks: hooks.map((w) => ({ branch: w.branch, events: w.events, secret: decrypt(w.secretEncrypted), watchPaths: w.watchPaths ?? null })),
@@ -175,6 +226,14 @@ export const serviceMigrationRoutes: FastifyPluginAsync = async (app) => {
     if (raw.service.branch !== undefined && !gitBranch.safeParse(raw.service.branch).success) {
       throw badRequest(`Invalid bundle: invalid branch name ${JSON.stringify(raw.service.branch)}`);
     }
+    const checked = <T>(schema: z.ZodType<T>, value: unknown, where: string): T => {
+      const parsed = schema.safeParse(value);
+      if (parsed.success) return parsed.data;
+      const issue = parsed.error.issues[0]!;
+      throw badRequest(`Invalid bundle: ${[where, ...issue.path].join('.')}: ${issue.message}`);
+    };
+    const runtime = setOnly(checked(bundleRuntime, raw.service, 'service'));
+    const buildExtras = setOnly(checked(bundleBuild, raw.buildConfig ?? {}, 'buildConfig'));
     const bundle: ServiceBundle = {
       ...raw,
       envVars: Array.isArray(raw.envVars) ? raw.envVars : [],
@@ -256,6 +315,7 @@ export const serviceMigrationRoutes: FastifyPluginAsync = async (app) => {
         cpuShares: bundle.service.cpuShares || 0,
         cpuLimitMilli: bundle.service.cpuLimitMilli || 0,
         memLimitMb: bundle.service.memLimitMb || 0,
+        ...runtime,
         status: 'idle',
       }).returning();
       if (!created) throw badRequest('Could not create service');
@@ -271,6 +331,7 @@ export const serviceMigrationRoutes: FastifyPluginAsync = async (app) => {
           buildCmd: bc.buildCmd,
           startCmd: bc.startCmd,
           dockerfilePath: bc.dockerfilePath,
+          ...buildExtras,
         });
       }
 
@@ -293,7 +354,7 @@ export const serviceMigrationRoutes: FastifyPluginAsync = async (app) => {
         try {
           await tx
             .insert(domains)
-            .values(domainRows.map((d) => ({ ...d, serviceId: created.id, status: 'active' as const, verifiedAt: new Date() })));
+            .values(domainRows.map(({ redirectWww: _named, ...d }) => ({ ...d, serviceId: created.id, status: 'active' as const, verifiedAt: new Date() })));
         } catch (err) {
           // A route registered between the claim check and this insert.
           if (isUniqueViolation(err)) {
@@ -352,6 +413,10 @@ export const serviceMigrationRoutes: FastifyPluginAsync = async (app) => {
       const row = importedDomains.find((r) => r.hostname === host && r.path === parsed.data.path);
       if (row) await applyPortableDomainSettings(app.db, row.id, row.hostname, svc, d.settings, settingsReport);
     }
+    // The www redirect routes a second host, which has to pass the claim rules of its own: the panel asks for them, an import does not.
+    for (const d of domainRows) {
+      if (d.redirectWww) settingsReport.skipped.push({ setting: `${d.hostname} www redirect`, reason: 'it routes a second host: turn it on under Service → Domains, which checks that host' });
+    }
     const notCarried = Array.isArray(bundle.notCarried) ? bundle.notCarried.filter((n): n is string => typeof n === 'string').slice(0, 10) : [];
     void audit(app.db, req.user!.id, 'service.import', svc.name, { serviceId: svc.id, settings: settingsReport.applied, skipped: settingsReport.skipped.length });
     // An inline stack has no repository to clone, so its workspace has to be
@@ -384,8 +449,8 @@ export const serviceMigrationRoutes: FastifyPluginAsync = async (app) => {
 async function claimBundleDomains(
   db: DB,
   raw: ServiceBundle['domains'],
-): Promise<Array<{ hostname: string; path: string; ssl: boolean }>> {
-  const out: Array<{ hostname: string; path: string; ssl: boolean }> = [];
+): Promise<ClaimedDomain[]> {
+  const out: ClaimedDomain[] = [];
   if (raw.length === 0) return out;
   let panelDomain: string | null = process.env['NINEDEPLOY_DOMAIN'] ?? null;
   try {
@@ -419,9 +484,16 @@ async function claimBundleDomains(
       const refusal = await ownZoneClaimRefusal(db, 0, hostname);
       if (refusal) throw conflict(`Bundle domain ${hostname} ${refusal} — ${retry}`);
     }
-    out.push({ hostname, path: parsed.data.path, ssl: parsed.data.ssl });
+    const { headers, basicAuth, redirects, ...limits } = parsed.data.routing ?? {};
+    out.push({
+      hostname, path: parsed.data.path, ssl: parsed.data.ssl, ...limits,
+      ...(headers ? { headers: JSON.stringify(parseHeaders(headers)) } : {}),
+      ...(basicAuth ? { basicAuth: basicAuthForStorage(basicAuth) } : {}),
+      ...(redirects?.length ? { redirects } : {}),
+    });
   }
   return out;
 }
 
-const bundleDomain = createDomain.pick({ hostname: true, path: true, ssl: true });
+const bundleDomain = createDomain.pick({ hostname: true, path: true, ssl: true }).extend({ routing: bundleRouting.optional() });
+type ClaimedDomain = Pick<typeof domains.$inferInsert, 'hostname' | 'path' | 'ssl' | 'redirectWww' | 'headers' | 'basicAuth' | 'ipAllowlist' | 'rateLimitAverage' | 'rateLimitBurst' | 'redirects'>;

@@ -1,6 +1,7 @@
 import type { Route } from '@ninedeploy/schemas';
 import { Field, Input, KeyValueEditor, ListEditor, Switch } from '../../../components/ui.js';
 import { type Translate, useT } from '../../../lib/i18n.js';
+import { DraftInput } from '../DraftInput.js';
 
 const createRoute = (): Route => ({
   host: '',
@@ -85,23 +86,18 @@ export function RoutingSection({
                 />
               </Field>
               <Field label={t('Rate limit (req/s)')}>
-                <Input
-                  value={
-                    route.rateLimit ? `${route.rateLimit.average}/${route.rateLimit.burst}` : ''
-                  }
+                <DraftInput<NonNullable<Route['rateLimit']>>
+                  value={route.rateLimit}
                   placeholder={t('50/100 (average/burst)')}
-                  onChange={(e) => {
-                    const raw = e.target.value.trim();
-                    if (!raw) {
-                      const { rateLimit: _drop, ...rest } = route;
-                      void _drop;
-                      update(rest);
-                      return;
-                    }
-                    const [a, b] = raw.split('/').map((s) => Number.parseInt(s, 10));
-                    if (a != null && b != null && Number.isFinite(a) && Number.isFinite(b)) {
-                      update({ ...route, rateLimit: { average: a, burst: b } });
-                    }
+                  format={(limit) => (limit ? `${limit.average}/${limit.burst}` : '')}
+                  parse={(text) => {
+                    const m = /^(\d+)\s*\/\s*(\d+)$/.exec(text.trim());
+                    return m ? { average: Number(m[1]), burst: Number(m[2]) } : undefined;
+                  }}
+                  onValue={(rateLimit) => {
+                    const { rateLimit: _drop, ...rest } = route;
+                    void _drop;
+                    update(rateLimit ? { ...rest, rateLimit } : rest);
                   }}
                 />
               </Field>

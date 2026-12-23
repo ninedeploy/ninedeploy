@@ -1222,7 +1222,8 @@ Register a new OIDC or SAML provider (config flags become the config_json blob)
 | `--client-id <id>` | OIDC client id (OIDC only) |
 | `--client-secret <secret>` | OIDC client secret (OIDC only) |
 | `--redirect-uri <uri>` | OIDC redirect URI (OIDC only) |
-| `--metadata-url <url>` | SAML IdP metadata URL (SAML only) |
+| `--metadata-file <file>` | File with the SAML IdP metadata XML (SAML only) |
+| `--email-domain <domain>` | Email domain whose accounts may sign in through the provider (SAML only, repeatable) (default: []) |
 
 ### `sso remove`
 

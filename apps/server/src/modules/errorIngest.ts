@@ -7,6 +7,7 @@ import { badRequest, notFound, parseId } from '../lib/errors.js';
 import {
   MAX_INGEST_BYTES,
   OVERFLOW_FINGERPRINT,
+  SOURCE_MAP_LIMITS,
   alertDecision,
   applySourceMaps,
   decodeBody,
@@ -222,7 +223,8 @@ export const serviceErrorRoutes: FastifyPluginAsync = async (app) => {
   });
 
   /** Replaces one release's maps wholesale (`ninedeploy services source-maps`). */
-  app.post('/:id/source-maps', async (req): Promise<{ release: string; kept: Array<{ url: string; size: number }> }> => {
+  // A map travels as a JSON string, where its quotes and line breaks take two bytes each: room for a service's whole budget of them.
+  app.post('/:id/source-maps', { bodyLimit: 2 * SOURCE_MAP_LIMITS.totalBytesPerService + 1024 * 1024 }, async (req): Promise<{ release: string; kept: Array<{ url: string; size: number }> }> => {
     const svc = await loadServiceForUser(app.db, parseId((req.params as { id: string }).id), req.user!);
     await assertServiceRole(app.db, svc, req.user!, 'member');
     const { entries } = sourceMapUpload.parse(req.body ?? {});

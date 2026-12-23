@@ -15,7 +15,8 @@ export const nodePitrIdentity = z.object({
   slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
   container: z.string().max(128).regex(/^nd-db-[a-z0-9][a-z0-9_.-]*$/),
   volume: z.string().max(128).regex(/^nd-db-[a-z0-9][a-z0-9_.-]*$/),
-  version: z.string().max(64).regex(/^\d+(?:\.\d+)*(?:-(?:alpine[0-9.]*|bookworm|bullseye|trixie))?$/),
+  /** A release of the official image, or the name of the pgvector one (engine/database.ts `ENGINES.postgres.image`). */
+  version: z.string().max(64).regex(/^(?:\d+(?:\.\d+)*(?:-(?:alpine[0-9.]*|bookworm|bullseye|trixie))?|vector|pgvector)$/),
   username: z.string().min(1).max(100).refine(singleLine, 'Expected a single-line PostgreSQL identifier'),
   dbName: z.string().min(1).max(100).refine(singleLine, 'Expected a single-line PostgreSQL identifier'),
   /**

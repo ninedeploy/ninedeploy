@@ -173,3 +173,27 @@ describe('the default for new workspaces', () => {
     expect((await readWorkspaceDefaultLimits(db)).maxBackupStorageMb).toBe(2048);
   });
 });
+
+describe('F2005: a database whose slug begins with another one\'s', () => {
+  it('is charged for its own volumes only, in the held sum, the estimate and the volume rule', async () => {
+    const mine = await world(50);
+    const theirs = await world(0);
+    const [project] = await db.select().from(projects).where(eq(projects.workspaceId, theirs.wsId));
+    // `<slug>-eu` is another workspace's database.
+    const longer = `${mine.slug}-eu`;
+    await db.insert(databasesTable).values({ name: longer, slug: longer, engine: 'postgres', passwordEncrypted: 'x', projectId: project!.id, volumeName: `nd-db-${longer}-data`, status: 'running' });
+    for (const derived of ['', '-u2', '-sb3', '-wal']) await backup({ volumeName: `nd-db-${longer}-data${derived}`, scope: 'volumes', sizeBytes: 20 * 1024 * 1024 });
+    expect((await readWorkspaceLimits(db, mine.wsId))?.backupStorageBytes).toBe(0);
+    expect((await readWorkspaceLimits(db, theirs.wsId))?.backupStorageBytes).toBe(80 * 1024 * 1024);
+    await expect(assertBackupRoom(db, mine.dbId)).resolves.toBeUndefined();
+    // Even a slug that ends like a derived name: `<slug>-data-u1`'s main volume is not an upgrade's copy of `<slug>`.
+    const odd = `${mine.slug}-data-u1`;
+    await db.insert(databasesTable).values({ name: odd, slug: odd, engine: 'postgres', passwordEncrypted: 'x', projectId: project!.id, volumeName: `nd-db-${odd}-data`, status: 'running' });
+    await backup({ volumeName: `nd-db-${odd}-data`, scope: 'volumes', sizeBytes: 1024 });
+    expect((await readWorkspaceLimits(db, mine.wsId))?.backupStorageBytes).toBe(0);
+    // The volume rule finds the database the volume is of: `mine` is full, `theirs` has no budget.
+    await backup({ databaseId: mine.dbId, sizeBytes: 60 * 1024 * 1024 });
+    await expect(assertVolumeBackupRoom(db, `nd-db-${longer}-data-u4`)).resolves.toBeUndefined();
+    await expect(assertVolumeBackupRoom(db, `${mine.volume}-wal`)).rejects.toSatisfy(isRefusal(/storage budget/));
+  });
+});

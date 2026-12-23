@@ -81,12 +81,22 @@ export async function isDockerAvailable(): Promise<boolean> {
   }
 }
 
+/** Whether the Docker daemon answers: the CLI alone says nothing about a container. */
+export async function isDockerRunning(): Promise<boolean> {
+  try {
+    await execFileAsync('docker', ['info', '--format', '{{.ServerVersion}}']);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Probe if a NineDeploy server is responding on the given base URL. */
 export async function isServerReachable(baseUrl: string, timeoutMs = 1500): Promise<boolean> {
   try {
     const cleanUrl = normalizeServerUrl(baseUrl);
-    const url = new URL('/health', cleanUrl);
-    const res = await fetch(url.toString(), { signal: AbortSignal.timeout(timeoutMs) }).catch(() => null);
+    // Joined, not resolved: a panel published under a path prefix keeps it (client.ts, apiUrl).
+    const res = await fetch(`${cleanUrl}/health`, { signal: AbortSignal.timeout(timeoutMs) }).catch(() => null);
     return res?.status === 200;
   } catch {
     return false;
@@ -196,11 +206,11 @@ export async function stopServerContainer(containerName = 'ninedeploy'): Promise
   }
 }
 
-/** Get stdout logs from the NineDeploy server container. */
+/** The container's log lines: what it wrote to stdout, then to stderr (where a crash trace is). */
 export async function getServerLogs(containerName = 'ninedeploy', lines = 50): Promise<string> {
   try {
     const { stdout, stderr } = await execFileAsync('docker', ['logs', '--tail', String(lines), containerName]);
-    return stdout || stderr || '';
+    return [stdout, stderr].filter(Boolean).join('');
   } catch (err) {
     throw new Error(formatDockerError(err));
   }

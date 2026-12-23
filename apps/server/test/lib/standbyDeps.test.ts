@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Database } from '@ninedeploy/db';
 
 const { engine, record } = vi.hoisted(() => {
-  const engine = { calls: [] as string[], exists: true };
+  const engine = { calls: [] as string[], exists: true, busy: false };
   const record = (name: string, value: unknown = undefined) => vi.fn(async (...args: unknown[]) => {
     engine.calls.push(`${name}(${args.filter((a) => typeof a !== 'function').map((a) => (typeof a === 'object' && a && 'slug' in a ? (a as { slug: string }).slug : String(a))).join(',')})`);
     return value;
@@ -53,7 +53,7 @@ vi.mock('../../src/engine/database.js', async () => {
     ...actual,
     containerRunning: record('containerRunning', true),
     probeDatabaseCredentials: record('probeDatabaseCredentials', true),
-    removeVolume: record('removeVolume'),
+    removeVolume: vi.fn(async (name: string) => { engine.calls.push(`removeVolume(${name})`); if (!engine.busy) engine.exists = false; }),
     startDatabase: record('startDatabase'),
     // Whether a volume exists is the one answer a case changes: recorded like the rest, read from the state.
     volumeExists: vi.fn(async (name: string) => { engine.calls.push(`volumeExists(${name})`); return engine.exists; }),
@@ -114,7 +114,12 @@ describe('standbyDeps', () => {
     expect(await standbyDeps.allowStreaming(d, (line) => said.push(line))).toBe(true);
     expect(said).toEqual(['The primary now admits its standby’s replication connection.']);
     expect(await standbyDeps.volumeExists('v')).toBe(true);
+    // A volume Docker kept is not a deleted one (F2047).
+    engine.busy = true;
+    await expect(standbyDeps.removeVolume('v', log)).rejects.toThrow('Volume v could not be removed');
+    engine.busy = false;
     await standbyDeps.removeVolume('v', log);
+    engine.exists = true;
     // PostgreSQL 18's cluster layout: the data directory and its mount inside the container.
     expect(await standbyDeps.dataDirBytes(d)).toBe(1_048_576);
     expect(await standbyDeps.freeBytes(d)).toBe(40);
@@ -125,7 +130,7 @@ describe('standbyDeps', () => {
       'containerRunning', 'containerFacts', 'switchWal', 'primaryLsn', 'standbyState', 'setPrimaryReadOnly', 'setPrimaryReadOnly', 'waitForPostgres', 'promoteStandby',
       'removePrimaryContainer', 'stopAndRemoveStandby', 'startDatabase', 'resetRestoreSetting', 'synchronousNow', 'setSynchronous', 'standbyState', 'probeDatabaseCredentials', 'attachDatabaseToServiceBridges',
       'withDatabaseMaintenance', 'takePitrBaseBackupHeld', 'readPitrInventory', 'readPitrInventory', 'createStandbyVolume', 'prepareStandbyVolume', 'startStandby',
-      'rewindPreviousVolume', 'allowStandbyReplication', 'volumeExists', 'removeVolume',
+      'rewindPreviousVolume', 'allowStandbyReplication', 'volumeExists', 'removeVolume', 'volumeExists', 'removeVolume', 'volumeExists',
     ]);
     // The standby is started with streaming when the journal says so, and without when it does not; on the volume it was told (the spec's).
     expect(engine.calls).toContain('startStandby(main,[object Object],4,true)');
@@ -148,7 +153,7 @@ describe('standbyDeps', () => {
     engine.calls = [];
     // The database is the panel host's: its own hands are the default ones.
     await discardStandby({} as never, { id: 1, serverId: null } as never, { containerName: 'nd-db-main-standby', volumeName: 'nd-db-main-data-sb4' }, () => undefined);
-    expect(engine.calls).toEqual(['stopAndRemoveStandby(nd-db-main-standby)', 'volumeExists(nd-db-main-data-sb4)', 'removeVolume(nd-db-main-data-sb4)']);
+    expect(engine.calls).toEqual(['stopAndRemoveStandby(nd-db-main-standby)', 'volumeExists(nd-db-main-data-sb4)', 'removeVolume(nd-db-main-data-sb4)', 'volumeExists(nd-db-main-data-sb4)']);
     engine.calls = [];
     engine.exists = false;
     await discardStandby({} as never, { id: 1, serverId: null } as never, { containerName: 'nd-db-main-standby', volumeName: 'nd-db-main-data-sb5' }, () => undefined);
