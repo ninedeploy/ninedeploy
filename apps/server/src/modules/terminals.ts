@@ -23,7 +23,7 @@ import { ENGINES } from '../engine/database.js';
 import { type AgentCaller, terminalRefusal } from '../lib/agentCapabilities.js';
 import { agentOp, agentTransportSealed } from '../lib/agentClient.js';
 import { openNodeTerminalTty } from '../lib/agentTerminal.js';
-import { panelAllowedOrigins } from '../lib/allowedOrigins.js';
+import { panelAllowedOriginsWithDomain } from '../lib/allowedOrigins.js';
 import { audit } from '../lib/audit.js';
 import { decrypt } from '../lib/crypto.js';
 import {
@@ -481,14 +481,14 @@ export const terminalRoutes: FastifyPluginAsync = async (app) => {
         /* already closed */
       }
     };
-    if (!originAllowed(req.headers.origin, panelAllowedOrigins())) {
-      // The usual cause is opening the panel at an address other than
-      // NINEDEPLOY_PUBLIC_URL; the close code alone reads like a revoked
+    if (!originAllowed(req.headers.origin, await panelAllowedOriginsWithDomain(app.db))) {
+      // The usual cause is opening the panel at an address it was not told
+      // about; the close code alone reads like a revoked
       // session. Echo only the caller's own origin, printable and bounded.
       const seen = String(Array.isArray(req.headers.origin) ? req.headers.origin[0] : req.headers.origin).replace(/[^\x20-\x7e]/g, '').slice(0, 200);
       try {
         if (socket.readyState === 1) {
-          socket.send(JSON.stringify({ t: 'notice', message: `This page's address (${seen}) is not the panel's configured address, so the terminal was refused. Open the panel at the address set in NINEDEPLOY_PUBLIC_URL, or set NINEDEPLOY_PUBLIC_URL (or NINEDEPLOY_CORS_ORIGINS) to this address and restart the panel.` }));
+          socket.send(JSON.stringify({ t: 'notice', message: `This page's address (${seen}) is not the panel's configured address, so the terminal was refused. If it is the panel's domain, save it under Settings → Security → panel domain and open the terminal again. Otherwise set NINEDEPLOY_PUBLIC_URL (or add it to NINEDEPLOY_CORS_ORIGINS) in the panel's .env and restart the panel.` }));
         }
       } catch {
         /* closed */

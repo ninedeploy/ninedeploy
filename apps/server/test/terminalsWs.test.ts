@@ -258,6 +258,20 @@ describe('attach: tickets, origin and handshake', () => {
     expect(String(c.texts[0]!.message)).toContain('NINEDEPLOY_PUBLIC_URL');
   });
 
+  it('the panel domain saved in Settings is a panel address, over HTTPS only, without a restart', async () => {
+    const before = await createSession();
+    expect((await attach(before, 'https://panel.example.net').closed).code).toBe(TERMINAL_CLOSE.forbidden);
+
+    await db.insert(settings).values({ key: 'panel_domain', value: 'Panel.example.net' as unknown as boolean });
+    const s = await createSession();
+    expect((await attach(s, 'http://panel.example.net').closed).code).toBe(TERMINAL_CLOSE.forbidden);
+    expect((await attach(s, 'https://panel.example.net.evil.example').closed).code).toBe(TERMINAL_CLOSE.forbidden);
+    const c = attach(s, 'https://panel.example.net');
+    await waitFor(() => c.texts.length > 0);
+    expect(c.texts[0]).not.toMatchObject({ t: 'notice' });
+    c.ws.close();
+  });
+
   it('a session whose context is gone (e.g. revoked) closes 4401 and is recorded as failed', async () => {
     const s = await createSession();
     S.takePending(s.session.id);

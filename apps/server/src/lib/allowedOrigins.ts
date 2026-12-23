@@ -1,4 +1,6 @@
+import type { DB } from '@ninedeploy/db';
 import { config } from '../config.js';
+import { configuredPanelDomain } from './panelDomain.js';
 
 /**
  * The browser origins the panel trusts: its public URL, the Vite / dev-server
@@ -26,4 +28,18 @@ export function panelAllowedOrigins(): string[] {
       ...extraOrigins,
     ]),
   ];
+}
+
+/**
+ * The same list with the panel's own domain (Settings → Security, or
+ * NINEDEPLOY_DOMAIN) in it. The proxy serves the panel there as soon as the
+ * domain is saved, while NINEDEPLOY_PUBLIC_URL still names the address of the
+ * installation: a terminal opened at the panel's own domain was refused as a
+ * foreign page. HTTPS only, because the proxy's panel router serves nothing
+ * else.
+ */
+export async function panelAllowedOriginsWithDomain(db: DB): Promise<string[]> {
+  const host = (await configuredPanelDomain(db))?.toLowerCase() ?? '';
+  const origins = panelAllowedOrigins();
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(host) ? [...new Set([...origins, `https://${host}`])] : origins;
 }
