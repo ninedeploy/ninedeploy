@@ -1,5 +1,0 @@
- M CHANGELOG.md
- M apps/server/src/lib/instanceGitops.ts
- M apps/server/src/modules/instanceGitops.ts
- M apps/server/test/instanceGitops.test.ts
- M docs/MACOS_DEVELOPMENT.md
