@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.24.2",
+    "date": "2026-12-23",
+    "title": "Terminals open at the panel's own domain, every page has its own help in English and Turkish, and the Doctor watches the Docker networks of the nodes",
+    "changes": [
+      "A panel opened at the domain saved under **Settings → Security** no longer refuses terminals. The saved domain counts over HTTPS, without a restart and without changing `NINEDEPLOY_PUBLIC_URL`.",
+      "The **Help** button in the top bar (or `?`) opens the help of the page you are on, beside the page on a wide screen. It can be searched, and it is in Turkish in a Turkish panel. Every topic was checked against the panel and corrected.",
+      "The dashboard no longer says \"All systems operational\" while a service is in error, and the **errored** filter on Services finds the services in error.",
+      "The panel is easier to read: muted text has more contrast, drop-down fields show an arrow, and the view switch says **Simple View** or **Advanced View**. A database shows its host and port again.",
+      "The Doctor names a node that is close to running out of Docker networks, and a leftover network on a node, which **Fix** removes. The node agent has to be at 0.24.2 or newer.",
+      "Deleting or moving a service no longer removes a private project network that a stopped service of the project still needs.",
+      "The networks a Compose file names itself are no longer reported by the Doctor as having no owner.",
+      "No action is needed for the upgrade."
+    ]
+  },
+  {
     "version": "0.24.1",
     "date": "2026-12-23",
     "title": "145 defects fixed across the server, the panel and the CLI, database starts that need no registry, and deploy traces with the time of each stage",

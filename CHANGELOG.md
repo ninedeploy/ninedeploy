@@ -9,11 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.2] - 2026-12-23
+
 **Highlights**
 
+- Terminals open when the panel is used at its own domain, as saved under **Settings → Security**.
 - Every page has its own help, in English and Turkish: the **Help** button in the top bar (or `?`) opens it beside the page, and it can be searched.
-- The Doctor names a node that is close to running out of Docker networks, and a leftover network on a node, which it can remove.
-- A stopped service of a project with a private network starts again after another service of the project is deleted or moved.
+- The Doctor watches the Docker networks of the nodes, and a private project network stays while a stopped service still needs it.
 
 **Action needed:** No. The Doctor's findings about a node's networks need its agent at 0.24.2 or newer; an older agent's node is left out.
 
