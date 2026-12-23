@@ -182,7 +182,7 @@ test('phone: the workspace member signs in and reaches a workspace service throu
 
   // An operator page is refused with one plain sentence, and still fits the screen.
   await member.goto('/users');
-  await expect(member.getByRole('heading', { name: 'People', exact: true })).toBeVisible();
+  await expect(member.getByRole('heading', { name: 'Users', exact: true })).toBeVisible();
   await expect(member.getByText('operators only.', { exact: false })).toBeVisible();
   await assertNoHorizontalOverflow(member, 'member on /users');
   mw.assertClean();

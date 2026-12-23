@@ -72,7 +72,7 @@ test('a workspace member signs in and deploys an app with member permissions', a
   // N10: in the page that refusal is one plain sentence — no request that can
   // only be refused, no error card — and the sidebar never offers an operator
   // page for them to click into one.
-  for (const [route, page] of [['/users', 'People'], ['/volumes', 'Volumes & Storage'], ['/activity', 'Activity']] as const) {
+  for (const [route, page] of [['/users', 'Users'], ['/volumes', 'Volumes & Storage'], ['/activity', 'Activity']] as const) {
     await member.goto(route);
     await expect(member.getByRole('heading', { name: page, exact: true })).toBeVisible();
     await expect(member.getByText('operators only.', { exact: false })).toBeVisible();
