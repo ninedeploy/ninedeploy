@@ -131,14 +131,14 @@ export function Users() {
   // r472: people management is operator-only server-side — a member landing
   // here directly gets the honest one-liner instead of an error card.
   if (!me?.isOperator) {
-    return <PageHeader icon={<UsersIcon size={18} />} title={t('People')} subtitle={t('Instance user management — operators only.')} />;
+    return <PageHeader icon={<UsersIcon size={18} />} title={t('Users')} subtitle={t('Instance user management — operators only.')} />;
   }
 
   return (
-    <div className="max-w-3xl">
+    <div>
       <PageHeader
         icon={<UsersIcon size={18} />}
-        title={t('People')}
+        title={t('Users')}
         subtitle={t('Manage operators and team members. Roles live in workspaces, not here.')}
       />
 

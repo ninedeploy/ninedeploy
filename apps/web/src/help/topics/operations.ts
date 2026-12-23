@@ -10,7 +10,7 @@ export const OPERATIONS_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'Where shells open',
         bullets: [
-          'Service page → Terminal & Exec: a real TTY in the service container, resized with the window.',
+          'Service page → More → Terminal & Exec: a real TTY in the service container, resized with the window.',
           'Database page → Shell, or Client (psql, mysql, redis-cli…) with the stored credentials passed in the environment, never on a command line.',
           'Servers page → Panel host shell / host shell per node, only while host shells are enabled.',
           'Shells into a node need the node agent v0.15.0 or later; the Servers page says when an agent is older.',
@@ -51,7 +51,7 @@ export const OPERATIONS_TOPICS: Record<string, HelpTopic> = {
         bullets: [
           '1h and 24h use minute buckets, 7d and 30d hour buckets. Minute rows are kept for 48 hours, hour rows for the retention you set.',
           'Bars split each bucket by status class; the line is the average latency. p50/p95/p99 are estimated from a latency histogram.',
-          'Each service shows its own domains on its Overview tab; anyone with a seat on the service can see it.',
+          'Each service shows its own domains on its Overview tab; anyone who can open the service can see it.',
           'Traffic through node proxies is not counted yet.',
         ],
       },
@@ -70,7 +70,8 @@ export const OPERATIONS_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'How access is worked out',
         bullets: [
-          'Effective role = the higher of the workspace seat and every matching grant. Owner is never grantable; admins grant up to admin.',
+          'A workspace admin or owner gives a grant on the Workspaces page, under Project & environment access, and can suspend or revoke it there.',
+          'Effective role = the higher of the workspace seat and every matching grant. Owner is never grantable, and nobody can grant more than their own role.',
           'A project grant covers the project, its databases and the services linked to it.',
           'An environment grant covers the services in that environment (databases have no environment).',
           'Project + environment covers only the project\'s services in that environment.',

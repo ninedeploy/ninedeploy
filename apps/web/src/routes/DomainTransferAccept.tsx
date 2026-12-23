@@ -178,7 +178,7 @@ export function DomainTransferAccept() {
         </form>
       )}
       <p className="text-[11px] text-slate-500">
-        {t('Only the sender can cancel a transfer. If you do not want it, ignore the link — it lapses at expiry.')}
+        {t('If you do not want it, ignore this link: it stops working when it expires. The sender can cancel it earlier.')}
       </p>
     </>,
   );

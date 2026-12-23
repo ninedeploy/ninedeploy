@@ -32,14 +32,14 @@ export function UsageCostCard() {
           <Coins size={15} className="text-amber-400" /> {t('Usage and cost')}
         </h2>
         <div className="flex flex-wrap items-center gap-2">
-          <Select aria-label={t('Window')} value={String(days)} onChange={(e) => setDays(Number(e.target.value))}>
+          <Select aria-label={t('Window')} className="h-9 w-auto" value={String(days)} onChange={(e) => setDays(Number(e.target.value))}>
             {WINDOWS.map((d) => (
               <option key={d} value={d}>
                 {d === 1 ? t('Last 24 hours') : t('Last {days} days', { days: d })}
               </option>
             ))}
           </Select>
-          <Select aria-label={t('Group by')} value={view} onChange={(e) => setView(e.target.value as View)}>
+          <Select aria-label={t('Group by')} className="h-9 w-auto" value={view} onChange={(e) => setView(e.target.value as View)}>
             <option value="services">{t('Services')}</option>
             <option value="projects">{t('Projects')}</option>
             <option value="workspaces">{t('Workspaces')}</option>

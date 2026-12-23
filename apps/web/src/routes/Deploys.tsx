@@ -191,7 +191,7 @@ export function Deploys() {
     <>
       <PageHeader
         icon={<Rocket size={18} />}
-        title={t('Deploys')}
+        title={t('Queue')}
         subtitle={t('What is running right now, and what is queued behind it.')}
         actions={
           <div className="flex items-center gap-2">
@@ -303,7 +303,7 @@ export function Deploys() {
                               variant="secondary"
                               onClick={() => cancel.mutate(item)}
                               disabled={cancel.isPending}
-                              title={t('Stop the pipeline at the next step boundary')}
+                              title={t('Stops a build right away, and a deploy at its next step. The version that is running keeps serving.')}
                             >
                               <StopCircle size={12} />
                               {t('Cancel')}

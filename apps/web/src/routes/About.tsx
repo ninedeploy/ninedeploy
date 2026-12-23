@@ -5,6 +5,7 @@ import { api } from '../lib/api.js';
 import { usePanelUpdate } from '../lib/usePanelUpdate.js';
 import { Button, ConfirmDialog, Card, CardBody, Skeleton } from '../components/ui.js';
 import { fill, useT } from '../lib/i18n.js';
+import { inlineMarkup } from '../lib/inlineMarkup.js';
 
 export function About() {
   const t = useT();
@@ -92,12 +93,12 @@ export function About() {
             <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">{t("What's New — v{version}", { version: latest.version })}</h2>
             <span className="ml-auto text-xs text-slate-600">{latest.date}</span>
           </div>
-          <p className="mb-3 text-sm font-medium text-slate-300">{latest.title}</p>
+          <p className="mb-3 text-sm font-medium text-slate-300">{inlineMarkup(latest.title)}</p>
           <ul className="space-y-1.5">
             {latest.changes.map((change, i) => (
               <li key={`chg-${i}-${change.slice(0, 12)}`} className="flex items-start gap-2 text-sm text-slate-400">
                 <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-indigo-400" />
-                {change}
+                <span className="min-w-0">{inlineMarkup(change)}</span>
               </li>
             ))}
           </ul>

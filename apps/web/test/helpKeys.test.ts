@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { HELP_TOPICS } from '../src/help/content.js';
-import { HELP_ROUTE_TABLE, helpKeyForLocation } from '../src/help/keys.js';
+import { DATABASE_TAB_IDS, HELP_ROUTE_TABLE, helpKeyForLocation, SERVICE_TAB_IDS, SETTINGS_SECTION_IDS } from '../src/help/keys.js';
 import { MISC_TOPICS } from '../src/help/topics/misc.js';
 import { DEPLOY_TOPICS } from '../src/help/topics/deploy.js';
 import { SERVICE_TAB_TOPICS } from '../src/help/topics/serviceTabs.js';
@@ -24,6 +26,29 @@ describe('helpKeys', () => {
       const label = `${entry.path}${entry.search ?? ''}`;
       expect(helpKeyForLocation(entry.path, entry.search ?? ''), label).toBe(entry.key);
     }
+  });
+
+  it('every page inside the panel has help of its own, not the general topic', () => {
+    // Read from the router itself, so a page added there without a topic fails here.
+    const app = readFileSync(join(import.meta.dirname, '../src/App.tsx'), 'utf8');
+    const start = app.indexOf('<Route index');
+    expect(start).toBeGreaterThan(0);
+    const paths = [...app.slice(start).matchAll(/<Route path="([^"]+)"/g)].map((m) => m[1]!).filter((p) => p !== '*');
+    expect(paths.length).toBeGreaterThan(30);
+    const without = paths.map((p) => `/${p.replace(/:\w+/g, '7')}`).filter((p) => helpKeyForLocation(p, '') === 'general');
+    expect(without).toEqual([]);
+  });
+
+  it('knows every tab and section the pages have', () => {
+    const idsIn = (file: string, from: string) => {
+      const source = readFileSync(join(import.meta.dirname, '../src/routes', file), 'utf8');
+      const start = source.indexOf(from);
+      expect(start, `${from} in ${file}`).toBeGreaterThan(0);
+      return [...source.slice(start, source.indexOf('\n];', start)).matchAll(/\{ id: '([a-z-]+)', label: msg\('[^']*'\)/g)].map((m) => m[1]!);
+    };
+    expect([...SERVICE_TAB_IDS].sort()).toEqual(idsIn('service/index.tsx', 'const SERVICE_TABS').sort());
+    expect([...SETTINGS_SECTION_IDS].sort()).toEqual(idsIn('settings/index.tsx', 'const SETTING_GROUPS').sort());
+    expect([...DATABASE_TAB_IDS].sort()).toEqual(idsIn('DatabaseDetail.tsx', "label: msg('Overview')").concat('overview').sort());
   });
 
   it('resolves every expected topic to a topic that actually exists', () => {

@@ -60,12 +60,13 @@ export function RoutingSection({
                   onChange={(e) => update({ ...route, path: e.target.value })}
                 />
               </Field>
-              <div className="flex items-end pb-2">
+              <div className="flex items-center gap-2 self-end pb-2">
                 <Switch
                   checked={route.ssl}
                   onChange={(ssl) => update({ ...route, ssl })}
                   label="SSL"
                 />
+                <span className="text-xs font-medium text-slate-300">SSL</span>
               </div>
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

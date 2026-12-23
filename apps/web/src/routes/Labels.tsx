@@ -143,7 +143,7 @@ export function Labels() {
   };
 
   return (
-    <div className="space-y-6 max-w-5xl">
+    <div className="space-y-6">
       <PageHeader
         icon={<Tag size={18} />}
         title={t('Labels')}

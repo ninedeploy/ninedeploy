@@ -4,24 +4,24 @@ export const NETWORK_TOPICS: Record<string, HelpTopic> = {
   domains: {
     title: 'Domains',
     summary:
-      'The global inventory of every hostname routed by this panel, across all services — with certificate status and quick SSL controls. Per-domain routing rules live on each service\'s Network tab.',
+      'Every hostname this panel routes, across all your services: which service it goes to, its HTTPS switch, the days left on its certificate and its status. You can add, edit and remove domains here too.',
     sections: [
       {
         heading: 'What this page is for',
         bullets: [
           'Answer "which service is this domain on?" without hunting through services.',
-          'Check certificate state: issued, pending or failed, per hostname.',
-          'Spot orphans — domains pointing at services that no longer exist.',
+          'See how many days a certificate has left, or that it has expired.',
+          "Press Manage on a row for its DNS check, redirects and security rules. The same settings are on the service's Domains tab.",
         ],
       },
       {
-        heading: 'Adding domains the right way',
+        heading: 'Adding a domain',
         steps: [
-          'Open the service → Network & Domains tab and add the hostname there.',
-          'Point DNS at this server (or let the panel create a Cloudflare record automatically).',
-          'TLS is issued automatically; the domain then appears in this list with its owner.',
+          "Under Add domain, choose the service and enter the hostname. The service's Domains tab does the same.",
+          'Point its DNS at this server. The panel can create the Cloudflare record for you once that is turned on in Settings → Integrations.',
+          "With HTTPS on and a Let's Encrypt email set in Settings → Security, the certificate is issued automatically.",
         ],
-        tip: 'A domain showing "pending" for a long time almost always means DNS does not yet point at this server — the HTTP-01 challenge cannot complete until it does.',
+        tip: '“pending” means the panel is waiting for proof that the domain is yours, and does not route it yet. Publish the TXT record shown, then press Verify under Manage.',
       },
     ],
     related: [
@@ -30,25 +30,53 @@ export const NETWORK_TOPICS: Record<string, HelpTopic> = {
     ],
   },
 
+  'domain-transfer': {
+    title: 'Accepting a domain',
+    summary:
+      'Someone is handing a domain over to you. Pick which of your services should answer on it, and accept.',
+    sections: [
+      {
+        heading: 'Accepting it',
+        steps: [
+          'Check the domain name and who sent it.',
+          'Choose one of your services. You need to be an admin of it.',
+          "Press Accept transfer. The domain moves at once, and the sender's service stops answering on it.",
+          'Set the panel sign-in and the Compose route of the domain again if it needs them; both are cleared by the move.',
+        ],
+      },
+      {
+        heading: 'If you do not want it',
+        body: [
+          "Do nothing: the link expires on the date shown, and the domain stays where it is. You cannot cancel it yourself; the sender, an admin of the domain's service or an operator can.",
+        ],
+        tip: 'The transfer is for one email address. Sign in with the account that has that address.',
+      },
+    ],
+    related: [
+      { label: 'Domains', helpId: 'domains' },
+      { label: 'Service · Network & domains', helpId: 'service.network' },
+    ],
+  },
+
   traefik: {
     title: 'Traefik',
     summary:
-      'The control page for Traefik, the panel\'s single exposed reverse proxy: version and status, the certificate list, dynamic configuration, logs and a restart control. Every domain on the panel routes through it.',
+      'Traefik is the reverse proxy on this server: every domain served here goes through it. This page shows its version and status, its certificates, its routers and its logs, and lets an operator update or restart it.',
     sections: [
       {
         heading: 'When to use this page',
         bullets: [
-          'A domain 404s — inspect the dynamic config to see whether a router exists for the host.',
-          'Certificate issues — the cert list shows what was issued for which domain and when.',
-          'After low-level changes — a controlled restart picks up config cleanly.',
+          'A domain answers 404: look in the Routers tab for a router with that hostname.',
+          'A certificate problem: the Certificates tab lists each domain with its issuer and expiry date.',
+          'The page says a newer Traefik is available: press Update there.',
         ],
       },
       {
         heading: 'Restarting Traefik',
         body: [
-          'Restarting drops all inbound traffic for a few seconds — every service on the panel is unreachable while it comes back. Prefer config changes that Traefik hot-reloads; keep restarts for genuine trouble.',
+          'A restart cuts all domain traffic for a few seconds. You rarely need one: Traefik picks up domain and certificate changes while it runs.',
         ],
-        tip: 'The dashboard is the wrong place to add routes: domains and middlewares are managed per service, and Traefik config here is generated from them.',
+        tip: 'Do not look for a place to add routes here: domains are managed per service, and their routes are generated from them. Extra routes of your own go in the Custom config tab.',
       },
     ],
     related: [
@@ -64,7 +92,7 @@ export const NETWORK_TOPICS: Record<string, HelpTopic> = {
   'traefik.custom-config': {
     title: 'Traefik · Custom config',
     summary:
-      'Operator-only extra Traefik dynamic config (routers, services, middlewares, TLS options) kept in custom.yml beside the generated routes. The panel never edits it, and it survives restarts and upgrades.',
+      'Extra Traefik routes of your own (routers, services, middlewares, TLS options), kept in custom.yml beside the generated ones. Operators only. They survive restarts and upgrades.',
     sections: [
       {
         heading: 'Rules a custom config must follow',
@@ -81,8 +109,8 @@ export const NETWORK_TOPICS: Record<string, HelpTopic> = {
         heading: 'Validate, save and revert',
         steps: [
           'Validate checks the panel rules without changing anything.',
-          'Save runs the rules again, test-loads the file in a throwaway Traefik, then writes it and watches the live proxy.',
-          'If the live Traefik rejects the file, the last good version is restored (or the file removed) and the status shows "rejected" with the error.',
+          'Save & apply checks the rules again and test-loads the file in a throwaway Traefik. If that fails, nothing is applied. Then it writes the file and watches the live proxy.',
+          'If the live Traefik rejects the file, the last good version is restored (or the file removed) and the status shows “rejected” with the error.',
         ],
         tip: 'Referencing a generated name (a router or service the panel made for a domain) works but warns: it changes or disappears when that domain does.',
       },
@@ -125,16 +153,17 @@ export const NETWORK_TOPICS: Record<string, HelpTopic> = {
   networks: {
     title: 'Networks',
     summary:
-      'The Docker networks on this host: the shared ninedeploy network that Traefik and your services use, plus any user-created networks you can attach services to.',
+      'The Docker networks on this server, with the containers on each one. Networks marked “managed” belong to the panel. Operators only. In the compact layout, open this page in Advanced view from Topology → Docker networks.',
     sections: [
       {
         heading: 'How the panel uses networks',
         bullets: [
-          'The ninedeploy network is created and managed by the panel — Traefik is the only container published to the host, and it reaches everything over this network.',
-          'Create a user network to let two services talk to each other privately (e.g. an app and a cache) without exposing ports.',
-          'Attach services to extra networks from their settings; the Architecture tab visualises the result.',
+          'Each Docker service has a network of its own, shared with the databases attached to it. Traefik joins it to bring in visitors.',
+          'So two services cannot reach each other this way by default. To let them, put them in one project, edit the project and turn on Private network; each service joins at its next deploy.',
+          'New network and Attach are for containers you run yourself, outside the panel.',
+          "You cannot delete a network marked “managed”, or attach and detach the containers the panel runs. Networks named nd-proj-… or ndcmp-… are the panel's too, although they are not marked: leave them alone.",
         ],
-        tip: 'Keep host-published ports to a minimum: service-to-service traffic over a shared Docker network never leaves the host.',
+        tip: 'Open as few ports on the server as you can: traffic inside a Docker network never needs one.',
       },
     ],
     related: [
@@ -146,24 +175,24 @@ export const NETWORK_TOPICS: Record<string, HelpTopic> = {
   tunnels: {
     title: 'Tunnels (Cloudflare)',
     summary:
-      'Manage cloudflared tunnels: expose services publicly through Cloudflare without opening any inbound ports on this server — useful behind NAT, strict firewalls or for zero-trust setups.',
+      'Run Cloudflare Tunnel connectors (cloudflared): they put your services on the internet through Cloudflare, with no inbound port open on this server. Useful behind NAT or a strict firewall.',
     sections: [
       {
-        heading: 'Creating a tunnel',
+        heading: 'Setting up a tunnel',
         steps: [
-          'Connect your Cloudflare account (the built-in guided setup walks through the token and zone selection).',
-          'Create the tunnel; the panel runs the cloudflared connector for you.',
-          'Map public hostnames to local services; Cloudflare routes visitor traffic through the tunnel to Traefik.',
+          'In Cloudflare Zero Trust, create a cloudflared tunnel and copy its connector token. The guide on this page shows each step.',
+          'Here, press New tunnel, enter a name, paste the token and press Start tunnel.',
+          'In Cloudflare, add a Published application route for your hostname, pointing to the Traefik address the guide shows. Then add the same hostname to the service in NineDeploy.',
         ],
       },
       {
         heading: 'Good to know',
         bullets: [
           'No port forwarding is needed — outbound-only connection to Cloudflare\'s edge.',
-          'Certificates for tunnelled hostnames are handled by Cloudflare\'s edge, not by local ACME.',
-          'Deleting a tunnel tears down the connector; the DNS records it created at Cloudflare are removed with it.',
+          'Visitors get their certificate from Cloudflare, so keep HTTPS off for that domain in NineDeploy.',
+          'Deleting a tunnel here only removes the connector from this server. Delete the tunnel and its DNS records in Cloudflare yourself.',
         ],
-        tip: 'Combining tunnels with per-domain basic auth or IP allowlists (service → Network tab) gives you a quick private-by-Internet, public-by-tunnel setup.',
+        tip: 'If the page does not open, check three things: the tunnel is running here, Cloudflare shows it as Healthy, and the hostname is exactly the same on both sides.',
       },
     ],
     related: [
@@ -175,16 +204,16 @@ export const NETWORK_TOPICS: Record<string, HelpTopic> = {
   topology: {
     title: 'Topology',
     summary:
-      'The instance-wide graph: every service, database, domain and volume, and the wiring between them through Traefik and Docker networks.',
+      'A map of your setup: services, databases, domains, volumes and Docker networks, and how they connect through Traefik.',
     sections: [
       {
         heading: 'Using it',
         bullets: [
-          'Click a node to jump to the underlying page (service, database or domain).',
-          'Edges show real dependencies — what talks to what, and what would break if a node went away.',
-          'Per-service detail graphs live on the service\'s Architecture tab.',
+          'Click an item to see its details. Services, databases, Traefik and volumes also have a button that opens their page.',
+          'Lines show what is connected to what. Pick one service in the list at the top to see only its part of the map.',
+          'The detailed map of one service is on its Architecture tab, under More.',
         ],
-        tip: 'Before deleting a database or volume, find it here first — the attached services are your blast radius.',
+        tip: 'Before you delete a database or volume, find it here first: the services connected to it are the ones that would break.',
       },
     ],
     related: [

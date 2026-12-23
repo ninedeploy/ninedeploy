@@ -82,7 +82,7 @@ export function Doctor() {
       <PageHeader
         icon={<Stethoscope className="h-6 w-6" />}
         title={t('Doctor')}
-        subtitle={t('Dead containers, orphaned volumes & networks, desynced rows, reclaimable bloat — analyzed fresh on every scan. Fixes re-validate against live state before touching anything.')}
+        subtitle={t('Finds what is broken, left behind or filling the disk on this host and its nodes. A fix checks the live state again before it touches anything.')}
         actions={
           <Button variant="secondary" onClick={() => scan.refetch()} disabled={scan.isFetching}>
             {scan.isFetching ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}

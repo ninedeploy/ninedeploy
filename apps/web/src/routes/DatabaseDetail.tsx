@@ -64,6 +64,7 @@ import { isNodeDatabase, NodeDatabaseBadge } from '../components/NodeDatabaseBad
 import { ManifestTab } from './service/ManifestTab.js';
 import { TerminalPanel } from '../components/terminal/TerminalPanel.js';
 import { useAuth } from '../lib/auth.js';
+import { databaseAddress } from '../lib/databaseAddress.js';
 import { fill, msg, useT } from '../lib/i18n.js';
 
 /** Engines with an interactive client (`mode: 'client'`); the others get a shell only. */
@@ -233,6 +234,7 @@ export function DatabaseDetail() {
 
   const db = dbQuery.data;
   const isRunning = db.status === 'running';
+  const address = databaseAddress(db);
 
   return (
     <div className="space-y-6">
@@ -258,7 +260,7 @@ export function DatabaseDetail() {
               </div>
               <p className="break-all font-mono text-xs text-slate-400">
                 {ENGINE_LABEL[db.engine] ?? db.engine}
-                {db.version ? ` v${db.version}` : ''} · {db.host}:{db.port}
+                {db.version ? ` v${db.version}` : ''}{address.host && ` · ${address.host}${address.port ? `:${address.port}` : ''}`}
               </p>
             </div>
           </div>
@@ -424,6 +426,7 @@ function OverviewPanel({
 
   const creds = credsQuery.data;
   const isRunning = db.status === 'running';
+  const address = databaseAddress(db);
   const studioPort = db.webGuiPort || (18000 + (db.id % 1000));
 
   return (
@@ -462,19 +465,19 @@ function OverviewPanel({
           <div className="grid grid-cols-2 gap-3 text-xs">
             <div className="rounded-lg bg-white/[0.02] border border-white/[0.04] p-2.5">
               <span className="text-slate-500 block text-[10px] uppercase font-semibold">{t('Host (Internal)')}</span>
-              <span className="font-mono text-slate-200">{db.host}</span>
+              <span className="break-all font-mono text-slate-200">{address.host || '—'}</span>
             </div>
             <div className="rounded-lg bg-white/[0.02] border border-white/[0.04] p-2.5">
               <span className="text-slate-500 block text-[10px] uppercase font-semibold">{t('Port')}</span>
-              <span className="font-mono text-slate-200">{db.port}</span>
+              <span className="font-mono text-slate-200">{address.port || '—'}</span>
             </div>
             <div className="rounded-lg bg-white/[0.02] border border-white/[0.04] p-2.5">
               <span className="text-slate-500 block text-[10px] uppercase font-semibold">{t('Username')}</span>
-              <span className="font-mono text-slate-200">{db.username}</span>
+              <span className="font-mono text-slate-200">{db.username || '—'}</span>
             </div>
             <div className="rounded-lg bg-white/[0.02] border border-white/[0.04] p-2.5">
               <span className="text-slate-500 block text-[10px] uppercase font-semibold">{t('Database')}</span>
-              <span className="font-mono text-slate-200">{db.database}</span>
+              <span className="font-mono text-slate-200">{db.database || '—'}</span>
             </div>
           </div>
 

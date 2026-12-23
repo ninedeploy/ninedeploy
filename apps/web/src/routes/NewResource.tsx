@@ -138,7 +138,7 @@ export function NewResource() {
           />
           <kbd className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-slate-500">/</kbd>
         </div>
-        <div role="tablist" aria-label={t('Resource type')} className="flex gap-1 rounded-xl bg-white/[0.03] p-1 ring-1 ring-inset ring-white/10">
+        <div role="tablist" aria-label={t('Resource type')} className="flex flex-wrap gap-1 rounded-xl bg-white/[0.03] p-1 ring-1 ring-inset ring-white/10">
           {CATEGORIES.map((c) => (
             <button
               key={c.id}

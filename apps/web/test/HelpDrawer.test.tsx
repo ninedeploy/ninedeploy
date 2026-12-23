@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Link } from 'react-router';
+import { LocaleProvider } from '../src/lib/i18n.js';
+import { HELP_TOPICS_TR } from '../src/help/tr/index.js';
 import { HelpProvider, useHelp } from '../src/help/HelpContext.js';
 import { HelpButton, HelpDrawer } from '../src/components/HelpDrawer.js';
 import { renderWithProviders } from './helpers.js';
@@ -12,6 +15,7 @@ function Harness({ namedTopic }: { namedTopic?: string }) {
     <>
       <button type="button" onClick={() => openHelp()}>open-page-help</button>
       <button type="button" onClick={() => openHelp(namedTopic)}>open-named</button>
+      <Link to="/databases">go-databases</Link>
       <input aria-label="plain input" />
       <textarea aria-label="plain textarea" />
       <HelpButton />
@@ -32,6 +36,8 @@ function renderHelp(route = '/services/9?tab=deploys', namedTopic?: string) {
 const open = () => screen.getByRole('button', { name: 'open-page-help' });
 const openNamed = () => screen.getByRole('button', { name: 'open-named' });
 const closeX = () => screen.getByRole('button', { name: 'Close help panel' });
+
+afterEach(() => localStorage.clear());
 
 describe('HelpDrawer', () => {
   it('renders nothing until opened', () => {
@@ -119,6 +125,10 @@ describe('HelpDrawer', () => {
 
     await user.type(screen.getByLabelText('plain textarea'), 'what?');
     expect(screen.queryByText('Service · Deploys')).not.toBeInTheDocument();
+
+    // F1 types nothing, so it works from a field too.
+    fireEvent.keyDown(screen.getByLabelText('plain input'), { key: 'F1' });
+    expect(screen.getByText('Service · Deploys')).toBeInTheDocument();
   });
 
   it('renders paragraphs, steps, bullets and tip callouts', async () => {
@@ -148,6 +158,81 @@ describe('HelpDrawer', () => {
     await user.click(open());
     await user.click(screen.getByText('Version, changelog & full docs'));
     expect(screen.queryByText('Service · Deploys')).not.toBeInTheDocument();
+  });
+
+  it('the header button closes the panel it opened, and says whether it is open', async () => {
+    const user = userEvent.setup();
+    renderHelp();
+    const button = screen.getByRole('button', { name: 'Help' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    await user.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    await user.click(button);
+    expect(screen.queryByText('Service · Deploys')).not.toBeInTheDocument();
+  });
+
+  it('searches every topic, opens a result, and goes back to the help of the page', async () => {
+    const user = userEvent.setup();
+    renderHelp('/services/9?tab=deploys');
+    await user.click(open());
+    const box = screen.getByRole('searchbox', { name: 'Search the help…' });
+    await user.type(box, 'zzzz');
+    expect(screen.getByText('No help topic mentions “zzzz”.')).toBeInTheDocument();
+    await user.clear(box);
+    await user.type(box, 'doctor');
+    await user.click(screen.getAllByRole('button', { name: /^Doctor/ })[0]!);
+    expect(box).toHaveValue('');
+    expect(screen.getByRole('heading', { name: 'Doctor' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Help for this page' }));
+    expect(screen.getByText('Service · Deploys')).toBeInTheDocument();
+  });
+
+  it('shows the Turkish topics in a Turkish panel', async () => {
+    localStorage.setItem('ninedeploy.locale', 'tr');
+    renderWithProviders(
+      <LocaleProvider>
+        <HelpProvider>
+          <Harness />
+        </HelpProvider>
+      </LocaleProvider>,
+      { route: '/databases' },
+    );
+    fireEvent.click(open());
+    expect(await screen.findByText(HELP_TOPICS_TR['databases']!.summary)).toBeInTheDocument();
+  });
+
+  describe('on a wide screen', () => {
+    const wide = () =>
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query.includes('min-width'),
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }));
+
+    it('sits beside the page: no dialog, no scroll lock, and the page stays usable', async () => {
+      wide();
+      const user = userEvent.setup();
+      renderHelp('/services/9?tab=deploys');
+      await user.click(open());
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.getByRole('complementary', { name: 'Help' })).toBeInTheDocument();
+      expect(document.body.style.overflow).not.toBe('hidden');
+      await user.type(screen.getByLabelText('plain input'), 'typing');
+      fireEvent.keyDown(screen.getByLabelText('plain input'), { key: 'Escape' });
+      expect(screen.getByText('Service · Deploys')).toBeInTheDocument();
+      fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Escape' });
+      expect(screen.queryByText('Service · Deploys')).not.toBeInTheDocument();
+    });
+
+    it('follows the page, also after another topic was opened', async () => {
+      wide();
+      const user = userEvent.setup();
+      renderHelp('/', 'service.danger');
+      await user.click(openNamed());
+      expect(screen.getByText('Service · Danger Zone')).toBeInTheDocument();
+      await user.click(screen.getByRole('link', { name: 'go-databases' }));
+      expect(screen.getByRole('heading', { name: 'Databases' })).toBeInTheDocument();
+    });
   });
 
   it('throws a helpful error when useHelp is used without a provider', () => {

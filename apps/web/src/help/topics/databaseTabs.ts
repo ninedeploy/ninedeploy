@@ -5,25 +5,26 @@ export const DATABASE_TAB_TOPICS: Record<string, HelpTopic> = {
   'database.overview': {
     title: 'Database · Overview',
     summary:
-      'The landing tab of one managed database: engine and version, running state, resource usage, credentials (masked) and the services attached to it.',
+      'The first tab of a database: how to connect to it, its live CPU and memory use, and the services attached to it.',
     sections: [
       {
         heading: 'Reading this tab',
         bullets: [
-          'Engine/version and current state (running, deploying, error) mirror the underlying managed workload.',
-          'Credentials are shown masked; the password is only fully revealed at creation time or on rotation.',
-          'The attachments list shows which services receive the connection string as an env var.',
+          'The header shows the engine, version and status, with buttons to Stop, Start, Restart and back up the database.',
+          'Connection Details lists the address, username and database name. The password is hidden; database admins can show or copy it at any time.',
+          'Live Resources shows the current CPU and memory use while the database runs.',
+          'Linked Applications lists the services that receive the connection string as an environment variable.',
         ],
       },
       {
         heading: 'Common actions',
         bullets: [
-          'Launch the admin studio container for a quick web UI into the data (supported engines).',
-          'Rotate credentials — attached services pick up the new connection string on their next deploy.',
-          'Jump to Backups for snapshots, restore points and offsite sync state.',
-          'Operators: Shell opens a terminal in the database container; Client opens the engine client with the stored credentials.',
+          'Launch Web Studio (operators) opens a web page for browsing the data. It works for PostgreSQL, MySQL, MariaDB and the Redis-compatible engines.',
+          'To attach a service, open that service\'s Environment tab.',
+          'Go to Backups for snapshots, restores and the backup schedule.',
+          'Operators: Shell opens a terminal in the database container; Client, where the engine has one, opens the engine client with the stored credentials.',
         ],
-        tip: 'Deleting a database from its Settings tab is permanent for the data volume — export or snapshot first.',
+        tip: 'Deleting a database also deletes its backups, off-site copies included. Only the data volume is kept, so download a backup first.',
       },
     ],
     related: [
@@ -37,13 +38,13 @@ export const DATABASE_TAB_TOPICS: Record<string, HelpTopic> = {
   'database.topology': {
     title: 'Database · Topology',
     summary:
-      'A graph of this database\'s runtime wiring: the engine container, its volumes and networks, and every service attached to it.',
+      'A diagram of this database: the engine, its data volume, its backups and every service attached to it.',
     sections: [
       {
-        heading: 'Using the graph',
+        heading: 'Using the diagram',
         bullets: [
-          'Attached services draw a direct edge to the engine — useful to audit blast radius before a maintenance or restore.',
-          'Volume nodes show where the data physically lives; snapshots of them are listed under Backups.',
+          'Every attached service has a line to the database, so you can see which apps a stop or a restore will affect. Click a service to open it.',
+          'The storage box names the Docker volume that holds the data; Backup Vault shows how many backups there are.',
         ],
       },
     ],
@@ -54,18 +55,18 @@ export const DATABASE_TAB_TOPICS: Record<string, HelpTopic> = {
   },
 
   'database.manifest': {
-    title: 'Database · Manifest',
+    title: 'Database · Manifest & Inspect',
     summary:
-      'The effective workload definition for this database engine: image, environment, volume mounts, health check and resource limits — the same declarative view services expose.',
+      'What the database container is really running with: image, environment variables, volume mounts, networks and resource limits. Read-only, and for operators.',
     sections: [
       {
         heading: 'When to look here',
         bullets: [
-          'To confirm which image/version tag is actually running after an upgrade.',
-          'To inspect the env scaffolding (auth credentials, data dir, ports) the panel generated.',
-          'To verify limits before increasing concurrency on busy engines.',
+          'To confirm which image and version tag is running after an upgrade.',
+          'To see the environment variables, mounts and networks the panel gave the container.',
+          'To check which CPU and memory limits are in effect.',
         ],
-        tip: 'Version upgrades create a new release of this workload — snapshot a backup first so the old data can be restored if an engine upgrade is not backwards compatible.',
+        tip: 'The environment variables include the database password in plain text, so take care when you copy or share this page. A stopped database has no container, so there is nothing to show.',
       },
     ],
     related: [
@@ -77,16 +78,16 @@ export const DATABASE_TAB_TOPICS: Record<string, HelpTopic> = {
   'database.files': {
     title: 'Database · Files',
     summary:
-      'A file browser into the database container\'s filesystem — for inspecting config files and directory layout. Treat the data directory as read-only.',
+      'A file browser inside the running database container, for operators. It can also edit and delete, so treat the data directory as read-only.',
     sections: [
       {
         heading: 'Safe usage',
         bullets: [
           'Reading configuration (my.cnf, postgresql.conf, mongod.conf, …) is the main use case.',
           'Do not edit or delete files inside the engine\'s data directory while it is running — corruption is the likely result.',
-          'For durable app-side files use volumes, not this browser.',
+          'Changes outside the data volume are lost when the container is recreated, for example after a stop or new resource limits.',
         ],
-        tip: 'Need query-level access instead? Launch the admin studio from the database Overview tab.',
+        tip: 'Want to look at the data itself? Operators can launch Web Studio from the Overview tab, where the engine supports it.',
       },
     ],
     related: [
@@ -98,22 +99,22 @@ export const DATABASE_TAB_TOPICS: Record<string, HelpTopic> = {
   'database.backups': {
     title: 'Database · Backups',
     summary:
-      'This database\'s snapshot schedule and history: manual snapshots, the daily scheduled job, retention, restore and download.',
+      'Everything about this database\'s backups: take one now, set the schedule, restore, check, download, or import a dump. Most actions need the admin role on the database.',
     sections: [
       {
         heading: 'Taking a snapshot',
         steps: [
-          'Press Snapshot for an immediate, on-demand backup.',
-          'The run appears in the history with size, duration and seal status.',
-          'Enable offsite sync from the Backups centre to copy snapshots to an S3 destination.',
+          'Press Backup now at the top of the page. The database must be running.',
+          'The backup appears under Database Snapshots with its status, size and creation time.',
+          'If an off-site destination is active, the backup is copied there too. Operators add destinations on the Backups page.',
         ],
       },
       {
         heading: 'Restoring',
         steps: [
-          'Pick a snapshot from the history.',
-          'Restore — the engine\'s data volume is rolled back to that point (live connections are interrupted).',
-          'Or download the AES-256-GCM sealed file for safekeeping outside the panel.',
+          'Pick a backup under Database Snapshots.',
+          'Press Restore and confirm. The current data is replaced with the backup, and connected apps may be interrupted.',
+          'Or press the download button to keep a copy yourself. The downloaded file is not encrypted, so store it safely.',
         ],
       },
       {
@@ -121,10 +122,18 @@ export const DATABASE_TAB_TOPICS: Record<string, HelpTopic> = {
         bullets: [
           'Without a saved schedule the database is backed up daily and the newest 7 scheduled dumps are kept.',
           'The Backup schedule card sets this database\'s own cron (daily, every 6 hours, weekly or custom, in server time), how many dumps to keep locally and off-site, and where the off-site copy goes — or turns scheduled backups off.',
-          'Tighten the interval for busy production databases; keep retention long enough to reach a pre-incident point.',
+          'Back up busy production databases more often, and keep enough dumps to reach a point before a problem you notice late.',
           'Retention never removes the newest good backup, and manual snapshots are never pruned by the schedule.',
         ],
-        tip: 'A restore is the fastest rollback for data mistakes — deploys roll back code, snapshots roll back data.',
+        tip: 'Rolling back a deploy restores your code, not your data. To undo a data mistake, restore a backup.',
+      },
+      {
+        heading: 'More protection',
+        bullets: [
+          'Check tests that a backup file is readable. Verify restore restores it into a separate, isolated container and runs a query you choose; the live database is not touched.',
+          'Point-in-time recovery (PostgreSQL) keeps every change, so you can recover to a chosen moment into a new database.',
+          'Standby replica (PostgreSQL, Redis, Valkey) keeps a second copy that can take over.',
+        ],
       },
     ],
     related: [
@@ -137,19 +146,19 @@ export const DATABASE_TAB_TOPICS: Record<string, HelpTopic> = {
   'database.logs': {
     title: 'Database · Logs',
     summary:
-      'The engine container\'s runtime log: connections, slow queries, errors and startup/shutdown events, streamed live.',
+      'The latest log lines of the database container, refreshed every few seconds. Useful when the engine does not start or refuses connections.',
     sections: [
       {
         heading: 'Reading engine logs',
         bullets: [
-          'Connection refused / too many connections errors point at limits or readiness, not at your app code.',
-          'Startup lines show recovery and migration steps after a version upgrade or restore.',
-          'Ship logs externally via Settings → Log Drains if you need them beyond the local retention.',
+          'Choose how many lines to show, from 50 to 500. Copy logs copies what you see. A stopped database shows no logs.',
+          '"Too many connections" means apps open more connections than the engine allows. On PostgreSQL, PgBouncer in the Settings tab can help.',
+          'The startup lines show whether the engine came up cleanly after a restart, an upgrade or a restore.',
         ],
       },
     ],
     related: [
-      { label: 'Settings · Log Drains', helpId: 'settings.log-drains' },
+      { label: 'Database · Settings', helpId: 'database.settings' },
       { label: 'Database · Overview', helpId: 'database.overview' },
     ],
   },
@@ -157,17 +166,26 @@ export const DATABASE_TAB_TOPICS: Record<string, HelpTopic> = {
   'database.settings': {
     title: 'Database · Settings',
     summary:
-      'Lifecycle configuration for this database: identity, size and resource limits, credential rotation, attachments and deletion.',
+      'Resource limits, access from outside the panel, version upgrades and deletion.',
     sections: [
       {
-        heading: 'Key operations',
+        heading: 'What you can change',
         bullets: [
-          'Rename or resize — resource changes apply with the next restart of the engine.',
-          'Rotate credentials — updates the stored connection string; attached services receive it on their next deploy.',
-          'Manage attachments — add or remove services that receive the connection string.',
-          'Delete — permanently removes the engine and, if chosen, its data volume. Snapshots already taken are kept.',
+          'Resource Allocations: CPU and memory limits. Save resource limits applies them at once, which briefly restarts a running database.',
+          'Tunnel from your machine: a command that opens this database on your own computer without exposing it to the internet. Not shown for databases on a node.',
+          'Public access: opens the database on a server port for the addresses you allow.',
+          'PgBouncer connection pooling (PostgreSQL): helps apps that open many short connections.',
+          'Major version upgrade (PostgreSQL, MySQL, MariaDB, MongoDB): the database stops while its data moves to the new version. The old volume is kept until you finalize.',
         ],
-        tip: 'Before deleting: take a final snapshot and note which services are attached — they will lose their DATABASE_URL-style env values on the next deploy.',
+      },
+      {
+        heading: 'Deleting',
+        bullets: [
+          'Delete database, in the Danger Zone, removes the database and all its backups, off-site copies included.',
+          'The data volume is kept. An operator can re-attach it when creating a new database.',
+          'While services are attached, deletion is refused unless you tick Force delete even if services are attached.',
+        ],
+        tip: 'Before deleting, download a backup and note which services are attached: they lose the connection variable (such as DATABASE_URL) on their next deploy.',
       },
     ],
     related: [
@@ -186,16 +204,16 @@ export const DATABASE_TAB_TOPICS: Record<string, HelpTopic> = {
         heading: 'Turning it on (operators)',
         steps: [
           'Open the Settings tab and switch on Public access.',
-          'Pick a free host port between 1024 and 65535 — not one the panel or a service already uses.',
-          'List the client addresses or CIDR ranges allowed to connect. At least one is required; an empty list never means everyone, and a /0 range is refused.',
-          'Choose the TLS mode, then Enable. The sidecar starts at once; the card shows its status and any error.',
+          'Enter a free Public port between 1024 and 65535 — not one the panel or a service already uses.',
+          'Under Allowed sources, list the client addresses or CIDR ranges that may connect. At least one is required; an empty list never means everyone, and a /0 range is refused.',
+          'Choose the TLS mode, then press Enable. The sidecar starts at once; the card shows its status and any error.',
         ],
       },
       {
         heading: 'TLS',
         bullets: [
-          'None passes the connection straight through. MySQL and MariaDB still negotiate their own TLS end to end, so termination is not offered for them.',
-          'Terminate makes the sidecar handle TLS, with an uploaded certificate covering the TLS hostname, or Traefik’s default self-signed certificate (sslmode=require works, verify-full does not).',
+          'None (passthrough) passes the connection straight through. It is the only choice for databases on a node and for MySQL and MariaDB, which negotiate their own TLS.',
+          'Terminate at the sidecar makes the sidecar handle TLS, with an uploaded certificate covering the TLS hostname, or Traefik’s default self-signed certificate (sslmode=require works, verify-full does not).',
         ],
       },
       {
@@ -206,7 +224,7 @@ export const DATABASE_TAB_TOPICS: Record<string, HelpTopic> = {
           'Database admins can read the settings; only instance operators can change them.',
           'ClickHouse and Meilisearch are HTTP engines and are reached through a domain instead; RabbitMQ is not supported yet.',
         ],
-        tip: 'Disabling removes the sidecar but keeps the settings, so it can be turned back on later.',
+        tip: 'To close it, switch Public access off and press Disable public access. The settings are kept, so it can be turned back on later.',
       },
     ],
     related: [
@@ -218,7 +236,7 @@ export const DATABASE_TAB_TOPICS: Record<string, HelpTopic> = {
   'database.import': {
     title: 'Database · Importing a dump',
     summary:
-      'Load an existing dump into this database from your computer or, for operators, from a backup destination. The upload goes in resumable chunks and a safety backup is taken first.',
+      'Load an existing dump into this database from your computer or, for operators, from a backup destination. The upload can be resumed, and a safety backup is taken first.',
     sections: [
       {
         heading: 'Accepted files',
@@ -233,18 +251,18 @@ export const DATABASE_TAB_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'Importing',
         steps: [
-          'Open the Backups tab and choose the options that apply to the engine.',
-          'Pick the dump file and press Upload and import. Progress is shown as the chunks go up.',
+          'Open the Backups tab and choose the options that apply to the engine. The database must be running, and you need the admin role on it.',
+          'Pick the dump file and press Upload and import. Progress is shown during the upload.',
           'If the upload is interrupted, press Resume on it in Recent imports and choose the same file again; only the missing part is sent.',
-          'Operators can instead choose a backup destination, list its objects and import one directly.',
+          'Operators can instead choose a backup destination, list its objects and press Import object.',
         ],
       },
       {
         heading: 'Safety and results',
         bullets: [
-          'A pre-import safety backup is taken first and listed with the snapshots; restore it to undo the import. Only operators can skip it.',
+          'A pre-import safety backup is taken first and listed with the snapshots; restore it to undo the import. Only operators can skip it here.',
           '“Completed with warnings” means the import changed credentials the panel holds — restore the safety backup if apps can no longer connect.',
-          'Unfinished uploads expire after 24 hours; an import can be cancelled while it is uploading or pending.',
+          'Uploads left idle for 24 hours expire; an import can be cancelled while it is uploading or pending.',
         ],
       },
     ],

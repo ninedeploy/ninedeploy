@@ -4,37 +4,112 @@ export const DEPLOY_TOPICS: Record<string, HelpTopic> = {
   dashboard: {
     title: 'Dashboard',
     summary:
-      'The landing overview of the whole instance: service status at a glance, live host resources, recent deployments and the latest audit events — the fastest place to answer "is everything healthy?"',
+      'The landing page: how your services are doing, the latest deployments and, for operators, the load of the server. The fastest place to answer "is everything healthy?"',
     sections: [
       {
         heading: 'What you see here',
         bullets: [
-          'Service tiles with their current state: idle, deploying, running, stopped or error.',
-          'Host CPU, memory and disk gauges for this node (and agent nodes, when configured).',
-          'The most recent deployments with their trigger and status; failed ones link straight to their build logs.',
-          'Quick links into the Deploy group: Hub for templates, Services for the full inventory.',
+          'Service Health — one tile per service: healthy, unhealthy, asleep, on node (it runs on another server, so the panel does not probe it), or a state such as idle, deploying, stopped or error.',
+          'CPU, memory and disk of the panel server (operators only).',
+          'Recent Activity — the latest deployments with their status and time. Click a name to open the service.',
+          'Shortcuts: Deploy New Service, Managed Databases, Live Telemetry and, for operators, Cluster Nodes.',
         ],
       },
       {
         heading: 'Typical next steps',
         steps: [
-          'Scan for red/error tiles or failed deploys — open the service and check its Deploys tab.',
-          'Use ⌘K / Ctrl+K to jump to any service or page by name.',
-          'Watch the setup banner at the top until every recommended step is done.',
+          'Look for tiles that say unhealthy or error, and for failed deployments — open the service and check its Deploys tab.',
+          'Use ⌘K / Ctrl+K to jump to a service, a database or most pages by name.',
+          'Operators: follow the "Getting started" card until its steps are done. You can hide it; a link on this page brings it back.',
         ],
       },
       {
         heading: 'Live events',
         body: [
-          'The dashboard numbers refresh on a polling interval. For a real-time stream of audit events (deploys, deletes, logins), click the pulse icon in the top-right header — it opens the live events drawer.',
+          'The dashboard numbers refresh on a polling interval. To see audit events (deploys, deletes, logins) as they happen, click the pulse icon at the top right: it opens the Events drawer. Operators see every event, everyone else only their own.',
         ],
-        tip: 'Persistent high memory on the gauges? Set CPU/memory limits on the service (Service → Settings) and check the Monitoring page for history.',
+        tip: 'Memory always high? Set CPU/memory limits on the service (Service → Settings) and check the Monitoring page for history.',
       },
     ],
     related: [
       { label: 'Services list', helpId: 'services' },
       { label: 'Monitoring & metrics', helpId: 'monitoring' },
       { label: 'Audit ledger (Activity)', helpId: 'activity' },
+    ],
+  },
+
+  new: {
+    title: 'New resource',
+    summary:
+      'The one place to start anything: deploy an application, start a managed database or install a one-click app. Pick a card and a wizard opens, already set up for that choice.',
+    sections: [
+      {
+        heading: 'Which card do I need?',
+        bullets: [
+          'Your code is in a Git repository — Git repository. A public one needs nothing else; a private one needs a token or deploy key saved on the Sources page, and only an operator can use it for a service.',
+          'You already have an image — Docker image, from Docker Hub, GHCR or a private registry.',
+          'Your repository has a Dockerfile — Dockerfile.',
+          'You have no Git repository — Upload source, with a .zip or .tar.gz of the project folder.',
+          'It is only HTML, CSS and JavaScript after the build — Static site.',
+          'You have a docker-compose.yml — Docker Compose (operators only).',
+          'You want WordPress, n8n or a similar ready app — One-click apps, or the Hub for the whole catalog.',
+          'You need a database — the Databases cards, one per engine.',
+          'Operators also see GitHub App (private repositories that deploy on every push) and PM2 process (a Node.js app directly on the server, without a container).',
+        ],
+      },
+      {
+        heading: 'From here to a running app',
+        steps: [
+          'Type in the search box, or narrow the list with the tabs beside it. The / key jumps to the search.',
+          'Pick a card and fill in the wizard. The defaults suit most apps; the port has to be the one your app listens on.',
+          "Press Deploy (or Quick Deploy), and follow the build log on the service's Deploys tab.",
+          "Add a domain on the service's Domains tab once it runs.",
+        ],
+        tip: 'Coming from another panel? "Review migration plan" opens the JSON plan saved by the NineDeploy CLI and shows what it would bring over. Nothing is created until an operator presses "Prepare resources" and confirms.',
+      },
+    ],
+    related: [
+      { label: 'One-click templates (Hub)', helpId: 'hub' },
+      { label: 'Managed databases', helpId: 'databases' },
+      { label: 'Git sources & webhooks', helpId: 'sources' },
+      { label: 'Service · Deploys', helpId: 'service.deploys' },
+    ],
+  },
+
+  deploys: {
+    title: 'Queue',
+    summary:
+      'Every deploy that is running or waiting right now, across all the services you can see. The page refreshes itself; finished deploys leave it and stay in the history of their service.',
+    sections: [
+      {
+        heading: 'What the statuses mean',
+        bullets: [
+          'Queued — waiting for its turn. Deploys of one service run one after another, so "queue #2 of 3" counts within that service. A deploy freeze also holds deploys here.',
+          'Building — the image is being built or pulled, then the new version starts and its health is checked. Until it passes, visitors still get the old version.',
+          'Deploying — the new version passed its check, and traffic is being moved to it.',
+          'Waiting for CI — the service waits for the checks of the commit to succeed first.',
+        ],
+      },
+      {
+        heading: 'Approving a deploy',
+        body: [
+          'Deploys into a lane that requires approval appear at the top as "Waiting for approval". A workspace admin approves or rejects them there; everyone else sees that a workspace admin decides.',
+        ],
+      },
+      {
+        heading: 'Stopping one',
+        steps: [
+          'Press Cancel on its row. A build or a health check stops at once; a deploy that is already moving traffic stops at its next step.',
+          'The version that was already running keeps serving. A PM2 process is the exception: it stops before the new one starts.',
+          'Open the service to see the log of what had run so far.',
+        ],
+        tip: 'Does nothing move? Operators find a deploy that is still unfinished after 6 hours on the Doctor page, and can cancel it there.',
+      },
+    ],
+    related: [
+      { label: 'Service · Deploys', helpId: 'service.deploys' },
+      { label: 'Doctor', helpId: 'doctor' },
+      { label: 'Settings · Deploy freeze', helpId: 'settings.deploy-freeze' },
     ],
   },
 
@@ -47,21 +122,26 @@ export const DEPLOY_TOPICS: Record<string, HelpTopic> = {
         heading: 'Deploying a template',
         steps: [
           'Search or filter the gallery, then open a template card to review what will run.',
-          'Confirm the suggested service name (and overrides if you need them).',
+          'Press "Configure & deploy" and check the suggested service name and settings.',
           'Hit Deploy. NineDeploy pulls the image, creates the service and boots it like any other release.',
-          'Open the new service to attach a domain or tweak env vars — a template URL is assigned automatically if your panel is configured for it.',
+          'Open the new service to attach a domain or change env vars. If automatic URLs are on (Settings → Security), it gets a URL by itself.',
+        ],
+        bullets: [
+          '"verified" templates have passed NineDeploy\'s own start test; "community" ones have not, so check their image and settings first.',
+          'Only an operator can deploy a template that uses the Docker socket or installs a Compose stack.',
+          'The Extension Marketplace tab is something else: there, operators install plugins for the panel itself.',
         ],
       },
       {
         heading: 'Templates that need a database',
         body: [
-          'Database-backed templates declare their dependency. On deploy, NineDeploy can provision the matching managed engine (Postgres, MySQL, Redis, Mongo, …) from the Databases page and inject the connection string into the service as environment variables.',
+          'A template that needs a database says so. When you deploy it, NineDeploy creates a managed database just for it (Postgres, MySQL, Redis, Mongo, …), waits until it is ready, and gives the service its connection details as environment variables. You find it on the Databases page afterwards.',
         ],
       },
       {
         heading: 'Custom registries',
         body: [
-          'The built-in registry ships with the panel. Operators can point NineDeploy at a custom template source (Settings → Integrations); the fetched registry is cached for a few hours.',
+          'The built-in registry ships with the panel. Operators can point NineDeploy at a custom one (Settings → Security → Template registry source); a remote registry is read again every 6 hours.',
         ],
         tip: 'Everything a template creates is a normal service — you can edit its env, domains, volumes and build config afterwards like anything else.',
       },
@@ -76,7 +156,7 @@ export const DEPLOY_TOPICS: Record<string, HelpTopic> = {
   'manifest-creator': {
     title: 'Manifest Creator',
     summary:
-      'A guided editor for the .ninedeploy manifest — the declarative file that describes how a repository is built, run, exposed and resourced. Generate a correct manifest here, then commit it to the repo root so every service using that repo behaves the same.',
+      'A guided editor for the .ninedeploy manifest — the file that describes how a repository is built, run, exposed and resourced. Generate a correct manifest here, then commit it to the repo root so every service using that repo starts from the same settings.',
     sections: [
       {
         heading: 'How to use it',
@@ -92,18 +172,18 @@ export const DEPLOY_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'What the manifest controls',
         bullets: [
-          'Runtime type and start command; build pack (Nixpacks or Dockerfile) with install/build commands.',
-          'Environment variables and secret references.',
-          'Domains and edge middlewares; static site routing.',
-          'CPU/memory resources and restart policy.',
-          'Pre/post-deploy and pre-stop hooks (release commands, migrations).',
-          'Watch paths for auto-deploys and PR preview settings.',
+          'The runtime and its version; the install, build and start commands, or the path of a Dockerfile.',
+          'The names of the environment variables the app needs, and a managed database to connect. Values and secrets never go in the file.',
+          'Domains, with the www redirect, response headers, an IP allow-list and rate limits.',
+          'Port, health check path, restart policy, CPU and memory limits, and replicas.',
+          'Watch paths for auto-deploys, PR preview settings, alert rules and notifications.',
+          'Not from the file: hooks, static site serving and network settings. The creator lets you write them, but a deploy ignores them and says so in its log; set them in the panel.',
         ],
       },
       {
         heading: 'Where it takes effect',
         body: [
-          'Services pick up the manifest from the repository on their next deploy. The service\'s "Manifest & Traefik" tab shows the effective file, so you can verify what actually applied.',
+          'Services read the manifest from the repository on their next deploy. For build and run settings, a value set in the panel wins and the manifest fills in the rest; the deploy log says what it applied. The service\'s "Manifest & Traefik" tab shows the result: the compose file, the Traefik labels and the Docker details of the running container.',
         ],
         tip: 'A manifest is optional — services configured purely through the UI keep working; the manifest just makes the setup reproducible in the repo.',
       },
@@ -122,28 +202,30 @@ export const DEPLOY_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'Creating a service',
         steps: [
-          'Click New Service and pick the origin: a Git repository (requires a Git credential — operators manage them on the Sources page) or a container image.',
-          'For Git: choose the repository, branch and — if auto-detection needs help — the build pack and commands.',
-          'Review the summary and create. The first Deploy builds the image and starts the blue-green release.',
+          'Press New service and pick the source: a Git repository or a container image. A public repository needs no credential; a private one needs one from the Sources page, and only an operator can use it.',
+          'For Git: choose the repository and branch. The panel looks for the framework and suggests the settings; change the build pack if it guesses wrong.',
+          'Press Quick Deploy, or go through the steps, review the summary and press Deploy. The first deploy builds the image and starts the service.',
         ],
       },
       {
         heading: 'Filtering the list',
         body: [
-          'The chips in the top bar filter by workspace, project and label. Within one chip group matches are OR-ed; different groups are AND-ed. The selection persists per browser.',
+          'The Workspace, Project and Label filters in the top bar narrow the list. Within one filter, a service has to match any of your choices; across filters, all of them. This browser remembers the selection.',
+          'The page itself has a search box, a lane list and buttons for running, stopped and errored services.',
         ],
       },
       {
         heading: 'Status meanings',
         bullets: [
-          'idle — created but never deployed.',
-          'deploying — a build or release is in flight (blue-green: old version keeps serving).',
-          'running — healthy container behind Traefik.',
-          'stopped — container exists but is not running.',
-          'error — last deploy or health check failed; the previous release is still live.',
+          'idle — created but not running yet: never deployed, or its first deploy was cancelled.',
+          'deploying — a deploy is in progress. A Docker service normally keeps serving its old version meanwhile.',
+          'running — the service is up. After a failed deploy it stays "running" when the old version is still healthy; the failure shows on the Deploys tab.',
+          'asleep — it had no visitors for a while and was put to sleep; the next request wakes it.',
+          'stopped — it was stopped; the start button brings it back.',
+          'error — the last deploy or start failed, and the panel found no healthy older version to fall back on.',
           'deleting — teardown in progress.',
         ],
-        tip: 'A service stuck in "deploying" for a long time is usually waiting on the health check — check its Deploys tab and health path in Settings.',
+        tip: 'A service that stays "deploying" for long is usually building or waiting on the health check — open its Deploys tab for the log, and check the health path in Settings.',
       },
     ],
     related: [
@@ -191,11 +273,11 @@ export const DEPLOY_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'Drift and applying',
         bullets: [
-          'Each difference is in the file only, in the panel only, or different. The panel reads the file on the interval you set, or when you press Check now.',
-          'A new difference, or a file that cannot be read, is audited as alert.gitops_drift or alert.gitops_failed, which notifies the channels that receive alerts.',
+          'Each difference is in the file only, in the panel only, or different. The panel reads the file on the interval you set while Scheduled checks is on, or when you press Check now.',
+          'On a scheduled check, a new difference or a file that cannot be read is audited as alert.gitops_drift or alert.gitops_failed, which notifies the channels that receive alerts.',
           'Plan the apply lists each step applying would run, and the steps known in advance to be refused with their reason; nothing runs.',
-          'Applying reads the file again and creates and updates through the ordinary API with your rights, so every check still applies. It never deletes: what is in the panel only stays until you remove it.',
-          'A build setting takes effect at the service\'s next deploy. Attaching a volume makes the volume when the file names a label, and tells the service to deploy again.',
+          'Apply the file reads it again, then creates and updates through the ordinary API with your rights, so every check still applies. It never deletes: what is in the panel only stays until you remove it.',
+          "A build setting takes effect at the service's next deploy. Attaching a volume queues a deploy of the service; the volume is made first when the file names a label.",
         ],
       },
     ],
@@ -204,26 +286,26 @@ export const DEPLOY_TOPICS: Record<string, HelpTopic> = {
   'settings.image-scanning': {
     title: 'Settings · Image scanning',
     summary:
-      'Trivy scans the image of every docker deploy on the panel host before it gets traffic, and rescans running images on a schedule. Off by default.',
+      'Trivy looks for known vulnerabilities in the images you deploy before they get traffic, and rescans running images on a schedule. Off by default.',
     sections: [
       {
         heading: 'How it works',
         bullets: [
-          'Trivy runs in a throwaway container and reads the image from docker save; it never gets the Docker socket. Its vulnerability database is kept in the ninedeploy-trivy-cache volume.',
+          'On the panel host, Trivy runs in a throwaway container and reads the image from docker save; it never gets the Docker socket. Its vulnerability database is kept in the ninedeploy-trivy-cache volume.',
           'Each service shows its latest scan on its Deploys tab: counts by severity and the findings, most severe first.',
           'Running images are rescanned on the interval you set (default every 24 hours). New fixable critical findings are audited as image_scan.critical, which notifies the channels that receive audit events.',
-          'Compose stacks on the panel host are scanned on the schedule and on request: every distinct image of the stack, merged into one result whose findings name the compose services. There is no deploy gate for a stack, because compose up starts it at once.',
+          'Compose stacks on the panel host are scanned at a deploy, before the running stack is replaced, on the schedule and on request: every distinct image of the stack, merged into one result whose findings name the compose services. The deploy gate applies to them too.',
           'Docker services on nodes are scanned by their node agent (0.18.7 or newer, capability image.scan) on the schedule and on request. The node owner can turn it off with NINEDEPLOY_AGENT_IMAGE_SCAN=off. A docker deploy on a node is scanned by its agent before it gets traffic, under the same gate; a node that cannot scan records why and does not block the deploy.',
-          'A Swarm service is scanned on the panel host from the image its spec runs, when that image is here (it is built here before it is pushed). If it is not, the scan result says so.',
+          'A Swarm service is scanned on the panel host on the schedule and on request, without a deploy gate, when the image it runs is there. If it is not, the scan result says so.',
         ],
       },
       {
         heading: 'The deploy gate',
         bullets: [
           'Report only: scans never block.',
-          'Block critical (or critical and high): a deploy whose new image has such findings fails before it gets traffic, and the previous release keeps serving.',
+          'Block critical findings, or Block critical and high findings: a deploy whose new image has such findings fails before it gets traffic, and the previous release keeps serving.',
           'By default the gate counts only findings with a fixed version available, since a base image often carries CVEs that cannot be fixed.',
-          'A scan that cannot run, for example with no network to update the database, never blocks a deploy; the deploy log says so.',
+          'A scan that cannot run, for example with no network to update the database, never blocks a deploy; the deploy log says so. The exception is a Compose deploy whose images cannot be listed or are not on the host: a blocking gate stops it.',
         ],
       },
     ],

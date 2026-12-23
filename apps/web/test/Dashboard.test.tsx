@@ -45,6 +45,9 @@ const dashData = {
   ],
 };
 
+/** The same panel with no service in error. */
+const noErrors = { ...dashData.stats, errored: 0 };
+
 describe('Dashboard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -93,8 +96,8 @@ it('shows an error card with retry when the dashboard query fails', async () => 
   it('renders the operational banner, stats and health grid', async () => {
     mockOf(api.dashboard.get).mockResolvedValue(dashData as never);
     renderWithProviders(<Dashboard />);
-    // 3 running + 1 unhealthy running -> attention banner
-    await screen.findByText('1 service needs attention');
+    // one running but not answering, one in error -> attention banner
+    await screen.findByText('2 services need attention');
     expect(screen.getByText(/3 running · 1 stopped · 1 errored · 5 containers · 1 databases/)).toBeInTheDocument();
     // stat cards
     expect(screen.getAllByText('5').length).toBeGreaterThan(0);
@@ -122,10 +125,18 @@ it('shows an error card with retry when the dashboard query fails', async () => 
   it('renders the all-healthy banner when nothing needs attention', async () => {
     mockOf(api.dashboard.get).mockResolvedValue({
       ...dashData,
+      stats: noErrors,
       health: [dashData.health[0]!],
     } as never);
     renderWithProviders(<Dashboard />);
     await screen.findByText('All systems operational');
+  });
+
+  it('does not call the panel healthy while a service is in error', async () => {
+    mockOf(api.dashboard.get).mockResolvedValue({ ...dashData, health: [dashData.health[0]!] } as never);
+    renderWithProviders(<Dashboard />);
+    await screen.findByText('1 service needs attention');
+    expect(screen.queryByText('All systems operational')).not.toBeInTheDocument();
   });
 
   it('renders the attention banner when services are unhealthy', async () => {
@@ -134,7 +145,7 @@ it('shows an error card with retry when the dashboard query fails', async () => 
       health: [dashData.health[1]!],
     } as never);
     renderWithProviders(<Dashboard />);
-    await screen.findByText('1 service needs attention');
+    await screen.findByText('2 services need attention');
   });
 
   it('pluralizes the attention banner', async () => {
@@ -143,11 +154,11 @@ it('shows an error card with retry when the dashboard query fails', async () => 
       health: [dashData.health[1]!, { ...dashData.health[1]!, serviceId: 9, name: 'api2' }],
     } as never);
     renderWithProviders(<Dashboard />);
-    await screen.findByText('2 services need attention');
+    await screen.findByText('3 services need attention');
   });
 
   it('0.16.11: shows a sleeping service as asleep, not unhealthy, and keeps it out of the banner', async () => {
-    mockOf(api.dashboard.get).mockResolvedValue({ ...dashData, health: [dashData.health[0]!, dashData.health[1]!] } as never);
+    mockOf(api.dashboard.get).mockResolvedValue({ ...dashData, stats: noErrors, health: [dashData.health[0]!, dashData.health[1]!] } as never);
     mockOf(api.services.list).mockResolvedValue([
       { id: 1, name: 'api', status: 'running', asleepAt: null },
       { id: 2, name: 'slow', status: 'running', asleepAt: '2026-10-20T10:00:00Z' },
@@ -179,7 +190,7 @@ it('shows an error card with retry when the dashboard query fails', async () => 
     mockOf(api.dashboard.get).mockResolvedValue(dashData as never);
     mockOf(api.services.importBundle).mockResolvedValue({ ok: true, serviceId: 77, slug: 'x', message: 'ok' } as never);
     renderWithProviders(<Dashboard />);
-    await screen.findByText('1 service needs attention');
+    await screen.findByText('2 services need attention');
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     expect(input).not.toBeNull();
     const file = new File([JSON.stringify({ name: 'x' })], 'bundle.json', { type: 'application/json' });
@@ -192,7 +203,7 @@ it('shows an error card with retry when the dashboard query fails', async () => 
   it('handles a broken import bundle', async () => {
     mockOf(api.dashboard.get).mockResolvedValue(dashData as never);
     renderWithProviders(<Dashboard />);
-    await screen.findByText('1 service needs attention');
+    await screen.findByText('2 services need attention');
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File(['not-json'], 'bundle.json', { type: 'application/json' });
     fireEvent.change(input, { target: { files: [file] } });
@@ -202,7 +213,7 @@ it('shows an error card with retry when the dashboard query fails', async () => 
   it('ignores a change event without a selected file', async () => {
     mockOf(api.dashboard.get).mockResolvedValue(dashData as never);
     renderWithProviders(<Dashboard />);
-    await screen.findByText('1 service needs attention');
+    await screen.findByText('2 services need attention');
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [] } });
     expect(api.services.importBundle).not.toHaveBeenCalled();
@@ -267,7 +278,7 @@ it('shows an error card with retry when the dashboard query fails', async () => 
   });
 
   it('shows critical telemetry bars and live per-container stats', async () => {
-    mockOf(api.dashboard.get).mockResolvedValue({ ...dashData, health: [dashData.health[0]!] } as never);
+    mockOf(api.dashboard.get).mockResolvedValue({ ...dashData, stats: noErrors, health: [dashData.health[0]!] } as never);
     mockOf(api.stats.snapshot).mockResolvedValue({
       host: { load1: 9, cpuCores: 2, memUsedBytes: 90, memTotalBytes: 100, diskUsedBytes: 90, diskTotalBytes: 100 },
       // The first entry misses (wrong ref/kind); the second matches the service.
@@ -324,7 +335,7 @@ it('shows an error card with retry when the dashboard query fails', async () => 
   it('hides the first-deploy card once a service exists; the quick action still opens the wizard', async () => {
     mockOf(api.dashboard.get).mockResolvedValue(dashData as never);
     renderWithProviders(<><Dashboard /><LocationProbe /></>);
-    await screen.findByText('1 service needs attention');
+    await screen.findByText('2 services need attention');
     expect(screen.queryByText('Deploy your first app')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Deploy New Service/ }));
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/?deploy=new'));

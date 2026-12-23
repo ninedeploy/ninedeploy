@@ -14,9 +14,9 @@ export const MULTI_NODE_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'Agent and features',
         bullets: [
-          'Version is the agent release the node last reported; "not checked yet" means it has not answered a sealed ping since the panel upgraded.',
-          'The feature chips are Nixpacks, Railpack, private clones, volumes, databases, image transfer and Swarm. A struck-through chip is a feature the agent does not offer: the hint under it names them. Update the agent on that node to get them.',
-          'Node agents update separately from the panel. A request that needs a newer agent is refused with "update the agent" and changes nothing.',
+          'Version is the agent release the node last reported; “not checked yet” means the node has not answered the panel yet.',
+          'The feature chips are HTTP/TCP readiness, Log drains, Nixpacks, Railpack, Private clones, Volumes, Databases, Image transfer and Swarm. A struck-through chip is a feature the agent does not offer: the hint under it names them. Update the agent on that node to get them.',
+          'Node agents update separately from the panel. A request that needs a newer agent is refused with a message to update it, and changes nothing.',
         ],
       },
       {
@@ -47,7 +47,7 @@ export const MULTI_NODE_TOPICS: Record<string, HelpTopic> = {
   'service.build-placement': {
     title: 'Build placement and image transfers',
     summary:
-      'Where a docker service is built, and how the image reaches the host that runs it. The default builds where the service runs, exactly as before.',
+      'Where a docker service is built, and how the image reaches the server that runs it. By default it is built where the service runs.',
     sections: [
       {
         heading: 'Build on',
@@ -81,6 +81,7 @@ export const MULTI_NODE_TOPICS: Record<string, HelpTopic> = {
         bullets: [
           'Docker services from an image or a repository, not pinned to a node.',
           'No persistent volumes or volume attachments, no published host ports, no Docker socket, no managed databases and no fan-out targets.',
+          'No HTTP or TCP readiness check; use a command health check instead.',
           'When the panel refuses the switch, its reason is shown under it. Fix that, or keep plain containers.',
         ],
       },
@@ -138,6 +139,7 @@ export const MULTI_NODE_TOPICS: Record<string, HelpTopic> = {
         heading: 'What works',
         bullets: [
           'Create, start, stop, restart, logs, backups and their policies, restore, import and the terminal.',
+          'Web Studio, public access and, for PostgreSQL, PgBouncer. They need a recent agent on the node.',
           'Services attach to it from the same node only.',
           'The node badge shows where it runs; reachable / unreachable is the node\'s last probe.',
         ],
@@ -145,8 +147,8 @@ export const MULTI_NODE_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'Not available yet',
         bullets: [
-          'Web Studio, PgBouncer and public access: each needs a port on the node and a proxy path through the panel.',
-          'Re-attaching a retained volume, and moving a database between hosts. To move one: back it up, create it on the other host, restore.',
+          'Re-attaching a retained volume: a database on a node always starts with a new volume.',
+          'Moving a database between servers. Instead, back it up, create it on the other server and restore the backup there.',
         ],
       },
     ],
@@ -164,8 +166,8 @@ export const MULTI_NODE_TOPICS: Record<string, HelpTopic> = {
         heading: 'Using the host switcher',
         bullets: [
           'Pick a node to see its managed volumes (nd-svc-* and nd-db-*); "Panel host" is the usual inventory.',
-          'Create makes a managed volume on the selected host; an existing name is refused.',
-          'The file browser and snapshots work on panel-host volumes only.',
+          'Create makes a managed volume on the selected host. Its name must start with nd-svc- or nd-db-; an existing name is refused.',
+          'You can browse the files of a volume on a node too, with a recent agent. Snapshots work on panel-host volumes only.',
           'A node whose agent predates node volumes is listed but cannot be picked: update its agent.',
         ],
       },

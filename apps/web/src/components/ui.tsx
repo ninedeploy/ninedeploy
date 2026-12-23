@@ -233,7 +233,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
   ref,
 ) {
   return (
-    <select ref={ref} className={fieldClass(`${fieldBase} h-10 appearance-none pr-8`, className)} {...props} />
+    <select ref={ref} className={fieldClass(`${fieldBase} h-10 nd-select appearance-none pr-8`, className)} {...props} />
   );
 });
 
@@ -786,17 +786,18 @@ export function Switch({ checked, onChange, disabled, label }: { checked: boolea
  */
 export function PageHeader({ icon, title, subtitle, actions }: { icon?: ReactNode; title: string; subtitle?: string; actions?: ReactNode }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-      <div className="flex items-center gap-3">
+    <div className="mb-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+      {/* The title gives way to the actions down to 20rem; below that they wrap. */}
+      <div className="flex min-w-0 flex-1 basis-80 items-center gap-3">
         {icon && (
-          <div className="grid h-10 w-10 place-items-center rounded-xl bg-white/[0.05] text-indigo-300 ring-1 ring-inset ring-white/10">{icon}</div>
+          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/[0.05] text-indigo-300 ring-1 ring-inset ring-white/10">{icon}</div>
         )}
-        <div>
+        <div className="min-w-0">
           <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-          {subtitle && <p className="text-sm text-slate-500">{subtitle}</p>}
+          {subtitle && <p className="mt-0.5 max-w-3xl text-sm text-slate-400">{subtitle}</p>}
         </div>
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
 }

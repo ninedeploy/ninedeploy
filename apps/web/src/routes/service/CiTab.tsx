@@ -132,9 +132,18 @@ function PipelineCard({ serviceId }: { serviceId: number }) {
           </Field>
         </div>
         <div className="space-y-2">
-          <Switch checked={form.runOnPush} onChange={(v) => set('runOnPush', v)} label={t('Run on every push to the service branch')} />
-          <Switch checked={form.gateDeploys} onChange={(v) => set('gateDeploys', v)} label={t('Deploy only what CI passed (also PR previews)')} />
-          <Switch checked={form.requireApproval} onChange={(v) => set('requireApproval', v)} label={t('Every job waits for an admin to approve it')} />
+          <div className="flex items-center gap-3">
+            <Switch checked={form.runOnPush} onChange={(v) => set('runOnPush', v)} label={t('Run on every push to the service branch')} />
+            <span className="text-sm text-slate-300">{t('Run on every push to the service branch')}</span>
+          </div>
+          <div className="flex items-center gap-3">
+            <Switch checked={form.gateDeploys} onChange={(v) => set('gateDeploys', v)} label={t('Deploy only what CI passed (also PR previews)')} />
+            <span className="text-sm text-slate-300">{t('Deploy only what CI passed (also PR previews)')}</span>
+          </div>
+          <div className="flex items-center gap-3">
+            <Switch checked={form.requireApproval} onChange={(v) => set('requireApproval', v)} label={t('Every job waits for an admin to approve it')} />
+            <span className="text-sm text-slate-300">{t('Every job waits for an admin to approve it')}</span>
+          </div>
         </div>
         <div className="flex flex-wrap justify-end gap-2">
           {exists && (

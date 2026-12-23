@@ -1,38 +1,30 @@
 import { useExperienceMode } from '../lib/mode.js';
 import { useT } from '../lib/i18n.js';
-import { Sparkles, Terminal } from 'lucide-react';
+import { SlidersHorizontal, Sparkles } from 'lucide-react';
 import { cn } from './ui.js';
 
+/** Shows which view is on; a click changes to the other one, and the hint says what that does. */
 export function ModeToggle({ className }: { className?: string }) {
   const t = useT();
   const { isAdvanced, toggleMode } = useExperienceMode();
+  const Icon = isAdvanced ? SlidersHorizontal : Sparkles;
 
   return (
     <button
       type="button"
       onClick={toggleMode}
-      title={isAdvanced ? t('Switch to Simple Guided View') : t('Switch to Advanced DevOps Pro View')}
-      className={cn(
-        'relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-all duration-300 border shadow-xs select-none',
+      title={
         isAdvanced
-          ? 'bg-amber-500/10 border-amber-500/30 text-amber-300 hover:bg-amber-500/20 hover:border-amber-500/50 shadow-amber-500/10'
-          : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20 hover:border-emerald-500/50 shadow-emerald-500/10',
+          ? t('Every page and option is shown. Click for the simple view, which hides the ones most people never need.')
+          : t('Only what most people need is shown. Click for the advanced view with every page and option.')
+      }
+      className={cn(
+        'inline-flex select-none items-center gap-1.5 rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-slate-400 transition hover:bg-white/[0.08] hover:text-slate-200',
         className,
       )}
     >
-      {isAdvanced ? (
-        <>
-          <Terminal className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
-          <span className="font-mono font-semibold">DevOps Pro</span>
-          <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping" />
-        </>
-      ) : (
-        <>
-          <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-          <span className="font-semibold">{t('Simple View')}</span>
-          <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400" />
-        </>
-      )}
+      <Icon size={13} className={isAdvanced ? 'text-amber-300' : 'text-emerald-300'} />
+      {isAdvanced ? t('Advanced View') : t('Simple View')}
     </button>
   );
 }

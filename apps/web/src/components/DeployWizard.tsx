@@ -658,7 +658,7 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
               <Rocket size={18} className="text-indigo-400" />
               <span>{template ? t('Deploy {name}', { name: template.name }) : t('New service')}</span>
               <span className={cn('ml-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border inline-flex items-center gap-1', isAdvanced ? 'bg-amber-500/10 border-amber-500/30 text-amber-300' : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300')}>
-                {isAdvanced ? <><Terminal size={10} /> DevOps Pro</> : <><Sparkles size={10} /> {t('Quick Mode')}</>}
+                {isAdvanced ? <><Terminal size={10} /> {t('Advanced')}</> : <><Sparkles size={10} /> {t('Quick Mode')}</>}
               </span>
             </h2>
             <button type="button" onClick={() => !busyRef.current && onClose()} aria-label={t('Close dialog')} className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-slate-200 transition"><X size={16} /></button>

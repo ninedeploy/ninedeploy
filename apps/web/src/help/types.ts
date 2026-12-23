@@ -3,8 +3,8 @@
 /**
  * Data model for the in-app help sidebar. Help topics are plain static data:
  * the drawer resolves a topic id from the current route (see `keys.ts`) and
- * renders these structures. Content ships in English only — the interface
- * translation layer (lib/i18n.tsx) does not cover help topics yet.
+ * renders these structures. The English topics are in `topics/`, their
+ * Turkish twins in `tr/` (test/helpTurkish.test.ts keeps the two in step).
  */
 
 /** One logical block of help content inside a topic. */

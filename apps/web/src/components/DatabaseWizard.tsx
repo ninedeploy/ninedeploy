@@ -159,7 +159,7 @@ export function DatabaseWizard({
               <Database size={18} className="text-emerald-400" />
               <span id={titleId}>{t('New database')}</span>
               <span className={cn('ml-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border inline-flex items-center gap-1', isAdvanced ? 'bg-amber-500/10 border-amber-500/30 text-amber-300' : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300')}>
-                {isAdvanced ? <><Terminal size={10} /> DevOps Pro</> : <><Sparkles size={10} /> {t('Quick Mode')}</>}
+                {isAdvanced ? <><Terminal size={10} /> {t('Advanced')}</> : <><Sparkles size={10} /> {t('Quick Mode')}</>}
               </span>
             </h2>
             <button type="button" onClick={onClose} aria-label={t('Close')} className="rounded-lg p-1.5 text-slate-500 hover:bg-white/5 hover:text-slate-300"><X size={16} /></button>
@@ -312,7 +312,7 @@ export function DatabaseWizard({
                   </select>
                   {host !== '' && (
                     <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
-                      {t('The database stays on this node for its whole life. Services attach to it from the same node only; Web Studio, PgBouncer and public access are not available for node databases yet.')}
+                      {t('The database stays on this node for its whole life, and only services on the same node can attach to it.')}
                     </p>
                   )}
                 </div>

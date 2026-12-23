@@ -90,7 +90,7 @@ export function Hub() {
       <PageHeader
         icon={<Sparkles size={18} />}
         title={t('Hub')}
-        subtitle={t('Curated one-click apps with transparent runtime certification.')}
+        subtitle={t('Ready-made apps you can start with one click. “Verified” ones were started and checked by us.')}
         actions={
           customSource ? (
             <span
@@ -149,8 +149,8 @@ export function Hub() {
       </div>
 
       {/* Search & Filter Controls */}
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative max-w-xs flex-1">
+      <div className="mb-6 space-y-3">
+        <div className="relative max-w-md">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
           <Input
             value={query}

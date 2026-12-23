@@ -4,30 +4,30 @@ export const DATA_TOPICS: Record<string, HelpTopic> = {
   databases: {
     title: 'Databases',
     summary:
-      'One-click managed database engines running as first-class workloads on this host: PostgreSQL (with pgvector), MySQL/MariaDB, Redis/Valkey/KeyDB/Dragonfly, MongoDB, ClickHouse, Meilisearch and RabbitMQ.',
+      'Databases NineDeploy installs and runs for you: PostgreSQL (with pgvector), MySQL/MariaDB, Redis/Valkey/KeyDB/Dragonfly, MongoDB, ClickHouse, Meilisearch and RabbitMQ.',
     sections: [
       {
         heading: 'Creating a database',
         steps: [
-          'Click New Database and pick the engine, version and size.',
-          'Set the instance name and credentials (or let NineDeploy generate them — the password is shown once, store it).',
-          'Create; the engine starts as a managed workload with its own volume and health checks.',
+          'Press New database and pick an engine. In the Simple view, Create Now builds it with default settings.',
+          'Or continue to set a name and, if you want, a version, CPU and memory limits and a project.',
+          'Press Create database. NineDeploy generates the credentials and a volume for the data; you can look up the password later on the database\'s Overview tab.',
         ],
       },
       {
         heading: 'Attaching a database to a service',
         steps: [
-          'Open the target service (or the database) and choose attach.',
-          'Give the attachment an env alias, e.g. DATABASE_URL.',
+          'Open the service\'s Environment tab and find Attached Databases.',
+          'Select the database, give the variable a name, e.g. DATABASE_URL, and press Attach.',
           'On the next deploy the service receives the connection string as an environment variable — no manual copying of credentials.',
         ],
       },
       {
-        heading: 'Admin UIs',
+        heading: 'Web Studio',
         body: [
-          'For supported engines NineDeploy can launch a companion admin container (e.g. a web studio for Postgres/MySQL) with one click — useful for quick data inspection without installing a client.',
+          'Operators can open Web Studio from a database\'s Overview tab to browse the data without installing a client: Adminer for PostgreSQL, MySQL and MariaDB, Redis Commander for the Redis-compatible engines.',
         ],
-        tip: 'Databases are services under the hood: their logs, topology and files are reachable from the database\'s own detail page.',
+        tip: 'Click a database\'s name to open its own page, with its backups, logs, topology and settings.',
       },
     ],
     related: [
@@ -41,23 +41,24 @@ export const DATA_TOPICS: Record<string, HelpTopic> = {
   volumes: {
     title: 'Volumes',
     summary:
-      'The fleet-wide inventory of named Docker volumes: who uses them, how big they are, and the snapshot / restore / browse actions for the data inside.',
+      'The Docker volumes NineDeploy manages on a server: who uses them, how big they are, and actions to browse, back up and restore the data inside. For operators.',
     sections: [
       {
         heading: 'Browsing and attaching',
         bullets: [
-          'Each row shows the volume, its size and the services or databases mounting it.',
-          'The built-in browser walks the volume\'s files; attachments per service are managed on the service\'s Volumes tab.',
+          'Each row shows the volume, its size and the service or database that uses it.',
+          'The built-in browser can open, edit, upload and delete files; volumes are attached to a service on that service\'s Volumes tab.',
+          'Retained volumes belonged to something that was deleted. Deleting a database keeps its volume here, so remove it only when you no longer need the data.',
         ],
       },
       {
         heading: 'Snapshots',
         steps: [
-          'Create a snapshot of a volume — it is labelled and listed under Backups.',
-          'Restore a snapshot to roll the volume back (this overwrites the current contents).',
-          'Download a snapshot to keep an off-box copy.',
+          'Open a volume\'s snapshots and press Backup now; a label is optional. The snapshot is also listed on the Backups page.',
+          'Press Restore on a snapshot to roll the volume back (this overwrites the current contents).',
+          'Download a snapshot to keep a copy elsewhere. The downloaded file is not encrypted.',
         ],
-        tip: 'A restore overwrites live data — stop the consuming service first if the app cannot tolerate a mid-write rollback.',
+        tip: 'Stop the service or database that uses the volume before a restore; it is refused while one is running.',
       },
     ],
     related: [
@@ -70,31 +71,31 @@ export const DATA_TOPICS: Record<string, HelpTopic> = {
   backups: {
     title: 'Backups',
     summary:
-      'The backup centre: snapshot history across all managed databases, the scheduled daily jobs with retention, and the S3-compatible offsite destinations snapshots sync to.',
+      'All backups in one list, and the S3-compatible off-site destinations they are copied to. Each database is backed up daily unless you change its schedule.',
     sections: [
       {
-        heading: 'Destinations',
+        heading: 'Destinations (operators)',
         steps: [
-          'Add an S3-compatible destination (Cloudflare R2, AWS S3, MinIO, Wasabi, …) with bucket and keys.',
-          'Run the connectivity test — it must pass before sync is enabled.',
-          'Enable sync; new database snapshots are uploaded automatically.',
+          'Press Add destination and enter the endpoint, bucket and keys of an S3-compatible store (Cloudflare R2, AWS S3, MinIO, Wasabi, …).',
+          'Press Save destination. It is active at once, so press test on it to check that the bucket and keys work.',
+          'New database and volume backups are now uploaded automatically. Click active to pause a destination.',
         ],
       },
       {
         heading: 'Restoring',
         steps: [
-          'Find the snapshot (per database, or in the global list here).',
-          'Restore to roll the database back to that point — this overwrites live data.',
-          'Or download the sealed file and keep it elsewhere.',
+          'Find the backup in this list, or on the database\'s own Backups tab.',
+          'Press Restore to put a database back to that point — this overwrites live data. Volume snapshots are restored from the Volumes page.',
+          'Or download the file and keep it elsewhere. The download is not encrypted.',
         ],
       },
       {
         heading: 'Scheduling & retention',
         bullets: [
-          'Managed databases get a daily scheduled backup by default, with a retention window that prunes the oldest snapshots.',
+          'Databases are backed up daily by default, and the newest 7 scheduled backups of each are kept.',
           'Schedules and retention are adjusted per database on its Backups tab.',
         ],
-        tip: 'Snapshots are sealed with AES-256-GCM before they leave the host — destinations only ever store ciphertext, so an untrusted bucket is acceptable.',
+        tip: 'Backups are encrypted with AES-256-GCM before they leave the server, so the bucket only ever holds encrypted files.',
       },
     ],
     related: [

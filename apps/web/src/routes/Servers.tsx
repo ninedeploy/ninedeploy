@@ -317,7 +317,7 @@ export function Servers() {
   }
 
   return (
-    <div className="max-w-4xl space-y-6">
+    <div className="space-y-6">
       <PageHeader
         icon={<ServerIcon size={18} />}
         title={t('Servers & Cluster')}

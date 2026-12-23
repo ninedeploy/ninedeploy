@@ -99,8 +99,9 @@ export function Dashboard() {
   const s = data.stats;
   // Unknown health (a remote node's runtime — the panel cannot probe it) is
   // NOT an alarm: only an explicit false counts against the banner.
-  const allHealthy = data.health.every((h) => h.status !== 'running' || h.healthy !== false || isAsleep(h));
-  const unhealthyCount = data.health.filter((h) => h.status === 'running' && h.healthy === false && !isAsleep(h)).length;
+  // A service in error needs attention as much as a running one that does not answer.
+  const unhealthyCount = data.health.filter((h) => h.status === 'running' && h.healthy === false && !isAsleep(h)).length + s.errored;
+  const allHealthy = unhealthyCount === 0;
 
   const host = snapshot.data?.host;
   const memPct = host && host.memTotalBytes > 0 ? Math.round((host.memUsedBytes / host.memTotalBytes) * 100) : 0;
@@ -228,7 +229,7 @@ export function Dashboard() {
       )}
 
       {/* Stats grid */}
-      <div className="nd-stagger grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="nd-stagger grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-3">
         <StatCard icon={<Server size={15} />} label={t('Services')} value={s.services} sub={t('{n} running', { n: s.running })} tone="indigo" />
         <StatCard icon={<Database size={15} />} label={t('Databases')} value={s.databases} sub={t('{n} running', { n: s.dbRunning })} tone="emerald" />
         <StatCard icon={<Rocket size={15} />} label={t('Deploys')} value={s.deployments} sub={t('total')} tone="sky" />
@@ -508,8 +509,8 @@ function StatCard({ icon, label, value, sub, tone }: { icon: React.ReactNode; la
   return (
     <Card className="p-3">
       <div className="flex items-center gap-2">
-        <span className={cn('grid h-7 w-7 place-items-center rounded-lg', tones[tone]!)}>{icon}</span>
-        <span className="text-[10px] uppercase tracking-wide text-slate-500">{label}</span>
+        <span className={cn('grid h-7 w-7 shrink-0 place-items-center rounded-lg', tones[tone]!)}>{icon}</span>
+        <span className="min-w-0 truncate text-[10px] uppercase tracking-wide text-slate-500" title={label}>{label}</span>
       </div>
       <div className="mt-1.5 text-xl font-bold tabular-nums text-slate-100">{value}</div>
       <div className="text-[10px] text-slate-500">{sub}</div>

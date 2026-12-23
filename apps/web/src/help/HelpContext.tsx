@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useLocation } from 'react-router';
 
 interface HelpContextValue {
   /** Whether the help drawer is currently visible. */
@@ -23,12 +24,18 @@ const HelpContext = createContext<HelpContextValue | null>(null);
 export function HelpProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [topicId, setTopicId] = useState<string | null>(null);
+  const { pathname, search } = useLocation();
 
   const openHelp = useCallback((id?: string) => {
     setTopicId(id ?? null);
     setOpen(true);
   }, []);
   const closeHelp = useCallback(() => setOpen(false), []);
+
+  // The panel stays open beside the page on a wide screen: going to another
+  // page or tab shows the help of that page, not the topic opened before.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs on navigation, which is what the two values stand for.
+  useEffect(() => setTopicId(null), [pathname, search]);
 
   const value = useMemo(
     () => ({ open, topicId, openHelp, closeHelp }),

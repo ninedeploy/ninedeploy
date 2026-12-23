@@ -443,7 +443,7 @@ describe('DatabaseWizard', () => {
     );
   });
 
-  it('renders the DevOps Pro badge in advanced mode', async () => {
+  it('renders the Advanced badge in advanced mode', async () => {
     modeMock.useExperienceMode.mockReturnValue({
       mode: 'advanced',
       isAdvanced: true,
@@ -453,7 +453,7 @@ describe('DatabaseWizard', () => {
     });
     const user = userEvent.setup();
     renderWizard();
-    expect(screen.getByText('DevOps Pro')).toBeInTheDocument();
+    expect(screen.getByText('Advanced')).toBeInTheDocument();
     // Advanced mode drops the 1-click quick-create block.
     await user.click(screen.getByText('PostgreSQL'));
     expect(screen.queryByRole('button', { name: 'Create Now' })).not.toBeInTheDocument();

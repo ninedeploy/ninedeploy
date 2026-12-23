@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { configure, fireEvent, screen, waitFor } from '@testing-library/react';
 import { useLocation } from 'react-router';
 import { NewResource } from '../src/routes/NewResource.js';
 import { api } from '../src/lib/api.js';
 import { useAuth } from '../src/lib/auth.js';
 import { mockOf, renderWithProviders } from './helpers.js';
+
+// The first render of the page can take over a second while the full suite runs.
+configure({ asyncUtilTimeout: 15_000 });
 
 vi.mock('../src/lib/api.js', async () => {
   const { createFakeApiModule } = await import('./apiMock.js');

@@ -24,6 +24,7 @@ import {
   Modal,
   Field,
   Input,
+  PageHeader,
   Select,
   Textarea,
 } from '../components/ui.js';
@@ -235,22 +236,15 @@ export function Workspaces() {
   };
 
   return (
-    <div className="space-y-7 max-w-5xl">
+    <div className="space-y-6">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <Building2 size={24} className="text-indigo-400" />
-            <h1 className="text-2xl font-bold tracking-tight">{t('Workspaces & Teams')}</h1>
-          </div>
-          <p className="text-sm text-slate-400 mt-1">
-            {t('Organize applications, manage team access, and assign workspace-level roles.')}
-          </p>
-        </div>
-
-        {/* Workspace selector */}
-        <div className="flex items-center gap-2">
+      <PageHeader
+        icon={<Building2 size={18} />}
+        title={t('Workspaces & Teams')}
+        subtitle={t('Organize applications, manage team access, and assign workspace-level roles.')}
+        actions={
           <Select
+            aria-label={t('Active workspace')}
             value={currentWorkspace?.id ? String(currentWorkspace.id) : ''}
             onChange={(e) => switchWorkspace(Number(e.target.value))}
             className="w-auto min-w-56 max-w-sm"
@@ -261,8 +255,8 @@ export function Workspaces() {
               </option>
             ))}
           </Select>
-        </div>
-      </div>
+        }
+      />
 
       {/* Active Workspace Info Card */}
       {detail && (

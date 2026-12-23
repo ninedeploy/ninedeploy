@@ -143,7 +143,7 @@ export function Projects() {
   });
 
   return (
-    <div className="space-y-6 max-w-5xl">
+    <div className="space-y-6">
       <PageHeader
         icon={<FolderKanban size={18} />}
         title={t('Projects')}

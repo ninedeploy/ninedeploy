@@ -40,9 +40,9 @@ describe('Experience Mode Context & Toggle', () => {
 
     expect(screen.getByTestId('mode')).toHaveTextContent('advanced');
     expect(screen.getByTestId('isAdvanced')).toHaveTextContent('true');
-    expect(screen.getByText('DevOps Pro')).toBeInTheDocument();
+    expect(screen.getByText('Advanced View')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /devops pro/i }));
+    fireEvent.click(screen.getByRole('button', { name: /advanced view/i }));
     expect(screen.getByTestId('mode')).toHaveTextContent('simple');
   });
 

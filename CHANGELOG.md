@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Highlights**
 
+- Every page has its own help, in English and Turkish: the **Help** button in the top bar (or `?`) opens it beside the page, and it can be searched.
 - The Doctor names a node that is close to running out of Docker networks, and a leftover network on a node, which it can remove.
 - A stopped service of a project with a private network starts again after another service of the project is deleted or moved.
 
@@ -18,10 +19,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Help on every page:** the help panel now sits beside the page on a wide screen, so the page stays usable while its steps are read, and follows the page and tab. It has a search over all topics, a labelled button in the top bar, and Turkish texts for a Turkish panel. New pages in it: New, Queue, Doctor, the CI tab and accepting a domain transfer.
 - The Doctor reads the Docker networks of every online node through its agent (`docker.networkList`, agent 0.24.2 or newer). A node with five address blocks left or fewer is named before the next new service would start on its shared network, counted from the daemon's own `default-address-pools` when it has them. A bridge the panel made there for a service or a project that is not on the node any more is named too, and **Fix** removes it through the agent; one a container still needs, running or stopped, stays.
+
+### Changed
+
+- **Easier to read:** muted text meets the 4.5:1 contrast on the dark theme, drop-down fields show an arrow, page actions stay beside the title, and the view switch says **Simple View** or **Advanced View** in place of "DevOps Pro". The Turkish panel uses one word for each thing (çalışma alanı, birim, dağıtım, düğüm).
 
 ### Fixed
 
+- **Terminals at the panel's own domain:** a panel opened at the domain saved under **Settings → Security** refused every terminal ("this page is not a panel origin") until `NINEDEPLOY_PUBLIC_URL` was changed by hand as well. The saved domain counts now, over HTTPS and without a restart.
+- **Dashboard:** the headline no longer says "All systems operational" while a service is in error.
+- **Services:** the **errored** filter finds the services in error; it always came back empty.
+- **Database page:** the host and port are shown for a database on the panel host; both fields were empty.
+- **Hub:** the template search box is no longer squeezed to its icon by the category list.
+- **CI tab and Manifest Creator:** the CI pipeline's three switches and the SSL switch of a domain say what they do; only a screen reader could tell before.
+- **About:** the release notes show bold text and commands in place of `**` and backticks.
+- **Help texts:** checked against the panel and corrected where they described buttons and behaviour that are gone. Among them: deleting a database also deletes its backups, and changing your password signs out your other sessions and deletes your API tokens.
+- The Database wizard no longer says Web Studio, PgBouncer and public access are missing on nodes.
 - **A project's private network and stopped services:** deleting or moving a service, or deleting a project, no longer removes a project's bridge that a stopped container still needs — Docker lets such a bridge go, and the stopped service could then not be started ("network … not found") until it was deployed again. On a node the bridge stays while another service of the project is placed there. The Doctor no longer offers such a network for removal on the panel host either.
 - **Doctor and Compose:** the networks a Compose file names itself are recognized as the stack's; only the `_default` one was, and the others were reported without an owner, and offered for removal while the stack was stopped.
 - **Releasing:** `pnpm release:tag` makes a lightweight tag also when the git config signs tags; the stable channel accepts no other kind.

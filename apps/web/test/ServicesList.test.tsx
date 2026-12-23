@@ -71,6 +71,15 @@ describe('ServicesList', () => {
     expect(screen.getByText('dev')).toBeInTheDocument();
   });
 
+  it('the errored pill shows the services in error', async () => {
+    mockOf(api.services.list).mockResolvedValue([...services, { ...services[0]!, id: 3, name: 'crashed', slug: 'crashed', status: 'error' }] as never);
+    renderWithProviders(<ServicesList />);
+    await screen.findAllByText('my-api');
+    fireEvent.click(screen.getByRole('button', { name: 'errored' }));
+    expect(screen.getAllByText('crashed').length).toBeGreaterThan(0);
+    expect(screen.queryByText('my-api')).not.toBeInTheDocument();
+  });
+
   it('0.16.11: shows a sleeping service as asleep, with since when in its tooltip', async () => {
     mockOf(api.services.list).mockResolvedValue([{ ...services[0]!, asleepAt: '2026-10-20T10:00:00Z' }] as never);
     renderWithProviders(<ServicesList />);

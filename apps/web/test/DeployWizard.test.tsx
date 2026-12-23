@@ -1300,12 +1300,12 @@ describe('DeployWizard — advanced review and repository-picker variants', () =
     await user.type(screen.getByPlaceholderText('https://github.com/you/repo'), repoUrl);
   }
 
-  it('renders the DevOps Pro badge and a complete review for a bare analysis', async () => {
+  it('renders the Advanced badge and a complete review for a bare analysis', async () => {
     const user = userEvent.setup();
     apiMock.api.insights.analyze.mockResolvedValue(bareAnalysis);
     renderWizard();
 
-    expect(screen.getByText('DevOps Pro')).toBeInTheDocument();
+    expect(screen.getByText('Advanced')).toBeInTheDocument();
     await fillRepo(user);
     expect(await screen.findByText('Node.js', {}, { timeout: 4000 })).toBeInTheDocument();
     // A start command is missing — the plan shows the em-dash placeholder.

@@ -14,7 +14,7 @@ import { ServiceStatusBadge } from './service/SleepState.js';
 import { msg, useT } from '../lib/i18n.js';
 
 const STATUS_FILTER_LABEL = {
-  all: msg('all'), running: msg('running'), stopped: msg('stopped'), errored: msg('errored'),
+  all: msg('all'), running: msg('running'), stopped: msg('stopped'), error: msg('errored'),
 } as const;
 
 export function ServicesList() {
@@ -22,7 +22,7 @@ export function ServicesList() {
   const [wizard, setWizard] = useState(false);
   const [lanesModal, setLanesModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'running' | 'stopped' | 'errored'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'running' | 'stopped' | 'error'>('all');
   // Deployment lane filter: 'all' or an environment id as a string.
   const [envFilter, setEnvFilter] = useState<'all' | string>('all');
   // The top-bar `TopBarFilters` chip groups drive these query parameters.
@@ -172,7 +172,7 @@ export function ServicesList() {
                   ))}
                 </select>
               )}
-              {(['all', 'running', 'stopped', 'errored'] as const).map((st) => (
+              {(['all', 'running', 'stopped', 'error'] as const).map((st) => (
                 <button
                   key={st}
                   type="button"

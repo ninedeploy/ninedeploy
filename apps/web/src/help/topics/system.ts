@@ -4,24 +4,25 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
   activity: {
     title: 'Activity (Audit Ledger)',
     summary:
-      'The full audit trail of the panel: who did what to which entity and when — service changes, deploys, rollbacks, env edits, exec sessions, user and token events.',
+      'The record of what happened on this panel: who did what, to what, and when. It covers service changes, deploys, rollbacks, environment edits, terminal sessions, users and tokens. Operators only.',
     sections: [
       {
         heading: 'Reading the ledger',
         bullets: [
-          'Every row names the action, the entity and the actor, newest first.',
-          'Exec terminal sessions appear here too — privileged access is always recorded.',
-          'The top-right pulse icon opens a live, streaming mini version of this feed.',
+          'Every row names the action, what it touched and who did it, newest first. Inspect shows the details.',
+          'Terminal sessions appear here too, including shells on a server.',
+          'Search and filter the list, or save it with Export CSV or Export JSON.',
+          'The pulse icon at the top right opens a short live version of this feed, called Events.',
         ],
       },
       {
         heading: 'Investigating an incident',
         steps: [
           'Find the time window and scan the actions around it.',
-          'Follow the entity links to the affected service or database.',
-          'Correlate deploys with config diffs on the service\'s Deploys tab to see exactly what changed.',
+          'Read the Entity column to see which service or database was touched, then open that page.',
+          "On the service's Deploys tab, open a deploy and read its config diff to see what changed in the settings.",
         ],
-        tip: 'The ledger is append-only — it is your source of truth for "what changed", especially before reaching for backups.',
+        tip: 'Entries are kept for 90 days, then deleted. Export the list if you need it for longer.',
       },
     ],
     related: [
@@ -33,22 +34,22 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
   monitoring: {
     title: 'Monitoring',
     summary:
-      'Live host metrics with history — CPU, memory, disk and network — plus per-container usage and the Docker event stream for this node.',
+      'Live CPU, memory and disk use of the server, and CPU and memory use of every running service and database. Alert rules are at the bottom of the page.',
     sections: [
       {
         heading: 'What to watch',
         bullets: [
-          'Disk: the most common silent failure. Docker images and build cache grow over time — prune from the Docker page if it climbs.',
-          'Memory: containers near their limits get OOM-killed; raise limits in the service Settings.',
+          'Disk: it fills up quietly. Docker images and build cache grow over time; clean them up in Settings → Storage & Prune.',
+          "Memory: a container that goes over its limit is killed (OOM). Raise the limit on its card here or in the service's Settings tab.",
           'CPU spikes right after a deploy are usually the health check and app warm-up, not a problem.',
         ],
       },
       {
         heading: 'Alerts',
         body: [
-          'Threshold alerts (CPU, memory, certificate expiry) are configured in Settings → Notifications (operators only), together with the channels that receive them (Telegram, Discord, Slack, Microsoft Teams, webhook, ntfy, Gotify, Pushover, Lark, email, Resend). Alerts fire and recover on their own.',
+          'Operators add rules under Alert Rules on this page: CPU, memory, disk, certificate expiry, a server that is offline, error rate and response time. A rule fires when the limit is passed for long enough, and recovers by itself. The channels that receive the messages (email, Telegram, Slack and others) are set in Settings → Notifications.',
         ],
-        tip: 'This page is per-node. A busy remote agent has its own view once registered on the Servers page.',
+        tip: "The page starts with the panel's own server. Click another server's card at the top to see that server's numbers.",
       },
     ],
     related: [
@@ -58,25 +59,66 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
     ],
   },
 
+  doctor: {
+    title: 'Doctor',
+    summary:
+      "A check-up of the panel's server: it compares what the panel believes with what Docker really runs, and lists what is broken, left behind or about to run out. On the other nodes it checks the Docker networks. Operators only.",
+    sections: [
+      {
+        heading: 'What it looks for',
+        bullets: [
+          'Services and databases marked running whose container has stopped or is gone.',
+          'Leftovers without an owner: exited containers, volumes and networks.',
+          'Disk space: a disk that is filling up, unused image layers and build cache you can take back.',
+          'Deploys and databases stuck halfway for hours.',
+          'Point-in-time recovery that turned itself off, and a standby database that no longer follows.',
+          'A node with few Docker networks left, before a new service fails to start there (its agent must be 0.24.2 or newer).',
+        ],
+      },
+      {
+        heading: 'Fixing a finding',
+        steps: [
+          'Start with critical, then warn. Info is good to know and can wait.',
+          'Read the detail line; it names the service, volume or container.',
+          'Press Fix. Fixes that remove something ask you to confirm. The panel looks at the live state again first and does nothing if the problem is already gone.',
+          'A finding without a Fix button needs you: its detail line says what to do.',
+        ],
+        tip: 'Fixing a volume deletes the data in it for good. If you are not sure what it held, look at it on the Volumes page first.',
+      },
+      {
+        heading: 'When to run it',
+        body: [
+          'Opening the page scans, and Scan repeats it. It is most useful after a server restart, when the disk fills up, or when a service is shown as running but does not answer.',
+        ],
+      },
+    ],
+    related: [
+      { label: 'Monitoring & metrics', helpId: 'monitoring' },
+      { label: 'Volumes', helpId: 'volumes' },
+      { label: 'Docker', helpId: 'docker' },
+      { label: 'Servers & nodes', helpId: 'servers' },
+    ],
+  },
+
   docker: {
     title: 'Docker',
     summary:
-      'Raw Docker management for this host: images, containers and safe prune actions. Operator-only — everything here is one level below the panel\'s abstractions.',
+      'A look at Docker itself on this server: running containers, images, and recent Docker events. This page only shows things; it changes nothing. Operators only, in Advanced view.',
     sections: [
       {
         heading: 'What lives here',
         bullets: [
-          'Images — including the dangling layers previous builds left behind.',
-          'Containers — including stopped ones and the inactive side of a blue-green pair.',
-          'Prune — reclaims space from dangling images and build cache. Containers in use are never removed.',
+          'Containers: the running ones. Inspect shows the Compose file, the Traefik labels and the raw Docker data of one.',
+          'Images: the total size, how much could be freed, and the biggest images.',
+          'Docker events of the last hour, such as a container starting or stopping.',
         ],
       },
       {
-        heading: 'Pruning safely',
+        heading: 'Freeing disk space',
         body: [
-          'Pruning images is safe for running services; the cost is re-pulling/re-building on the next deploy. Prune deliberately on low-disk hosts, not routinely "for cleanliness" — the build cache is what makes deploys fast.',
+          'Cleaning up is done in Settings → Storage & Prune, or with Prune images on the Volumes page. It is safe for running services; an image that was removed is downloaded or built again when it is next needed. Clean up when the disk is getting full, not as a habit: the build cache is what makes deploys fast.',
         ],
-        tip: 'Debugging a container the panel does not recognise? It may belong to a compose-type service or be a leftover — check the service lists before removing anything by hand.',
+        tip: 'A container you do not recognise may belong to a Compose service or be a leftover. The Doctor page lists the leftovers.',
       },
     ],
     related: [
@@ -88,37 +130,37 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
   sources: {
     title: 'Sources (Git credentials & webhooks)',
     summary:
-      'Credentials for private repositories — personal access tokens and SSH deploy keys — plus the push webhooks that make services rebuild themselves.',
+      'Credentials for private Git repositories (access tokens, SSH deploy keys and GitHub Apps) and for private image registries. Operators only. This page also explains the webhooks that deploy a service on every push.',
     sections: [
       {
         heading: 'Adding a Git credential',
         steps: [
           'Create a read-scoped token (or deploy key) at your Git host.',
-          'Add it on this page and let the panel verify it.',
-          'Select it when creating a Git service — the repository browser then lists your private repos too.',
+          'Press New source, choose the type and paste the token or key. Then press Test token on its card.',
+          'Choose it when you deploy from Git. With a token, the wizard lists your repositories.',
         ],
       },
       {
         heading: 'GitHub App (recommended for GitHub)',
         steps: [
-          'Under GitHub Apps, press "Create GitHub App" (personal account or organization) and confirm on GitHub; GitHub Enterprise Server uses "Add manually".',
+          'Under GitHub Apps, press Create GitHub App (personal account or organization) and confirm on GitHub. For GitHub Enterprise Server use Add manually (GHES).',
           'Install the App on the repositories you deploy. Each installation becomes a "gh-app:<account>" source.',
-          'Pick that source in the Deploy Wizard, or migrate an existing service from its Settings tab. One App webhook then deploys every linked service.',
+          'Pick that source when you deploy, or move an existing service to it with Migrate to GitHub App in its Settings tab. One App webhook then deploys every linked service.',
         ],
-        tip: 'Clone tokens are minted per deploy, scoped to one repository and expire within an hour. Commit statuses and PR comments are opt-in per service.',
+        tip: 'Every clone gets a new token that expires within an hour and opens one repository, unless you widen it. Commit statuses and PR comments have their own switches on each service.',
       },
       {
         heading: 'Auto-deploy webhooks',
         steps: [
-          'Create a webhook from the service\'s Environment tab (watch-path globs; the service branch by default — a different branch via the CLI).',
-          'Copy the signed webhook URL shown by the panel.',
-          'Add it as a push webhook in GitHub/GitLab. Pushes that match branch and paths trigger a deploy automatically.',
+          "On the service's Environment tab, press New under Auto-deploy. Watch paths limit it to pushes that touch certain folders. It follows the service's branch; the CLI can set another one.",
+          'Copy the Payload URL and the Secret. The secret is shown only once.',
+          'Add both as a push webhook in GitHub, GitLab or Gitea. A push that matches the branch and the paths then starts a deploy.',
         ],
       },
       {
         heading: 'PR previews',
         body: [
-          'Webhooks can also create ephemeral preview environments for pull requests — each PR gets its own deployment, destroyed when the PR closes. Watch paths keep unrelated pushes from starting builds.',
+          "A service can also get a temporary copy for each pull request. Turn it on in the service's Settings tab, under Ephemeral PR / MR Preview Deployments, and let the webhook send pull request events. The copy is removed when the pull request closes, unless you turn that off.",
         ],
         tip: 'Deploy keys are per-repository and least-privilege; a fine-grained PAT is more convenient when one credential must see many repos.',
       },
@@ -133,24 +175,25 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
   servers: {
     title: 'Servers (remote agents)',
     summary:
-      'Remote worker nodes: hosts running NineDeploy in agent mode that this panel manages over the network — deploy targets beyond the primary machine.',
+      'Other servers that this panel runs services on. Each one runs the NineDeploy agent, and the panel manages it over the network. Operators only, in Advanced view.',
     sections: [
       {
-        heading: 'Registering an agent',
+        heading: 'Adding a server',
         steps: [
-          'Install NineDeploy on the other host with NINEDEPLOY_AGENT=1.',
-          'Create a one-time registration token here and use it on the agent host.',
-          'The node appears with its resources and becomes manageable from this panel.',
+          'Easiest: press Add server and choose SSH Zero-Touch Onboarding. Enter the address and the SSH login, then press Start Automated Onboarding. The panel installs Docker and the agent for you.',
+          'Without SSH: generate an enrolment token, run the auto-join command on the other server, then press Approve & Connect when it shows up here.',
+          'The server appears under Connected Nodes, and you can choose it when you deploy.',
         ],
       },
       {
-        heading: 'Constraints today',
+        heading: 'Good to know',
         bullets: [
           'Agent traffic travels in sealed (authenticated-encrypted) envelopes by default; plaintext is refused unless an operator explicitly opts in for an old agent. Still prefer a LAN or VPN for node agents.',
-          'Agents run the same binary, so the panel and agents should stay on compatible versions.',
-          'The Terminal column shows what each agent offers: shells into containers, and host shells unless the node owner set NINEDEPLOY_AGENT_HOST_TERMINAL=off. "No terminal" means the agent is older than v0.15.0: update it.',
+          'The agent is the same program as the panel but updates separately. Keep it up to date: some features need a recent agent.',
+          'The Terminal column shows what each agent offers: shells into containers, and host shells unless the node owner set NINEDEPLOY_AGENT_HOST_TERMINAL=off. “no terminal” usually means the agent is older than v0.15.0: update it.',
+          'You can also create a server at Hetzner Cloud, DigitalOcean or Vultr from this page.',
         ],
-        tip: 'Check each agent\'s connectivity from this page after registration — most setup problems are firewall rules between panel and agent.',
+        tip: "Press test on the server's row to check the connection. If it fails, look first at the firewall between the panel and the agent.",
       },
     ],
     related: [
@@ -164,23 +207,23 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
   users: {
     title: 'Users',
     summary:
-      'Instance-level user administration: every account on this panel, with password-reset links, deletion and invitations. Day-to-day team permissions are managed per workspace, not here.',
+      'Every account on this panel. Operators add and delete accounts here, reset passwords and choose who else is an operator. What a person may do in a team is set in each workspace, not here.',
     sections: [
       {
         heading: 'What operators can do here',
         bullets: [
-          'See all accounts and their status.',
-          'Force a password reset — the user receives a reset link.',
-          'Delete an account; its workspace memberships go with it.',
-          'Send invitations that create new accounts on acceptance.',
+          'See every account, how many workspaces it is in, and whether it is an operator.',
+          'Set a new password, which signs the person out everywhere, or generate a one-time reset link to send them yourself.',
+          'Delete an account. Its sessions, API tokens and workspace memberships go with it; workspaces it owns pass to you.',
+          'Create an account with Add user. It starts in no workspace: invite the person from the Workspaces page.',
         ],
       },
       {
         heading: 'How permissions actually work',
         body: [
-          'There is no global "admin" checkbox: what a user may do follows from their roles in workspaces (owner / admin / member / viewer). This page is for account lifecycle only — join the user to workspaces on the Workspaces page.',
+          'There are two levels. An operator has full control of the whole panel and its servers; Make operator and Revoke change that. Everyone else can only do what their role in a workspace allows: owner, admin, member or viewer.',
         ],
-        tip: 'Locking someone out quickly? Remove them from their workspaces (kills all access) rather than deleting the account outright.',
+        tip: 'Need to lock someone out quickly? If they are an operator, press Revoke first. Then remove them from their workspaces. Deleting the account does it all at once.',
       },
     ],
     related: [
@@ -192,14 +235,14 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
   about: {
     title: 'About',
     summary:
-      'Version information for this panel: current release, the "What\'s New" changelog, the tech stack, and links to documentation and the project on GitHub.',
+      'The version of this panel, what is new in it, whether an update is out, and links to the documentation and to the project on GitHub.',
     sections: [
       {
         heading: 'Using this page',
         bullets: [
-          'Compare your version against the latest release before reporting issues.',
-          'The changelog explains what recent updates changed — the panel can update itself from Settings → System.',
-          'The docs link opens the full documentation that ships with NineDeploy.',
+          'Under Updates, see if you run the latest release. Check this before you report a problem.',
+          "What's New lists the changes in the release you run. When a newer one is out, an operator can install it here with Update & Restart, or in Settings → System.",
+          'Docs opens the documentation on GitHub.',
         ],
       },
     ],

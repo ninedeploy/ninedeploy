@@ -85,7 +85,7 @@ export function parsePipelineStages(rawLogs: string, deployStatus?: string): Pip
   // If failed and no explicit stage failed, mark the running stage as failed
   if ((isFailed || isCancelled) && currentRunningStage) {
     stagesState[currentRunningStage].status = 'failed';
-    stagesState[currentRunningStage].detail = isCancelled ? 'Deployment cancelled' : failureReason || 'An error occurred';
+    stagesState[currentRunningStage].detail = isCancelled ? 'Deployment cancelled' : failureReason || msg('The deploy stopped at this step. The log below has the reason.');
   }
 
   // A deploy without a canary keeps the seven stages it always had.

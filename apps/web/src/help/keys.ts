@@ -9,7 +9,7 @@ import { HELP_TOPICS } from './content.js';
  * Settings page validates `?section=` against its own list.
  */
 export const SERVICE_TAB_IDS = [
-  'overview', 'terminal', 'architecture', 'manifest', 'compose', 'deploys', 'environment',
+  'overview', 'terminal', 'architecture', 'manifest', 'compose', 'deploys', 'ci', 'environment',
   'network', 'volumes', 'files', 'framework', 'settings', 'activity', 'danger',
 ] as const;
 
@@ -24,6 +24,7 @@ export const SETTINGS_SECTION_IDS = [
 
 /** Plain path prefixes mapped to a help topic; longest prefix wins. */
 const PATH_KEYS: Array<[prefix: string, key: string]> = [
+  ['/domains/transfers', 'domain-transfer'],
   ['/manifest-creator', 'manifest-creator'],
   ['/workspaces', 'workspaces'],
   ['/dashboard', 'dashboard'],
@@ -46,10 +47,13 @@ const PATH_KEYS: Array<[prefix: string, key: string]> = [
   ['/terminals', 'terminals'],
   ['/settings', 'settings.account'],
   ['/labels', 'labels'],
+  ['/deploys', 'deploys'],
   ['/docker', 'docker'],
+  ['/doctor', 'doctor'],
   ['/users', 'users'],
   ['/about', 'about'],
   ['/hub', 'hub'],
+  ['/new', 'new'],
   ['/', 'dashboard'],
 ];
 
@@ -61,6 +65,9 @@ export const HELP_ROUTE_TABLE: Array<{ path: string; search?: string; key: strin
   { path: '/', key: 'dashboard' },
   { path: '/dashboard', key: 'dashboard' },
   { path: '/hub', key: 'hub' },
+  { path: '/new', key: 'new' },
+  { path: '/deploys', key: 'deploys' },
+  { path: '/doctor', key: 'doctor' },
   { path: '/manifest-creator', key: 'manifest-creator' },
   { path: '/services', key: 'services' },
   { path: '/services/42', key: 'service.overview' },
@@ -74,6 +81,7 @@ export const HELP_ROUTE_TABLE: Array<{ path: string; search?: string; key: strin
   { path: '/volumes', key: 'volumes' },
   { path: '/backups', key: 'backups' },
   { path: '/domains', key: 'domains' },
+  { path: '/domains/transfers/abc/accept', key: 'domain-transfer' },
   { path: '/traefik', key: 'traefik' },
   { path: '/terminals', key: 'terminals' },
   { path: '/networks', key: 'networks' },
