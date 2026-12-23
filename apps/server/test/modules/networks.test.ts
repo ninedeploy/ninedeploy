@@ -266,6 +266,36 @@ describe('networks module', () => {
     expect(agentMocks.agentOp).not.toHaveBeenCalled();
   });
 
+  it.each(['nd-proj-shop', 'ndcmp-shop_default'])("marks %s as the panel's, and refuses to delete it here or on a node", async (name) => {
+    const a = await app();
+    await a.register(networkRoutes);
+    agentMocks.agentOp.mockClear();
+    execMocks.run.mockClear();
+    inventoryMocks.listUserNetworks.mockResolvedValueOnce([{ name, driver: 'bridge' }]);
+    const listed = await a.inject({ method: 'GET', url: '/', headers: asUser() });
+    expect(listed.json().networks[0]).toMatchObject({ name, isManaged: true });
+    // A stopped container still needs the network, and Docker would let it go.
+    for (const url of [`/${name}`, `/${name}?serverId=3`]) {
+      const res = await a.inject({ method: 'DELETE', url, headers: asUser() });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error.message).toMatch(/managed by NineDeploy.*Doctor/);
+    }
+    const created = await a.inject({ method: 'POST', url: '/', headers: asUser(), payload: { name, driver: 'bridge' } });
+    expect(created.statusCode).toBe(409);
+    expect(execMocks.run).not.toHaveBeenCalled();
+    expect(agentMocks.agentOp).not.toHaveBeenCalled();
+  });
+
+  it.each(['nd-proj-shop', 'ndcmp-shop_default'])("still attaches and detaches the operator's own container on %s", async (network) => {
+    const a = await app();
+    await a.register(networkRoutes);
+    for (const [url, verb] of [['/attach', 'connect'], ['/detach', 'disconnect']] as const) {
+      const res = await a.inject({ method: 'POST', url, headers: asUser(), payload: { network, container: 'user-nginx-1' } });
+      expect(res.statusCode).toBe(200);
+      expect(execMocks.run).toHaveBeenCalledWith('docker', ['network', verb, network, 'user-nginx-1'], expect.anything(), expect.anything());
+    }
+  });
+
   it('rejects deletion of the managed ninedeploy network on the remote (agent) path', async () => {
     const a = await app();
     await a.register(networkRoutes);

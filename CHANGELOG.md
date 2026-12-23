@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- The Networks page protects the networks of projects and Compose stacks from deletion, so a stopped service can start again.
+
+**Action needed:** No.
+
+### Fixed
+
+- The Networks page no longer deletes a project's private network (`nd-proj-…`) or a Compose stack's network (`ndcmp-…`). Docker let such a network go while only stopped containers needed it, and those could not start again. Both are now marked **managed**; the Doctor still offers to remove one that nothing uses any more, and you can still attach a container of your own.
+
 ## [0.24.2] - 2026-12-23
 
 **Highlights**

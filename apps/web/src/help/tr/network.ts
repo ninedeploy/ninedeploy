@@ -161,7 +161,7 @@ export const NETWORK_TOPICS_TR: Record<string, HelpTopic> = {
           'Her Docker servisinin kendi ağı vardır; ona bağlı veritabanları da bu ağdadır. Traefik, ziyaretçileri ulaştırmak için bu ağa katılır.',
           'Bu yüzden iki servis varsayılan olarak birbirine bu yolla ulaşamaz. Ulaşmaları gerekiyorsa ikisini aynı projeye koyun, projeyi düzenleyin ve “Özel ağ” seçeneğini açın; her servis sonraki dağıtımında bu ağa katılır.',
           '“Yeni ağ” ve “Bağla”, panelin dışında kendi çalıştırdığınız konteynerler içindir.',
-          '“yönetilen” yazan bir ağı silemez, panelin çalıştırdığı konteynerleri bağlayıp ayıramazsınız. Adı nd-proj-… ya da ndcmp-… ile başlayan ağlar da panele aittir, ama işaretli değildir: onlara dokunmayın.',
+          '“yönetilen” yazan bir ağı silemez, panelin çalıştırdığı konteynerleri bağlayıp ayıramazsınız. Artık hiçbir şeyin kullanmadığı yönetilen bir ağı kaldırmayı Doktor önerir.',
         ],
         tip: 'Sunucuda olabildiğince az port açın: bir Docker ağının içindeki trafik port açmayı gerektirmez.',
       },

@@ -161,7 +161,7 @@ export const NETWORK_TOPICS: Record<string, HelpTopic> = {
           'Each Docker service has a network of its own, shared with the databases attached to it. Traefik joins it to bring in visitors.',
           'So two services cannot reach each other this way by default. To let them, put them in one project, edit the project and turn on Private network; each service joins at its next deploy.',
           'New network and Attach are for containers you run yourself, outside the panel.',
-          "You cannot delete a network marked “managed”, or attach and detach the containers the panel runs. Networks named nd-proj-… or ndcmp-… are the panel's too, although they are not marked: leave them alone.",
+          "You cannot delete a network marked “managed”, or attach and detach the containers the panel runs. The Doctor offers to remove a managed network that nothing uses any more.",
         ],
         tip: 'Open as few ports on the server as you can: traffic inside a Docker network never needs one.',
       },

@@ -10,6 +10,7 @@ import { audit } from '../lib/audit.js';
 import { badRequest, conflict } from '../lib/errors.js';
 import {
   ManagedNamespaceError,
+  isJoinableManagedNetwork,
   isManagedContainer,
   isManagedNetwork,
 } from '../lib/managedNamespace.js';
@@ -38,20 +39,31 @@ const attachBody = z.object({
   serverId: z.number().int().positive().nullish(),
 });
 
+/** Refuse to delete a managed network. The Doctor removes one nothing needs any more. */
+function guardManagedDelete(network: string): void {
+  if (!isManagedNetwork(network)) return;
+  throw new ManagedNamespaceError(
+    'network',
+    network,
+    `Network '${network}' is managed by NineDeploy and cannot be deleted here. If nothing uses it any more, the Doctor page offers to remove it.`,
+  );
+}
+
 /**
- * Reject the request when the given network or container is NineDeploy-managed.
+ * Reject an attach or detach when the given network or container is NineDeploy-managed.
+ * The operator's own container may join a project's or a compose stack's network.
  * Throws `conflict()` (→ 409) so the UI surfaces a clear "protected" error
  * instead of the docker CLI's generic "has active endpoints" message.
  */
-function guardManaged(network: string, container?: string): void {
-  if (isManagedNetwork(network)) {
+function guardManaged(network: string, container: string): void {
+  if (isManagedNetwork(network) && !isJoinableManagedNetwork(network)) {
     throw new ManagedNamespaceError(
       'network',
       network,
-      `Network '${network}' is managed by NineDeploy and cannot be removed or detached.`,
+      `Network '${network}' is managed by NineDeploy: containers cannot be attached to it or detached from it here.`,
     );
   }
-  if (container && isManagedContainer(container)) {
+  if (isManagedContainer(container)) {
     throw new ManagedNamespaceError(
       'container',
       container,
@@ -148,7 +160,7 @@ export const networkRoutes: FastifyPluginAsync = async (app) => {
       // branch, not a bare "exited with 1" 400 the operator can't act on.
       const out: string[] = [];
       try {
-        guardManaged(name);
+        guardManagedDelete(name);
         await agentOr400(agentOp(app.db, serverId, 'docker.networkRm', { name }, (l) => out.push(l)));
       } catch (err) {
         if (err instanceof ManagedNamespaceError) {
@@ -163,7 +175,7 @@ export const networkRoutes: FastifyPluginAsync = async (app) => {
       }
     } else {
       try {
-        guardManaged(name);
+        guardManagedDelete(name);
         await run('docker', ['network', 'rm', name], {}, noop);
       } catch (err) {
         if (err instanceof ManagedNamespaceError) {
