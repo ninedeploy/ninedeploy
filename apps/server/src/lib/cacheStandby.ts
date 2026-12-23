@@ -54,7 +54,7 @@ import {
 import { standbyContainerName, standbyVolumeName } from '../engine/standbySpec.js';
 import {
   asRefusal, attachedSlugs, DAY_MS, type FailoverPlan, type FailoverSettings, failoverPlan, failoverSettings, type KeptVolume, keptVolume, keepSynchronous, LIVE_STATUSES, liveStandby, load, loadDatabase, lookAtPrimary, message,
-  newestKeptPromotion, newestPromotion, newestStandby, refuse, refusalOf, resetWatch, set, standbyInfo, standbyRefusal, type WatchedContainer,
+  newestKeptPromotion, newestPromotion, newestStandby, refuse, refusalOf, releaseLeftSynchronous, resetWatch, set, standbyInfo, standbyRefusal, type WatchedContainer,
 } from './standbyJournal.js';
 // Docker's facts of a container (status, restart count, start time): the reader the PostgreSQL journal's watch uses.
 import { containerFacts } from '../engine/postgresStandby.js';
@@ -408,19 +408,19 @@ export async function measureCacheStandby(db: DB, s: DatabaseStandby, deps?: Cac
   if (!(await hands.containerRunning(s.containerName))) {
     if (s.error !== STANDBY_DOWN) await set(db, s.id, { error: STANDBY_DOWN, lagBytes: null, streaming: false });
     // A standby that is down is linked to nothing: the database must not refuse writes for it (synchronous replication).
-    await keepSynchronous(hands, d, false, log);
+    if (s.synchronous) await keepSynchronous(hands, d, false, log);
     return;
   }
   const state = await hands.replicaState(d, s.containerName);
   if (!state || state.role !== 'slave') {
     if (s.error !== NOT_A_REPLICA) await set(db, s.id, { error: NOT_A_REPLICA, lagBytes: null, streaming: false });
-    await keepSynchronous(hands, d, false, log);
+    if (s.synchronous) await keepSynchronous(hands, d, false, log);
     return;
   }
   await set(db, s.id, { ...lagOf(state), ...(s.error ? { error: null } : {}) });
   // Synchronous replication: asked what the database holds, and told only when it differs — so a database that restarted (and forgot the setting) is told again within one pass.
-  // The row is read again: the switch may have been turned since this pass read it. One turned off is told as well, whatever a cut left in the database.
-  await keepSynchronous(hands, d, state.linked && (await load(db, s.id)).synchronous, log);
+  // The row is read again: the switch may have been turned since this pass read it. One that is off is asked after the look at the primary (releaseLeftSynchronous).
+  if (s.synchronous) await keepSynchronous(hands, d, state.linked && (await load(db, s.id)).synchronous, log);
 }
 
 // ── promote ────────────────────────────────────────────────────────────────
@@ -722,6 +722,7 @@ export async function cacheStandbyTick(db: DB, s: DatabaseStandby, log: (line: s
   if (s.status === 'ready') {
     await measureCacheStandby(db, s, hands, log).catch((err: unknown) => warn(s.id, 'could not measure a standby', err));
     if (s.autoFailover) await watchCachePrimary(db, s, log, hands).catch((err: unknown) => warn(s.id, 'automatic failover: the look at the primary failed', err));
+    await releaseLeftSynchronous(db, s.id, hands, log).catch((err: unknown) => warn(s.id, 'could not take back a synchronous setting', err));
   } else if (s.status === 'promoting') void resumeCachePromotion(db, s.id, log, hands);
   else if (s.status === 'building' && !buildsRunning.has(s.id) && hands.now() - s.updatedAt.getTime() > STALE_BUILD_MS) {
     await failCacheBuild(db, s.id, log, hands, true, broughtBack(s) ? 'The build stopped; the previous volume is kept: bring it back again, or delete it (finalize).' : 'The build stopped; create the standby again.').catch((err: unknown) => log(`Could not remove a stale standby build: ${message(err)}`));

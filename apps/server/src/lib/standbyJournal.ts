@@ -148,6 +148,19 @@ export async function keepSynchronous(hands: SyncHands, d: Database, want: boole
   return true;
 }
 
+/**
+ * Take back what a cut left in the database of a standby whose switch is off.
+ * Run after the look at the primary, and never on one that look found silent:
+ * a hung server lets the ask wait out the command's whole time, and that time
+ * is the failover's.
+ */
+export async function releaseLeftSynchronous(db: DB, standbyId: number, hands: SyncHands, log: (line: string) => void): Promise<void> {
+  if (watches.get(standbyId)?.since != null) return;
+  const s = await load(db, standbyId);
+  if (s.status !== 'ready' || s.synchronous) return;
+  await keepSynchronous(hands, await loadDatabase(db, s.databaseId), false, log);
+}
+
 // ── the automatic failover: the waits, and the watch of a primary ──────────
 
 /** How long a primary must be gone (its container not running, gone, or restarting again and again) before an armed standby takes over, until an admin sets another wait. */

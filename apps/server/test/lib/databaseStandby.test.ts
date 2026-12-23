@@ -1006,6 +1006,19 @@ describe('the automatic failover', () => {
     expect(actions().slice(-1)).toEqual(['database.standby_auto_failover']);
   });
 
+  it('a primary the watch finds silent is not asked for a setting left behind: a hung server would use up the failover\'s time', async () => {
+    const { deps, w } = world();
+    const { d } = await armed(deps);
+    const asked = vi.spyOn(deps, 'syncState');
+    await pass(deps, w);
+    expect(asked).toHaveBeenCalledTimes(1);
+    w.answers = false;
+    await pass(deps, w);
+    await pass(deps, w);
+    expect(await plan(d, deps)).not.toBeNull();
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+
   it('a primary whose container was stopped is started again by the panel; still gone two minutes after, the standby takes over', async () => {
     const { deps, calls, w } = world();
     const { d, standbyId } = await armed(deps);
@@ -1792,7 +1805,7 @@ describe('synchronous replication', () => {
     expect(await liveStandby(db, d.id)).toMatchObject({ streaming: false, error: 'The standby\u2019s container is not running. Remove the standby and create it again.' });
   });
 
-  it('F2041: a primary that kept the setting after it was turned off is told so by the next measure', async () => {
+  it('F2041: a primary that kept the setting after it was turned off is told so by the next pass', async () => {
     const { deps, w } = world();
     const { d } = await readyStandby(deps);
     await configureFailover(db, d, 7, { synchronous: true }, log, deps);
@@ -1806,7 +1819,7 @@ describe('synchronous replication', () => {
     for (const running of [true, false]) {
       w.sync = 'FIRST 1 (walreceiver)';
       w.standbyRunning = running;
-      await measureStandby(db, (await liveStandby(db, d.id))!, deps, log);
+      await standbyTick(db, log, deps);
       expect(w.sync).toBe('');
     }
   });

@@ -803,6 +803,18 @@ describe('the automatic failover of a standby of a Redis or Valkey database', ()
     expect(actions().slice(-1)).toEqual(['database.standby_auto_failover']);
   });
 
+  it('a database the watch finds silent is not asked for a setting left behind: a hung server would use up the failover\'s time', async () => {
+    const s = await armedWith({ silentAfterMs: 600_000 });
+    const asked = vi.spyOn(s.deps, 'syncState');
+    await pass(s);
+    expect(asked).toHaveBeenCalledTimes(1);
+    s.w.answers = false;
+    await pass(s);
+    await pass(s);
+    expect(await plan(s)).not.toBeNull();
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+
   it('a database whose container was stopped is started again by the panel; still gone two minutes after, the standby takes over by itself, and a new standby is built and armed', async () => {
     const s = await armedWith({ goneAfterMs: 120_000 });
     const first = s.w.clock + 30_000;

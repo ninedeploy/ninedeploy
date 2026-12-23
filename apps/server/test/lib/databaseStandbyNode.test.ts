@@ -527,10 +527,10 @@ describe('a standby of a database on a node', () => {
     await until(async () => expect((await standbyRow(s.id)).status).toBe('promoted'));
     await until(async () => expect((await standbyRow(s.id)).phase).toBeNull());
     // Three looks (the lag of the standby, then the primary asked and looked at), then the promotion.
-    expect(h.trace.slice(0, 18)).toEqual([
-      'facts standby', 'sql standby.replayState@standby', 'sql standby.syncState@database', 'sql standby.currentLsn@database', 'facts database',
-      'facts standby', 'sql standby.replayState@standby', 'sql standby.syncState@database', 'sql standby.currentLsn@database', 'facts database',
-      'facts standby', 'sql standby.replayState@standby', 'sql standby.syncState@database', 'sql standby.currentLsn@database', 'facts database',
+    expect(h.trace.slice(0, 15)).toEqual([
+      'facts standby', 'sql standby.replayState@standby', 'sql standby.currentLsn@database', 'facts database',
+      'facts standby', 'sql standby.replayState@standby', 'sql standby.currentLsn@database', 'facts database',
+      'facts standby', 'sql standby.replayState@standby', 'sql standby.currentLsn@database', 'facts database',
       'sql standby.replayState@standby', 'facts database', `stop ${PRIMARY}`,
     ]);
     expect(await standbyRow(s.id)).toMatchObject({ status: 'promoted', failoverReason: 'The primary did not answer: its container is restarting.', previousVolume: DATA });

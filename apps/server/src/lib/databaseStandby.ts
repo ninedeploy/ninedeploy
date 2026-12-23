@@ -100,7 +100,7 @@ import { conflict, type HttpError } from './errors.js';
 import { createLogger } from './log.js';
 import type { DatabaseStandbyInfo } from '@ninedeploy/schemas';
 // The engine-neutral part of a standby's journal (a leaf: this journal and the one of a Redis or Valkey standby share it without loading each other).
-import { asRefusal, attachedSlugs, DAY_MS, type FailoverPatch, type FailoverPlan, type FailoverSettings, failoverPlan, failoverSettings, lookAtPrimary, resetWatch, resetWatches, type KeptVolume, keptVolume, keepSynchronous, LIVE_STATUSES, liveStandby, load, loadDatabase, message, newestKeptPromotion, newestPromotion, newestStandby, refuse, refusalOf, set, standbyInfo, standbyRefusal, type SyncHands } from './standbyJournal.js';
+import { asRefusal, attachedSlugs, DAY_MS, type FailoverPatch, type FailoverPlan, type FailoverSettings, failoverPlan, failoverSettings, lookAtPrimary, releaseLeftSynchronous, resetWatch, resetWatches, type KeptVolume, keptVolume, keepSynchronous, LIVE_STATUSES, liveStandby, load, loadDatabase, message, newestKeptPromotion, newestPromotion, newestStandby, refuse, refusalOf, set, standbyInfo, standbyRefusal, type SyncHands } from './standbyJournal.js';
 import { assertNoRunningUpgrade } from './databaseUpgrade.js';
 import { isReplicaEngine } from '../engine/redisStandby.js';
 import {
@@ -698,7 +698,7 @@ export async function measureStandby(db: DB, s: DatabaseStandby, deps?: StandbyD
   if (!facts || facts.status !== 'running') {
     if (s.error !== STANDBY_DOWN) await set(db, s.id, { error: STANDBY_DOWN, lagBytes: null, streaming: false });
     // A standby that is down streams nothing: the primary's commits must not wait for it (synchronous replication).
-    await keepSynchronous(hands, d, false, log);
+    if (s.synchronous) await keepSynchronous(hands, d, false, log);
     return;
   }
   const lag = await lagOf(d, s, hands);
@@ -706,8 +706,8 @@ export async function measureStandby(db: DB, s: DatabaseStandby, deps?: StandbyD
   // Only a command without `primary_conninfo` is looked at because a standby that streams and fell back to the archive catches up by itself (measured).
   if (!facts.streaming) await startStreamingIfPossible(d, s, hands, log);
   // Synchronous replication: the primary's commits wait for this standby while it streams, and for none while it does not (asked what it holds, and told only when it differs).
-  // The row is read again: the switch may have been turned since this pass read it. One turned off is told as well, whatever a cut left in the database.
-  await keepSynchronous(hands, d, lag.streaming && (await load(db, s.id)).synchronous, log);
+  // The row is read again: the switch may have been turned since this pass read it. One that is off is asked after the look at the primary (releaseLeftSynchronous).
+  if (s.synchronous) await keepSynchronous(hands, d, lag.streaming && (await load(db, s.id)).synchronous, log);
 }
 
 /** Remove a standby that is ready: its container and its volume. The archive's base backup stays. */
@@ -1220,6 +1220,7 @@ export async function standbyTick(db: DB, log: (line: string) => void, deps?: St
     if (s.status === 'ready') {
       await measureStandby(db, s, await hands(), log).catch((err: unknown) => warn(s.id, 'could not measure a standby', err));
       if (s.autoFailover) await watchForFailover(db, s, log, await hands()).catch((err: unknown) => warn(s.id, 'automatic failover: the look at the primary failed', err));
+      await releaseLeftSynchronous(db, s.id, await hands(), log).catch((err: unknown) => warn(s.id, 'could not take back a synchronous setting', err));
     } else if (s.status === 'promoted') {
       await resumeSettle(db, s, log, deps).catch((err: unknown) => warn(s.id, 'could not take up a promotion again', err));
     } else if (s.status === 'promoting') {
