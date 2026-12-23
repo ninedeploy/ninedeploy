@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The Networks page no longer deletes a project's private network (`nd-proj-…`) or a Compose stack's network (`ndcmp-…`). Docker let such a network go while only stopped containers needed it, and those could not start again. Both are now marked **managed**; the Doctor still offers to remove one that nothing uses any more, and you can still attach a container of your own.
+- A Compose stack's container can no longer be detached from the stack's own network on the Networks page, which cut the stack's services off from each other.
 
 ## [0.24.2] - 2026-12-23
 

@@ -7,6 +7,7 @@ import { run } from '../lib/exec.js';
 import { agentOp } from '../lib/agentClient.js';
 import { listUserNetworks, networkMembers } from '../lib/inventory.js';
 import { audit } from '../lib/audit.js';
+import { composeProject } from '../lib/composeVolumes.js';
 import { badRequest, conflict } from '../lib/errors.js';
 import {
   ManagedNamespaceError,
@@ -93,6 +94,33 @@ async function guardManagedRuntime(db: DB, input: z.infer<typeof attachBody>): P
       `Container '${input.container}' is managed by NineDeploy and cannot be attached/detached from user networks.`,
     );
   }
+}
+
+/**
+ * A compose stack's container stays on the stack's own networks
+ * (`ndcmp-<slug>_<network>`): off them the stack's services lose each other,
+ * and the proxy loses the stack. It may leave any other network. The stack is
+ * the one that records the container (a pinned `container_name:`), else the
+ * longest slug its name carries, since `ndcmp-shop-x-db-1` can be read as
+ * `shop` or `shop-x`.
+ */
+async function guardComposeDetach(db: DB, input: z.infer<typeof attachBody>): Promise<void> {
+  if (!input.network.startsWith('ndcmp-')) return;
+  const serverId = input.serverId ?? null;
+  const rows = await db.query.services.findMany({
+    columns: { slug: true, runtimeId: true },
+    where: and(eq(services.type, 'compose'), serverId === null ? isNull(services.serverId) : eq(services.serverId, serverId)),
+  });
+  const owner = rows.find((row) => row.runtimeId === input.container)
+    ?? rows
+      .filter((row) => input.container.startsWith(`${composeProject(row.slug)}-`))
+      .sort((a, b) => b.slug.length - a.slug.length)[0];
+  if (!owner || !input.network.startsWith(`${composeProject(owner.slug)}_`)) return;
+  throw new ManagedNamespaceError(
+    'container',
+    input.container,
+    `Container '${input.container}' belongs to the Compose stack '${owner.slug}' and cannot leave the stack's own network.`,
+  );
 }
 
 /** Map a ManagedNamespaceError to a 409 — other errors pass through. */
@@ -224,6 +252,7 @@ export const networkRoutes: FastifyPluginAsync = async (app) => {
     const input = attachBody.parse(req.body);
     try {
       guardManaged(input.network, input.container);
+      await guardComposeDetach(app.db, input);
       await guardManagedRuntime(app.db, input);
       if (input.serverId != null) {
         await agentOr400(agentOp(app.db, input.serverId, 'docker.networkDisconnect', {

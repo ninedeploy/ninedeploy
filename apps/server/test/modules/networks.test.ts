@@ -296,6 +296,41 @@ describe('networks module', () => {
     }
   });
 
+  describe("a compose stack's own containers", () => {
+    const stacks = [
+      { slug: 'shop', type: 'compose', runtimeId: 'pinned-web', runtimeReplicas: 1 },
+      { slug: 'shop-x', type: 'compose', runtimeId: null, runtimeReplicas: 1 },
+    ];
+    const detach = async (network: string, container: string, serverId?: number) => {
+      const a = await app(createFakeDb({ findMany: { services: () => stacks } }));
+      await a.register(networkRoutes);
+      execMocks.run.mockClear();
+      agentMocks.agentOp.mockClear();
+      return a.inject({ method: 'POST', url: '/detach', headers: asUser(), payload: { network, container, serverId } });
+    };
+
+    it.each([
+      ['a sibling, by the name compose gives it', 'ndcmp-shop_default', 'ndcmp-shop-db-1', undefined],
+      ['the main container under a pinned name', 'ndcmp-shop_back', 'pinned-web', undefined],
+      ['a stack on a node', 'ndcmp-shop_default', 'ndcmp-shop-db-1', 3],
+    ])("never leave the stack's network: %s", async (_what, network, container, serverId) => {
+      const res = await detach(network, container, serverId);
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error.message).toMatch(/belongs to the Compose stack 'shop'/);
+      expect(execMocks.run).not.toHaveBeenCalled();
+      expect(agentMocks.agentOp).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a network of the operator', 'mesh', 'ndcmp-shop-db-1'],
+      ["another stack's network, although the slugs share a prefix", 'ndcmp-shop_default', 'ndcmp-shop-x-db-1'],
+      ['the network of a stack that is gone', 'ndcmp-old_default', 'ndcmp-old-db-1'],
+    ])('leave %s', async (_what, network, container) => {
+      expect((await detach(network, container)).statusCode).toBe(200);
+      expect(execMocks.run).toHaveBeenCalledWith('docker', ['network', 'disconnect', network, container], expect.anything(), expect.anything());
+    });
+  });
+
   it('rejects deletion of the managed ninedeploy network on the remote (agent) path', async () => {
     const a = await app();
     await a.register(networkRoutes);
