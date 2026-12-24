@@ -1277,8 +1277,19 @@ describe('Settings', () => {
     off.unmount();
     mockOf(api.auth.twoFactor.recoveryCodes.status).mockResolvedValueOnce({ totpEnabled: true, remaining: 7 } as never);
     renderWithProviders(<Settings />);
-    expect(await screen.findByRole('button', { name: 'Set it up on another device' })).toBeInTheDocument();
+    const replace = await screen.findByRole('button', { name: 'Replace the authenticator app' });
     expect(screen.getByRole('button', { name: 'Disable 2FA' })).toBeInTheDocument();
+    // The server turns the old enrolment off as soon as a new one starts: said before and during.
+    mockOf(api.auth.twoFactor.recoveryCodes.status).mockResolvedValue({ totpEnabled: false, remaining: 0 } as never);
+    mockOf(api.auth.twoFactor.setup).mockResolvedValueOnce({ secret: 'NEWSECRET', otpauthUri: 'otpauth://totp/x?secret=NEWSECRET' } as never);
+    fireEvent.click(replace);
+    expect(screen.getByRole('alert')).toHaveTextContent('two-factor sign-in is off until you confirm a code');
+    fireEvent.change(await screen.findByPlaceholderText('Password'), { target: { value: PW } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByText('Two-factor sign-in is off now. Finish this step to turn it on again.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel setup' }));
+    expect(await screen.findByRole('button', { name: 'Set up 2FA' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Disable 2FA' })).not.toBeInTheDocument();
   });
 
   it('cancels the 2FA password form and ignores an empty password submit', async () => {

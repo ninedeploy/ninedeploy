@@ -358,6 +358,7 @@ export function TwoFactorCard() {
   // 0.16.3: recovery codes are shown once — right after enabling or regenerating.
   const [shownCodes, setShownCodes] = useState<string[] | null>(null);
   const qc = useQueryClient();
+  const [replacing, setReplacing] = useState(false);
   // The same read as the recovery codes'. While it is unknown (an older panel) both ways stay open.
   const isOn = useQuery({ queryKey: ['2fa-recovery'], queryFn: () => api.auth.twoFactor.recoveryCodes.status(), retry: false }).data?.totpEnabled;
 
@@ -371,6 +372,10 @@ export function TwoFactorCard() {
       setStepPassword(setupPassword);
       setSetupPassword('');
       setShowSetupPassword(false);
+      // The server has just turned an earlier enrolment off, with its recovery codes.
+      setReplacing(isOn === true);
+      void qc.invalidateQueries({ queryKey: ['2fa-recovery'] });
+      void qc.invalidateQueries({ queryKey: ['2fa-requirement'] });
     },
     onError: () => toast(showSetupPassword ? t('Could not start 2FA setup — check your password') : t('Could not start 2FA setup'), 'error'),
   });
@@ -431,7 +436,7 @@ export function TwoFactorCard() {
         {!setup && !showDisable && !showSetupPassword && (
           <div className="flex gap-2">
             <Button size="sm" variant={isOn ? 'secondary' : 'primary'} onClick={() => setShowSetupPassword(true)} disabled={doSetup.isPending}>
-              {doSetup.isPending ? t('Generating…') : isOn ? t('Set it up on another device') : t('Set up 2FA')}
+              {doSetup.isPending ? t('Generating…') : isOn ? t('Replace the authenticator app') : t('Set up 2FA')}
             </Button>
             {isOn !== false && (
               <Button size="sm" variant="secondary" onClick={() => setShowDisable(true)}>
@@ -441,6 +446,11 @@ export function TwoFactorCard() {
           </div>
         )}
 
+        {showSetupPassword && !setup && isOn && (
+          <p role="alert" className="mb-3 max-w-md text-xs text-amber-300">
+            {t('When you continue, two-factor sign-in is off until you confirm a code from the new app. The old app and your recovery codes stop working at once.')}
+          </p>
+        )}
         {showSetupPassword && !setup && (
           <form
             onSubmit={(e) => {
@@ -471,6 +481,9 @@ export function TwoFactorCard() {
 
         {setup && (
           <div className="max-w-md space-y-4 rounded-2xl border border-amber-500/30 bg-amber-500/[0.04] p-5">
+            {replacing && (
+              <p role="alert" className="text-xs font-medium text-amber-300">{t('Two-factor sign-in is off now. Finish this step to turn it on again.')}</p>
+            )}
             <div>
               <p className="text-sm font-semibold text-amber-200 flex items-center gap-1.5">
                 <QrCode size={16} /> {t('Scan QR Code with Authenticator')}
