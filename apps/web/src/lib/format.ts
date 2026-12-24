@@ -45,17 +45,23 @@ export function formatBytes(bytes: number): string {
   return unit === 0 ? `${Math.round(v)} B` : `${v.toFixed(1)} ${BYTE_UNITS[unit]}`;
 }
 
-/**
- * Fixed-locale timestamp for tables/detail pages. A pinned locale keeps the
- * UI deterministic across browsers instead of following the visitor's OS.
- */
-export function formatDateTime(iso: string | number | Date): string {
-  return new Date(iso).toLocaleString('en-GB', {
-    year: 'numeric',
-    month: 'short',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
+/** The interface's own language, not the browser's: a Turkish panel says "24 Ara 2026", an English one "24 Dec 2026". */
+const place = () => (typeof document !== 'undefined' && document.documentElement.lang === 'tr' ? 'tr-TR' : 'en-GB');
+type Moment = string | number | Date;
+
+export function formatDate(at: Moment): string {
+  return new Date(at).toLocaleDateString(place(), { year: 'numeric', month: 'short', day: '2-digit' });
+}
+
+/** A time of day, on a 24-hour clock. */
+export function formatTime(at: Moment): string {
+  return new Date(at).toLocaleTimeString(place(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+/** Date and time; `seconds` where two entries of one minute must stay apart. */
+export function formatDateTime(at: Moment, seconds = false): string {
+  return new Date(at).toLocaleString(place(), {
+    year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', ...(seconds ? { second: '2-digit' } : {}),
   });
 }
 

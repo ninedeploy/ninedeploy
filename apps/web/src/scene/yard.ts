@@ -1,3 +1,4 @@
+import { drawsInSoftware, watchPace } from './pace.js';
 import {
   ACESFilmicToneMapping, BoxGeometry, type BufferGeometry, Color, CylinderGeometry, DirectionalLight, Group, HemisphereLight, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial,
   MeshStandardMaterial, OrthographicCamera, PointLight, Quaternion, Scene, SphereGeometry, Vector3, WebGLRenderer,
@@ -64,7 +65,15 @@ export interface Yard {
 /** Throws where WebGL is not available. */
 export function createYard({ canvas, colors: initial, still, onPlace }: YardOptions): Yard {
   const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' });
-  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  const gl = renderer.getContext();
+  const named = gl.getExtension('WEBGL_debug_renderer_info');
+  const software = drawsInSoftware(String(gl.getParameter(named ? named.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
+  // Calm: nothing moves by itself, and a picture is drawn only when it changed.
+  // By the person's choice, without a graphics card, or once frames come late:
+  // the animation then took the time the page's own clicks need.
+  let calm = still || software;
+  const fallsBehind = watchPace();
+  renderer.setPixelRatio(software ? 1 : Math.min(2, window.devicePixelRatio || 1));
   renderer.shadowMap.enabled = true;
   renderer.toneMapping = ACESFilmicToneMapping;
 
@@ -74,7 +83,7 @@ export function createYard({ canvas, colors: initial, still, onPlace }: YardOpti
   const sun = new DirectionalLight(0xffffff, 2.6);
   sun.position.set(-11, 15, 7);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.setScalar(software ? 512 : 2048);
   sun.shadow.bias = -0.0008;
   sun.shadow.normalBias = 0.03;
   scene.add(sky, sun, sun.target);
@@ -255,9 +264,9 @@ export function createYard({ canvas, colors: initial, still, onPlace }: YardOpti
     nodes.forEach((node, i) => {
       const s = spots.get(node.key)!;
       // A deploy the page knows no progress of: the crane works in a slow loop.
-      const goal = node.lift ?? (node.state === 'busy' ? (still ? 0.35 : 0.3 + 0.22 * Math.sin(now / 900 + i)) : 0);
+      const goal = node.lift ?? (node.state === 'busy' ? (calm ? 0.35 : 0.3 + 0.22 * Math.sin(now / 900 + i)) : 0);
       const held = lifts.get(node.key) ?? goal;
-      const next = still || Math.abs(goal - held) < 0.002 ? goal : held + (goal - held) * 0.12;
+      const next = calm || Math.abs(goal - held) < 0.002 ? goal : held + (goal - held) * 0.12;
       if (next !== goal) moving = true;
       lifts.set(node.key, next);
       const lift = next * CRANE_HEIGHT;
@@ -270,7 +279,7 @@ export function createYard({ canvas, colors: initial, still, onPlace }: YardOpti
         }
       }
       const top = topOf(node) + lift;
-      const beat = node.state === 'bad' && !still ? 1.35 + 0.55 * Math.sin(now / 260) : 1;
+      const beat = node.state === 'bad' && !calm ? 1.35 + 0.55 * Math.sin(now / 260) : 1;
       put(lamps!, i, s.x + (node.kind === 'database' ? 0 : BOX.w / 2 - 0.25), top + 0.1, s.z + (node.kind === 'database' ? 0 : BOX.d / 2 - 0.2), none, beat, beat, beat);
       for (const [cx, cz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
         // Among other stacks the crane is only hinted at; a launch shows it to the top.
@@ -280,7 +289,7 @@ export function createYard({ canvas, colors: initial, still, onPlace }: YardOpti
     });
     routes.forEach((route, r) => {
       for (let k = 0; k < 2; k++) {
-        const t = still ? 0.35 + k * 0.4 : ((now / 1000) * (2.1 / route.length) + k / 2 + r * 0.37) % 1;
+        const t = calm ? 0.35 + k * 0.4 : ((now / 1000) * (2.1 / route.length) + k / 2 + r * 0.37) % 1;
         const spot = pointOn(route.path, t);
         put(packets!, r * 2 + k, spot.x, 0.09, spot.z, spot.alongX ? none : quarter);
       }
@@ -340,33 +349,41 @@ export function createYard({ canvas, colors: initial, still, onPlace }: YardOpti
   let gone = false;
   const draw = (now: number) => {
     const settled = !pose(now);
-    lean = still ? leanGoal : { x: lean.x + (leanGoal.x - lean.x) * 0.08, y: lean.y + (leanGoal.y - lean.y) * 0.08 };
+    lean = calm ? leanGoal : { x: lean.x + (leanGoal.x - lean.x) * 0.08, y: lean.y + (leanGoal.y - lean.y) * 0.08 };
     frameCamera();
     renderer.render(scene, camera);
     place();
     return settled;
   };
+  let ticked = 0;
   const tick = (now: number) => {
     frame = 0;
-    if (gone || document.hidden || !onScreen) return;
+    if (gone || document.hidden || !onScreen) { ticked = 0; return; }
+    if (calm) { draw(0); return; }
+    if (ticked && fallsBehind(now - ticked)) {
+      calm = true;
+      leanGoal = { x: 0, y: 0 };
+      draw(0);
+      return;
+    }
+    ticked = now;
     if (now - last >= FRAME_MS - 2) {
       last = now;
       draw(now);
     }
     if (now < awakeUntil) frame = requestAnimationFrame(tick);
+    else ticked = 0;
   };
   const wake = () => {
     if (gone) return;
-    if (still) {
-      draw(0);
-      return;
-    }
     awakeUntil = performance.now() + REST_AFTER_MS;
     if (!frame) frame = requestAnimationFrame(tick);
   };
   const onVisible = () => { if (!document.hidden) wake(); };
   document.addEventListener('visibilitychange', onVisible);
-  window.addEventListener('pointermove', wake, { passive: true });
+  // Only to keep an animation going: a calm picture has nothing new to show.
+  const onPointer = () => { if (!calm) wake(); };
+  window.addEventListener('pointermove', onPointer, { passive: true });
   const watcher = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(([entry]) => {
     onScreen = entry?.isIntersecting ?? true;
     if (onScreen) wake();
@@ -403,6 +420,7 @@ export function createYard({ canvas, colors: initial, still, onPlace }: YardOpti
     },
     resize,
     point(where) {
+      if (calm) return;
       leanGoal = where ?? { x: 0, y: 0 };
       wake();
     },
@@ -416,7 +434,7 @@ export function createYard({ canvas, colors: initial, still, onPlace }: YardOpti
       gone = true;
       cancelAnimationFrame(frame);
       document.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener('pointermove', wake);
+      window.removeEventListener('pointermove', onPointer);
       watcher?.disconnect();
       for (const item of [boxGeometry, drumGeometry, lampGeometry, packetGeometry, slabGeometry, cableGeometry, steel, glow, paint, gateSteel, beacon, concrete]) item.dispose();
       for (const child of built.children) if (child instanceof InstancedMesh) child.dispose(); else if (child instanceof Mesh) child.geometry.dispose();

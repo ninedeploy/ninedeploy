@@ -1,14 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
   Check,
-  Compass,
   Copy,
   Database,
   Download,
-  ExternalLink,
   Eye,
   EyeOff,
   HardDrive,
@@ -25,7 +23,6 @@ import {
 } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import type { BackupDrillEntry, DatabaseDetail as IDatabaseDetail } from '@ninedeploy/sdk';
-import { DATABASE_STUDIO_ENGINES } from '@ninedeploy/schemas';
 import { api, authedFetch } from '../lib/api.js';
 import { apiUrl } from '../lib/apiUrl.js';
 import { useToast } from '../components/Toast.js';
@@ -41,11 +38,17 @@ import {
   Skeleton,
   StatusBadge,
   Tabs,
-  cn,
 } from '../components/ui.js';
 import { PluginSlot } from '../components/PluginSlot.js';
 import { downloadBlob, formatBytes, formatDateTime, formatDuration, parseLimit, truncated, useCopy } from '../lib/format.js';
 import { ContainerFileBrowser } from '../components/ContainerFileBrowser.js';
+import { CardFold } from '../components/CardFold.js';
+import { usePanelLayout } from '../lib/layout.js';
+import { DatabaseHeader } from './database/DatabaseHeader.js';
+import { DatabaseOverview } from './database/DatabaseOverview.js';
+import { StudioCard } from './database/StudioCard.js';
+import { useBackupFeaturesOn } from './database/backupFeatures.js';
+import { useDatabaseLive } from './database/useDatabaseLive.js';
 import { DatabaseTopologyTab } from './database/DatabaseTopologyTab.js';
 import { BackupScheduleCard } from './database/BackupScheduleCard.js';
 import { BackupReplicasCard } from './database/BackupReplicasCard.js';
@@ -64,6 +67,7 @@ import { isNodeDatabase, NodeDatabaseBadge } from '../components/NodeDatabaseBad
 import { ManifestTab } from './service/ManifestTab.js';
 import { TerminalPanel } from '../components/terminal/TerminalPanel.js';
 import { useAuth } from '../lib/auth.js';
+import { ENGINE_LABEL } from '../lib/engines.js';
 import { databaseAddress } from '../lib/databaseAddress.js';
 import { fill, msg, useT } from '../lib/i18n.js';
 
@@ -78,20 +82,6 @@ function restoreDuration(details: Record<string, unknown> | null | undefined): s
   if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return null;
   return ms < 1000 ? `${Math.round(ms)} ms` : formatDuration(ms / 1000);
 }
-
-const ENGINE_LABEL: Record<string, string> = {
-  postgres: 'PostgreSQL',
-  mysql: 'MySQL',
-  mariadb: 'MariaDB',
-  redis: 'Redis',
-  valkey: 'Valkey',
-  keydb: 'KeyDB',
-  dragonfly: 'Dragonfly',
-  mongo: 'MongoDB',
-  clickhouse: 'ClickHouse',
-  meilisearch: 'Meilisearch',
-  rabbitmq: 'RabbitMQ',
-};
 
 const DB_TAB_LABELS: Array<{ id: string; label: string }> = [
   { id: 'overview', label: msg('Overview') },
@@ -115,6 +105,7 @@ export function DatabaseDetail() {
   const { toast } = useToast();
   // 0.15: shells (and the engine client) into the database container, operators only.
   const isOperator = useAuth().user?.isOperator === true;
+  const { isCompact } = usePanelLayout();
   const [shell, setShell] = useState<'shell' | 'client' | null>(null);
   // r343: the tab is OWNED by `?tab=` (as on the service page), so deep links
   // like /databases/7?tab=backups land on that tab and the help drawer —
@@ -235,10 +226,34 @@ export function DatabaseDetail() {
   const db = dbQuery.data;
   const isRunning = db.status === 'running';
   const address = databaseAddress(db);
+  const studio = (
+    <StudioCard
+      db={db}
+      onStart={() => startStudioMutation.mutate()}
+      onStop={() => stopStudioMutation.mutate()}
+      studioUrl={studioUrl}
+      pending={startStudioMutation.isPending || stopStudioMutation.isPending}
+    />
+  );
 
   return (
     <div className="space-y-6">
-      {/* Header */}
+      {isCompact ? (
+        <DatabaseHeader
+          db={db}
+          engine={ENGINE_LABEL[db.engine] ?? db.engine}
+          actions={{
+            backup: () => backupMutation.mutate(),
+            backingUp: backupMutation.isPending,
+            start: () => startMutation.mutate(),
+            restart: () => restartMutation.mutate(),
+            stop: () => stopMutation.mutate(),
+            shell: isOperator ? () => setShell('shell') : undefined,
+            client: isOperator && CLIENT_ENGINES.has(db.engine) ? () => setShell('client') : undefined,
+            moving: startMutation.isPending || stopMutation.isPending || restartMutation.isPending,
+          }}
+        />
+      ) : (
       <div>
         <Link
           to="/databases"
@@ -324,6 +339,7 @@ export function DatabaseDetail() {
           </div>
         </div>
       </div>
+      )}
 
       {shell && (
         <TerminalPanel
@@ -343,13 +359,7 @@ export function DatabaseDetail() {
 
       {/* Tab Panels */}
       {activeTab === 'overview' && (
-        <OverviewPanel
-          db={db}
-          onStartStudio={() => startStudioMutation.mutate()}
-          onStopStudio={() => stopStudioMutation.mutate()}
-          studioUrl={studioUrl}
-          isStudioPending={startStudioMutation.isPending || stopStudioMutation.isPending}
-        />
+        isCompact ? <DatabaseOverview key={db.id} db={db} studio={studio} /> : <OverviewPanel db={db} studio={studio} />
       )}
       {activeTab === 'topology' && <DatabaseTopologyTab db={db} />}
       {activeTab === 'manifest' && (
@@ -367,17 +377,16 @@ export function DatabaseDetail() {
         </div>
       )}
       {activeTab === 'backups' && (
-        <div className="space-y-4">
-          <BackupScheduleCard dbId={db.id} />
-          <BackupReplicasCard dbId={db.id} />
-          <PitrCard db={db} />
-          <RemotePitrCard db={db} />
-          <StandbyCard db={db} />
-          <section id={IMPORT_DUMP_ANCHOR} ref={importSection} tabIndex={-1} aria-label={t('Import a dump')}>
-            <ImportCard key={db.id} db={db} />
-          </section>
-          <BackupsPanel dbId={db.id} dbName={db.name} engine={db.engine} />
-        </div>
+        <BackupsTab
+          key={db.id}
+          db={db}
+          compact={isCompact}
+          importCard={(
+            <section id={IMPORT_DUMP_ANCHOR} ref={importSection} tabIndex={-1} aria-label={t('Import a dump')}>
+              <ImportCard key={db.id} db={db} />
+            </section>
+          )}
+        />
       )}
       {activeTab === 'logs' && <LogsPanel dbId={db.id} isRunning={isRunning} />}
       {activeTab === 'settings' && <SettingsPanel db={db} onDeleted={() => navigate('/databases')} />}
@@ -387,19 +396,7 @@ export function DatabaseDetail() {
 }
 
 // ── Overview Tab ─────────────────────────────────────────────────────────────
-function OverviewPanel({
-  db,
-  onStartStudio,
-  onStopStudio,
-  studioUrl,
-  isStudioPending,
-}: {
-  db: IDatabaseDetail;
-  onStartStudio: () => void;
-  onStopStudio: () => void;
-  studioUrl: string | null;
-  isStudioPending: boolean;
-}) {
+function OverviewPanel({ db, studio }: { db: IDatabaseDetail; studio: ReactNode }) {
   const t = useT();
   const { copied, copy } = useCopy();
   const [showPassword, setShowPassword] = useState(false);
@@ -409,25 +406,11 @@ function OverviewPanel({
     queryFn: () => api.databases.credentials(db.id),
   });
 
-  // Live container stats for THIS database (polls only while the tab is open).
-  const liveStats = useQuery({
-    queryKey: ['database-live-stats', db.id, db.serverId],
-    queryFn: () => api.stats.snapshot({ databaseId: db.id }),
-    enabled: db.status === 'running',
-    refetchInterval: 3000,
-  });
-  const resource = liveStats.data?.resource;
-  const live = !liveStats.isError && resource?.state === 'live' && resource.id === db.id && resource.serverId === (db.serverId ?? null)
-    ? liveStats.data?.containers.find((c) => c.kind === 'database' && c.refId === db.id) : undefined;
-  const metricsMessage = liveStats.isError ? t('Live metrics could not be loaded. Retry the snapshot.')
-    : liveStats.isLoading || resource?.state === 'pending' ? t('Waiting for the first resource sample…')
-    : resource?.state === 'stale' ? t('The last resource sample is out of date. Waiting for a fresh sample…')
-    : t('Live metrics are unavailable. Waiting for the next collection.');
+  const { stats: liveStats, resource, live, message: metricsMessage } = useDatabaseLive(db);
 
   const creds = credsQuery.data;
   const isRunning = db.status === 'running';
   const address = databaseAddress(db);
-  const studioPort = db.webGuiPort || (18000 + (db.id % 1000));
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -561,91 +544,7 @@ function OverviewPanel({
           </Card>
         )}
 
-        {/* The installed Studio images support these SQL/KV engines. */}
-        {!(DATABASE_STUDIO_ENGINES as readonly string[]).includes(db.engine) ? (
-          <Card className="p-5 space-y-2">
-            <h2 className="text-sm font-semibold text-slate-400">{t('Database Web Studio')}</h2>
-            <p className="text-xs text-slate-400">{t('Web Studio supports PostgreSQL, MySQL, MariaDB and Redis-compatible engines.')}</p>
-          </Card>
-        ) : (
-        <Card className="p-5 space-y-4">
-<div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Compass size={16} className="text-amber-400" />
-              <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">{t('Database Web Studio')}</h2>
-            </div>
-            <span
-              className={cn(
-                'rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset',
-                db.webGuiEnabled
-                  ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/20'
-                  : 'bg-slate-500/15 text-slate-400 ring-slate-500/20',
-              )}
-            >
-              {db.nodeStudioState === 'preparing' ? t('Preparation pending') : db.nodeStudioState === 'cleanup_pending' ? t('Cleanup pending') : db.webGuiEnabled ? (isNodeDatabase(db) ? t('Running on node #{id}', { id: db.serverId ?? '' }) : t('Running on :{port}', { port: studioPort })) : t('Inactive')}
-            </span>
-          </div>
-
-          <p className="text-xs text-slate-400 leading-relaxed">
-            {t('One-click visual database browser (Adminer for SQL / Redis Commander for KV). Inspect tables, execute queries, and view records without leaving your browser.')}
-          </p>
-          {isNodeDatabase(db) && <p className="text-xs text-slate-500">{t('Runs on node #{node}. Access uses the panel address; no host port is published.', { node: `${db.serverId}${db.serverName ? ` · ${db.serverName}` : ''}` })}</p>}
-          {/* r560: why it is a tab and not an embedded window. */}
-          <p className="text-xs text-slate-500 leading-relaxed">
-            {t('The studio opens in its own browser tab, isolated from the panel. Its session is tied to your login — signing out, or losing operator access, ends it.')}
-          </p>
-
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            {db.webGuiEnabled ? (
-              <>
-                {/* r340: the studio port is loopback-bound — the only way in is the
-                    panel's /studio-proxy/, gated by a cookie that the start
-                    route mints. Opening therefore re-runs start (idempotent
-                    while running) so the cookie is fresh in THIS browser. */}
-                <button
-                  type="button"
-                  onClick={onStartStudio}
-                  disabled={isStudioPending}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-500 disabled:opacity-50"
-                >
-                  <ExternalLink size={13} />
-                  {t('Open studio')}
-                </button>
-
-              </>
-            ) : (
-              <Button
-                size="sm"
-                onClick={onStartStudio}
-                disabled={isStudioPending || !isRunning}
-              >
-                <Play size={13} className="fill-current text-emerald-400" />
-                {isStudioPending ? t('Preparing Studio…') : t('Launch Web Studio')}
-              </Button>
-            )}
-            {(db.webGuiEnabled || db.nodeStudioState != null) && (
-              <Button variant="secondary" size="sm" onClick={onStopStudio} disabled={isStudioPending}>{t('Stop Studio')}</Button>
-            )}
-          </div>
-          {studioUrl && (
-            <p className="text-xs text-slate-400">
-              {fill(t("Tab didn't open? {link}"), {
-                link: (
-                  <a
-                    href={studioUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-indigo-400 hover:text-indigo-300"
-                  >
-                    {t('Open the studio in a new tab')} <ExternalLink size={12} />
-                  </a>
-                ),
-              })}
-            </p>
-          )}
-        </Card>
-        )}
-
+        {studio}
       </div>
 
       {/* Linked services */}
@@ -724,6 +623,37 @@ function OverviewPanel({
           </dl>
         </Card>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Compact puts the backups themselves first, and folds what few databases use:
+ * copies elsewhere, recovery to a moment, a standby. One that is on, or whose
+ * state could not be read, never folds.
+ */
+function BackupsTab({ db, compact, importCard }: { db: IDatabaseDetail; compact: boolean; importCard: ReactNode }) {
+  const t = useT();
+  const on = useBackupFeaturesOn(db.id);
+  const cards = [
+    { id: 'replicas', card: <BackupReplicasCard key="replicas" dbId={db.id} /> },
+    { id: 'pitr', card: <PitrCard key="pitr" db={db} /> },
+    { id: 'remote-pitr', card: <RemotePitrCard key="remote-pitr" db={db} /> },
+    { id: 'standby', card: <StandbyCard key="standby" db={db} /> },
+  ];
+  const snapshots = <BackupsPanel dbId={db.id} dbName={db.name} engine={db.engine} />;
+  if (!compact) {
+    return <div className="space-y-4"><BackupScheduleCard dbId={db.id} />{cards.map((c) => c.card)}{importCard}{snapshots}</div>;
+  }
+  return (
+    <div className="space-y-5">
+      {snapshots}
+      <BackupScheduleCard dbId={db.id} />
+      {cards.filter((c) => on.has(c.id)).map((c) => c.card)}
+      {importCard}
+      <CardFold id="database-more-backups" title={t('More ways to protect it')} hint={db.engine === 'postgres' ? t('Copies in other places, recovery to a chosen moment, a standby') : t('Copies in other places, a standby where the engine has one')}>
+        {cards.filter((c) => !on.has(c.id)).map((c) => c.card)}
+      </CardFold>
     </div>
   );
 }
@@ -814,8 +744,10 @@ function BackupsPanel({ dbId, dbName, engine }: { dbId: number; dbName: string; 
           />
         </CardBody>
       ) : (
-        <table className="w-full text-sm">
-          <thead>
+        /* On a narrow screen each snapshot is a block of its own: as a row, its actions were cut off by the card. */
+        <div className="overflow-x-auto">
+        <table className="w-full text-sm max-lg:block">
+          <thead className="max-lg:sr-only">
             <tr className="border-b border-white/5 text-left text-xs uppercase tracking-wide text-slate-500">
               <th className="px-5 py-3 font-medium">{t('Status')}</th>
               <th className="px-5 py-3 font-medium">{t('Size')}</th>
@@ -824,15 +756,17 @@ function BackupsPanel({ dbId, dbName, engine }: { dbId: number; dbName: string; 
               <th className="px-5 py-3 text-right">{t('Actions')}</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody className="max-lg:block">
             {dbBackups.map((b) => (
-              <tr key={b.id} className="border-b border-white/5 last:border-0 hover:bg-white/[0.02]">
-                <td className="px-5 py-3">
+              <tr key={b.id} className="max-lg:flex max-lg:flex-wrap max-lg:items-center max-lg:gap-x-4 max-lg:gap-y-3 max-lg:p-4 border-b border-white/5 last:border-0 hover:bg-white/[0.02]">
+                <td className="max-lg:p-0 px-5 py-3">
                   <StatusBadge status={b.status} />
                 </td>
-                <td className="px-5 py-3 font-mono text-xs text-slate-400">{formatBytes(b.sizeBytes)}</td>
-                <td className="px-5 py-3 text-xs text-slate-500">{formatDateTime(b.createdAt)}</td>
-                <td className="px-5 py-3">
+                <td className="max-lg:p-0 px-5 py-3 font-mono text-xs text-slate-400">{formatBytes(b.sizeBytes)}</td>
+                <td className="max-lg:p-0 px-5 py-3 text-xs text-slate-500">{formatDateTime(b.createdAt)}</td>
+                <td className="max-lg:flex max-lg:items-center max-lg:gap-1.5 max-lg:p-0 px-5 py-3">
+                  {/* The column's heading is not on a narrow screen. */}
+                  <span aria-hidden="true" className="text-xs text-slate-500 lg:hidden">{t('Last check')}:</span>
                   {latestDrill.get(b.id) ? (
                     <div className="flex items-center gap-2">
                       <StatusBadge
@@ -851,8 +785,8 @@ function BackupsPanel({ dbId, dbName, engine }: { dbId: number; dbName: string; 
                     <span className="text-xs text-slate-600">{t('never')}</span>
                   )}
                 </td>
-                <td className="px-5 py-3 text-right">
-                  <div className="flex items-center justify-end gap-1.5">
+                <td className="max-lg:w-full max-lg:p-0 px-5 py-3 text-right">
+                  <div className="flex items-center justify-end gap-1.5 max-lg:flex-wrap max-lg:justify-start">
                     <Button
                       variant="secondary"
                       size="sm"
@@ -901,6 +835,7 @@ function BackupsPanel({ dbId, dbName, engine }: { dbId: number; dbName: string; 
             ))}
           </tbody>
         </table>
+        </div>
       )}
 
       {verifyBackup !== null && (

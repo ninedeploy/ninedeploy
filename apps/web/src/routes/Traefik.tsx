@@ -12,6 +12,7 @@ import { CustomConfigCard } from './traefik/CustomConfigCard.js';
 import { TrafficAnalyticsCard } from './traefik/TrafficAnalyticsCard.js';
 import { Http3Card } from './traefik/Http3Card.js';
 import { useT } from '../lib/i18n.js';
+import { formatDate } from '../lib/format.js';
 
 export function Traefik() {
   const t = useT();
@@ -341,7 +342,7 @@ function CertificatesTab({ certificates }: { certificates: TraefikCertificate[] 
               <td className="px-5 py-3 text-slate-400">{cert.issuer}</td>
               <td className="px-5 py-3 tabular-nums">
                 {cert.expiresAt
-                  ? new Date(cert.expiresAt).toLocaleDateString()
+                  ? formatDate(cert.expiresAt)
                   : '—'}
               </td>
               <td className="px-5 py-3">

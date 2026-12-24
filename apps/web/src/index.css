@@ -679,3 +679,36 @@ html[data-theme='light'] .nd-shimmer { background-image: linear-gradient(90deg, 
 .terminal-container .xterm .xterm-viewport {
   overflow-y: auto;
 }
+
+/* ── Compact: one quiet look for every page ───────────────────────────────
+ * The pages were written with 9 to 11 px labels in capitals, glass cards and
+ * glowing buttons. Shell.tsx marks the document while Compact is on, and the
+ * rules below change those parts in one place. Classic never matches them. */
+html[data-layout='compact'] {
+  --text-xs: 0.8125rem;
+}
+html[data-layout='compact'] body .uppercase { text-transform: none; letter-spacing: normal; }
+html[data-layout='compact'] body :is(.text-\[9px\], .text-\[10px\]) { font-size: 0.75rem; }
+html[data-layout='compact'] body .text-\[11px\] { font-size: 0.8125rem; }
+/* Only a card that kept the default colours: an error or a warning card has its own. */
+/* Its blur stays: unseen on a solid ground, but it also holds a table's screen-reader labels inside the card. */
+html[data-layout='compact'] body .nd-card.bg-white\/\[0\.025\] { background-color: var(--nd-surface); box-shadow: none; }
+html[data-layout='compact'] body .nd-card.border-white\/\[0\.08\] { border-color: var(--nd-line); }
+html[data-layout='compact'] body .nd-primary { background-image: none; background-color: var(--nd-fill); color: var(--nd-on-fill); box-shadow: none; }
+/* A table wider than its card scrolls inside it; its last columns, the actions, were cut off. */
+html[data-layout='compact'] body .nd-card.overflow-hidden:has(> table) { overflow-x: auto; }
+/* `nd-stack`: on a phone each row is a block of its own, so its actions are on the screen. */
+@media (width < 40rem) {
+  html[data-layout='compact'] body table.nd-stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  html[data-layout='compact'] body table.nd-stack, html[data-layout='compact'] body table.nd-stack tbody { display: block; }
+  html[data-layout='compact'] body table.nd-stack tr { display: flex; flex-wrap: wrap; align-items: center; gap: 0.625rem 1rem; padding: 1rem; }
+  html[data-layout='compact'] body table.nd-stack td { padding: 0; text-align: left; }
+}
+/* The graphs draw nodes of a fixed size, so their labels keep theirs. */
+html[data-layout='compact'] .react-flow { --text-xs: 0.75rem; }
+html[data-layout='compact'] body .react-flow .text-\[9px\] { font-size: 9px; }
+html[data-layout='compact'] body .react-flow .text-\[10px\] { font-size: 10px; }
+html[data-layout='compact'] body .react-flow .text-\[11px\] { font-size: 11px; }
+/* A page that writes its own title instead of using PageHeader. */
+html[data-layout='compact'] main h1 { font-family: 'Bricolage Grotesque Variable', 'Onest Variable', ui-sans-serif, system-ui, sans-serif; font-weight: 700; }
+html[data-layout='compact'] body main h1:is(.text-lg, .text-xl, .text-2xl) { font-size: 1.875rem; line-height: 1.15; }

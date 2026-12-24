@@ -226,7 +226,7 @@ export const DEPLOY_TOPICS_TR: Record<string, HelpTopic> = {
         heading: 'Listeyi süzmek',
         body: [
           'Üst çubuktaki Çalışma alanı, Proje ve Etiket filtreleri listeyi daraltır. Aynı filtrede birkaç seçim yaparsanız herhangi birine uyan servisler gelir; farklı filtrelerde seçerseniz hepsine birden uyanlar gelir. Seçiminiz bu tarayıcıda hatırlanır.',
-          'Sayfada ayrıca bir arama kutusu, bir hat listesi ve çalışan, durdurulan, hatalı servisler için düğmeler vardır.',
+          'Sayfada ayrıca bir arama kutusu, bir hat listesi ve çalışan, durdurulmuş ya da hatalı servisleri seçme alanı vardır. Kompakt düzende servisin ••• düğmesi onu durdurur, başlatır ve loglarını açar.',
         ],
       },
       {

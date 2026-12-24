@@ -5,6 +5,8 @@ import { api } from '../lib/api.js';
 import { useToast } from '../components/Toast.js';
 import { Button, Card, ConfirmDialog, EmptyState, ErrorCard, Field, Input, PageHeader, Skeleton, StatusBadge } from '../components/ui.js';
 import { fill, useT } from '../lib/i18n.js';
+import { usePanelLayout } from '../lib/layout.js';
+import { CardFold } from '../components/CardFold.js';
 
 const TRAEFIK_ORIGIN = 'http://ninedeploy-traefik:80';
 
@@ -64,7 +66,7 @@ function CloudflareSetupGuide({ onCopy }: { onCopy: (label: string, value: strin
           <div>
             <p className="font-medium text-slate-100">{t('Start the connector in NineDeploy')}</p>
             <p className="mt-1 leading-relaxed text-slate-400">
-              {fill(t('Click {button} below, enter a name, paste the connector token and start it. The tunnel status should become {status} and Cloudflare should report a Healthy or Connected connector.'), {
+              {fill(t('Click {button}, enter a name, paste the connector token and start it. The tunnel status should become {status} and Cloudflare should report a Healthy or Connected connector.'), {
                 button: hl(t('New tunnel')),
                 status: <span className="text-emerald-400">running</span>,
               })}
@@ -122,6 +124,7 @@ function StepNumber({ value }: { value: number }) {
 
 export function Tunnels() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const [open, setOpen] = useState(false);
@@ -159,19 +162,17 @@ export function Tunnels() {
     onError: () => toast(t('Could not delete the tunnel'), 'error'),
   });
 
+  const add = <Button onClick={() => setOpen((v) => !v)}><Plus size={16} /> {t('New tunnel')}</Button>;
   return (
     <div>
       <PageHeader
         icon={<Cloud size={18} />}
         title={t('Tunnels')}
         subtitle={t('Cloudflare Tunnels — expose services without opening any ports.')}
+        actions={isCompact ? add : undefined}
       />
 
-      <CloudflareSetupGuide onCopy={copyValue} />
-
-      <div className="mb-5 flex justify-end">
-        <Button onClick={() => setOpen((v) => !v)}><Plus size={16} /> {t('New tunnel')}</Button>
-      </div>
+      {!isCompact && <><CloudflareSetupGuide onCopy={copyValue} /><div className="mb-5 flex justify-end">{add}</div></>}
 
       {open && (
         <Card className="mb-5 p-5 nd-fade">
@@ -219,6 +220,14 @@ export function Tunnels() {
             </tbody>
           </table>
         </Card>
+      )}
+
+      {isCompact && (
+        <div className="mt-6">
+          <CardFold id="tunnel-setup" title={t('How to set one up')} hint={t('Five steps at Cloudflare and here')}>
+            <CloudflareSetupGuide onCopy={copyValue} />
+          </CardFold>
+        </div>
       )}
 
       <ConfirmDialog

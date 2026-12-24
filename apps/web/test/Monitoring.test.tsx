@@ -557,7 +557,7 @@ describe('Monitoring', () => {
     fireEvent.click(tableBtn);
     expect(await screen.findByText('Workload')).toBeInTheDocument();
     expect(screen.getAllByText('CPU Load').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Detail').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Details').length).toBeGreaterThan(0);
 
     // Switch back to grid view
     const gridBtn = screen.getByTitle('Card Grid View');

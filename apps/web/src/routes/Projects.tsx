@@ -10,6 +10,7 @@ import { useToast } from '../components/Toast.js';
 import { Badge, Button, Card, ConfirmDialog, EmptyState, ErrorCard, Field, Input, Modal, PageHeader, Skeleton, Switch, Textarea } from '../components/ui.js';
 import { formatDateTime } from '../lib/format.js';
 import { useT } from '../lib/i18n.js';
+import { usePanelLayout } from '../lib/layout.js';
 import type { ProjectEntry } from '@ninedeploy/sdk';
 import { ProjectAccessModal } from '../components/access/ProjectAccessModal.js';
 import { EnvCard } from '../components/EnvCard.js';
@@ -26,6 +27,7 @@ import { EnvCard } from '../components/EnvCard.js';
  */
 export function Projects() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const { user } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -188,7 +190,7 @@ export function Projects() {
         </Card>
       ) : (
         <Card className="overflow-hidden">
-          <table className="w-full text-sm">
+          <table className="nd-stack w-full text-sm">
             <thead>
               <tr className="border-b border-white/5 text-left text-xs uppercase tracking-wide text-slate-500">
                 <th className="px-5 py-3 font-medium">{t('Name')}</th>
@@ -276,7 +278,7 @@ export function Projects() {
                         )}
                         {operator && (
                           <Button
-                            variant="danger"
+                            variant={isCompact ? 'ghost' : 'danger'}
                             size="sm"
                             onClick={() => setPendingDelete(p)}
                             title={t('Delete project')}

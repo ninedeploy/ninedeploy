@@ -1,6 +1,6 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createQueryClient, renderWithProviders } from './web-utils.js';
 
 const apiMock = vi.hoisted(() => ({
@@ -102,6 +102,9 @@ describe('EnvironmentTab — scheduled jobs card', () => {
     await waitFor(() => expect(apiMock.api.jobs.update).toHaveBeenCalledWith(7, 3, { enabled: false }));
 
     await user.click(screen.getByTitle('Delete job'));
+    // Asked first: a stray click used to delete it.
+    expect(apiMock.api.jobs.remove).not.toHaveBeenCalled();
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(apiMock.api.jobs.remove).toHaveBeenCalledWith(7, 3));
 
     await user.click(screen.getByTitle('Run now'));
@@ -168,5 +171,38 @@ describe('EnvironmentTab — variables inherited from projects (0.16.1)', () => 
     await screen.findByText('Scheduled jobs');
     expect(screen.queryByText('From projects')).not.toBeInTheDocument();
     expect(apiMock.api.projectEnv.list).not.toHaveBeenCalled();
+  });
+});
+
+describe('EnvironmentTab — Compact', () => {
+  beforeEach(() => localStorage.setItem('ninedeploy_layout', 'compact'));
+  afterEach(() => localStorage.removeItem('ninedeploy_layout'));
+  const fold = () => document.getElementById('service-more-environment');
+
+  it('folds what the service does not use, and opens the job form when asked', async () => {
+    const user = userEvent.setup();
+    apiMock.api.jobs.list.mockResolvedValue([JOB]);
+    renderTab();
+    await waitFor(() => expect(fold()).not.toContainElement(screen.getByText('nightly')));
+    expect(fold()).toContainElement(screen.getByText('Auto-deploy'));
+    expect(fold()).not.toBeVisible();
+    expect(screen.getByPlaceholderText('nightly-rebuild')).not.toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'New job' }));
+    expect(screen.getByPlaceholderText('nightly-rebuild')).toBeVisible();
+  });
+
+  it('keeps a new webhook where it is: its secret is shown only once', async () => {
+    const user = userEvent.setup();
+    const hook = { ...HOOK_LOCALHOST[0]!, url: 'https://panel.acme.dev/v1/hooks/abc', secret: 'only-once' };
+    apiMock.api.webhooks.create.mockImplementation(async () => {
+      apiMock.api.webhooks.list.mockResolvedValue([hook]);
+      return hook;
+    });
+    renderTab();
+    await user.click(screen.getByRole('button', { name: /^Automation/ }));
+    await screen.findByText('No webhooks. Create one and add it to GitHub/GitLab.');
+    await user.click(within(fold()!).getByRole('button', { name: 'New' }));
+    await screen.findByTitle('Remove webhook');
+    expect(screen.getByText('only-once')).toBeInTheDocument();
   });
 });

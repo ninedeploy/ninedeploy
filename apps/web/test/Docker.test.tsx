@@ -239,4 +239,35 @@ describe('DockerDashboard', () => {
     // No selection happens — the compose endpoint is not called.
     expect(apiMock.api.containers.compose).not.toHaveBeenCalled();
   });
+
+  it('lists the largest images first, whatever order Docker gives', async () => {
+    apiMock.api.system.resources.mockResolvedValue({ ...resources, images: [
+      { repo: 'small', tag: '1', size: '900kB' }, { repo: 'big', tag: '1', size: '1.2GB' }, { repo: 'odd', tag: '1', size: 'N/A' }, { repo: 'mid', tag: '1', size: '474 MB' },
+    ] } as never);
+    renderDashboard();
+    await screen.findByText('big');
+    expect([...document.querySelectorAll('li')].map((li) => li.textContent).filter((x) => /^(small|big|odd|mid)/.test(x!)).map((x) => x!.split(':')[0])).toEqual(['big', 'mid', 'small', 'odd']);
+  });
+
+  describe('Compact', () => {
+    beforeEach(() => localStorage.setItem('ninedeploy_layout', 'compact'));
+    afterEach(() => localStorage.removeItem('ninedeploy_layout'));
+
+    it('opens a container over the page and keeps the daemon events folded', async () => {
+      renderDashboard();
+      fireEvent.click(await screen.findByRole('button', { name: 'Inspect nd-web-1' }));
+      const dialog = await screen.findByRole('dialog');
+      await waitFor(() => expect(dialog).toHaveTextContent('image: node:20'));
+      expect(document.getElementById('docker-events')).not.toBeVisible();
+      expect(screen.getByRole('button', { name: /^Daemon events/ })).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    it('shows a member the containers without the inspector', async () => {
+      authState.user = { ...authState.user, isOperator: false };
+      renderDashboard();
+      expect(await screen.findByText('nd-web-1')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Inspect nd-web-1' })).not.toBeInTheDocument();
+      expect(document.getElementById('docker-events')).toBeNull();
+    });
+  });
 });

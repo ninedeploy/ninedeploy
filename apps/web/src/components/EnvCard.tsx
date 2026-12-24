@@ -6,7 +6,7 @@ import { multilineDotenvValue } from '@ninedeploy/schemas';
 import { downloadBlob } from '../lib/format.js';
 import { fill, useT } from '../lib/i18n.js';
 import { useToast } from './Toast.js';
-import { Button, Card, CardBody, ErrorCard, Input, Skeleton, Textarea, cn } from './ui.js';
+import { Button, Card, CardBody, ConfirmDialog, ErrorCard, Input, Skeleton, Textarea, cn } from './ui.js';
 
 // Vault reference examples (escaped so linters don't read them as template placeholders).
 const REF_INFISICAL = '\u0024\u007B\u007Binfisical:KEY\u007D\u007D';
@@ -113,6 +113,7 @@ export function EnvCard({
   const [secret, setSecret] = useState(false);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [filter, setFilter] = useState('');
+  const [pendingRemove, setPendingRemove] = useState<{ id: number; key: string } | null>(null);
 
   // Raw-text editing: bulk-paste or edit an entire .env file in one go.
   const [rawMode, setRawMode] = useState(false);
@@ -404,7 +405,7 @@ export function EnvCard({
                         >
                           <Save size={13} />
                         </button>
-                        <button type="button" onClick={() => remove.mutate(v.id)} className="shrink-0 text-slate-600 transition hover:text-rose-400" title={t('Delete')}>
+                        <button type="button" onClick={() => setPendingRemove(v)} className="shrink-0 text-slate-600 transition hover:text-rose-400" title={t('Delete')}>
                           <Trash2 size={13} />
                         </button>
                       </div>
@@ -415,6 +416,14 @@ export function EnvCard({
           </>
         )}
       </CardBody>
+      <ConfirmDialog
+        open={pendingRemove != null}
+        title={t('Delete {name}?', { name: pendingRemove?.key ?? '' })}
+        message={t('The value cannot be brought back. A running container keeps it until the next deploy.')}
+        confirmLabel={t('Delete')}
+        onConfirm={() => pendingRemove && remove.mutate(pendingRemove.id)}
+        onClose={() => setPendingRemove(null)}
+      />
     </Card>
   );
 }

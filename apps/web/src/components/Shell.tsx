@@ -1,5 +1,5 @@
 import { Activity, ChevronDown, Filter, LifeBuoy, LogOut, Menu, Moon, Plus, Search, Settings2, Sun, X } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 import { HelpProvider } from '../help/HelpContext.js';
 import { useAuth } from '../lib/auth.js';
@@ -41,6 +41,12 @@ export function Shell() {
   const [eventsOpen, setEventsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
 
+  // index.css gives every page the quiet look while this is set; dialogs are outside the shell, so it is on the document.
+  useLayoutEffect(() => {
+    document.documentElement.dataset['layout'] = 'compact';
+    return () => { delete document.documentElement.dataset['layout']; };
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
@@ -71,13 +77,13 @@ export function Shell() {
               onClick={() => setPaletteOpen(true)}
               aria-label={t('Search')}
               title={t('Search (⌘K)')}
-              className="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm text-faint transition-colors hover:bg-raised hover:text-ink max-md:ml-auto md:w-72 md:bg-surface"
+              className="flex h-9 min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-sm text-faint transition-colors hover:bg-raised hover:text-ink max-md:ml-auto md:w-72 md:bg-surface"
             >
-              <Search size={16} />
-              <span className="hidden truncate md:inline">{t('Go to a page, service or database')}</span>
+              <Search size={16} className="shrink-0" />
+              <span className="hidden min-w-0 truncate md:inline">{t('Go to a page, service or database')}</span>
               <kbd className="ml-auto hidden font-sans text-xs md:inline">⌘K</kbd>
             </button>
-            <div className="flex items-center gap-1.5 md:ml-auto">
+            <div className="flex shrink-0 items-center gap-1.5 md:ml-auto">
               <ScopeButton />
               <DeployQueueBadge />
               <button type="button" onClick={() => setEventsOpen(true)} aria-label={t('Activity')} title={t('Activity')} className={ICON_BUTTON}>

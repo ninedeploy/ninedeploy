@@ -5,6 +5,7 @@ import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
 import { Badge, Button, Card, CardBody, Field, Input, Select } from '../../components/ui.js';
 import { fill, useT } from '../../lib/i18n.js';
+import { formatDateTime } from '../../lib/format.js';
 
 /**
  * SCIM 2.0 provisioning tokens (RFC 7644). Each token lets an identity
@@ -63,7 +64,7 @@ export function ScimTokensCard() {
                 </div>
                 <div className="text-[11px] text-slate-500">
                   {t('workspace #{id}', { id: tok.workspaceId })}
-                  {tok.lastUsedAt ? ` · ${t('last used {when}', { when: new Date(tok.lastUsedAt).toLocaleString() })}` : ` · ${t('never used')}`}
+                  {tok.lastUsedAt ? ` · ${t('last used {when}', { when: formatDateTime(tok.lastUsedAt) })}` : ` · ${t('never used')}`}
                 </div>
               </div>
               {!tok.revoked && (

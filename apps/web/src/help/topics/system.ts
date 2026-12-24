@@ -9,9 +9,9 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'Reading the ledger',
         bullets: [
-          'Every row names the action, what it touched and who did it, newest first. Inspect shows the details.',
+          'Every row names the action, what it touched and who did it, newest first. Inspect shows the details; in Compact, press the entry itself.',
           'Terminal sessions appear here too, including shells on a server.',
-          'Search and filter the list, or save it with Export CSV or Export JSON.',
+          'Search and filter the list, or save it with Export CSV or Export JSON (in Compact, under •••).',
           'The pulse icon at the top right opens a short live version of this feed, called Events.',
         ],
       },
@@ -19,7 +19,7 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
         heading: 'Investigating an incident',
         steps: [
           'Find the time window and scan the actions around it.',
-          'Read the Entity column to see which service or database was touched, then open that page.',
+          'Read what each entry touched to see which service or database was touched, then open that page.',
           "On the service's Deploys tab, open a deploy and read its config diff to see what changed in the settings.",
         ],
         tip: 'Entries are kept for 90 days, then deleted. Export the list if you need it for longer.',
@@ -34,13 +34,13 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
   monitoring: {
     title: 'Monitoring',
     summary:
-      'Live CPU, memory and disk use of the server, and CPU and memory use of every running service and database. Alert rules are at the bottom of the page.',
+      'Live CPU, memory and disk use of the server, and CPU and memory use of every running service and database. Alert rules are further down the page.',
     sections: [
       {
         heading: 'What to watch',
         bullets: [
           'Disk: it fills up quietly. Docker images and build cache grow over time; clean them up in Settings → Storage & Prune.',
-          "Memory: a container that goes over its limit is killed (OOM). Raise the limit on its card here or in the service's Settings tab.",
+          "Memory: a container that goes over its limit is killed (OOM). Raise the limit in the service's Settings tab, or on its card here (choose the cards above the list).",
           'CPU spikes right after a deploy are usually the health check and app warm-up, not a problem.',
         ],
       },
@@ -108,7 +108,7 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'What lives here',
         bullets: [
-          'Containers: the running ones. Inspect shows the Compose file, the Traefik labels and the raw Docker data of one.',
+          'Containers: the running ones. Inspect (in Compact, the container\'s name) shows the Compose file, the Traefik labels and the raw Docker data of one.',
           'Images: the total size, how much could be freed, and the biggest images.',
           'Docker events of the last hour, such as a container starting or stopping.',
         ],
@@ -182,7 +182,7 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
         heading: 'Adding a server',
         steps: [
           'Easiest: press Add server and choose SSH Zero-Touch Onboarding. Enter the address and the SSH login, then press Start Automated Onboarding. The panel installs Docker and the agent for you.',
-          'Without SSH: generate an enrolment token, run the auto-join command on the other server, then press Approve & Connect when it shows up here.',
+          'Without SSH: generate an enrolment token, run the auto-join command on the other server (in Compact both are under Other ways to add a server), then press Approve & Connect when it shows up here.',
           'The server appears under Connected Nodes, and you can choose it when you deploy.',
         ],
       },

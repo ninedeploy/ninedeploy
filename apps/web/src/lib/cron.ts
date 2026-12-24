@@ -6,8 +6,9 @@
  * basis (see nextCronRun's horizon note). Anything unparseable degrades
  * gracefully — the UI hides the "next run" hint instead of erroring.
  */
+import { msg, translate, type Translate } from './i18n.js';
 
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
+const WEEKDAYS = [msg('Sunday'), msg('Monday'), msg('Tuesday'), msg('Wednesday'), msg('Thursday'), msg('Friday'), msg('Saturday')];
 /** For day-of-week pickers; index === cron dow number (0 = Sunday). */
 export const WEEKDAY_LABELS: readonly string[] = WEEKDAYS;
 
@@ -232,7 +233,7 @@ function uniformStep(set: Set<number>, min: number, max: number): number | null 
  * invalid or too exotic to summarise confidently — callers then show the
  * bare cron instead of risking a wrong description.
  */
-export function describeCron(expr: string): string | null {
+export function describeCron(expr: string, t: Translate = (text, vars) => translate('en', text, vars)): string | null {
   const parts = parseCron(expr);
   if (!parts) return null;
 
@@ -248,23 +249,23 @@ export function describeCron(expr: string): string | null {
 
   // Every n minutes across all hours.
   if (minuteStep && fullHours && trivialDom && trivialMon && trivialDow) {
-    return minuteStep === 1 ? 'every minute' : `every ${minuteStep} minutes`;
+    return minuteStep === 1 ? t('every minute') : t('every {n} minutes', { n: minuteStep });
   }
   // Every n hours, on the hour.
   if (hourStep && parts.minutes.size === 1 && parts.minutes.has(0) && trivialDom && trivialMon && trivialDow) {
-    return hourStep === 1 ? 'every hour' : `every ${hourStep} hours`;
+    return hourStep === 1 ? t('every hour') : t('every {n} hours', { n: hourStep });
   }
 
   // Fixed daily time — e.g. "every day at 03:00".
   if (parts.minutes.size === 1 && parts.hours.size === 1 && trivialDom && trivialMon && trivialDow) {
-    return `every day at ${atTime(parts)}`;
+    return t('every day at {time}', { time: atTime(parts) });
   }
   // Weekly — single weekday + fixed time.
   if (
     parts.minutes.size === 1 && parts.hours.size === 1 &&
     trivialDom && trivialMon && parts.weekdays?.size === 1
   ) {
-    return `every ${WEEKDAYS[parts.weekdays ? lowest(parts.weekdays) : 0]} at ${atTime(parts)}`;
+    return t('every {day} at {time}', { day: t(WEEKDAYS[parts.weekdays ? lowest(parts.weekdays) : 0]!), time: atTime(parts) });
   }
   // Monthly — single day-of-month + fixed time, any weekday.
   if (
@@ -272,8 +273,8 @@ export function describeCron(expr: string): string | null {
     parts.daysOfMonth.size === 1 && trivialMon && parts.weekdays == null
   ) {
     const d = lowest(parts.daysOfMonth);
-    const suffix = d % 10 === 1 && d !== 11 ? 'st' : d % 10 === 2 && d !== 12 ? 'nd' : d % 10 === 3 && d !== 13 ? 'rd' : 'th';
-    return `monthly on the ${d}${suffix} at ${atTime(parts)}`;
+    const nth = d % 10 === 1 && d !== 11 ? t('{n}st', { n: d }) : d % 10 === 2 && d !== 12 ? t('{n}nd', { n: d }) : d % 10 === 3 && d !== 13 ? t('{n}rd', { n: d }) : t('{n}th', { n: d });
+    return t('monthly on the {nth} at {time}', { nth, time: atTime(parts) });
   }
   return null;
 }
@@ -291,15 +292,15 @@ export interface PresetOption {
 }
 
 export const PRESETS: PresetOption[] = [
-  { id: 'custom', label: 'Custom cron…', cron: null, hint: 'Write a 5-field cron expression yourself.' },
-  { id: 'every-minute', label: 'Every minute', cron: '* * * * *', hint: 'Runs every minute.' },
-  { id: 'every-5-min', label: 'Every 5 minutes', cron: '*/5 * * * *', hint: 'Runs every 5 minutes.' },
-  { id: 'every-15-min', label: 'Every 15 minutes', cron: '*/15 * * * *', hint: 'Runs every 15 minutes.' },
-  { id: 'every-30-min', label: 'Every 30 minutes', cron: '*/30 * * * *', hint: 'Runs every 30 minutes.' },
-  { id: 'hourly', label: 'Hourly', cron: '0 * * * *', hint: 'Runs at the top of every hour.' },
-  { id: 'daily', label: 'Daily…', cron: null, hint: '', needs: 'time' },
-  { id: 'weekly', label: 'Weekly…', cron: null, hint: '', needs: 'weekday-time' },
-  { id: 'monthly', label: 'Monthly…', cron: null, hint: '', needs: 'monthday-time' },
+  { id: 'custom', label: msg('Custom cron…'), cron: null, hint: msg('Write a 5-field cron expression yourself.') },
+  { id: 'every-minute', label: msg('Every minute'), cron: '* * * * *', hint: msg('Runs every minute.') },
+  { id: 'every-5-min', label: msg('Every 5 minutes'), cron: '*/5 * * * *', hint: msg('Runs every 5 minutes.') },
+  { id: 'every-15-min', label: msg('Every 15 minutes'), cron: '*/15 * * * *', hint: msg('Runs every 15 minutes.') },
+  { id: 'every-30-min', label: msg('Every 30 minutes'), cron: '*/30 * * * *', hint: msg('Runs every 30 minutes.') },
+  { id: 'hourly', label: msg('Hourly'), cron: '0 * * * *', hint: msg('Runs at the top of every hour.') },
+  { id: 'daily', label: msg('Daily…'), cron: null, hint: '', needs: 'time' },
+  { id: 'weekly', label: msg('Weekly…'), cron: null, hint: '', needs: 'weekday-time' },
+  { id: 'monthly', label: msg('Monthly…'), cron: null, hint: '', needs: 'monthday-time' },
 ];
 
 /** Builds the cron string for a preset from its picker inputs. */

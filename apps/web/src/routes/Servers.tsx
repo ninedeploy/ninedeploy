@@ -33,6 +33,8 @@ import { EnrolmentTokenCard, useEnrolmentToken } from '../components/EnrolmentTo
 import { ServerNodePanel, hasNodeDetails, isSwarmMember } from '../components/ServerNodePanel.js';
 import { errorCode, errorMessage } from '../lib/multiNode.js';
 import { fill, useT } from '../lib/i18n.js';
+import { usePanelLayout } from '../lib/layout.js';
+import { CardFold } from '../components/CardFold.js';
 
 /**
  * 0.15: what a node's agent offers terminals (`GET /v1/servers` → `terminal`).
@@ -65,6 +67,7 @@ export function TerminalCapabilityBadges({ cap }: { cap: NodeTerminalCapability 
  */
 export function Servers() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { user } = useAuth();
   const isOperator = user?.isOperator === true;
@@ -316,6 +319,49 @@ export function Servers() {
     return <PageHeader icon={<ServerIcon size={18} />} title={t('Servers & Cluster')} subtitle={t('Remote node management — operators only.')} />;
   }
 
+  // The command a server joins with by itself, and (G4.3, operators) nodes created on Hetzner Cloud, DigitalOcean and Vultr.
+  const otherWays = (
+    <>
+      <Card className="border-indigo-500/20 bg-indigo-500/[0.03]">
+        <div className="p-5">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Sparkles className="text-indigo-400" size={16} />
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
+                {t('Zero-Touch Auto-Join Command')}
+              </h3>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void autoCopy(autoJoinCopy)}
+              className="text-xs h-7"
+            >
+              <Copy size={12} className="mr-1" />
+              {autoCopied ? t('Copied Auto-Join Command!') : t('Copy Auto-Join Command')}
+            </Button>
+          </div>
+          <p className="text-xs text-slate-400 mb-3">
+            {t('Run this single command on any remote VPS / edge server. It will automatically announce itself to this NineDeploy instance and show up on this page for 1-click approval:')}
+          </p>
+          <code className="block break-all rounded-lg bg-black/40 p-3 font-mono text-[11px] text-indigo-200/90 ring-1 ring-white/5">
+            {autoJoinCommand}
+          </code>
+          <p className="mt-2 text-[11px] text-slate-500">
+            {fill(t('{token} is the enrolment token below — the copy button fills it in. Without one, announcing nodes are refused.'), {
+              token: <code className="text-indigo-300">&lt;enrolment-token&gt;</code>,
+            })}
+          </p>
+          {isOperator && <EnrolmentTokenCard />}
+        </div>
+      </Card>
+
+      {isOperator && <HetznerCloudCard />}
+      {isOperator && <DigitalOceanCloudCard />}
+      {isOperator && <VultrCloudCard />}
+    </>
+  );
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -325,7 +371,7 @@ export function Servers() {
       />
 
       {/* Cluster Capacity Overview */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      {!isCompact && <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Card className="p-4 bg-slate-900/60 border-white/[0.08]">
           <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
             <span>{t('Cluster Nodes')}</span>
@@ -365,47 +411,9 @@ export function Servers() {
             {t('Traefik Auto-Proxy & Mesh Active')}
           </div>
         </Card>
-      </div>
+      </div>}
 
-      {/* Auto-Join Quick Instructions Banner */}
-      <Card className="border-indigo-500/20 bg-indigo-500/[0.03]">
-        <div className="p-5">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Sparkles className="text-indigo-400" size={16} />
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
-                {t('Zero-Touch Auto-Join Command')}
-              </h3>
-            </div>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => void autoCopy(autoJoinCopy)}
-              className="text-xs h-7"
-            >
-              <Copy size={12} className="mr-1" />
-              {autoCopied ? t('Copied Auto-Join Command!') : t('Copy Auto-Join Command')}
-            </Button>
-          </div>
-          <p className="text-xs text-slate-400 mb-3">
-            {t('Run this single command on any remote VPS / edge server. It will automatically announce itself to this NineDeploy instance and show up below for 1-click approval:')}
-          </p>
-          <code className="block break-all rounded-lg bg-black/40 p-3 font-mono text-[11px] text-indigo-200/90 ring-1 ring-white/5">
-            {autoJoinCommand}
-          </code>
-          <p className="mt-2 text-[11px] text-slate-500">
-            {fill(t('{token} is the enrolment token below — the copy button fills it in. Without one, announcing nodes are refused.'), {
-              token: <code className="text-indigo-300">&lt;enrolment-token&gt;</code>,
-            })}
-          </p>
-          {isOperator && <EnrolmentTokenCard />}
-        </div>
-      </Card>
-
-      {/* G4.3: nodes created on Hetzner Cloud, DigitalOcean and Vultr (operator-only routes). */}
-      {isOperator && <HetznerCloudCard />}
-      {isOperator && <DigitalOceanCloudCard />}
-      {isOperator && <VultrCloudCard />}
+      {!isCompact && otherWays}
 
       {/* Discovery & Pending Approval Section */}
       {pendingServers.length > 0 && (
@@ -913,6 +921,12 @@ export function Servers() {
             </tbody>
           </table>
         </Card>
+      )}
+
+      {isCompact && (
+        <CardFold id="servers-other-ways" title={t('Other ways to add a server')} hint={isOperator ? t('A command to run on it, or a new one at Hetzner, DigitalOcean or Vultr') : t('A command to run on it')}>
+          {otherWays}
+        </CardFold>
       )}
 
       {/* Real-Time Bootstrap Console Modal */}

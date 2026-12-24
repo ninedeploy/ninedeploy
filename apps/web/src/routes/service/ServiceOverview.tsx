@@ -10,13 +10,12 @@ import { api } from '../../lib/api.js';
 import { useT } from '../../lib/i18n.js';
 import { useAgo } from '../../lib/useAgo.js';
 import { useMediaQuery } from '../../lib/useMediaQuery.js';
-import { levelsFor, type YardLink, type YardState } from '../../scene/yardLayout.js';
+import { BUSY, lamp } from '../../scene/lamp.js';
+import { levelsFor, type YardLink } from '../../scene/yardLayout.js';
 import { AutoscalePanel } from './AutoscalePanel.js';
 import { RepoInsightsCard, runtimeRows, useServiceMetrics } from './OverviewTab.js';
 import { isAsleep } from './SleepState.js';
 
-const BUSY = new Set(['deploying', 'queued', 'building', 'creating', 'restoring', 'deleting', 'awaiting_approval', 'awaiting_ci']);
-const lamp = (status: string): YardState => (status === 'running' ? 'live' : status === 'error' ? 'bad' : BUSY.has(status) ? 'busy' : 'off');
 
 /**
  * The compact layout's Overview: the last deploy in one sentence, what the

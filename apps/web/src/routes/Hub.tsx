@@ -9,12 +9,14 @@ import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
 import { copyText } from '../lib/format.js';
 import { openFirstRunWarning } from '../lib/openFirstRun.js';
-import { Button, Card, EmptyState, ErrorCard, Input, PageHeader, Skeleton, cn, useEscapeToClose } from '../components/ui.js';
+import { Button, Card, EmptyState, ErrorCard, Input, PageHeader, Select, Skeleton, cn, useEscapeToClose } from '../components/ui.js';
 import { DeployWizard } from '../components/DeployWizard.js';
 import { useT } from '../lib/i18n.js';
+import { usePanelLayout } from '../lib/layout.js';
 
 export function Hub() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const [activeTab, setActiveTab] = useState<'templates' | 'marketplace'>('templates');
   const list = useQuery({ queryKey: ['templates'], queryFn: () => api.templates.list() });
   const marketplace = useQuery({
@@ -149,17 +151,29 @@ export function Hub() {
       </div>
 
       {/* Search & Filter Controls */}
-      <div className="mb-6 space-y-3">
-        <div className="relative max-w-md">
+      <div className={isCompact ? 'mb-6 flex flex-wrap items-center gap-2' : 'mb-6 space-y-3'}>
+        <div className={cn('relative max-w-md', isCompact && 'min-w-0 flex-1 basis-60')}>
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={activeTab === 'templates' ? t('Search templates…') : t('Search extensions…')}
-            className="h-9 pl-8"
+            className={isCompact ? 'h-10 pl-8' : 'h-9 pl-8'}
           />
         </div>
-        {activeTab === 'templates' && (
+        {activeTab === 'templates' && isCompact && (
+          <>
+            <Select aria-label={t('Category')} value={category} onChange={(e) => setCategory(e.target.value)} className="h-10 w-auto">
+              {categories.map((c) => <option key={c} value={c}>{c === 'All' ? t('All categories') : c}</option>)}
+            </Select>
+            <Select aria-label={t('Verified or not')} value={verification} onChange={(e) => setVerification(e.target.value as typeof verification)} className="h-10 w-auto">
+              <option value="all">{t('All {n}', { n: list.data?.length ?? 0 })}</option>
+              <option value="verified">{t('Verified {n}', { n: verifiedCount })}</option>
+              <option value="community">{t('Community {n}', { n: communityCount })}</option>
+            </Select>
+          </>
+        )}
+        {activeTab === 'templates' && !isCompact && (
           <div className="flex flex-wrap items-center gap-1.5">
             {([
               ['all', t('All {n}', { n: list.data?.length ?? 0 })],
@@ -262,7 +276,8 @@ export function Hub() {
                           {t('community')}
                         </span>
                       )}
-                      {tpl.featured && (
+                      {/* Compact keeps only what a person acts on. */}
+                      {tpl.featured && !isCompact && (
                         <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[9px] font-medium uppercase text-indigo-300">
                           {t('featured')}
                         </span>

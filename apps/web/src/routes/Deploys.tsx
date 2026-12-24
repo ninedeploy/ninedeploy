@@ -223,7 +223,7 @@ export function Deploys() {
         <Card>
           <CardBody>
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="nd-stack w-full text-sm">
                 <thead>
                   <tr className="border-b border-white/[0.08] text-left text-[11px] uppercase tracking-widest text-slate-500">
                     <th className="py-2 pr-4 font-normal">{t('Service')}</th>

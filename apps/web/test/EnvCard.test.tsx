@@ -272,6 +272,9 @@ describe('EnvCard', () => {
     const input = screen.getByDisplayValue('3000');
     const row = input.closest('div.flex.items-center') as HTMLElement;
     await user.click(within(row).getByTitle('Delete'));
+    // Asked first: the value cannot be brought back.
+    expect(apiMock.api.env.remove).not.toHaveBeenCalled();
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(apiMock.api.env.remove).toHaveBeenCalledWith(7, 1));
   });
 

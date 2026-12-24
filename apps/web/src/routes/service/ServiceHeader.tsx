@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Copy, Download, ExternalLink, MoreHorizontal, Play, RotateCcw, Rocket, Square, SquareTerminal, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, Copy, Download, ExternalLink, Play, RotateCcw, Rocket, Square, SquareTerminal } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Service } from '@ninedeploy/sdk';
-import { Popover } from '../../components/Popover.js';
+import { ActionMenu, PRIMARY_ACTION, SECOND_ACTION } from '../../components/PageActions.js';
 import { ServiceDomainLauncher } from '../../components/ServiceDomainLauncher.js';
 import { api } from '../../lib/api.js';
 import { useT } from '../../lib/i18n.js';
@@ -66,42 +66,30 @@ export function ServiceHeader({ svc, actions, sleep }: { svc: Service; actions: 
             type="button"
             onClick={actions.deploy}
             disabled={actions.deploying}
-            className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-accent px-5 font-semibold text-on-accent transition hover:brightness-110 active:scale-[.99] disabled:pointer-events-none disabled:opacity-45 sm:flex-none"
+            className={PRIMARY_ACTION}
           >
             <Rocket size={17} aria-hidden="true" /> {actions.deploying ? t('Triggering…') : t('Deploy')}
           </button>
           {sleep}
           {actions.start && (
-            <button type="button" onClick={actions.start} disabled={actions.moving} className={SECOND}><Play size={16} aria-hidden="true" /> {t('Start')}</button>
+            <button type="button" onClick={actions.start} disabled={actions.moving} className={SECOND_ACTION}><Play size={16} aria-hidden="true" /> {t('Start')}</button>
           )}
-          <Popover label={t('Service actions')} side="menu" button={<MoreHorizontal size={19} />} buttonClass="grid h-11 w-11 place-items-center rounded-xl bg-raised text-ink transition hover:brightness-110">
-            {(close) => {
-              const row = (Icon: LucideIcon, label: string, run: (() => void) | undefined, disabled = false) => run && (
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => { close(); run(); }}
-                  className="flex h-10 w-full items-center gap-3 rounded-lg px-3 text-left text-sm text-dim transition-colors hover:bg-raised hover:text-ink disabled:pointer-events-none disabled:opacity-45"
-                >
-                  <Icon size={16} aria-hidden="true" /> {label}
-                </button>
-              );
-              return (
-                <div className="-m-1">
-                  {row(RotateCcw, t('Restart'), actions.restart, actions.moving)}
-                  {row(Square, t('Stop'), actions.stop, actions.moving)}
-                  {row(SquareTerminal, t('Open a shell'), actions.shell)}
-                  {(actions.restart || actions.stop || actions.shell) && <hr className="my-1.5 border-line" />}
-                  {row(Copy, t('Clone'), actions.clone)}
-                  {row(Download, t('Export'), actions.exportFile)}
-                </div>
-              );
-            }}
-          </Popover>
+          <ActionMenu
+            label={t('Service actions')}
+            groups={[
+              [
+                { icon: RotateCcw, label: t('Restart'), run: actions.restart, disabled: actions.moving },
+                { icon: Square, label: t('Stop'), run: actions.stop, disabled: actions.moving },
+                { icon: SquareTerminal, label: t('Open a shell'), run: actions.shell },
+              ],
+              [
+                { icon: Copy, label: t('Clone'), run: actions.clone },
+                { icon: Download, label: t('Export'), run: actions.exportFile },
+              ],
+            ]}
+          />
         </div>
       </div>
     </header>
   );
 }
-
-const SECOND = 'inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-raised px-4 font-medium text-ink transition hover:brightness-110 disabled:pointer-events-none disabled:opacity-45';

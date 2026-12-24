@@ -6,11 +6,14 @@ import { api } from '../../lib/api.js';
 import { fill, useT, type Translate } from '../../lib/i18n.js';
 import { PRESETS, describeCron, isValidCron, nextCronRun, presetCron, WEEKDAY_LABELS } from '../../lib/cron.js';
 import { formatDateTime, formatRelative, useCopy } from '../../lib/format.js';
+import { usePanelLayout } from '../../lib/layout.js';
 import { AttachmentsCard } from '../../components/AttachmentsCard.js';
+import { CardFold } from '../../components/CardFold.js';
 import { EnvCard } from '../../components/EnvCard.js';
 import { useToast } from '../../components/Toast.js';
 import { Button, Card, CardBody, ConfirmDialog, Input, Skeleton, cn } from '../../components/ui.js';
 import { SecretRow } from './SecretRow.js';
+import { useEnvironmentFeaturesOn } from './environmentFeatures.js';
 import { InheritedEnvCard } from './InheritedEnvCard.js';
 
 /** Environment variables, auto-deploy webhooks, file attachments and cron jobs. */
@@ -31,28 +34,60 @@ export function EnvironmentTab({
   // 0.12: a PR preview is created only for a git-backed service (the webhook
   // needs `repoUrl`), and a preview has no previews of its own.
   const previewsPossible = Boolean(svc?.repoUrl) && svc?.isEphemeralPreview !== true;
+  const t = useT();
+  const { isCompact } = usePanelLayout();
+  const on = useEnvironmentFeaturesOn(serviceId, svc?.previewDeploymentsEnabled === true);
+  const extras = [
+    ...(previewsPossible
+      ? [{
+          id: 'preview',
+          card: (
+            <EnvCard
+              key="preview"
+              serviceId={serviceId}
+              variant="preview"
+              literalNewlines={svc?.type === 'docker'}
+              previewsEnabled={svc?.previewDeploymentsEnabled === true}
+            />
+          ),
+        }]
+      : []),
+    { id: 'hooks', card: <WebhooksCard key="hooks" serviceId={serviceId} /> },
+    { id: 'jobs', card: <JobsCard key="jobs" serviceId={serviceId} /> },
+  ];
+  const extra = (id: string) => extras.find((e) => e.id === id)?.card;
+  // Compose decodes \n escapes in env values and PM2 passes the object
+  // through; the plain docker builder's env-file cannot carry real newlines:
+  // let the editor say so when one shows up (r409).
+  const own = <EnvCard serviceId={serviceId} literalNewlines={svc?.type === 'docker'} />;
+  const inherited = <InheritedEnvCard serviceId={serviceId} projects={svc?.projects ?? []} />;
+  const databases = <AttachmentsCard serviceId={serviceId} isPreview={svc?.isEphemeralPreview === true} />;
+
+  if (!isCompact) {
+    return (
+      <div className="mt-5 grid max-w-6xl grid-cols-1 gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="space-y-5">{own}{inherited}{extra('preview')}{extra('hooks')}</div>
+        <div className="space-y-5">{databases}{extra('jobs')}</div>
+      </div>
+    );
+  }
+  const folded = extras.filter((e) => !on.has(e.id));
   return (
-    <div className="mt-5 grid max-w-6xl grid-cols-1 gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-      <div className="space-y-5">
-        {/* Compose decodes \n escapes in env values and PM2 passes the object
-            through; the plain docker builder's env-file cannot carry real
-            newlines — let the editor say so when one shows up (r409). */}
-        <EnvCard serviceId={serviceId} literalNewlines={svc?.type === 'docker'} />
-        <InheritedEnvCard serviceId={serviceId} projects={svc?.projects ?? []} />
-        {previewsPossible && (
-          <EnvCard
-            serviceId={serviceId}
-            variant="preview"
-            literalNewlines={svc?.type === 'docker'}
-            previewsEnabled={svc?.previewDeploymentsEnabled === true}
-          />
-        )}
-        <WebhooksCard serviceId={serviceId} />
+    <div className="mt-5 max-w-6xl space-y-5">
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="space-y-5">{own}{inherited}</div>
+        <div className="space-y-5">{databases}</div>
       </div>
-      <div className="space-y-5">
-        <AttachmentsCard serviceId={serviceId} isPreview={svc?.isEphemeralPreview === true} />
-        <JobsCard serviceId={serviceId} />
-      </div>
+      {extras.filter((e) => on.has(e.id)).map((e) => e.card)}
+      {folded.length > 0 && (
+        <CardFold
+          id="service-more-environment"
+          title={t('Automation')}
+          hint={previewsPossible ? t('Deploy on push, scheduled jobs, values for previews') : t('Deploy on push, scheduled jobs')}
+        >
+          {folded.map((e) => e.card)}
+        </CardFold>
+      )}
     </div>
   );
 }
@@ -236,6 +271,10 @@ function JobsCard({ serviceId }: { serviceId: number }) {
   const t = useT();
   const qc = useQueryClient();
   const { toast } = useToast();
+  // Compact shows what is scheduled; the form opens when asked for.
+  const { isCompact } = usePanelLayout();
+  const [adding, setAdding] = useState(false);
+  const [pendingRemove, setPendingRemove] = useState<JobEntry | null>(null);
   const [name, setName] = useState('');
   // Preset-driven schedule entry; "custom" reveals the raw cron field.
   const [presetId, setPresetId] = useState('daily');
@@ -250,6 +289,7 @@ function JobsCard({ serviceId }: { serviceId: number }) {
   const create = useMutation({
     mutationFn: () => api.jobs.create(serviceId, { name, cron: cronExpr, kind, command: kind === 'exec' ? command : undefined }),
     onSuccess: () => {
+      setAdding(false);
       setName('');
       setCustomCron('');
       setCommand('');
@@ -289,9 +329,9 @@ function JobsCard({ serviceId }: { serviceId: number }) {
 
   const description = isCustom
     ? cronValid
-      ? describeCron(cronExpr) ?? t('Custom expression.')
+      ? describeCron(cronExpr, t) ?? t('Custom expression.')
       : t('Not a valid 5-field expression yet.')
-    : preset.hint || describeCron(cronExpr) || '';
+    : (preset.hint && t(preset.hint)) || describeCron(cronExpr, t) || '';
   const nextRun = useMemo(() => (cronValid ? nextCronRun(cronExpr) : null), [cronValid, cronExpr]);
 
   const canCreate = Boolean(name.trim()) && cronValid && (kind === 'deploy' || command.trim());
@@ -299,12 +339,20 @@ function JobsCard({ serviceId }: { serviceId: number }) {
   return (
     <Card>
       <CardBody>
-        <div className="mb-2 flex items-center gap-2 text-sm font-medium text-slate-300">
-          <CalendarClock size={15} className="text-slate-500" /> {t('Scheduled jobs')}
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-medium text-slate-300">
+            <CalendarClock size={15} className="text-slate-500" /> {t('Scheduled jobs')}
+          </div>
+          {isCompact && (
+            <Button size="sm" variant="secondary" aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
+              {adding ? t('Cancel') : <><Plus size={14} /> {t('New job')}</>}
+            </Button>
+          )}
         </div>
         <p className="mb-3 text-xs text-slate-500">{t('Cron-scheduled redeploys or container commands (server timezone).')}</p>
 
         <form
+          hidden={isCompact && !adding}
           onSubmit={(e) => {
             e.preventDefault();
             if (canCreate) create.mutate();
@@ -331,7 +379,7 @@ function JobsCard({ serviceId }: { serviceId: number }) {
               className={cn(selectCls, 'flex-1')}
             >
               {PRESETS.map((p) => (
-                <option key={p.id} value={p.id}>{p.label}</option>
+                <option key={p.id} value={p.id}>{t(p.label)}</option>
               ))}
             </select>
             {preset.needs && (
@@ -346,7 +394,7 @@ function JobsCard({ serviceId }: { serviceId: number }) {
             {preset.needs === 'weekday-time' && (
               <select value={weekday} onChange={(e) => setWeekday(Number(e.target.value))} aria-label={t('Day of week')} className={cn(selectCls, 'shrink-0')}>
                 {WEEKDAY_LABELS.map((label, i) => (
-                  <option key={label} value={i}>{label}</option>
+                  <option key={label} value={i}>{t(label)}</option>
                 ))}
               </select>
             )}
@@ -389,7 +437,7 @@ function JobsCard({ serviceId }: { serviceId: number }) {
             <p className="py-2 text-xs text-slate-600">{t('No scheduled jobs.')}</p>
           ) : (
             jobs.data.map((j: JobEntry) => {
-              const summary = describeCron(j.cron);
+              const summary = describeCron(j.cron, t);
               return (
                 <div key={j.id} className="group flex items-center justify-between rounded-lg bg-white/[0.02] px-3 py-2 ring-1 ring-inset ring-white/5">
                   <div className="min-w-0">
@@ -421,7 +469,7 @@ function JobsCard({ serviceId }: { serviceId: number }) {
                     <button type="button" onClick={() => runNow.mutate(j.id)} className="text-[11px] text-slate-500 hover:text-indigo-300" title={t('Run now')}>
                       {t('run')}
                     </button>
-                    <button type="button" onClick={() => remove.mutate(j.id)} className="text-slate-600 transition hover:text-rose-400" title={t('Delete job')}>
+                    <button type="button" onClick={() => setPendingRemove(j)} className="text-slate-600 transition hover:text-rose-400" title={t('Delete job')}>
                       <Trash2 size={13} />
                     </button>
                   </div>
@@ -431,6 +479,14 @@ function JobsCard({ serviceId }: { serviceId: number }) {
           )}
         </div>
       </CardBody>
+      <ConfirmDialog
+        open={pendingRemove != null}
+        title={t('Delete {name}?', { name: pendingRemove?.name ?? '' })}
+        message={t('It stops running at once. To pause it instead, turn it off.')}
+        confirmLabel={t('Delete')}
+        onConfirm={() => pendingRemove && remove.mutate(pendingRemove.id)}
+        onClose={() => setPendingRemove(null)}
+      />
     </Card>
   );
 }

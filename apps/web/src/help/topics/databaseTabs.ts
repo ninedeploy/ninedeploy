@@ -10,10 +10,10 @@ export const DATABASE_TAB_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'Reading this tab',
         bullets: [
-          'The header shows the engine, version and status, with buttons to Stop, Start, Restart and back up the database.',
-          'Connection Details lists the address, username and database name. The password is hidden; database admins can show or copy it at any time.',
-          'Live Resources shows the current CPU and memory use while the database runs.',
-          'Linked Applications lists the services that receive the connection string as an environment variable.',
+          'The header shows the engine, version and status, with Backup now beside it. Restart, Stop, the shell and the client are under the ••• button; the Classic layout shows them as buttons.',
+          'Connect to it lists the address, username and database name (Connection Details in Classic). The password is covered; database admins can show or copy it at any time.',
+          'The current CPU and memory use is shown while the database runs.',
+          'Services that use it lists the services that receive the connection string as an environment variable (Linked Applications in Classic).',
         ],
       },
       {
@@ -22,7 +22,7 @@ export const DATABASE_TAB_TOPICS: Record<string, HelpTopic> = {
           'Launch Web Studio (operators) opens a web page for browsing the data. It works for PostgreSQL, MySQL, MariaDB and the Redis-compatible engines.',
           'To attach a service, open that service\'s Environment tab.',
           'Go to Backups for snapshots, restores and the backup schedule.',
-          'Operators: Shell opens a terminal in the database container; Client, where the engine has one, opens the engine client with the stored credentials.',
+          'Operators: the shell is a terminal in the database container; the client, where the engine has one, is the engine\'s own client with the stored credentials.',
         ],
         tip: 'Deleting a database also deletes its backups, off-site copies included. Only the data volume is kept, so download a backup first.',
       },
@@ -133,6 +133,7 @@ export const DATABASE_TAB_TOPICS: Record<string, HelpTopic> = {
           'Check tests that a backup file is readable. Verify restore restores it into a separate, isolated container and runs a query you choose; the live database is not touched.',
           'Point-in-time recovery (PostgreSQL) keeps every change, so you can recover to a chosen moment into a new database.',
           'Standby replica (PostgreSQL, Redis, Valkey) keeps a second copy that can take over.',
+          'What you have not turned on is under More ways to protect it; Classic shows every card.',
         ],
       },
     ],

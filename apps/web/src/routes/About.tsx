@@ -5,6 +5,7 @@ import { api } from '../lib/api.js';
 import { usePanelUpdate } from '../lib/usePanelUpdate.js';
 import { Button, ConfirmDialog, Card, CardBody, Skeleton } from '../components/ui.js';
 import { fill, useT } from '../lib/i18n.js';
+import { formatDateTime } from '../lib/format.js';
 import { inlineMarkup } from '../lib/inlineMarkup.js';
 
 export function About() {
@@ -170,7 +171,7 @@ export function About() {
                 </p>
                 <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
                   <span>
-                    {t('Checked {time}', { time: new Date(update.data.checkedAt).toLocaleString() })}
+                    {t('Checked {time}', { time: formatDateTime(update.data.checkedAt) })}
                     {update.data.source ? ` ${t('via {source}', { source: update.data.source })}` : ''}
                   </span>
                   <button type="button" onClick={recheck} disabled={rechecking}

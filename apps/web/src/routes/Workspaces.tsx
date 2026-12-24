@@ -14,8 +14,9 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
-import { copyText } from '../lib/format.js';
+import { copyText, formatDate, formatDateTime } from '../lib/format.js';
 import { fill, useT } from '../lib/i18n.js';
+import { usePanelLayout } from '../lib/layout.js';
 import { useWorkspace } from '../lib/workspace.js';
 import {
   Badge,
@@ -44,6 +45,7 @@ import type {
 
 export function Workspaces() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -235,6 +237,15 @@ export function Workspaces() {
     }
   };
 
+  // N17: limits and usage are read by everyone; an operator edits the limits, sees the cost, and sets what a later workspace starts with.
+  const limits = (
+    <>
+      {workspaceId !== undefined && <WorkspaceLimitsCard workspaceId={workspaceId} />}
+      {workspaceId !== undefined && <WorkspaceUsageCard workspaceId={workspaceId} />}
+      <WorkspaceDefaultLimitsCard />
+    </>
+  );
+
   return (
     <div className="space-y-6">
       {/* Top Header */}
@@ -306,18 +317,14 @@ export function Workspaces() {
             <div>
               <div className="text-xs text-slate-500">{t('Created')}</div>
               <div className="text-sm text-slate-300 mt-1">
-                {new Date(detail.createdAt).toLocaleDateString()}
+                {formatDate(detail.createdAt)}
               </div>
             </div>
           </div>
         </Card>
       )}
 
-      {/* N17: limits and usage — read by everyone; an operator edits the limits and sees the cost. */}
-      {workspaceId !== undefined && <WorkspaceLimitsCard workspaceId={workspaceId} />}
-      {workspaceId !== undefined && <WorkspaceUsageCard workspaceId={workspaceId} />}
-      {/* N17: what a workspace made later starts with — an operator's setting, so an operator's card. */}
-      <WorkspaceDefaultLimitsCard />
+      {!isCompact && limits}
 
       {/* Team Members Management */}
       <Card className="p-6">
@@ -492,6 +499,7 @@ export function Workspaces() {
           </div>
         )}
       </Card>
+      {isCompact && limits}
 
       {/* Pending Invitations */}
       {isAdmin && pendingInvites.length > 0 && (
@@ -514,7 +522,7 @@ export function Workspaces() {
                     <div className="text-[11px] text-slate-500">
                       {t('Invited by {name} · expires {date}', {
                         name: inv.invitedByName ?? t('someone'),
-                        date: expires.toLocaleDateString(),
+                        date: formatDate(expires),
                       })}
                     </div>
                   </div>
@@ -610,7 +618,7 @@ export function Workspaces() {
               </Field>
               <p className="text-[11px] text-slate-500">
                 {t('The link expires on {date}. An email was also dispatched if a notification channel is configured.', {
-                  date: new Date(lastInvite.expiresAt).toLocaleString(),
+                  date: formatDateTime(lastInvite.expiresAt),
                 })}
               </p>
               <div className="flex justify-end gap-2 pt-2">

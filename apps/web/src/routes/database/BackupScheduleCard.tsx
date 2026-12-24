@@ -152,7 +152,7 @@ export function BackupScheduleCard({ dbId }: { dbId: number }) {
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={t('Schedule')} hint={cronExpr && !cronError ? (describeCron(cronExpr) ?? cronExpr) : undefined}>
+          <Field label={t('Schedule')} hint={cronExpr && !cronError ? (describeCron(cronExpr, t) ?? cronExpr) : undefined}>
             <Select value={form.preset} onChange={(e) => set({ preset: e.target.value })} disabled={!form.enabled}>
               {BACKUP_SCHEDULE_PRESETS.map((p) => (
                 <option key={p.id} value={p.id}>

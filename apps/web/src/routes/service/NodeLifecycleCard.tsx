@@ -4,6 +4,7 @@ import { api } from '../../lib/api.js';
 import { Button } from '../../components/ui.js';
 import { useToast } from '../../components/Toast.js';
 import { msg, useT } from '../../lib/i18n.js';
+import { formatTime } from '../../lib/format.js';
 
 const REQUESTED = { start: msg('Start requested'), stop: msg('Stop requested'), restart: msg('Restart requested') } as const;
 
@@ -33,7 +34,7 @@ export function NodeLifecycleCard({ serviceId, command }: { serviceId: number; c
       : command.action === 'stop' ? t('Stop is pending until traffic removal, connection drain and container state are confirmed.')
       : t('The service is not reported ready until configured readiness and routing checks finish.')}</p>
     {command.reason && <p className="mt-2 break-words text-xs text-amber-200">{command.reason}</p>}
-    {!superseded && <p className="mt-2 text-xs text-slate-400">{command.busy ? t('Checking runtime state…') : t('Next automatic check: {time}', { time: new Date(command.nextAttemptAt).toLocaleTimeString() })}</p>}
+    {!superseded && <p className="mt-2 text-xs text-slate-400">{command.busy ? t('Checking runtime state…') : t('Next automatic check: {time}', { time: formatTime(command.nextAttemptAt) })}</p>}
     {command.retryable && !superseded && <Button className="mt-3" size="sm" variant="secondary" disabled={retry.isPending || command.busy} onClick={() => retry.mutate(serviceId)}>
       {retry.isPending ? t('Queueing…') : t('Retry runtime command')}
     </Button>}

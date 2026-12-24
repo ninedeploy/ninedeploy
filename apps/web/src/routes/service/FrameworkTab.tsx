@@ -5,6 +5,7 @@ import type { RepoInsights, Service } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
 import { fill, useT } from '../../lib/i18n.js';
+import { formatDateTime } from '../../lib/format.js';
 import { Button, Card, CardBody, Skeleton } from '../../components/ui.js';
 
 /**
@@ -100,7 +101,7 @@ function DetectedFrameworkCard({
     [t('Base directory'), insights.baseDir],
     [t('Branch'), branch],
     [t('Analyzed commit'), insights.commitSha ? insights.commitSha.slice(0, 12) : '—'],
-    [t('Analyzed at'), new Date(insights.analyzedAt).toLocaleString()],
+    [t('Analyzed at'), formatDateTime(insights.analyzedAt)],
   ];
 
   return (

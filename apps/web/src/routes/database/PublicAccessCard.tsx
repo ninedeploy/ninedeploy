@@ -1,4 +1,4 @@
-import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Copy, Globe, Plus, Save, Trash2, X } from 'lucide-react';
 import {
@@ -10,6 +10,7 @@ import {
 } from '@ninedeploy/schemas';
 import type { DatabaseCredentialsWithPublic, DatabaseDetail } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
+import { useWatchedQuery } from '../../lib/watchQuery.js';
 import { useAuth } from '../../lib/auth.js';
 import { formatDateTime, useCopy } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
@@ -133,10 +134,7 @@ export function PublicAccessCard({ db }: { db: DatabaseDetail }) {
   });
   // Read from the Overview tab's cache only: this card never fetches (and so
   // never reveals) the credentials on its own.
-  const creds = useQuery<DatabaseCredentialsWithPublic>({
-    queryKey: ['database-credentials', db.id],
-    queryFn: skipToken,
-  });
+  const creds = useWatchedQuery<DatabaseCredentialsWithPublic>(['database-credentials', db.id]);
 
   const [form, setForm] = useState<FormState | null>(null);
   useEffect(() => {

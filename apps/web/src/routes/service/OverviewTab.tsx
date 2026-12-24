@@ -11,6 +11,7 @@ import { PluginSlot } from '../../components/PluginSlot.js';
 import { ServiceUptimeCard } from '../../components/uptime/ServiceUptimeCard.js';
 import { AutoscalePanel } from './AutoscalePanel.js';
 import { type Translate, useT } from '../../lib/i18n.js';
+import { formatDateTime } from '../../lib/format.js';
 
 /** Health, metrics and runtime metadata for one service. */
 export function OverviewTab({ serviceId, svc }: { serviceId: number; svc: Service }) {
@@ -62,7 +63,7 @@ export function RepoInsightsCard({ serviceId }: { serviceId: number }) {
 
   const data = insights.data;
   const f = data?.framework;
-  const analyzedAt = data ? new Date(data.analyzedAt).toLocaleString() : null;
+  const analyzedAt = data ? formatDateTime(data.analyzedAt) : null;
 
   return (
     <Card>

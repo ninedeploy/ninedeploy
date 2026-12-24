@@ -11,18 +11,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Highlights**
 
-- The service page has a new design: its state, its address and **Deploy** in sight, every other action behind one button, and an overview without boxes in boxes.
+- The main pages have a new design: services, databases, Topology, Monitoring, Activity, Docker, Hub, Servers, Tunnels and Settings. The state, the address and the one main action are in sight, everything else is one click away.
 - A Git token goes only to its own server. An address that names another one is refused before the clone starts.
 
-**Action needed:** No. Every source keeps the servers its services use today; the ones that are not its own are named in the server log and the audit log, so look through them once. **Classic** under **Settings → Appearance** keeps the earlier service page.
+**Action needed:** No. Every source keeps the servers its services use today; the ones that are not its own are named in the server log and the audit log, so look through them once. **Classic** under **Settings → Appearance** keeps the earlier pages.
 
 ### Security
 
 - A Git source's token was sent to whatever host the repository address named, so a mistyped or changed address handed it to another server. It now goes only to the source's own host (its base URL, or `github.com`, `gitlab.com`, `bitbucket.org`) and the hosts listed for it under **System → Sources**. Clones, polling, GitOps, the repository analysis and commit statuses follow the same rule, and plain `http` is refused for the three public providers. The API field is `tokenHosts`.
 
+### Fixed
+
+- After a save that failed, the maintenance and error page cards of a service's settings load their real state again.
+- The 3D front page no longer slows the panel down on a computer without a graphics card, or one that cannot keep up: it then stands still and is drawn only when something changes.
+- Deleting an environment variable or a scheduled job asks first; one stray click used to delete it.
+- The Docker page lists the largest images first, as its heading says.
+- The schedules to choose from for a job are in Turkish too.
+- On a phone the toolbar of the Activity page wraps instead of running off the screen.
+- The list of databases no longer shows passwords in the Compact layout; **Copy address** still copies the whole address.
+- Dates and times follow the language of the panel, not the one of the browser, and use a 24-hour clock.
+- On a phone the actions of the backups, domains, labels, projects, users and queue tables were off the screen in the Compact layout; each row is now a block with its buttons in it.
+- On a tablet the **New** button of the top bar no longer touches the edge of the screen.
+- On a narrow screen the backups of a database show their Check, Verify restore, Restore and Download buttons; the card cut them off.
+- The sentence that says when a backup or a scheduled job runs, and the status of a finished backup, are in Turkish too.
+
 ### Changed
 
 - The service page of the Compact layout shows the service's state, address and **Deploy**; Restart, Stop, Clone, Export and a shell are under **Service actions**. The tabs are one row above the content. The Overview says how the last deploy ended, draws CPU and memory over their history, and shows the service in 3D with the databases it uses.
+- The database page of the Compact layout shows its state, its address and **Backup now**; Restart, Stop, the shell and the client are under **Database actions**. The Overview says when the last backup was taken, covers the password inside the connection address too, and shows the database in 3D with the services that use it. The Backups tab starts with the backups, and folds copies, point-in-time recovery and the standby until one is on.
+- Topology in the Compact layout is one picture: addresses, the services they reach, the databases those use. A click lights up the whole way and shows the details, volumes and networks beside it. What is linked to nothing stands below. On a narrow screen it is a list.
+- Settings in the Compact layout is titled by the open section, beside a list of one line each.
+- Services and Databases in the Compact layout are lists instead of cards: state, name, address, use, and a menu with stop, start, logs or a backup.
+- Monitoring in the Compact layout starts with the server and what runs on it; history export and cost come last. Servers starts with the servers, Tunnels with the tunnels, Workspaces with the people. The Hub has one list of categories instead of 35 buttons.
+- Activity in the Compact layout is a diary: a heading per day, then when, what and who, in words. Press an entry for its details. The export is under **More actions**, and the copies the metric history files are behind a button. The Classic table names the common actions in words too.
+- Docker in the Compact layout is lists instead of boxes: what runs, then the largest images. A container opens over the page, and Docker's own events are folded.
+- The Environment tab in the Compact layout starts with the variables and the databases. Auto-deploy, scheduled jobs and preview values are under **Automation** until the service uses them.
+- Every page of the Compact layout has the same quiet look: larger titles, no labels in capitals, no text smaller than 12 pixels outside the graphs, and flat cards and buttons.
 - In the Compact layout the runtime log is on the **Logs** tab and the shell on **Terminal & Exec** only, not also above the other tabs.
 - A release goes out when GitHub has no Mac to build the desktop app on; its disk images are added to the release later, with their own signed checksums.
 

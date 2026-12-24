@@ -48,7 +48,7 @@ type Size = 'sm' | 'md' | 'lg';
 
 const VARIANTS: Record<Variant, string> = {
   primary:
-    'text-white shadow-lg shadow-indigo-500/25 hover:shadow-indigo-500/40 hover:brightness-110 [background-image:linear-gradient(135deg,var(--nd-accent),var(--nd-accent-strong))]',
+    'nd-primary text-white shadow-lg shadow-indigo-500/25 hover:shadow-indigo-500/40 hover:brightness-110 [background-image:linear-gradient(135deg,var(--nd-accent),var(--nd-accent-strong))]',
   secondary: 'bg-white/[0.06] hover:bg-white/[0.1] text-slate-100 ring-1 ring-inset ring-white/10',
   ghost: 'hover:bg-white/[0.08] text-slate-300',
   danger: 'bg-rose-500/90 hover:bg-rose-500 text-white',
@@ -89,7 +89,7 @@ export function Card({
     <div
       className={fieldClass(
         cn(
-          'rounded-2xl border border-white/[0.08] bg-white/[0.025] backdrop-blur-sm',
+          'nd-card rounded-2xl border border-white/[0.08] bg-white/[0.025] backdrop-blur-sm',
           interactive &&
             'cursor-pointer transition-all duration-200 hover:border-white/15 hover:bg-white/[0.04] hover:shadow-xl hover:shadow-black/40',
         ),
@@ -306,6 +306,38 @@ export function Tabs({
   onChange: (id: string) => void;
   className?: string;
 }) {
+  const { isCompact } = usePanelLayout();
+  const activeTab = useRef<HTMLButtonElement | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the tab changes; the ref itself is stable.
+  useEffect(() => {
+    if (isCompact) activeTab.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [active, isCompact]);
+  // Compact: the service page's strip. On a phone it scrolls instead of wrapping.
+  if (isCompact) {
+    return (
+      <div className={cn('border-b border-line', className)}>
+        <div className="-ml-3 flex overflow-x-auto [scrollbar-width:none]">
+          {tabs.map((t) => (
+            <button
+              type="button"
+              key={t.id}
+              ref={t.id === active ? activeTab : undefined}
+              onClick={() => onChange(t.id)}
+              className={cn(
+                'relative shrink-0 whitespace-nowrap px-3 py-2.5 text-sm font-medium transition-colors after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full',
+                t.id === active ? 'text-ink after:bg-accent' : 'text-dim hover:text-ink',
+              )}
+              role="tab"
+              aria-selected={t.id === active}
+            >
+              {t.label}
+              {t.count != null && <span className="ml-1.5 text-faint">{t.count}</span>}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={cn('flex flex-wrap items-center gap-1 rounded-xl bg-white/[0.03] p-1 ring-1 ring-inset ring-white/[0.06]', className)}>
       {tabs.map((t) => (
@@ -374,6 +406,7 @@ const STATUS_LABELS: Record<string, string> = {
   awaiting_ci: msg('waiting for CI'),
   passed: msg('passed'),
   unverifiable: msg('unverifiable'),
+  completed: msg('completed'),
 };
 
 /** States with work in flight: their dot pulses. */
@@ -794,6 +827,19 @@ export function Switch({ checked, onChange, disabled, label }: { checked: boolea
  * on the right. Every route uses this so margins and rhythm stay identical.
  */
 export function PageHeader({ icon, title, subtitle, actions }: { icon?: ReactNode; title: string; subtitle?: string; actions?: ReactNode }) {
+  const { isCompact } = usePanelLayout();
+  // Compact: the menu already shows this page's icon; the title carries the page.
+  if (isCompact) {
+    return (
+      <div className="mb-8 flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+        <div className="min-w-0 flex-1 basis-80">
+          <h1 className="text-balance font-display text-3xl font-bold tracking-tight md:text-[2.5rem] md:leading-[1.1]">{title}</h1>
+          {subtitle && <p className="mt-2 max-w-[70ch] text-dim">{subtitle}</p>}
+        </div>
+        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      </div>
+    );
+  }
   return (
     <div className="mb-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
       {/* The title gives way to the actions down to 20rem; below that they wrap. */}

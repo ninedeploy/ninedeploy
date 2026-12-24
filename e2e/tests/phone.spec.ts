@@ -5,7 +5,7 @@ import { assertNoHorizontalOverflow, record, serviceByName, sidebar, tabStrip, w
  * Phone width: every page the desktop journeys visit, plus the main lists,
  * must fit the screen and load without errors.
  */
-const ROUTES = ['/', '/new', '/services', '/deploys', '/databases', '/domains', '/backups', '/hub', '/settings?section=appearance', '/settings?section=security', '/about'];
+const ROUTES = ['/', '/new', '/services', '/deploys', '/databases', '/domains', '/topology', '/backups', '/hub', '/settings?section=appearance', '/settings?section=security', '/about'];
 
 for (const route of ROUTES) {
   test(`phone: ${route} fits the screen and loads cleanly`, async ({ page }) => {

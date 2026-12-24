@@ -277,6 +277,7 @@ export const SERVICE_TAB_TOPICS_TR: Record<string, HelpTopic> = {
         heading: 'Zamanlanmış görevler',
         body: [
           'Servisi belirli zamanlarda yeniden dağıtın veya konteynerinde bir komut çalıştırın. Komutları yalnızca sunucu operatörleri ekleyebilir.',
+          'Kompakt düzende push ile dağıtım, zamanlanmış görevler ve önizleme değerleri, servis bunları kullanana kadar Otomasyon satırında durur.',
         ],
       },
       {

@@ -10,10 +10,10 @@ export const DATABASE_TAB_TOPICS_TR: Record<string, HelpTopic> = {
       {
         heading: 'Bu sekmede ne var?',
         bullets: [
-          'Üst kısımda motor, sürüm ve durum görünür; veritabanını durduran, başlatan, yeniden başlatan ve yedekleyen düğmeler de oradadır.',
-          'Bağlantı ayrıntıları kartında adres, kullanıcı adı ve veritabanı adı yazar. Parola gizlidir; veritabanının yöneticileri onu istedikleri zaman görebilir veya kopyalayabilir.',
-          'Canlı kaynaklar kartı, veritabanı çalışırken o anki CPU ve bellek kullanımını gösterir.',
-          'Bağlı uygulamalar kartı, bağlantı dizesini ortam değişkeni olarak alan servisleri listeler.',
+          'Üst kısımda motor, sürüm ve durum, yanında da Şimdi yedekle düğmesi görünür. Yeniden başlatma, durdurma, kabuk ve istemci ••• düğmesinin altındadır; Klasik düzende bunlar ayrı düğmelerdir.',
+          'Bağlanın başlığı altında adres, kullanıcı adı ve veritabanı adı yazar (Klasik düzende Bağlantı ayrıntıları). Parola gizlidir; veritabanının yöneticileri onu istedikleri zaman görebilir veya kopyalayabilir.',
+          'Veritabanı çalışırken o anki CPU ve bellek kullanımı da görünür.',
+          'Onu kullanan servisler başlığı, bağlantı dizesini ortam değişkeni olarak alan servisleri listeler (Klasik düzende Bağlı uygulamalar).',
         ],
       },
       {
@@ -22,7 +22,7 @@ export const DATABASE_TAB_TOPICS_TR: Record<string, HelpTopic> = {
           "Web Studio'yu başlat (operatörler), verilere göz atabileceğiniz bir web sayfası açar. PostgreSQL, MySQL, MariaDB ve Redis uyumlu motorlarda çalışır.",
           'Bir servis bağlamak için o servisin Ortam sekmesini açın.',
           'Anlık görüntüler, geri yükleme ve yedekleme zamanlaması için Yedekler sekmesine geçin.',
-          'Operatörler için: Kabuk, veritabanı konteynerinde bir terminal açar; İstemci, destekleyen motorlarda motorun kendi istemcisini kayıtlı kimlik bilgileriyle açar.',
+          'Operatörler için: kabuk, veritabanı konteynerinde bir terminaldir; istemci, destekleyen motorlarda motorun kendi istemcisini kayıtlı kimlik bilgileriyle açar.',
         ],
         tip: 'Bir veritabanını silmek, harici kopyalar dahil bütün yedeklerini de siler. Geriye yalnızca veri birimi kalır; bu yüzden önce bir yedek indirin.',
       },
@@ -133,6 +133,7 @@ export const DATABASE_TAB_TOPICS_TR: Record<string, HelpTopic> = {
           'Kontrol et, yedek dosyasının okunabildiğini sınar. Geri yüklemeyi doğrula ise yedeği ayrı ve yalıtılmış bir konteynere yükleyip seçtiğiniz sorguyu çalıştırır; canlı veritabanına dokunulmaz.',
           'Zamana göre kurtarma (PostgreSQL) her değişikliği saklar; böylece seçtiğiniz bir andaki verileri yeni bir veritabanına kurtarabilirsiniz.',
           'Yedek kopya (standby) (PostgreSQL, Redis, Valkey), gerektiğinde görevi devralabilecek ikinci bir kopya tutar.',
+          'Açmadıklarınız Daha fazla koruma satırının altındadır; Klasik düzen bütün kartları gösterir.',
         ],
       },
     ],

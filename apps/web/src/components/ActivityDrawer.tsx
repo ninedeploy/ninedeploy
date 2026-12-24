@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import { eventsWsUrl, getToken } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
 import { msg, useT } from '../lib/i18n.js';
+import { formatTime } from '../lib/format.js';
 import { cn, useDialogFocus } from './ui.js';
 
 // ── Activity drawer (live WebSocket events) ───────────────────────────────
@@ -83,7 +84,7 @@ export function ActivityDrawer({ onClose }: { onClose: () => void }) {
     const diff = Date.now() - new Date(ts).getTime();
     if (diff < 60000) return t('just now');
     if (diff < 3600000) return t('{n}m ago', { n: Math.floor(diff / 60000) });
-    return new Date(ts).toLocaleTimeString();
+    return formatTime(ts);
   };
 
   const ICONS: Record<string, string> = {

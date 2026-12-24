@@ -78,8 +78,10 @@ const LocaleContext = createContext<LocaleContextValue | null>(null);
 export function LocaleProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>(initialLocale);
 
+  // Before the pages render, not after: their dates read it (lib/format.ts), and
+  // an effect would leave them in the previous language until something else renders.
+  if (document.documentElement.lang !== locale) document.documentElement.lang = locale;
   useEffect(() => {
-    document.documentElement.lang = locale;
     try { localStorage.setItem(LOCALE_KEY, locale); } catch { /* ignore */ }
   }, [locale]);
 

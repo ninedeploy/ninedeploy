@@ -4,6 +4,7 @@ import { useAuth } from '../../lib/auth.js';
 import { useToast } from '../../components/Toast.js';
 import { Button, ErrorCard } from '../../components/ui.js';
 import { useT } from '../../lib/i18n.js';
+import { formatTime } from '../../lib/format.js';
 
 export function FanoutRecoveryCard({ serviceId }: { serviceId: number }) {
   const t = useT();
@@ -25,7 +26,7 @@ export function FanoutRecoveryCard({ serviceId }: { serviceId: number }) {
       <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium text-slate-200">{t('Node #{id}', { id: entry.serverId })}</span>
         <span className="text-amber-300">{entry.busy ? t('Deployment or recovery in progress') : t('Recovery pending')}</span></div>
       {entry.reason && <p className="mt-2 break-words text-slate-300">{entry.reason}</p>}
-      {!entry.busy && <p className="mt-1 text-slate-500">{t('Next automatic check: {time}', { time: new Date(entry.nextAttemptAt).toLocaleTimeString() })}</p>}
+      {!entry.busy && <p className="mt-1 text-slate-500">{t('Next automatic check: {time}', { time: formatTime(entry.nextAttemptAt) })}</p>}
       <details className="mt-2 text-slate-400"><summary className="cursor-pointer">{t('Retained runtimes')}</summary>
         <dl className="mt-2 space-y-1"><div><dt className="inline">{t('Previous:')}{' '}</dt><dd className="inline break-all font-mono">{entry.previousRuntimeId ?? t('None')}</dd></div>
           <div><dt className="inline">{t('Candidate:')}{' '}</dt><dd className="inline break-all font-mono">{entry.candidateRuntimeId}</dd></div></dl>

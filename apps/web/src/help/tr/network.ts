@@ -204,13 +204,14 @@ export const NETWORK_TOPICS_TR: Record<string, HelpTopic> = {
   topology: {
     title: 'Topoloji',
     summary:
-      'Kurulumunuzun haritası: servisler, veritabanları, alan adları, birimler ve Docker ağları ile bunların Traefik üzerinden nasıl bağlandığı.',
+      'Kurulumunuzun haritası: hangi adres hangi servise ulaşıyor, servisler hangi veritabanlarını kullanıyor.',
     sections: [
       {
         heading: 'Nasıl kullanılır?',
         bullets: [
-          "Bir öğeye tıklayınca ayrıntıları açılır. Servislerin, veritabanlarının, Traefik'in ve birimlerin kendi sayfasını açan bir düğmesi de vardır.",
-          'Çizgiler neyin neye bağlı olduğunu gösterir. Haritanın yalnızca bir servisle ilgili kısmını görmek için üstteki listeden o servisi seçin.',
+          'Bir öğeye tıklayınca bağlı olduğu her şey parlar; ayrıntıları, birimleri ve ağları yanında açılır. Servislerin ve veritabanlarının kendi sayfasını açan bir düğmesi de vardır.',
+          'Çizgiler neyin neye bağlı olduğunu gösterir; iki ucu da çalışan çizgide bir ışık ilerler. Servisi üstteki listeden de seçebilirsiniz.',
+          "Telefonda ve tablette harita bir listedir. Klasik düzen Traefik'i, birimleri ve ağları seçebileceğiniz katmanlarda ayrı öğeler olarak çizer.",
           'Tek bir servisin ayrıntılı haritası, o servisin “Diğer” altındaki Mimari sekmesindedir.',
         ],
         tip: 'Bir veritabanını ya da birimi silmeden önce burada bulun: silerseniz ona bağlı servisler bozulur.',

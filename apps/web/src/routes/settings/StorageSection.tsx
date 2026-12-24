@@ -4,6 +4,7 @@ import { HardDrive, Sparkles } from 'lucide-react';
 import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
 import { useT } from '../../lib/i18n.js';
+import { formatDateTime } from '../../lib/format.js';
 import { Button, Card, CardBody, ErrorCard, Input, cn } from '../../components/ui.js';
 import type { AutoPruneConfigUpdateInput } from '@ninedeploy/sdk';
 
@@ -151,7 +152,7 @@ export function StorageSection() {
 
           {data && data.lastPrunedAt && (
             <div className="flex items-center justify-between border-t border-white/[0.06] pt-3 text-xs text-slate-400">
-              <span>{t('Last pruned: {when}', { when: new Date(data.lastPrunedAt).toLocaleString() })}</span>
+              <span>{t('Last pruned: {when}', { when: formatDateTime(data.lastPrunedAt) })}</span>
               {data.lastFreedBytes != null && (
                 <span>{t('Reclaimed:')} <strong className="text-slate-200">{formatBytes(data.lastFreedBytes)}</strong></span>
               )}

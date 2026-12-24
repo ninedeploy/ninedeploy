@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LogDrainPausedSource } from '@ninedeploy/sdk';
 import { api } from '../lib/api.js';
-import { formatBytes } from '../lib/format.js';
+import { formatBytes, formatDateTime } from '../lib/format.js';
 import { useT, type Translate } from '../lib/i18n.js';
 import { useToast } from './Toast.js';
 import { Button } from './ui.js';
@@ -24,7 +24,7 @@ function retryText(t: Translate, nextRetryAt: string | null): string {
   const at = Date.parse(nextRetryAt);
   // The shipper runs every ten seconds: a time already past is tried on its next run.
   if (!Number.isFinite(at) || at <= Date.now()) return t('The next delivery attempt is due now.');
-  return t('The next delivery attempt is at {time}.', { time: new Date(at).toLocaleString() });
+  return t('The next delivery attempt is at {time}.', { time: formatDateTime(at) });
 }
 
 function pausedText(t: Translate, source: LogDrainPausedSource): string {
@@ -78,7 +78,7 @@ export function LogDrainQueue({ id, enabled }: { id: number; enabled: boolean })
         }}>{t('Discard queue')}</Button>
       </div>
     </div>
-    {data.oldestAt && <p>{t('Oldest queued batch: {time}', { time: new Date(data.oldestAt).toLocaleString() })}</p>}
+    {data.oldestAt && <p>{t('Oldest queued batch: {time}', { time: formatDateTime(data.oldestAt) })}</p>}
     {data.blockedBatches > 0 && <p className="text-amber-300">{t('{n} batches are bound to previous destination or credential settings. Restore those settings to deliver them, or discard the queue.', { n: data.blockedBatches })}</p>}
     {data.failingBatches > 0 && <p className="text-rose-300">{failingText(t, data.failingBatches, data.lastError)} {retryText(t, data.nextRetryAt)}</p>}
     {data.pausedSources > 0 && <div className="text-amber-300">

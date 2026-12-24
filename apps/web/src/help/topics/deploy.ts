@@ -223,7 +223,7 @@ export const DEPLOY_TOPICS: Record<string, HelpTopic> = {
         heading: 'Filtering the list',
         body: [
           'The Workspace, Project and Label filters in the top bar narrow the list. Within one filter, a service has to match any of your choices; across filters, all of them. This browser remembers the selection.',
-          'The page itself has a search box, a lane list and buttons for running, stopped and errored services.',
+          'The page itself has a search box, a lane list and a choice of running, stopped or errored services. In Compact a service\'s ••• button stops or starts it and opens its logs.',
         ],
       },
       {

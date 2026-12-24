@@ -5,6 +5,7 @@ import type { WorkspaceLimits } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { useAuth } from '../../lib/auth.js';
 import { useT } from '../../lib/i18n.js';
+import { usePanelLayout } from '../../lib/layout.js';
 import { useToast } from '../../components/Toast.js';
 import { Button, Card, CardBody } from '../../components/ui.js';
 import { cpuText, memText } from './budgetText.js';
@@ -93,6 +94,7 @@ function Meter({
  */
 export function WorkspaceLimitsCard({ workspaceId }: { workspaceId: number }) {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const { user } = useAuth();
@@ -119,6 +121,25 @@ export function WorkspaceLimitsCard({ workspaceId }: { workspaceId: number }) {
         : t('{count} services have no fresh sample yet — their use is not counted.', { count: view.volumeStorageUnknown })
       : null;
 
+  const explained = (
+    <p className="text-xs text-slate-500">
+      {t('How many services and databases this workspace may hold, and how many of its deploys may run at once. Ephemeral pull-request previews are not counted.')}
+      <span className="block">
+        {t('The CPU and memory budgets count what each Docker service declares, times the most containers it can run, and what each database declares. Compose stacks and PM2 services are not counted.')}
+      </span>
+      <span className="block">
+        {t(
+          'The backup storage budget counts the completed backups of this workspace\'s databases — their dumps and the backups of their volumes. A backup over it is refused before it is taken; one already taken is never deleted.',
+        )}
+      </span>
+      <span className="block">
+        {t(
+          'The volume storage budget is soft: nothing is refused. It counts what this workspace\'s services\' volumes occupy at their newest hourly sample; a service whose sample is older or missing is not counted, and the Doctor reports a workspace over it.',
+        )}
+      </span>
+    </p>
+  );
+
   return (
     <Card className="mt-6">
       <CardBody className="space-y-4 text-sm">
@@ -138,24 +159,14 @@ export function WorkspaceLimitsCard({ workspaceId }: { workspaceId: number }) {
         <Meter label={t('CPU budget')} held={view.cpuMilli} limit={view.maxCpuMilli} format={cpuText} undeclared={view.cpuUndeclared} undeclaredDatabases={view.cpuUndeclaredDatabases} />
         <Meter label={t('Memory budget')} held={view.memoryMb} limit={view.maxMemoryMb} format={memText} undeclared={view.memoryUndeclared} undeclaredDatabases={view.memoryUndeclaredDatabases} />
         <Meter label={t('Backup storage')} held={view.backupStorageBytes / (1024 * 1024)} limit={view.maxBackupStorageMb} format={memText} />
-        <Meter label={t('Volume storage')} held={view.volumeStorageBytes / (1024 * 1024)} limit={view.maxVolumeStorageMb} format={memText} note={volumeUnknown} />
-        <p className="text-xs text-slate-500">
-          {t('How many services and databases this workspace may hold, and how many of its deploys may run at once. Ephemeral pull-request previews are not counted.')}
-          <span className="block">
-            {t('The CPU and memory budgets count what each Docker service declares, times the most containers it can run, and what each database declares. Compose stacks and PM2 services are not counted.')}
-          </span>
-          <span className="block">
-            {t(
-              'The backup storage budget counts the completed backups of this workspace\'s databases — their dumps and the backups of their volumes. A backup over it is refused before it is taken; one already taken is never deleted.',
-            )}
-          </span>
-          <span className="block">
-            {t(
-              'The volume storage budget is soft: nothing is refused. It counts what this workspace\'s services\' volumes occupy at their newest hourly sample; a service whose sample is older or missing is not counted, and the Doctor reports a workspace over it.',
-            )}
-          </span>
-          {!operator && <span className="block">{t('An instance operator sets these limits.')}</span>}
-        </p>
+        <Meter label={t('Volume storage')} held={(view.volumeStorageBytes ?? 0) / (1024 * 1024)} limit={view.maxVolumeStorageMb} format={memText} note={volumeUnknown} />
+        {isCompact ? (
+          <details className="text-sm text-dim">
+            <summary className="cursor-pointer hover:text-ink">{t('What counts towards these limits')}</summary>
+            <div className="mt-2 max-w-[75ch] [&_p]:text-sm [&_span]:mt-2">{explained}</div>
+          </details>
+        ) : explained}
+        {!operator && <p className="text-xs text-slate-500">{t('An instance operator sets these limits.')}</p>}
       </CardBody>
 
       {open && (

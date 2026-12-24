@@ -42,14 +42,16 @@ import { UsageCostCard } from '../components/UsageCostCard.js';
 import { ObservabilityCard } from '../components/ObservabilityCard.js';
 import { formatBytes, formatRelative, parseLimit, toInt, truncated } from '../lib/format.js';
 import { fill, msg, useT } from '../lib/i18n.js';
+import { usePanelLayout } from '../lib/layout.js';
 
 export function Monitoring() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const { user: me } = useAuth();
   const [selectedServerId, setSelectedServerId] = useState<string>('local');
   const [filterType, setFilterType] = useState<'all' | 'service' | 'database' | 'high-usage'>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
+  const [viewMode, setViewMode] = useState<'grid' | 'table'>(isCompact ? 'table' : 'grid');
 
   const stats = useQuery({
     queryKey: ['stats'],
@@ -122,6 +124,9 @@ export function Monitoring() {
   const totalMemUsageMb = containerRows.reduce((acc, c) => acc + c.memMb, 0);
   const onlineServersCount = serverList.filter((s) => s.status === 'online').length + 1; // +1 for local
 
+  // What was used and what it cost: Compact shows it after what is happening now.
+  const history = me?.isOperator && <><ObservabilityCard /><UsageCostCard /></>;
+
   return (
     <div className="space-y-8 nd-fade">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -139,8 +144,7 @@ export function Monitoring() {
         )}
       </div>
 
-      {me?.isOperator && <ObservabilityCard />}
-      {me?.isOperator && <UsageCostCard />}
+      {!isCompact && history}
 
       {/* Cluster Nodes Bar (When multiple servers exist) */}
       {serverList.length > 0 && (
@@ -241,7 +245,7 @@ export function Monitoring() {
           NODE's own host when a remote card is clicked (r467: the agent's
           live numbers, no longer the master's disk/RAM mislabeled as the
           node's). */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className={cn('grid gap-4 lg:grid-cols-4', isCompact ? 'grid-cols-2 max-sm:gap-2' : 'grid-cols-1 sm:grid-cols-2')}>
         <StatCard
           icon={<Cpu size={18} className="text-indigo-400" />}
           label={viewingNode ? t('Node CPU') : t('Host CPU')}
@@ -304,8 +308,8 @@ export function Monitoring() {
         </p>
       )}
 
-      {/* Resource Allocation Breakdown Visualizer */}
-      {containers.length > 0 && (
+      {/* Resource Allocation Breakdown Visualizer. Compact leaves it out: the workloads below say the same. */}
+      {!isCompact && containers.length > 0 && (
         <Card>
           <CardBody className="p-5">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -511,11 +515,11 @@ export function Monitoring() {
                         <td className="py-3 px-4 text-right font-sans">
                           {isService ? (
                             <Link to={`/services/${c.refId}`} className="inline-flex items-center gap-1 text-xs text-indigo-400 hover:text-indigo-300">
-                              Detail <ArrowUpRight size={12} />
+                              {t('Details')} <ArrowUpRight size={12} />
                             </Link>
                           ) : (
                             <Link to={`/databases/${c.refId}`} className="inline-flex items-center gap-1 text-xs text-emerald-400 hover:text-emerald-300">
-                              Detail <ArrowUpRight size={12} />
+                              {t('Details')} <ArrowUpRight size={12} />
                             </Link>
                           )}
                         </td>
@@ -534,6 +538,7 @@ export function Monitoring() {
 
       {/* Alert Rules Section */}
       <AlertRulesCard isAdmin={me?.isOperator === true} />
+      {isCompact && history}
     </div>
   );
 }
@@ -920,7 +925,7 @@ function BarCard({
       <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-500">
         <span className="text-slate-400">{icon}</span> {label}
       </div>
-      <div className="mt-1.5 flex items-end justify-between">
+      <div className="mt-1.5 flex flex-wrap items-end justify-between gap-x-2">
         <span className="text-xl font-semibold tracking-tight text-slate-100">{pct}%</span>
         <span className="text-[11px] text-slate-400">{text}</span>
       </div>

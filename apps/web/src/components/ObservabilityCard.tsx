@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { ObservabilityPatch, ObservabilityResponse } from '@ninedeploy/sdk';
 import { api } from '../lib/api.js';
 import { fill, useT } from '../lib/i18n.js';
+import { formatDateTime } from '../lib/format.js';
 import { useToast } from './Toast.js';
 import { Button, Card, CardBody, ErrorCard, Input } from './ui.js';
 
@@ -80,7 +81,7 @@ function ObservabilityForm({ value }: { value: ObservabilityResponse }) {
         <p className="text-xs text-slate-400" role="status">
           {value.exportStatus.lastAttemptAt
             ? (value.exportStatus.result?.ok ? t('Last export accepted') : t('Last export failed: {error}', { error: String(value.exportStatus.result?.error) }))
-              + ' · ' + new Date(value.exportStatus.lastAttemptAt).toLocaleString()
+              + ' · ' + formatDateTime(value.exportStatus.lastAttemptAt)
             : t('No export attempted since this panel started.')}
         </p>
         {value.traceExportStatus?.lastAttemptAt && (
@@ -88,7 +89,7 @@ function ObservabilityForm({ value }: { value: ObservabilityResponse }) {
             {value.traceExportStatus.result?.ok
               ? t('Last trace export accepted ({n} spans)', { n: value.traceExportStatus.result?.spans ?? 0 })
               : t('Last trace export failed: {error}', { error: String(value.traceExportStatus.result?.error) })}
-              {' · ' + new Date(value.traceExportStatus.lastAttemptAt).toLocaleString()}
+              {' · ' + formatDateTime(value.traceExportStatus.lastAttemptAt)}
           </p>
         )}
         <div className="flex flex-wrap gap-2">

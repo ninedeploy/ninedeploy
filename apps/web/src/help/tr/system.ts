@@ -9,9 +9,9 @@ export const SYSTEM_TOPICS_TR: Record<string, HelpTopic> = {
       {
         heading: 'Kaydı okuma',
         bullets: [
-          'Her satırda yapılan işlem, etkilenen öğe ve işlemi yapan yazar; en yeni kayıt en üsttedir. Ayrıntılar “İncele” düğmesindedir.',
+          'Her satırda yapılan işlem, etkilenen öğe ve işlemi yapan yazar; en yeni kayıt en üsttedir. Ayrıntılar “İncele” düğmesindedir; Kompakt düzende kaydın kendisine basın.',
           'Terminal oturumları da burada görünür; sunucuda açılan kabuklar da buna dahildir.',
-          'Listede arama yapabilir, filtreleyebilir ya da listeyi CSV veya JSON olarak dışa aktarabilirsiniz.',
+          'Listede arama yapabilir, filtreleyebilir ya da listeyi CSV veya JSON olarak dışa aktarabilirsiniz (Kompakt düzende ••• altında).',
           'Sağ üstteki nabız simgesi, bu akışın “Olaylar” adlı kısa ve canlı halini açar.',
         ],
       },
@@ -19,7 +19,7 @@ export const SYSTEM_TOPICS_TR: Record<string, HelpTopic> = {
         heading: 'Bir sorunu araştırma',
         steps: [
           'Sorunun yaşandığı zaman aralığını bulun ve o sıradaki işlemlere göz atın.',
-          'Hangi servisin ya da veritabanının etkilendiğini “Varlık” sütunundan okuyun, sonra onun sayfasını açın.',
+          'Hangi servisin ya da veritabanının etkilendiğini kayıtlardan okuyun, sonra onun sayfasını açın.',
           'Ayarlarda neyin değiştiğini görmek için servisin Dağıtımlar sekmesinde bir dağıtımı açın ve yapılandırma farkına bakın.',
         ],
         tip: 'Kayıtlar 90 gün saklanır, sonra silinir. Daha uzun süre gerekiyorsa listeyi dışa aktarın.',
@@ -34,13 +34,13 @@ export const SYSTEM_TOPICS_TR: Record<string, HelpTopic> = {
   monitoring: {
     title: 'İzleme',
     summary:
-      'Sunucunun canlı CPU, bellek ve disk kullanımı ile çalışan her servisin ve veritabanının CPU ve bellek kullanımı. Uyarı kuralları sayfanın altındadır.',
+      'Sunucunun canlı CPU, bellek ve disk kullanımı ile çalışan her servisin ve veritabanının CPU ve bellek kullanımı. Uyarı kuralları sayfanın aşağısındadır.',
     sections: [
       {
         heading: 'Nelere dikkat etmeli?',
         bullets: [
           'Disk: sessizce dolar. Docker imajları ve derleme önbelleği zamanla büyür; Ayarlar → Depolama ve Temizlik bölümünden temizleyin.',
-          'Bellek: sınırını aşan konteyner zorla kapatılır (OOM). Sınırı buradaki kartından ya da servisin Ayarlar sekmesinden yükseltin.',
+          'Bellek: sınırını aşan konteyner zorla kapatılır (OOM). Sınırı servisin Ayarlar sekmesinden ya da buradaki kartından yükseltin (listenin üstünden kart görünümünü seçin).',
           'Dağıtımdan hemen sonraki CPU artışı genellikle sorun değildir; sağlık kontrolünden ve uygulamanın açılışından kaynaklanır.',
         ],
       },
@@ -108,7 +108,7 @@ export const SYSTEM_TOPICS_TR: Record<string, HelpTopic> = {
       {
         heading: 'Burada neler var?',
         bullets: [
-          'Konteynerler: çalışmakta olanlar. “İncele”, seçtiğiniz konteynerin Compose dosyasını, Traefik etiketlerini ve ham Docker bilgisini gösterir.',
+          'Konteynerler: çalışmakta olanlar. “İncele” (Kompakt düzende konteynerin adı), seçtiğiniz konteynerin Compose dosyasını, Traefik etiketlerini ve ham Docker bilgisini gösterir.',
           'İmajlar: toplam boyut, ne kadarının geri kazanılabileceği ve en büyük imajlar.',
           'Son bir saatteki Docker olayları; örneğin bir konteynerin başlaması ya da durması.',
         ],
@@ -182,7 +182,7 @@ export const SYSTEM_TOPICS_TR: Record<string, HelpTopic> = {
         heading: 'Sunucu ekleme',
         steps: [
           "En kolayı: “Sunucu ekle” düğmesine basın ve “SSH ile Sıfır Dokunuşlu Ekleme” seçeneğini seçin. Adresi ve SSH giriş bilgilerini yazıp “Otomatik Eklemeyi Başlat” düğmesine basın. Docker'ı ve ajanı panel kurar.",
-          "SSH kullanmadan: bir kayıt token'ı oluşturun, otomatik katılım komutunu diğer sunucuda çalıştırın ve sunucu burada görününce “Onayla ve Bağla” düğmesine basın.",
+          "SSH kullanmadan: bir kayıt token'ı oluşturun, otomatik katılım komutunu diğer sunucuda çalıştırın (Kompakt düzende ikisi de Sunucu eklemenin diğer yolları altındadır) ve sunucu burada görününce “Onayla ve Bağla” düğmesine basın.",
           'Sunucu “Bağlı Düğümler” altında görünür ve dağıtım yaparken onu seçebilirsiniz.',
         ],
       },

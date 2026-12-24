@@ -10,6 +10,7 @@ import { useToast } from '../components/Toast.js';
 import { Badge, Button, Card, ConfirmDialog, EmptyState, ErrorCard, Field, Input, Modal, PageHeader, Skeleton, cn } from '../components/ui.js';
 import { formatDateTime } from '../lib/format.js';
 import { useT } from '../lib/i18n.js';
+import { usePanelLayout } from '../lib/layout.js';
 import type { Label, LabelColor } from '@ninedeploy/sdk';
 
 /**
@@ -54,6 +55,7 @@ function colorOf(raw: string | null | undefined): LabelColor {
 
 export function Labels() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const { user } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -170,7 +172,7 @@ export function Labels() {
         </Card>
       ) : (
         <Card className="overflow-hidden">
-          <table className="w-full text-sm">
+          <table className="nd-stack w-full text-sm">
             <thead>
               <tr className="border-b border-white/5 text-left text-xs uppercase tracking-wide text-slate-500">
                 <th className="px-5 py-3 font-medium">{t('Label')}</th>
@@ -224,7 +226,7 @@ export function Labels() {
                           <Edit2 size={13} />
                         </Button>
                         <Button
-                          variant="danger"
+                          variant={isCompact ? 'ghost' : 'danger'}
                           size="sm"
                           onClick={() => setPendingDelete(l)}
                           title={t('Delete label')}

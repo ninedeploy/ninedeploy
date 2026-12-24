@@ -4,6 +4,7 @@ import { useAuth } from '../../lib/auth.js';
 import { useToast } from '../../components/Toast.js';
 import { Button, ErrorCard } from '../../components/ui.js';
 import { msg, useT } from '../../lib/i18n.js';
+import { formatTime } from '../../lib/format.js';
 
 const PHASES = { prepared: msg('Update prepared'), submitted: msg('Native update submitted'), ready: msg('Tasks verified'), routing: msg('Confirming traffic'), retained: msg('Waiting for review') };
 export function SwarmRecoveryCard({ serviceId }: { serviceId: number }) {
@@ -25,7 +26,7 @@ export function SwarmRecoveryCard({ serviceId }: { serviceId: number }) {
       <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium text-slate-200">{t('Deployment #{id}', { id: entry.deploymentId })}</span>
         <span className="text-amber-300">{entry.busy ? t('Deployment or recovery in progress') : t(PHASES[entry.phase])}</span></div>
       {entry.reason && <p className="mt-2 break-words text-slate-300">{entry.reason}</p>}
-      {!entry.busy && <p className="mt-1 text-slate-500">{t('Next automatic check: {time}', { time: new Date(entry.nextAttemptAt).toLocaleTimeString() })}</p>}
+      {!entry.busy && <p className="mt-1 text-slate-500">{t('Next automatic check: {time}', { time: formatTime(entry.nextAttemptAt) })}</p>}
     </div>
     {user?.isOperator && <Button size="sm" variant="secondary" className="mt-3" disabled={retry.isPending || entry.busy} onClick={() => retry.mutate()}>{retry.isPending ? t('Checking recovery…') : t('Retry recovery')}</Button>}
   </section>;

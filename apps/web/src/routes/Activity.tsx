@@ -24,12 +24,21 @@ import {
   PageHeader,
   Select,
   Skeleton,
+  cn,
 } from '../components/ui.js';
 import { useT } from '../lib/i18n.js';
+import { auditWords } from '../lib/auditWords.js';
+import { usePanelLayout } from '../lib/layout.js';
+import { ActionMenu, SECOND_ACTION } from '../components/PageActions.js';
+import { ActivityFeed } from './activity/ActivityFeed.js';
+import { formatDateTime } from '../lib/format.js';
+
+const METRIC_RECORD = 'metric.archived';
 
 export function Activity() {
   const t = useT();
   const { user } = useAuth();
+  const { isCompact } = usePanelLayout();
   const [entityFilter, setEntityFilter] = useState('');
   const [actionFilter, setActionFilter] = useState('');
   const [userFilter, setUserFilter] = useState('');
@@ -73,13 +82,13 @@ export function Activity() {
     if (!searchQuery.trim()) return entries;
     const q = searchQuery.toLowerCase();
     return entries.filter((e) => {
-      const matchAction = e.action.toLowerCase().includes(q);
+      const matchAction = `${e.action} ${t(auditWords(e.action))}`.toLowerCase().includes(q);
       const matchEntity = e.entity ? e.entity.toLowerCase().includes(q) : false;
       const matchUser = (e.userName ?? '').toLowerCase().includes(q) || (e.userEmail ?? '').toLowerCase().includes(q);
       const matchMeta = e.meta ? JSON.stringify(e.meta).toLowerCase().includes(q) : false;
       return matchAction || matchEntity || matchUser || matchMeta;
     });
-  }, [entries, searchQuery]);
+  }, [entries, searchQuery, t]);
 
   const uniqueEntities = useMemo(() => {
     const set = new Set<string>();
@@ -96,6 +105,14 @@ export function Activity() {
     }
     return Array.from(set);
   }, [entries]);
+
+  // The metric-history plugin files a copy of every event here. In the diary
+  // those rows only repeat the row above them, so they wait behind a button.
+  const [showRecords, setShowRecords] = useState(false);
+  const records = actionFilter === METRIC_RECORD || showRecords ? 0 : filteredEntries.filter((e) => e.action === METRIC_RECORD).length;
+  const diary = records > 0 ? filteredEntries.filter((e) => e.action !== METRIC_RECORD) : filteredEntries;
+
+  const people = useMemo(() => new Map(entries.filter((e) => e.userId != null).map((e) => [String(e.userId), e.userName ?? e.userEmail ?? `#${e.userId}`])), [entries]);
 
   const exportAsJson = () => {
     const blob = new Blob([JSON.stringify(filteredEntries, null, 2)], { type: 'application/json' });
@@ -128,26 +145,7 @@ export function Activity() {
     URL.revokeObjectURL(url);
   };
 
-  // Well-known actions get a human-readable badge; anything unknown falls
-  // through to the raw action name so new backend events are never invisible.
-  const ACTION_LABELS: Record<string, string> = {
-    'alert.oom': t('Out of memory'),
-    'ai.diagnose': t('AI diagnosis'),
-    'ai.analyze_logs': t('AI log analysis'),
-    'ai.alert_investigation': t('AI alert investigation'),
-    'ai.suggest': t('AI manifest'),
-    'service.oom': t('Out of memory'),
-    // 0.16.11 scale to zero (service.wake carries meta.trigger: request, manual, start or restart).
-    'service.sleep': t('Asleep'),
-    'service.sleep_now': t('Put to sleep'),
-    'service.wake': t('Woke up'),
-    // N15: a log destination's delivery and a log capture.
-    'logdrain.failing': t('Log delivery failing'),
-    'logdrain.recovered': t('Log delivery recovered'),
-    'logdrain.capture_paused': t('Log capture paused'),
-    'logdrain.capture_resumed': t('Log capture resumed'),
-  };
-  const actionLabel = (action: string) => ACTION_LABELS[action] ?? action;
+  const actionLabel = (action: string) => t(auditWords(action));
 
   const getActionTone = (action: string) => {
     if (action.startsWith('alert.') || action.includes('oom')) {
@@ -177,6 +175,125 @@ export function Activity() {
     return <PageHeader title={t('Activity')} subtitle={t('The audit ledger — operators only.')} />;
   }
 
+  const inspector = inspectEntry && (
+        <Modal
+          title={t('Audit Payload #{id}', { id: inspectEntry.id })}
+          wide
+          onClose={() => setInspectEntry(null)}
+          footer={
+            <Button variant="secondary" size="sm" onClick={() => setInspectEntry(null)}>
+              {t('Dismiss')}
+            </Button>
+          }
+        >
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3 text-xs">
+              <div>
+                <span className="text-slate-500">{t('Action:')}</span>
+                <p className="font-mono font-medium text-slate-200 mt-0.5">{inspectEntry.action}</p>
+              </div>
+              <div>
+                <span className="text-slate-500">{t('Target Entity:')}</span>
+                <p className="font-mono font-medium text-slate-200 mt-0.5">{inspectEntry.entity ?? t('None')}</p>
+              </div>
+              <div>
+                <span className="text-slate-500">{t('Timestamp:')}</span>
+                <p className="font-mono text-slate-300 mt-0.5">{new Date(inspectEntry.ts).toISOString()}</p>
+              </div>
+              <div>
+                <span className="text-slate-500">{t('Actor:')}</span>
+                <p className="text-slate-300 mt-0.5">
+                  {inspectEntry.userName ? `${inspectEntry.userName} (${inspectEntry.userEmail})` : inspectEntry.userId ? t('User #{id}', { id: inspectEntry.userId }) : t('System')}
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                {t('JSON Metadata & Parameters')}
+              </span>
+              <pre className="max-h-72 overflow-auto rounded-xl border border-white/[0.08] bg-black/40 p-3 font-mono text-xs text-indigo-200">
+                {JSON.stringify(inspectEntry.meta, null, 2)}
+              </pre>
+            </div>
+          </div>
+        </Modal>
+      );
+  const filtered = Boolean(searchQuery || entityFilter || actionFilter || userFilter);
+  const clearFilters = () => {
+    setSearchQuery('');
+    setEntityFilter('');
+    setActionFilter('');
+    setUserFilter('');
+  };
+
+  if (isCompact) {
+    return (
+      <div className="space-y-8">
+        <PageHeader
+          title={t('Activity')}
+          subtitle={t('Everything that happened on this server, and who did it.')}
+          actions={
+            <>
+              <button type="button" aria-pressed={autoRefresh} onClick={() => setAutoRefresh(!autoRefresh)} className={SECOND_ACTION}>
+                <span aria-hidden="true" className={cn('h-2 w-2 rounded-full', autoRefresh ? 'bg-ok' : 'bg-faint')} />
+                {autoRefresh ? t('Following live') : t('Follow live')}
+              </button>
+              <ActionMenu
+                label={t('More actions')}
+                groups={[
+                  [{ icon: RefreshCw, label: t('Refresh'), run: () => void activityQuery.refetch(), disabled: activityQuery.isFetching }],
+                  [
+                    { icon: Download, label: t('Export CSV'), run: exportAsCsv, disabled: filteredEntries.length === 0 },
+                    { icon: Download, label: t('Export JSON'), run: exportAsJson, disabled: filteredEntries.length === 0 },
+                  ],
+                ]}
+              />
+            </>
+          }
+        />
+        <div className="flex flex-wrap items-center gap-3">
+          <Input type="search" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder={t('Search what happened')} aria-label={t('Search what happened')} className="w-full sm:w-72" />
+          <Select value={actionFilter} onChange={(e) => setActionFilter(e.target.value)} aria-label={t('Action')} className="min-w-0 flex-1 sm:w-52 sm:flex-none">
+            <option value="">{t('Every action')}</option>
+            {uniqueActions.map((a) => <option key={a} value={a}>{actionLabel(a)}</option>)}
+          </Select>
+          <Select value={entityFilter} onChange={(e) => setEntityFilter(e.target.value)} aria-label={t('Entity')} className="min-w-0 flex-1 sm:w-52 sm:flex-none">
+            <option value="">{t('Everything they touched')}</option>
+            {uniqueEntities.map((x) => <option key={x} value={x}>{x}</option>)}
+          </Select>
+          <Select value={userFilter} onChange={(e) => setUserFilter(e.target.value)} aria-label={t('Actor / User')} className="w-full sm:w-44">
+            <option value="">{t('Everyone')}</option>
+            {[...people].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </Select>
+          {filtered && <Button variant="ghost" size="sm" onClick={clearFilters}>{t('Clear filters')}</Button>}
+        </div>
+        {activityQuery.isLoading ? (
+          <div className="space-y-3"><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>
+        ) : activityQuery.isError ? (
+          <ErrorCard title={t("Couldn't load the audit ledger")} error={activityQuery.error} onRetry={() => activityQuery.refetch()} />
+        ) : filteredEntries.length === 0 ? (
+          filtered
+            ? <EmptyState icon={<Search size={28} />} title={t('Nothing matches these filters')} hint={t('Change the search or clear the filters.')} />
+            : <EmptyState icon={<Clock size={28} />} title={t('No activity recorded')} hint={t('Audit log events and lifecycle updates will appear here automatically.')} />
+        ) : (
+          <ActivityFeed entries={diary} onOpen={setInspectEntry} />
+        )}
+        {records > 0 && (
+          <Button variant="ghost" size="sm" onClick={() => setShowRecords(true)}>{t('Show {n} metric records too', { n: records })}</Button>
+        )}
+        {activityQuery.hasNextPage && (
+          <div className="flex justify-center">
+            <button type="button" className={SECOND_ACTION} onClick={() => activityQuery.fetchNextPage()} disabled={activityQuery.isFetchingNextPage}>
+              {activityQuery.isFetchingNextPage ? t('Loading…') : t('Load older entries')}
+            </button>
+          </div>
+        )}
+        {inspector}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -184,7 +301,7 @@ export function Activity() {
         title={t('Activity & Audit Logs')}
         subtitle={t('Full immutable ledger of platform operations, lifecycle events, and user actions.')}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setAutoRefresh(!autoRefresh)}
@@ -338,7 +455,7 @@ export function Activity() {
                 {filteredEntries.map((row) => (
                   <tr key={row.id} className="transition-colors hover:bg-white/[0.02]">
                     <td className="whitespace-nowrap px-4 py-3 font-mono text-[11px] text-slate-400">
-                      {new Date(row.ts).toLocaleString()}
+                      {formatDateTime(row.ts, true)}
                     </td>
                     <td className="px-4 py-3">
                       <span
@@ -407,51 +524,7 @@ export function Activity() {
         )}
       </Card>
 
-      {/* Inspect Meta Modal */}
-      {inspectEntry && (
-        <Modal
-          title={t('Audit Payload #{id}', { id: inspectEntry.id })}
-          wide
-          onClose={() => setInspectEntry(null)}
-          footer={
-            <Button variant="secondary" size="sm" onClick={() => setInspectEntry(null)}>
-              {t('Dismiss')}
-            </Button>
-          }
-        >
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3 text-xs">
-              <div>
-                <span className="text-slate-500">{t('Action:')}</span>
-                <p className="font-mono font-medium text-slate-200 mt-0.5">{inspectEntry.action}</p>
-              </div>
-              <div>
-                <span className="text-slate-500">{t('Target Entity:')}</span>
-                <p className="font-mono font-medium text-slate-200 mt-0.5">{inspectEntry.entity ?? t('None')}</p>
-              </div>
-              <div>
-                <span className="text-slate-500">{t('Timestamp:')}</span>
-                <p className="font-mono text-slate-300 mt-0.5">{new Date(inspectEntry.ts).toISOString()}</p>
-              </div>
-              <div>
-                <span className="text-slate-500">{t('Actor:')}</span>
-                <p className="text-slate-300 mt-0.5">
-                  {inspectEntry.userName ? `${inspectEntry.userName} (${inspectEntry.userEmail})` : inspectEntry.userId ? t('User #{id}', { id: inspectEntry.userId }) : t('System')}
-                </p>
-              </div>
-            </div>
-
-            <div>
-              <span className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                {t('JSON Metadata & Parameters')}
-              </span>
-              <pre className="max-h-72 overflow-auto rounded-xl border border-white/[0.08] bg-black/40 p-3 font-mono text-xs text-indigo-200">
-                {JSON.stringify(inspectEntry.meta, null, 2)}
-              </pre>
-            </div>
-          </div>
-        </Modal>
-      )}
+      {inspector}
     </div>
   );
 }

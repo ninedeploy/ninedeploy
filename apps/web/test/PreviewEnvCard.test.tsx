@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createQueryClient, renderWithProviders } from './web-utils.js';
@@ -100,6 +100,7 @@ describe('Environment tab — preview deployments section (0.12)', () => {
       expect(apiMock.api.previewEnv.create).toHaveBeenCalledWith(7, { key: 'API_URL', value: 'https://staging.example.com', isSecret: false }),
     );
     fireEvent.click(screen.getByTitle('Delete'));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(apiMock.api.previewEnv.remove).toHaveBeenCalledWith(7, 9));
     expect(apiMock.api.env.list).not.toHaveBeenCalled();
     expect(apiMock.api.env.create).not.toHaveBeenCalled();
@@ -131,6 +132,7 @@ describe('Environment tab — preview deployments section (0.12)', () => {
     expect(screen.queryByLabelText('Raw .env content')).toBeNull();
 
     fireEvent.click(screen.getByTitle('Delete'));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
     expect(await screen.findByText('Could not delete the variable')).toBeInTheDocument();
     expect(apiMock.api.previewEnv.remove).toHaveBeenCalledWith(7, 9);
   });

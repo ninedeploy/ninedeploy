@@ -10,24 +10,16 @@ import { useCopy } from '../lib/format.js';
 import { StorageGauge } from '../components/StorageGauge.js';
 import { DatabaseWizard } from '../components/DatabaseWizard.js';
 import { NodeDatabaseBadge } from '../components/NodeDatabaseBadge.js';
+import { ActionMenu } from '../components/PageActions.js';
+import { Row, RowList } from '../components/RowList.js';
+import { ENGINE_LABEL } from '../lib/engines.js';
 import { useT } from '../lib/i18n.js';
-
-const ENGINE_LABEL: Record<string, string> = {
-  postgres: 'PostgreSQL',
-  mysql: 'MySQL',
-  mariadb: 'MariaDB',
-  redis: 'Redis',
-  valkey: 'Valkey',
-  keydb: 'KeyDB',
-  dragonfly: 'Dragonfly',
-  mongo: 'MongoDB',
-  clickhouse: 'ClickHouse',
-  meilisearch: 'Meilisearch',
-  rabbitmq: 'RabbitMQ',
-};
+import { usePanelLayout } from '../lib/layout.js';
+import { lamp } from '../scene/lamp.js';
 
 export function Databases() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const [wizard, setWizard] = useState(false);
@@ -105,6 +97,44 @@ export function Databases() {
             hint={t('Spin up a managed Postgres, MySQL, Redis or MongoDB instance.')}
           />
         </Card>
+      ) : isCompact ? (
+        <RowList label={t('Databases')}>
+          {list.data.map((d) => {
+            const live = liveStats.get(d.id);
+            const uri = d.connectionString;
+            const used = d.attachedServices ?? [];
+            return (
+              <Row
+                key={d.id}
+                to={`/databases/${d.id}`}
+                name={d.name}
+                lamp={lamp(d.status)}
+                about={(
+                  <>
+                    <span>{ENGINE_LABEL[d.engine] ?? d.engine}{d.version ? ` ${d.version}` : ''}</span>
+                    <span className="truncate">{used.length > 0 ? t('used by {names}', { names: used.map((s) => s.name).join(', ') }) : t('no service uses it')}</span>
+                    <NodeDatabaseBadge db={d} />
+                  </>
+                )}
+                facts={live && `${live.memMb} MB, CPU ${live.cpuPct.toFixed(1)}%`}
+                state={<StatusBadge status={d.status} />}
+                menu={(
+                  <ActionMenu
+                    quiet
+                    label={t('Actions for {name}', { name: d.name })}
+                    groups={[
+                      [
+                        { icon: HardDriveDownload, label: t('Backup now'), run: d.status === 'running' ? () => backup.mutate(d.id) : undefined, disabled: backup.isPending },
+                        { icon: Copy, label: t('Copy address'), run: uri ? () => void copy(uri).then((ok) => { if (ok) toast(t('Copied'), 'success'); }) : undefined },
+                      ],
+                      [{ icon: Trash2, label: t('Delete'), danger: true, run: () => setPendingRemove({ id: d.id, name: d.name, attachedServices: d.attachedServices }) }],
+                    ]}
+                  />
+                )}
+              />
+            );
+          })}
+        </RowList>
       ) : (
         <div className="nd-stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {list.data.map((d) => (

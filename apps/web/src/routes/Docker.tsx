@@ -1,16 +1,24 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Check, Code2, Container, Copy, Cpu, FileCode, ImageIcon, Radio, RefreshCw, Search, Shield, Terminal, X } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
-import { copyText } from '../lib/format.js';
-import { Button, Card, EmptyState, Input, PageHeader, Skeleton } from '../components/ui.js';
+import { copyText, formatTime } from '../lib/format.js';
+import { CardFold } from '../components/CardFold.js';
+import { Button, Card, EmptyState, ErrorCard, Input, Modal, PageHeader, Skeleton } from '../components/ui.js';
+import { usePanelLayout } from '../lib/layout.js';
 import { useT } from '../lib/i18n.js';
 
 function fmtEventTime(raw: string): string {
   const seconds = Number(raw);
   const date = Number.isFinite(seconds) && seconds > 0 ? new Date(seconds * 1000) : new Date(raw);
-  return Number.isNaN(date.getTime()) ? raw : date.toLocaleTimeString();
+  return Number.isNaN(date.getTime()) ? raw : formatTime(date);
+}
+
+/** Docker's own words for a size: "474MB", "1.2 GB", "4.42kB". */
+function sizeInBytes(size: string): number {
+  const [, n, unit = ''] = /^([\d.]+)\s*([kMGT]?)i?B$/i.exec(size.trim()) ?? [];
+  return n ? Number(n) * 1000 ** ['', 'K', 'M', 'G', 'T'].indexOf(unit.toUpperCase()) : 0;
 }
 
 /** Unified Docker dashboard: disk/images + live container inspector + daemon event feed. */
@@ -18,6 +26,7 @@ export function DockerDashboard() {
   const t = useT();
   const { user } = useAuth();
   const isAdmin = user?.isOperator === true;
+  const { isCompact } = usePanelLayout();
   const [selectedContainer, setSelectedContainer] = useState<string | null>(null);
   const [manualContainer, setManualContainer] = useState('');
   const [copiedYaml, setCopiedYaml] = useState(false);
@@ -73,6 +82,8 @@ export function DockerDashboard() {
   });
 
   const r = resources.data;
+  // Docker lists them by age; the heading promises the largest.
+  const images = [...(r?.images ?? [])].sort((a, b) => sizeInBytes(b.size) - sizeInBytes(a.size));
   const containerStats = stats.data?.containers ?? [];
   const composeData = composeQuery.data;
   const inspectData = inspectQuery.data ?? composeData?.inspect;
@@ -98,6 +109,197 @@ export function DockerDashboard() {
     }
   };
   /* v8 ignore stop */
+
+  const inspectForm = (
+    <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (manualContainer.trim()) {
+                  setSelectedContainer(manualContainer.trim());
+                }
+              }}
+              className="flex w-full items-center gap-2 sm:w-auto"
+            >
+              <Input
+                value={manualContainer}
+                onChange={(e) => setManualContainer(e.target.value)}
+                placeholder={t('Inspect container name…')}
+                className="h-8 min-w-0 flex-1 text-xs font-mono sm:w-48 sm:flex-none"
+              />
+              <Button type="submit" variant="secondary" size="sm" className="h-8 text-xs">
+                <Search size={13} className="mr-1" /> {t('Inspect')}
+              </Button>
+            </form>
+  );
+  const inspector = (
+    <>
+      <div className="flex items-center gap-2 border-b border-white/[0.08] pb-2">
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('compose')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                activeSubTab === 'compose'
+                  ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Code2 size={13} /> {t('Compose Manifest')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('traefik')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                activeSubTab === 'traefik'
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Shield size={13} /> {t('Traefik Tags ({n})', { n: Object.keys(traefikTags).length })}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('inspect')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                activeSubTab === 'inspect'
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Terminal size={13} /> {t('Docker Inspect')}
+            </button>
+          </div>
+
+          {activeSubTab === 'compose' && (
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-mono text-slate-400">docker-compose.runtime.yml</span>
+                <Button variant="secondary" size="sm" onClick={handleCopyYaml} className="h-7 text-xs">
+                  {copiedYaml ? <><Check size={12} className="mr-1 text-emerald-400" /> {t('Copied')}</> : <><Copy size={12} className="mr-1" /> {t('Copy Compose')}</>}
+                </Button>
+              </div>
+              <pre className="p-4 text-xs font-mono text-slate-300 overflow-x-auto leading-relaxed bg-black/50 rounded-xl border border-white/5 max-h-80 overflow-y-auto">
+                {composeData?.yaml || '# Loading or unavailable'}
+              </pre>
+            </div>
+          )}
+
+          {activeSubTab === 'traefik' && (
+            <div className="space-y-2 max-h-80 overflow-y-auto">
+              {Object.keys(traefikTags).length === 0 ? (
+                <p className="text-xs text-slate-500 p-4 text-center">{t('No Traefik tags discovered on container labels.')}</p>
+              ) : (
+                Object.entries(traefikTags).map(([key, value]) => (
+                  <div key={key} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-white/5 bg-black/40 p-2.5 font-mono text-xs">
+                    <span className="text-amber-300 font-semibold">{key}</span>
+                    <span className="text-slate-300 break-all bg-black/40 px-2 py-0.5 rounded">{value}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {activeSubTab === 'inspect' && (
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-mono text-slate-400">docker-inspect.json</span>
+                <Button variant="secondary" size="sm" onClick={handleCopyJson} className="h-7 text-xs">
+                  {copiedJson ? <><Check size={12} className="mr-1 text-emerald-400" /> {t('Copied')}</> : <><Copy size={12} className="mr-1" /> {t('Copy JSON')}</>}
+                </Button>
+              </div>
+              <pre className="p-4 text-xs font-mono text-slate-300 overflow-x-auto leading-relaxed bg-black/50 rounded-xl border border-white/5 max-h-80 overflow-y-auto">
+                {inspectData?.raw ? JSON.stringify(inspectData.raw, null, 2) : '// Loading or unavailable'}
+              </pre>
+            </div>
+          )}
+    </>
+  );
+  const eventList = events.isLoading ? (
+            <Skeleton className="h-24 w-full" />
+          ) : !events.data || events.data.events.length === 0 ? (
+            <EmptyState icon={<Radio size={22} />} title={t('No recent events')} hint={t('Auto-refreshes every 20s.')} />
+          ) : (
+            <ul className="max-h-96 space-y-1 overflow-y-auto">
+              {events.data.events.map((e, i) => (
+                // Two events of one kind can share a second (a volume mounted twice).
+                <li key={`${i}-${e.time}-${e.type}-${e.action}-${e.name}`} className="flex items-center justify-between rounded-lg bg-white/[0.02] px-3 py-1.5 font-mono text-[11px] ring-1 ring-inset ring-white/5">
+                  <span className="min-w-0 truncate text-slate-400">
+                    <span className="text-slate-600">{e.type}</span> <span className="text-indigo-300">{e.action}</span> {e.name}
+                  </span>
+                  <span className="ml-3 shrink-0 text-slate-600">{fmtEventTime(e.time)}</span>
+                </li>
+              ))}
+            </ul>
+          );
+
+  if (isCompact) {
+    const facts: Array<[string, ReactNode]> = [
+      [t('Containers'), r?.containers],
+      [t('Volumes'), r?.volumes],
+      [t('Images'), r?.imagesSummary.total],
+      [t('Space you can free'), r?.imagesSummary.reclaimable],
+      [t('Shared network'), r?.network],
+    ];
+    return (
+      <div className="space-y-10">
+        <PageHeader title="Docker" subtitle={t('What runs on this server underneath your services and databases.')} />
+        {isAdmin && (
+          <dl className="flex flex-wrap gap-x-12 gap-y-5">
+            {facts.map(([name, value]) => (
+              <div key={name}>
+                <dt className="text-sm text-dim">{name}</dt>
+                <dd className="mt-0.5 text-2xl font-semibold tabular-nums">{value ?? (resources.isLoading ? <Skeleton className="mt-1 h-7 w-14" /> : '–')}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {resources.isError && <ErrorCard title={t('Could not read Docker')} error={resources.error} onRetry={() => void resources.refetch()} />}
+        <section>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-display text-xl font-semibold">{t('Running containers')}</h2>
+            {canInspect && inspectForm}
+          </div>
+          {stats.isLoading ? (
+            <Skeleton className="h-24 w-full" />
+          ) : containerStats.length === 0 ? (
+            <p className="text-dim">{t('No active containers found on host daemon.')}</p>
+          ) : (
+            <ul aria-label={t('Running containers')} className="divide-y divide-line border-y border-line">
+              {containerStats.map((c) => (
+                <li key={c.name} className="relative grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-6 px-2 py-3 transition-colors hover:bg-surface sm:grid-cols-[minmax(0,1fr)_8rem_12rem]">
+                  {canInspect ? (
+                    <button type="button" onClick={() => setSelectedContainer(c.name)} aria-label={t('Inspect {name}', { name: c.name })} className="truncate text-left font-medium after:absolute after:inset-0">{c.name}</button>
+                  ) : (
+                    <span className="truncate font-medium">{c.name}</span>
+                  )}
+                  <span className="text-sm text-dim max-sm:hidden">{c.kind === 'database' ? t('database') : c.kind === 'service' ? t('service') : c.kind}</span>
+                  <span className="text-right text-sm tabular-nums text-dim">{Math.round(c.memMb)} MB, CPU {c.cpuPct.toFixed(1)}%</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        {r && r.images.length > 0 && (
+          <section>
+            <h2 className="mb-3 font-display text-xl font-semibold">{t('Largest images')}</h2>
+            <ul className="divide-y divide-line border-y border-line">
+              {images.slice(0, 15).map((img, i) => (
+                <li key={`${i}-${img.repo}:${img.tag}`} className="flex items-baseline justify-between gap-4 px-2 py-2.5">
+                  <span className="min-w-0 break-all">{img.repo}<span className="text-dim">:{img.tag}</span></span>
+                  <span className="shrink-0 text-sm tabular-nums text-dim">{img.size}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {isAdmin && <CardFold id="docker-events" title={t('Daemon events (last hour)')} hint={t('What Docker itself did, for finding a fault')}><div>{eventList}</div></CardFold>}
+        {canInspect && selectedContainer && (
+          <Modal title={selectedContainer} wide onClose={() => setSelectedContainer(null)}>
+            <div className="space-y-4">{inspector}</div>
+          </Modal>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -143,25 +345,7 @@ export function DockerDashboard() {
             <p className="text-xs text-slate-400">{t('Inspect container runtime manifest, dynamic Traefik tags, and raw Docker inspect state')}</p>
           </div>
           {canInspect ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (manualContainer.trim()) {
-                  setSelectedContainer(manualContainer.trim());
-                }
-              }}
-              className="flex w-full items-center gap-2 sm:w-auto"
-            >
-              <Input
-                value={manualContainer}
-                onChange={(e) => setManualContainer(e.target.value)}
-                placeholder={t('Inspect container name…')}
-                className="h-8 min-w-0 flex-1 text-xs font-mono sm:w-48 sm:flex-none"
-              />
-              <Button type="submit" variant="secondary" size="sm" className="h-8 text-xs">
-                <Search size={13} className="mr-1" /> {t('Inspect')}
-              </Button>
-            </form>
+            inspectForm
           ) : (
             <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.02] px-2.5 py-1 text-[11px] text-slate-400">
               <Shield size={12} /> {t('Admin access required for the inspector')}
@@ -249,84 +433,7 @@ export function DockerDashboard() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 border-b border-white/[0.08] pb-2">
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('compose')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
-                activeSubTab === 'compose'
-                  ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Code2 size={13} /> {t('Compose Manifest')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('traefik')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
-                activeSubTab === 'traefik'
-                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Shield size={13} /> {t('Traefik Tags ({n})', { n: Object.keys(traefikTags).length })}
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('inspect')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
-                activeSubTab === 'inspect'
-                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Terminal size={13} /> {t('Docker Inspect')}
-            </button>
-          </div>
-
-          {activeSubTab === 'compose' && (
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-mono text-slate-400">docker-compose.runtime.yml</span>
-                <Button variant="secondary" size="sm" onClick={handleCopyYaml} className="h-7 text-xs">
-                  {copiedYaml ? <><Check size={12} className="mr-1 text-emerald-400" /> {t('Copied')}</> : <><Copy size={12} className="mr-1" /> {t('Copy Compose')}</>}
-                </Button>
-              </div>
-              <pre className="p-4 text-xs font-mono text-slate-300 overflow-x-auto leading-relaxed bg-black/50 rounded-xl border border-white/5 max-h-80 overflow-y-auto">
-                {composeData?.yaml || '# Loading or unavailable'}
-              </pre>
-            </div>
-          )}
-
-          {activeSubTab === 'traefik' && (
-            <div className="space-y-2 max-h-80 overflow-y-auto">
-              {Object.keys(traefikTags).length === 0 ? (
-                <p className="text-xs text-slate-500 p-4 text-center">{t('No Traefik tags discovered on container labels.')}</p>
-              ) : (
-                Object.entries(traefikTags).map(([key, value]) => (
-                  <div key={key} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-white/5 bg-black/40 p-2.5 font-mono text-xs">
-                    <span className="text-amber-300 font-semibold">{key}</span>
-                    <span className="text-slate-300 break-all bg-black/40 px-2 py-0.5 rounded">{value}</span>
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-
-          {activeSubTab === 'inspect' && (
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-mono text-slate-400">docker-inspect.json</span>
-                <Button variant="secondary" size="sm" onClick={handleCopyJson} className="h-7 text-xs">
-                  {copiedJson ? <><Check size={12} className="mr-1 text-emerald-400" /> {t('Copied')}</> : <><Copy size={12} className="mr-1" /> {t('Copy JSON')}</>}
-                </Button>
-              </div>
-              <pre className="p-4 text-xs font-mono text-slate-300 overflow-x-auto leading-relaxed bg-black/50 rounded-xl border border-white/5 max-h-80 overflow-y-auto">
-                {inspectData?.raw ? JSON.stringify(inspectData.raw, null, 2) : '// Loading or unavailable'}
-              </pre>
-            </div>
-          )}
+          {inspector}
         </Card>
       )}
 
@@ -337,7 +444,7 @@ export function DockerDashboard() {
             <p className="text-xs text-slate-600">{t('No images.')}</p>
           ) : (
             <ul className="space-y-1">
-              {r.images.slice(0, 15).map((img, i) => (
+              {images.slice(0, 15).map((img, i) => (
                 // Untagged images all read <none>:<none>; the position keeps keys unique.
                 <li key={`${i}-${img.repo}:${img.tag}`} className="flex items-center justify-between rounded-lg bg-white/[0.02] px-3 py-2 text-xs ring-1 ring-inset ring-white/5">
                   <span className="min-w-0 truncate font-mono text-slate-300">
@@ -352,23 +459,7 @@ export function DockerDashboard() {
 
         <Card className="p-5">
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">{t('Daemon events (last hour)')}</h2>
-          {events.isLoading ? (
-            <Skeleton className="h-24 w-full" />
-          ) : !events.data || events.data.events.length === 0 ? (
-            <EmptyState icon={<Radio size={22} />} title={t('No recent events')} hint={t('Auto-refreshes every 20s.')} />
-          ) : (
-            <ul className="max-h-96 space-y-1 overflow-y-auto">
-              {events.data.events.map((e, i) => (
-                // Two events of one kind can share a second (a volume mounted twice).
-                <li key={`${i}-${e.time}-${e.type}-${e.action}-${e.name}`} className="flex items-center justify-between rounded-lg bg-white/[0.02] px-3 py-1.5 font-mono text-[11px] ring-1 ring-inset ring-white/5">
-                  <span className="min-w-0 truncate text-slate-400">
-                    <span className="text-slate-600">{e.type}</span> <span className="text-indigo-300">{e.action}</span> {e.name}
-                  </span>
-                  <span className="ml-3 shrink-0 text-slate-600">{fmtEventTime(e.time)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+          {eventList}
         </Card>
       </div>
     </div>

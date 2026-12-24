@@ -47,6 +47,7 @@ import { ImageScanSection } from './ImageScanSection.js';
 import { GitopsSection } from './GitopsSection.js';
 import { AutofillRejectingInput, PageHeader, Select, cn } from '../../components/ui.js';
 import { msg, useT } from '../../lib/i18n.js';
+import { usePanelLayout } from '../../lib/layout.js';
 
 type SectionId =
   | 'account'
@@ -144,6 +145,7 @@ export function Settings() {
   const { user } = useAuth();
   const t = useT();
   const isOperator = user?.isOperator === true;
+  const { isCompact } = usePanelLayout();
   const [searchParams, setSearchParams] = useSearchParams();
   // Privilege filter first (r472): operator-only sections vanish from the
   // sidebar AND from deep-links — a member opening ?section=firewall falls
@@ -184,6 +186,118 @@ export function Settings() {
       .filter((group) => group.items.length > 0);
   }, [search, baseGroups, t]);
 
+  const picker = (
+    <Select
+      aria-label={t('Settings section')}
+      value={section}
+      onChange={(e) => setSection(e.target.value as SectionId)}
+      className="h-10"
+    >
+      {baseGroups.map((group) => (
+        <optgroup key={group.category} label={t(group.category)}>
+          {group.items.map((item) => (
+            <option key={item.id} value={item.id}>
+              {t(item.label)}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+    </Select>
+  );
+  const filter = (
+    <div className="relative">
+      <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+      <AutofillRejectingInput
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        // Browser-only autofill rejection; jsdom never fires it.
+        onAutofillRejected={/* v8 ignore start */ () => setSearch('') /* v8 ignore stop */}
+        name="ninedeploy-settings-filter"
+        type="search"
+        placeholder={t('Filter settings...')}
+        aria-label={t('Filter settings')}
+        className="h-8 pl-8 pr-7 text-xs"
+      />
+      {search && (
+        <button
+          type="button"
+          onClick={() => setSearch('')}
+          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+          aria-label={t('Clear filter')}
+        >
+          <X size={12} />
+        </button>
+      )}
+    </div>
+  );
+  const content = (
+    <div className="space-y-6">
+      {section === 'account' && <AccountSection />}
+      {section === 'appearance' && <AppearanceSection />}
+      {section === 'security' && <SecuritySection />}
+      {section === 'sso' && <SsoSection />}
+      {section === 'integrations' && <IntegrationsSection />}
+      {section === 'ai' && <AiSection />}
+      {section === 'notifications' && <NotificationsSection />}
+      {section === 'log-drains' && <LogDrainsSection />}
+      {section === 'firewall' && <FirewallSection />}
+      {section === 'storage' && <StorageSection />}
+      {section === 'swarm' && <SwarmSection />}
+      {section === 'deploy-freeze' && <DeployFreezeSection />}
+      {section === 'ci-runners' && <CiRunnersSection />}
+      {section === 'image-scanning' && <ImageScanSection />}
+      {section === 'gitops' && <GitopsSection />}
+      {section === 'config' && <ConfigCenterSection />}
+      {section === 'plugins' && <PluginsSection />}
+      {section === 'system' && <SystemSection />}
+      {section === 'panel-backup' && <PanelBackupSection />}
+      {section === 'migration' && <MigrationSection />}
+    </div>
+  );
+  const none = <p className="p-3 text-center text-xs text-slate-500">{t('No settings matching "{search}"', { search })}</p>;
+
+  // Compact: the open section names the page; the list beside it is one line each.
+  if (isCompact) {
+    const current = baseGroups.flatMap((group) => group.items).find((item) => item.id === section)!;
+    return (
+      <div className="nd-fade grid grid-cols-1 gap-x-12 gap-y-6 lg:grid-cols-[13.5rem_minmax(0,1fr)]">
+        <div className="lg:hidden">{picker}</div>
+        <aside className="hidden lg:block">
+          <div className="sticky top-0 max-h-[calc(100dvh-6rem)] space-y-5 overflow-y-auto pb-6 pr-1 [scrollbar-width:thin]">
+            {filter}
+            <nav className="space-y-5" aria-label={t('Settings sections')}>
+              {filteredGroups.length === 0 ? none : filteredGroups.map((group) => (
+                <div key={group.category}>
+                  <h2 className="px-3 pb-1 text-xs text-faint">{t(group.category)}</h2>
+                  {group.items.map((item) => (
+                    <button
+                      type="button"
+                      key={item.id}
+                      role="tab"
+                      aria-selected={section === item.id}
+                      aria-controls={`settings-panel-${item.id}`}
+                      onClick={() => setSection(item.id)}
+                      className={cn(
+                        'flex h-8 w-full items-center rounded-lg px-3 text-left text-sm font-medium transition-colors',
+                        section === item.id ? 'bg-raised text-ink' : 'text-dim hover:bg-surface hover:text-ink',
+                      )}
+                    >
+                      <span className="truncate">{t(item.label)}</span>
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </nav>
+          </div>
+        </aside>
+        <div className="min-w-0 max-w-4xl" id={`settings-panel-${section}`} role="tabpanel">
+          <PageHeader title={t(current.label)} subtitle={t(current.desc)} />
+          {content}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 nd-fade">
       <PageHeader
@@ -196,56 +310,18 @@ export function Settings() {
         {/* Below lg: one picker instead of the twenty-section list, which pushed
             the section itself a whole phone screen down. */}
         <div className="lg:hidden">
-          <Select
-            aria-label={t('Settings section')}
-            value={section}
-            onChange={(e) => setSection(e.target.value as SectionId)}
-            className="h-10"
-          >
-            {baseGroups.map((group) => (
-              <optgroup key={group.category} label={t(group.category)}>
-                {group.items.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {t(item.label)}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </Select>
+          {picker}
         </div>
 
         {/* Categorized Vertical Sidebar */}
         <aside className="hidden lg:col-span-4 lg:block xl:col-span-3">
           <div className="sticky top-6 space-y-4 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-3 backdrop-blur-md">
             {/* Quick Filter Input */}
-            <div className="relative">
-              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <AutofillRejectingInput
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                // Browser-only autofill rejection; jsdom never fires it.
-                onAutofillRejected={/* v8 ignore start */ () => setSearch('') /* v8 ignore stop */}
-                name="ninedeploy-settings-filter"
-                type="search"
-                placeholder={t('Filter settings...')}
-                aria-label={t('Filter settings')}
-                className="h-8 pl-8 pr-7 text-xs"
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
-                  aria-label={t('Clear filter')}
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </div>
+            {filter}
 
             <nav className="space-y-4" aria-label={t('Settings sections')}>
               {filteredGroups.length === 0 ? (
-                <p className="p-3 text-center text-xs text-slate-500">{t('No settings matching "{search}"', { search })}</p>
+                none
               ) : (
                 filteredGroups.map((group) => (
                   <div key={group.category} className="space-y-1">
@@ -300,28 +376,7 @@ export function Settings() {
         {/* Active Section Content Panel */}
         {/* S7: a div, not a second <main>: the Layout owns the page's one main. */}
         <div className="lg:col-span-8 xl:col-span-9 min-w-0" id={`settings-panel-${section}`} role="tabpanel">
-          <div className="space-y-6">
-            {section === 'account' && <AccountSection />}
-            {section === 'appearance' && <AppearanceSection />}
-            {section === 'security' && <SecuritySection />}
-            {section === 'sso' && <SsoSection />}
-            {section === 'integrations' && <IntegrationsSection />}
-            {section === 'ai' && <AiSection />}
-            {section === 'notifications' && <NotificationsSection />}
-            {section === 'log-drains' && <LogDrainsSection />}
-            {section === 'firewall' && <FirewallSection />}
-            {section === 'storage' && <StorageSection />}
-            {section === 'swarm' && <SwarmSection />}
-            {section === 'deploy-freeze' && <DeployFreezeSection />}
-          {section === 'ci-runners' && <CiRunnersSection />}
-            {section === 'image-scanning' && <ImageScanSection />}
-            {section === 'gitops' && <GitopsSection />}
-            {section === 'config' && <ConfigCenterSection />}
-            {section === 'plugins' && <PluginsSection />}
-            {section === 'system' && <SystemSection />}
-            {section === 'panel-backup' && <PanelBackupSection />}
-            {section === 'migration' && <MigrationSection />}
-          </div>
+          {content}
         </div>
       </div>
     </div>

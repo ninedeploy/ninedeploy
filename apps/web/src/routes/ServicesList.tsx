@@ -4,7 +4,7 @@ import { Cpu, GitBranch, HardDrive, Layers, MemoryStick, Play, Plus, Search, Ser
 import { Link } from 'react-router';
 import { api } from '../lib/api.js';
 import { useTagScope } from '../lib/projects.js';
-import { Button, Card, EmptyState, ErrorCard, Input, PageHeader, Skeleton, cn } from '../components/ui.js';
+import { Button, Card, EmptyState, ErrorCard, Input, PageHeader, Select, Skeleton, cn } from '../components/ui.js';
 import { DeployWizard } from '../components/DeployWizard.js';
 import { LanesModal } from '../components/LanesModal.js';
 import { ServiceDomainLauncher } from '../components/ServiceDomainLauncher.js';
@@ -12,13 +12,18 @@ import { formatPortMapping } from '@ninedeploy/schemas';
 import { portMappingLabel } from './service/PortMappingsCard.js';
 import { ServiceStatusBadge } from './service/SleepState.js';
 import { msg, useT } from '../lib/i18n.js';
+import { usePanelLayout } from '../lib/layout.js';
+import { ServiceRows } from './service/ServiceRows.js';
 
 const STATUS_FILTER_LABEL = {
   all: msg('all'), running: msg('running'), stopped: msg('stopped'), error: msg('errored'),
 } as const;
+/** The same choices as the entries of a list. */
+const STATUS_CHOICE = { all: msg('All services'), running: msg('Running'), stopped: msg('Stopped'), error: msg('With an error') } as const;
 
 export function ServicesList() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const [wizard, setWizard] = useState(false);
   const [lanesModal, setLanesModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -136,7 +141,28 @@ export function ServicesList() {
         </Card>
       ) : (
         <div className="space-y-4">
-          {/* Search, deployment lane and status filter bar */}
+          {isCompact ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-0 flex-1 basis-60 sm:max-w-xs">
+                <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
+                <Input placeholder={t('Search services...')} aria-label={t('Search services...')} value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="h-10 pl-9" />
+              </div>
+              <Select aria-label={t('Filter by status')} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)} className="h-10 w-auto">
+                {(['all', 'running', 'stopped', 'error'] as const).map((st) => (
+                  <option key={st} value={st}>{`${t(STATUS_CHOICE[st])} (${st === 'all' ? services.length : services.filter((s) => s.status === st).length})`}</option>
+                ))}
+              </Select>
+              {environments && environments.length > 0 && (
+                <Select aria-label={t('Filter by environment')} value={envFilter} onChange={(e) => setEnvFilter(e.target.value)} className="h-10 w-auto">
+                  <option value="all">{t('All lanes')}</option>
+                  {environments.map((e) => <option key={e.id} value={String(e.id)}>{e.name}</option>)}
+                </Select>
+              )}
+              <button type="button" onClick={() => setLanesModal(true)} title={t('Manage deployment lanes')} aria-label={t('Manage deployment lanes')} className="grid h-10 w-10 place-items-center rounded-xl text-dim transition-colors hover:bg-raised hover:text-ink">
+                <Layers size={18} />
+              </button>
+            </div>
+          ) : (
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="relative max-w-xs flex-1">
               <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
@@ -188,6 +214,7 @@ export function ServicesList() {
               ))}
             </div>
           </div>
+          )}
 
           {filteredServices.length === 0 ? (
             <Card>
@@ -202,6 +229,7 @@ export function ServicesList() {
                     onClick={() => {
                       setSearchQuery('');
                       setStatusFilter('all');
+                      setEnvFilter('all');
                     }}
                   >
                     {t('Reset filters')}
@@ -209,6 +237,13 @@ export function ServicesList() {
                 }
               />
             </Card>
+          ) : isCompact ? (
+            <ServiceRows
+              services={filteredServices}
+              stats={snapshot.data?.containers ?? []}
+              togglingId={togglingId}
+              onToggle={(id, start) => toggleService.mutate({ id, start })}
+            />
           ) : (
             <div className="nd-stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {filteredServices.map((s) => {

@@ -1,5 +1,5 @@
 import type { TrafficBucket, TrafficCounters, TrafficPercentiles, TrafficRange, TrafficScopeTotal } from '@ninedeploy/sdk';
-import { formatBytes } from '../../lib/format.js';
+import { formatBytes, formatDateTime } from '../../lib/format.js';
 import { cn } from '../ui.js';
 import { useT, type Translate } from '../../lib/i18n.js';
 
@@ -95,7 +95,7 @@ export function TrafficChart({ series }: { series: TrafficBucket[] }) {
           let y = H;
           return (
             <g key={b.t}>
-              <title>{t('{time}: {n} requests, avg {latency}', { time: new Date(b.t).toLocaleString(), n: b.requests, latency: formatMs(avgLatency(b)) })}</title>
+              <title>{t('{time}: {n} requests, avg {latency}', { time: formatDateTime(b.t), n: b.requests, latency: formatMs(avgLatency(b)) })}</title>
               {CLASSES.map((c) => {
                 const h = (classCount(b, c.key) / maxReq) * (H - 4);
                 y -= h;

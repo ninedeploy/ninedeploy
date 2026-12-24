@@ -62,7 +62,7 @@ export function Domains() {
         <Card><EmptyState icon={<Globe size={26} />} title={t('No domains')} hint={t("Add one above, or from a service's Network tab.")} /></Card>
       ) : (
         <Card className="overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="nd-stack w-full text-sm">
             <thead>
               <tr className="border-b border-white/5 text-left text-xs uppercase tracking-wide text-slate-500">
                 <th className="px-5 py-3 font-medium">{t('Domain')}</th>

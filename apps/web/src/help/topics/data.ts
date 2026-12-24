@@ -27,7 +27,7 @@ export const DATA_TOPICS: Record<string, HelpTopic> = {
         body: [
           'Operators can open Web Studio from a database\'s Overview tab to browse the data without installing a client: Adminer for PostgreSQL, MySQL and MariaDB, Redis Commander for the Redis-compatible engines.',
         ],
-        tip: 'Click a database\'s name to open its own page, with its backups, logs, topology and settings.',
+        tip: 'Click a database\'s name to open its own page, with its backups, logs, topology and settings. In Compact its ••• button in the list takes a backup, copies its address or deletes it.',
       },
     ],
     related: [

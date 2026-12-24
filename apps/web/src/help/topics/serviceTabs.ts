@@ -277,6 +277,7 @@ export const SERVICE_TAB_TOPICS: Record<string, HelpTopic> = {
         heading: 'Scheduled jobs',
         body: [
           'Redeploy the service or run a command in its container on a schedule. Commands are for instance operators.',
+          'In Compact, auto-deploy, scheduled jobs and preview values sit under Automation until the service uses them.',
         ],
       },
       {

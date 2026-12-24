@@ -1,5 +1,5 @@
 ﻿import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor, fireEvent, act } from '@testing-library/react';
+import { screen, waitFor, fireEvent, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, Route, Routes, useLocation } from 'react-router';
 import { ServiceDetail } from '../src/routes/service/index.js';
@@ -987,6 +987,7 @@ describe('ServiceDetail', () => {
     fireEvent.click(screen.getByText('on'));
     await waitFor(() => expect(api.jobs.update).toHaveBeenCalledWith(1, 3, { enabled: false }));
     fireEvent.click(screen.getAllByTitle('Delete job')[0]!);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(api.jobs.remove).toHaveBeenCalledWith(1, 3));
   });
 

@@ -27,7 +27,7 @@ export const DATA_TOPICS_TR: Record<string, HelpTopic> = {
         body: [
           "Operatörler, bir istemci kurmadan verilere göz atmak için veritabanının Genel bakış sekmesinden Web Studio'yu açabilir. PostgreSQL, MySQL ve MariaDB için Adminer, Redis uyumlu motorlar için Redis Commander açılır.",
         ],
-        tip: 'Bir veritabanının adına tıklayınca yedeklerini, loglarını, topolojisini ve ayarlarını bulacağınız kendi sayfası açılır.',
+        tip: 'Bir veritabanının adına tıklayınca yedeklerini, loglarını, topolojisini ve ayarlarını bulacağınız kendi sayfası açılır. Kompakt düzende listedeki ••• düğmesi yedek alır, adresini kopyalar veya veritabanını siler.',
       },
     ],
     related: [

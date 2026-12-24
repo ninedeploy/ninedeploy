@@ -204,13 +204,14 @@ export const NETWORK_TOPICS: Record<string, HelpTopic> = {
   topology: {
     title: 'Topology',
     summary:
-      'A map of your setup: services, databases, domains, volumes and Docker networks, and how they connect through Traefik.',
+      'A map of your setup: which address reaches which service, and which databases the services use.',
     sections: [
       {
         heading: 'Using it',
         bullets: [
-          'Click an item to see its details. Services, databases, Traefik and volumes also have a button that opens their page.',
-          'Lines show what is connected to what. Pick one service in the list at the top to see only its part of the map.',
+          'Click an item to light up everything it is connected to and to see its details, its volumes and its networks. Services and databases also have a button that opens their page.',
+          'Lines show what is connected to what, with a moving light where both ends run. You can also pick a service in the list at the top.',
+          'On a phone or a tablet the map is a list. The Classic layout draws Traefik, volumes and networks as items of their own, in layers you can choose.',
           'The detailed map of one service is on its Architecture tab, under More.',
         ],
         tip: 'Before you delete a database or volume, find it here first: the services connected to it are the ones that would break.',
