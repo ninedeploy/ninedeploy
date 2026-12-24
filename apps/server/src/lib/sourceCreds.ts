@@ -14,7 +14,9 @@ import { decrypt } from './crypto.js';
 import { type CloneCreds, hostKeyLines } from './git.js';
 import { hostKeyGeneration } from './hostKeyPinning.js';
 import { GithubAppError, githubApi, installationToken, revokeInstallationToken } from './githubApp.js';
-import { assertTokenHost, hasTokenHosts } from './sourceTokenHosts.js';
+import { boundRegistryHosts } from './registryBinding.js';
+import { GIT_HOST_OF_REGISTRY } from './registryGitHosts.js';
+import { assertTokenHost, tokenHostOf } from './sourceTokenHosts.js';
 
 /**
  * Clone credentials for a service (0.13). Replaces the credential blocks the
@@ -28,7 +30,10 @@ import { assertTokenHost, hasTokenHosts } from './sourceTokenHosts.js';
  *    `{ type, token, deployKey }` with `undefined` for a missing secret, and
  *    `undefined` with no source (or a deleted one). A token that git would
  *    send to a host the source does not belong to is refused
- *    (lib/sourceTokenHosts.ts).
+ *    (lib/sourceTokenHosts.ts). A `registry` source's token is the password of
+ *    an image registry (lib/registryBinding.ts): it is returned only for a
+ *    repository on that registry's own provider (`registryServesRepo`), else the
+ *    bare `{ type: 'registry' }` lets a failed clone say which source to select.
  *
  * An App path returns `{ type: 'github_app', token }`: a `contents: read`
  * installation token scoped to the one repository (the whole installation
@@ -254,6 +259,21 @@ async function viaSourceInstallation(
   return mintCloneToken(db, app, inst, found.id, 'repository', opts);
 }
 
+/**
+ * Whether a registry the source is bound to belongs to the provider that
+ * hosts the repository, so one token may serve both: a known pair, or the
+ * same host name (a Gitea or GitLab with its own registry; ports are not
+ * compared, as in lib/sourceTokenHosts.ts). Over https only.
+ */
+async function registryServesRepo(db: DB, sourceId: number, repoUrl: string): Promise<boolean> {
+  const host = /^https:/i.test(repoUrl.trim()) ? tokenHostOf(repoUrl) : null;
+  if (!host) return false;
+  return (await boundRegistryHosts(db, sourceId)).some((bound) => {
+    const name = bound.replace(/:\d+$/, '');
+    return name === host || GIT_HOST_OF_REGISTRY[name] === host;
+  });
+}
+
 export async function resolveCloneCreds(
   db: DB,
   target: CloneCredsTarget,
@@ -272,10 +292,18 @@ export async function resolveCloneCreds(
   const src = await db.query.sources.findFirst({ where: eq(sources.id, target.sourceId) });
   if (!src) return undefined;
   if (src.type === 'github_app') return viaSourceInstallation(db, target, target.sourceId, opts);
+  if (src.type === 'registry') {
+    // Every reader of the answer sends the token to the Git host. A node never gets it.
+    if (src.tokenEncrypted && !opts.perJob && (await registryServesRepo(db, src.id, target.repoUrl ?? ''))) {
+      return { type: 'registry', token: decrypt(src.tokenEncrypted) };
+    }
+    // A deploy key the API let it store still clones where it did before.
+    const key = src.deployKeyEncrypted && (!src.tokenEncrypted || isSshUrl(target.repoUrl ?? '')) ? decrypt(src.deployKeyEncrypted) : undefined;
+    return { type: 'registry', ...(key ? { deployKey: key } : {}) };
+  }
   // The token goes to the address's host. A source with only a deploy key
-  // clones over SSH and an SSH address never carries the token. A registry
-  // credential on a repository build (r592) has hosts of another kind.
-  if (src.tokenEncrypted && hasTokenHosts(src.type)) await assertTokenHost(db, src, target.repoUrl ?? '', { allowUnclaimed: opts.allowUnclaimedHost });
+  // clones over SSH and an SSH address never carries the token.
+  if (src.tokenEncrypted) await assertTokenHost(db, src, target.repoUrl ?? '', { allowUnclaimed: opts.allowUnclaimedHost });
   const base = {
     type: src.type,
     token: src.tokenEncrypted ? decrypt(src.tokenEncrypted) : undefined,

@@ -14,11 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The main pages have a new design: services, databases, Topology, Monitoring, Activity, Docker, Hub, Servers, Tunnels and Settings. The state, the address and the one main action are in sight, everything else is one click away.
 - A Git token goes only to its own server. An address that names another one is refused before the clone starts.
 
-**Action needed:** No. Every source keeps the servers its services use today; the ones that are not its own are named in the server log and the audit log, so look through them once. **Classic** under **Settings → Appearance** keeps the earlier pages.
+**Action needed:** Only if a service builds from a **private** repository with a **registry** credential selected as its source, and no GitHub App link. Before you update, check these two cases; in both the next deploy stops with a message that says what to do:
+
+- A GHCR or GitLab registry credential without registry hosts: add `ghcr.io` or `registry.gitlab.com` to it under **System → Sources**, if its token may also read the repository.
+- A registry on another host name than the Git server, such as `registry.example.com` and `gitlab.example.com`: select a Git source for the service.
+
+Everything else goes on as before. Every Git source keeps the servers its services use today; the ones that are not its own are named in the server log and the audit log, so look through them once. **Classic** under **Settings → Appearance** keeps the earlier pages.
 
 ### Security
 
 - A Git source's token was sent to whatever host the repository address named, so a mistyped or changed address handed it to another server. It now goes only to the source's own host (its base URL, or `github.com`, `gitlab.com`, `bitbucket.org`) and the hosts listed for it under **System → Sources**. Clones, polling, GitOps, the repository analysis and commit statuses follow the same rule, and plain `http` is refused for the three public providers. The API field is `tokenHosts`.
+- The password of a registry credential was sent to the Git host too when a service that builds from a repository had one selected: by clones, Git LFS, CI, polling, GitOps and the repository analysis. It now goes to a Git host only when the credential is bound to that provider's own registry (`ghcr.io` for `github.com`, `registry.gitlab.com` for `gitlab.com`, or the same host name), only over `https`, and never to a node.
 
 ### Fixed
 

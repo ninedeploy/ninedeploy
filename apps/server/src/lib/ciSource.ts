@@ -5,6 +5,7 @@ import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { ciJobs, type DB, type services } from '@ninedeploy/db';
 import { checkoutCommit, type CloneCreds } from './git.js';
+import { explainRegistrySourceClone } from './cloneFailure.js';
 import { resolveCloneCreds } from './sourceCreds.js';
 import { extractSourceUpload, isUploadSourced } from './sourceUpload.js';
 
@@ -44,7 +45,9 @@ export async function buildSourceArchive(db: DB, service: Service, job: Job): Pr
       const creds: CloneCreds | undefined = service.previewFromFork === true ? undefined : await resolveCloneCreds(db, service);
       const pinned = job.commitSha ?? (job.ref && SHA_RE.test(job.ref) ? job.ref : undefined);
       const branch = job.ref && !SHA_RE.test(job.ref) ? job.ref : service.branch;
-      sha = await checkoutCommit(service.repoUrl ?? '', branch, pinned, work, () => undefined, creds);
+      sha = await checkoutCommit(service.repoUrl ?? '', branch, pinned, work, () => undefined, creds).catch((err: unknown) => {
+        throw explainRegistrySourceClone(err, branch, creds, service.repoUrl ?? '');
+      });
     }
     if (!job.commitSha) await db.update(ciJobs).set({ commitSha: sha }).where(eq(ciJobs.id, job.id));
     const file = path.join(root, 'source.tar.gz');

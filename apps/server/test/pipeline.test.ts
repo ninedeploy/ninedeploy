@@ -2291,6 +2291,44 @@ describe('runDeployment', () => {
     expect(ctx.registryAuth).toBeUndefined();
   });
 
+  it('never hands a registry password to the Git host of another provider: neither the clone nor the LFS download', async () => {
+    const { db } = makeDb();
+    baseSetup(db, { image: null, sourceId: 7, gitLfs: true });
+    db.query.sources.findFirst.mockResolvedValue({ id: 7, type: 'registry', registryUsername: 'u', tokenEncrypted: 't' });
+    db.query.settings.findFirst.mockResolvedValue({ key: 'registry_source_hosts', value: { '7': ['registry.local:5000'] } });
+    lfsMock.fetchLfsObjects.mockClear();
+    h.checkoutCommit.mockClear();
+    await runDeployment(db as never, 1);
+    expect(h.checkoutCommit).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(h.checkoutCommit.mock.calls)).not.toContain('dec:t');
+    expect(lfsMock.fetchLfsObjects).toHaveBeenCalledTimes(1);
+    expect(lfsMock.fetchLfsObjects.mock.calls[0]![2]).toBeNull();
+    expect(h.builder.buildAndRun).toHaveBeenCalled();
+  });
+
+  it('says to select a Git source when a private repository has only a registry source', async () => {
+    const { db } = makeDb();
+    baseSetup(db, { image: null, sourceId: 7 });
+    db.query.sources.findFirst.mockResolvedValue({ id: 7, type: 'registry', registryUsername: 'u', tokenEncrypted: 't' });
+    db.query.settings.findFirst.mockResolvedValue({ key: 'registry_source_hosts', value: { '7': ['registry.local:5000'] } });
+    h.checkoutCommit.mockRejectedValueOnce(new Error("fatal: could not read Username for 'https://github.com': terminal prompts disabled"));
+    const lines = collectLogs(1);
+    await runDeployment(db as never, 1);
+    expect(lines.some((l) => l.startsWith('✗ Deployment failed:') && /registry credential.*select a Git source/.test(l))).toBe(true);
+    expect(lines.some((l) => l.startsWith('hint: cloning used'))).toBe(false);
+  });
+
+  it('clones a github.com repository with the token of a source bound to ghcr.io', async () => {
+    const { db } = makeDb();
+    baseSetup(db, { image: null, sourceId: 7 });
+    db.query.sources.findFirst.mockResolvedValue({ id: 7, type: 'registry', registryUsername: 'u', tokenEncrypted: 't' });
+    db.query.settings.findFirst.mockResolvedValue({ key: 'registry_source_hosts', value: { '7': ['ghcr.io'] } });
+    h.checkoutCommit.mockClear();
+    await runDeployment(db as never, 1);
+    expect((h.checkoutCommit.mock.calls as unknown[][])[0]![5]).toEqual({ type: 'registry', token: 'dec:t' });
+    expect(h.builder.buildAndRun).toHaveBeenCalled();
+  });
+
   it('hands the builder no agent seam — remote deploys are refused, not routed', async () => {
     // This used to assert that `agentCall` was bound for a remote service,
     // which read as "remote deploys work". Nothing ever consumed the binding,

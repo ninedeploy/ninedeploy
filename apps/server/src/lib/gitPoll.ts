@@ -5,6 +5,7 @@ import { remoteBranchHead } from './git.js';
 import { gitPollStored, type GitPollStored } from './ownedSettingSchemas.js';
 import { getSettingJson, setSettingJson } from './settings.js';
 import { settingRowsWithPrefix } from './settingRows.js';
+import { explainRegistrySourceClone } from './cloneFailure.js';
 import { resolveCloneCreds } from './sourceCreds.js';
 import { type Provider } from './webhooks.js';
 import { handlePush, replacedByActive } from './webhookDispatch.js';
@@ -99,7 +100,9 @@ export interface GitPollSummary {
 
 async function defaultHead(svc: Service, db: DB): Promise<string | null> {
   const creds = await resolveCloneCreds(db, { id: svc.id, name: svc.name, sourceId: svc.sourceId, repoUrl: svc.repoUrl });
-  return remoteBranchHead(svc.repoUrl!, svc.branch!, creds, { timeoutMs: 20_000 });
+  return remoteBranchHead(svc.repoUrl!, svc.branch!, creds, { timeoutMs: 20_000 }).catch((err: unknown) => {
+    throw explainRegistrySourceClone(err, svc.branch!, creds, svc.repoUrl!);
+  });
 }
 
 /**

@@ -101,6 +101,14 @@ The panel sends a source's token only to the hosts the source belongs to:
 - its base URL's host, or `github.com`, `gitlab.com` or `bitbucket.org` by type;
 - the source's **token hosts**, a list for everything else, e.g. a GitHub Enterprise server used with a personal access token: **Edit** beside the hosts on the source's card, or `tokenHosts` on `POST /v1/sources` and `PATCH /v1/sources/:id`, host names without a scheme or port.
 
+A **registry** credential is for image pulls. A service that builds from a repository may have one selected, for private base images. Its token also clones the repository, over `https` only, when the source is bound to a registry of the same provider (its registry hosts on the source's card):
+
+- `ghcr.io` for repositories on `github.com`;
+- `registry.gitlab.com` for repositories on `gitlab.com`;
+- a registry with the same host name as the Git server, on any port, e.g. a Gitea or GitLab that serves both.
+
+For every other pair, including a self-hosted registry on another host name, the token is not sent to the Git host: a public repository clones without a credential, and a private one needs a Git source or a GitHub App link instead.
+
 A `custom` source, or a Gitea source without a base URL, is bound to the host of the first repository an operator saves with it. Editing a service never adds a host. For any other host the clone stops before git runs, with `Refusing to send the token of source ...`; commit statuses follow the same rule. Plain `http` is refused for the three public providers. Deploy keys are not bound, because SSH never sends the private key.
 
 On the first start after the update, every source keeps the hosts its services use at that moment. Hosts that are not the source's own are named in the server log and in the audit log (`source.token_hosts_seeded`): review them, because a service that already pointed to the wrong server is kept too. Remove a host on the source's card, or with `PATCH /v1/sources/:id` and a `tokenHosts` list without it.

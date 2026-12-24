@@ -1,6 +1,7 @@
 import type { CloneCreds } from './git.js';
 import { HttpError } from './errors.js';
 import { EgressBlockedError } from './egressGuard.js';
+import { GIT_HOST_OF_REGISTRY } from './registryGitHosts.js';
 
 /**
  * F1012: the clone-failure classifier, shared by the analysis routes
@@ -41,6 +42,19 @@ export function redactGitOutput(text: string, creds: CloneCreds | undefined): st
     for (const piece of [encodeURIComponent(token), token]) out = out.split(piece).join('[redacted]');
   }
   return out.slice(0, 2000);
+}
+
+/** The other way out for a registry source, where its provider also hosts the repository (lib/sourceCreds.ts `registryServesRepo`). */
+function bindRegistryAdvice(repoUrl: string): string {
+  const pair = Object.entries(GIT_HOST_OF_REGISTRY).find(([, host]) => {
+    try {
+      const url = new URL(repoUrl);
+      return url.protocol === 'https:' && url.hostname === host;
+    } catch {
+      return false;
+    }
+  });
+  return pair ? ` If this credential is also valid for ${pair[1]}, you can instead add ${pair[0]} to the source's registry hosts (System → Sources).` : '';
 }
 
 export interface ClassifiedCloneFailure {
@@ -111,7 +125,10 @@ export function classifyCloneFailure(err: unknown, branch: string, creds: CloneC
       return {
         code: 'repo_unreachable',
         reason,
-        advice: 'the repository was not found, or it is private — select a Git credential that has access to it.',
+        advice:
+          creds?.type === 'registry'
+            ? `the repository was not found, or it is private. The selected source is a registry credential: it is used for image pulls and was not sent to this Git host — select a Git source (access token, deploy key or GitHub App) that has access to the repository.${bindRegistryAdvice(repoUrl)}`
+            : 'the repository was not found, or it is private — select a Git credential that has access to it.',
         submodule,
       };
     }
@@ -150,4 +167,15 @@ export function classifyCloneFailure(err: unknown, branch: string, creds: CloneC
     return { code: 'repo_unreachable', reason, advice: 'the Git host could not be reached from the panel (DNS, network or TLS failure).', submodule };
   }
   return null;
+}
+
+/**
+ * For the readers that report git's own text (CI, polling): with a registry
+ * source attached, git's "authentication failed" does not say that no
+ * credential was sent. Any other error is returned as it is.
+ */
+export function explainRegistrySourceClone(err: unknown, branch: string, creds: CloneCreds | undefined, repoUrl: string): unknown {
+  if (creds?.type !== 'registry') return err;
+  const failure = classifyCloneFailure(err, branch, creds, repoUrl);
+  return failure ? new Error(`Could not read ${displayRepoUrl(repoUrl)} (${failure.reason}): ${failure.advice}`) : err;
 }

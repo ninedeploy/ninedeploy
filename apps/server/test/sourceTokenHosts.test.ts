@@ -6,7 +6,7 @@
  */
 import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { auditLog, createDb, type DB, runMigrations, services, settings, sources, users } from '@ninedeploy/db';
 
 vi.hoisted(() => {
@@ -34,16 +34,19 @@ const { asUser, buildTestApp } = await import('./helpers.js');
 const TOKEN = 'secret-token-value';
 const KEY = '-----BEGIN OPENSSH PRIVATE KEY-----\nx\n-----END OPENSSH PRIVATE KEY-----';
 let db: DB;
+let client: ReturnType<typeof createDb>['client'];
 let seq = 0;
 
 beforeEach(async () => {
-  ({ db } = createDb({ url: ':memory:' }));
+  ({ db, client } = createDb({ url: ':memory:' }));
   await runMigrations(db, fileURLToPath(new URL('../../../packages/db/src/migrations', import.meta.url)));
   await db.insert(users).values([
     { id: 1, email: 'op@example.com', passwordHash: 'h', isInstanceOperator: true },
     { id: 2, email: 'member@example.com', passwordHash: 'h' },
   ]);
 });
+
+afterEach(() => client.close());
 
 const source = async (over: Partial<typeof sources.$inferInsert> = {}) =>
   (await db.insert(sources).values({ type: 'github', name: 'src', tokenEncrypted: encrypt(TOKEN), ...over }).returning())[0]!;
@@ -98,9 +101,9 @@ describe('which address may get the token', () => {
     await refused(gl.id, 'https://gitlab.example.com\\@evil.example/a/b.git');
   });
 
-  it('a registry source on a repository build resolves as before (r592): it is not a Git token source', async () => {
+  it('a registry source is not a Git token source: its password is withheld, not refused', async () => {
     const reg = await source({ type: 'registry', registryUsername: 'ci' });
-    expect(await resolveCloneCreds(db, { sourceId: reg.id, repoUrl: 'https://github.com/a/b.git' })).toMatchObject({ type: 'registry', token: TOKEN });
+    expect(await resolveCloneCreds(db, { sourceId: reg.id, repoUrl: 'https://github.com/a/b.git' })).toEqual({ type: 'registry' });
   });
 
   it('plain http is refused for the public providers, even when stored', async () => {
