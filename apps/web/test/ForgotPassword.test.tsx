@@ -5,6 +5,7 @@ import { ForgotPassword } from '../src/routes/ForgotPassword.js';
 import { api } from '../src/lib/api.js';
 import { mockOf, renderWithProviders } from './helpers.js';
 
+vi.mock('../src/lib/theme.js', async () => (await import('./apiMock.js')).createThemeMock());
 vi.mock('../src/lib/api.js', async () => {
   // Must be './apiMock.js', not './helpers.js' — see the note in apiMock.ts.
   const { createFakeApiModule } = await import('./apiMock.js');

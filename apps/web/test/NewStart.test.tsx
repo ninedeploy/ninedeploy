@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { useLocation } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { api } from '../src/lib/api.js';
 import { useAuth } from '../src/lib/auth.js';
 import { NewStart } from '../src/routes/NewStart.js';
@@ -18,7 +18,8 @@ vi.mock('../src/lib/useDeployLogs.js', () => ({ useDeployLogs: () => ({ lines: l
 
 function Where() {
   const location = useLocation();
-  return <div data-testid="location">{location.pathname}{location.search}</div>;
+  const navigate = useNavigate();
+  return <><div data-testid="location">{location.pathname}{location.search}</div><button type="button" onClick={() => navigate('/new')}>shell New</button></>;
 }
 const show = (route = '/new') => renderWithProviders(<><NewStart /><Where /></>, { route });
 const box = () => screen.getAllByRole('textbox', { name: 'What do you want to deploy?' })[0]!;
@@ -160,6 +161,58 @@ describe('NewStart', () => {
     fireEvent.click(deployButton());
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('deployment=70'));
     expect(api.services.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('New after a deploy starts from nothing: the next app is a service of its own', async () => {
+    mockOf(api.deploys.list).mockResolvedValue([{ id: 70, status: 'running' }]);
+    show();
+    paste('nginx');
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'first' } });
+    fireEvent.click(deployButton());
+    await screen.findByRole('heading', { level: 1, name: 'first is live' });
+    fireEvent.click(screen.getByText('shell New'));
+    expect(box()).toHaveValue('');
+    paste('caddy');
+    expect(screen.getByLabelText('Name')).toHaveValue('caddy');
+    mockOf(api.services.create).mockResolvedValue({ id: 8 });
+    fireEvent.click(deployButton());
+    await waitFor(() => expect(api.services.create).toHaveBeenCalledTimes(2));
+    expect(api.services.update).not.toHaveBeenCalled();
+  });
+
+  it('after a failed try it says which service the next one changes, and can start a new one instead', async () => {
+    mockOf(api.deploys.trigger).mockRejectedValueOnce(new Error('queue is full'));
+    show();
+    paste('nginx');
+    expect(screen.queryByText(/first try made/)).not.toBeInTheDocument();
+    fireEvent.click(deployButton());
+    expect(await screen.findByText(/This changes the service nginx that the first try made/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Make a new one instead' }));
+    expect(screen.queryByText(/first try made/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'other' } });
+    fireEvent.click(deployButton());
+    await waitFor(() => expect(api.services.create).toHaveBeenCalledTimes(2));
+  });
+
+  it('a credential is for the address it was chosen for: another address never gets it', async () => {
+    mockOf(api.sources.list).mockResolvedValue([{ id: 4, name: 'token', type: 'github' }]);
+    show();
+    paste('github.com/acme/shop');
+    fireEvent.change(await screen.findByLabelText('Credential, for a private repository'), { target: { value: '4' } });
+    await waitFor(() => expect(api.insights.analyze).toHaveBeenLastCalledWith(expect.objectContaining({ sourceId: 4 })), { timeout: 4000 });
+    mockOf(api.insights.analyze).mockClear();
+    paste('https://git.evil.example/acme/shop');
+    expect(screen.getByLabelText('Credential, for a private repository')).toHaveValue('');
+    await waitFor(() => expect(api.insights.analyze).toHaveBeenCalled(), { timeout: 4000 });
+    expect(mockOf(api.insights.analyze).mock.calls).toEqual([[{ repoUrl: 'https://git.evil.example/acme/shop', branch: 'main' }]]);
+  });
+
+  it('names the variables that are stored as secrets', () => {
+    show();
+    paste('nginx');
+    fireEvent.click(screen.getByRole('button', { name: 'Add environment variables' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Environment variables' }), { target: { value: 'REDIS_URL=redis://u:p@cache:6379\nMODE=x' } });
+    expect(screen.getByText('Stored as secrets: REDIS_URL. The others stay readable in the panel.')).toBeInTheDocument();
   });
 
   it('an unreadable variable line stops the deploy and is named', () => {

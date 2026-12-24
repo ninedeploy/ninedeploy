@@ -7,6 +7,7 @@ import { Route, Routes } from 'react-router';
 import { WorkspaceProvider, useWorkspace } from '../src/lib/workspace.js';
 import { renderRoute, renderWithProviders, mockOf } from './helpers.js';
 
+vi.mock('../src/lib/theme.js', async () => (await import('./apiMock.js')).createThemeMock());
 vi.mock('../src/lib/api.js', async () => {
   const { createFakeApiModule } = await import('./apiMock.js');
   return createFakeApiModule();

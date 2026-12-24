@@ -23,7 +23,7 @@ const GATE_LINK = [{ from: 'gate', to: 'app' }];
  * comes down as the pipeline's own steps finish, and the page ends with the
  * app's address or with the reason it stopped.
  */
-export function LaunchView({ serviceId, deploymentId, name, onRetry }: { serviceId: number; deploymentId: number; name: string; onRetry: () => void }) {
+export function LaunchView({ serviceId, deploymentId, name, onRetry, onLive }: { serviceId: number; deploymentId: number; name: string; onRetry: () => void; onLive?: () => void }) {
   const t = useT();
   const qc = useQueryClient();
   const deploys = useQuery({
@@ -48,9 +48,11 @@ export function LaunchView({ serviceId, deploymentId, name, onRetry }: { service
   const address = (domains.data ?? []).find((d) => d.serviceId === serviceId && !d.hostname.startsWith('*.'));
   const url = address ? `${address.ssl ? 'https' : 'http'}://${address.hostname}${address.path && address.path !== '/' ? address.path : ''}` : null;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per settled status; onLive is a fresh arrow on each render.
   useEffect(() => {
     if (!OVER.has(status)) return;
     for (const key of ['dashboard', 'services', 'topology', 'domains-all']) qc.invalidateQueries({ queryKey: [key] });
+    if (status === 'running') onLive?.();
   }, [status, qc]);
 
   const done = stages.filter((s) => s.status === 'success').length;

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Loader2 } from 'lucide-react';
 import { type Dispatch, type FormEvent, type ReactNode, type Ref, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router';
 import type { CreateServiceInput } from '@ninedeploy/schemas';
 import type { ComposePreviewResponse, RepoInsights, Template } from '@ninedeploy/sdk';
 import { type DatabaseEngineId, DatabaseWizard, ENGINES } from '../components/DatabaseWizard.js';
@@ -53,6 +53,16 @@ function useSettled<T>(value: T, ms: number): T {
  * for what it cannot know, and turns into the deploy itself when it starts.
  */
 export function NewStart() {
+  const location = useLocation();
+  const how = useNavigationType();
+  // Someone who comes here again (the New button, a link) starts from nothing. Without this the page would still
+  // hold the service of the last deploy and change it into the next app. Its own steps replace the entry instead.
+  const [visit, setVisit] = useState(location.key);
+  if (how === 'PUSH' && location.search === '' && visit !== location.key) setVisit(location.key);
+  return <Start key={visit} />;
+}
+
+function Start() {
   const t = useT();
   const location = useLocation();
   const navigate = useNavigate();
@@ -81,6 +91,7 @@ export function NewStart() {
         serviceId={serviceId}
         deploymentId={deploymentId}
         name={params.get('name') ?? t('Your app')}
+        onLive={() => { progress.current = null; }}
         onRetry={() => (progress.current ? setParams({}, { replace: true }) : navigate(`/services/${serviceId}?tab=settings`))}
       />
     );
@@ -110,8 +121,10 @@ export function NewStart() {
       <SourceBox
         value={text}
         onChange={(next) => {
+          // A credential is for the address it was chosen for, never for the next one typed.
           // Another kind of thing asks for other answers; the port of an image means nothing to a repository.
           if (readTarget(next)?.kind !== read?.kind) setAnswers((now) => ({ ...BLANK, name: now.named ? now.name : '', named: now.named, domain: now.domain }));
+          else if (readTarget(next)?.value !== read?.value) setAnswers((now) => ({ ...now, sourceId: '' }));
           setText(next);
           setReading(null);
         }}
@@ -168,6 +181,8 @@ function Plan({ ref: formRef, target, answers, onAnswers, onRead, progress, onSt
   const { name, named, port, branch, sourceId, domain, envText, envOpen, composeService } = answers;
   const answer = useCallback((patch: Partial<Answers>) => onAnswers((now) => ({ ...now, ...patch })), [onAnswers]);
   const [all, setAll] = useState<DeployPreset | null>(null);
+  /** The service an earlier try of this form made; the next try changes it. */
+  const [made, setMade] = useState(progress.current);
 
   useEffect(() => { if (!named) answer({ name: target.name }); }, [target.name, named, answer]);
 
@@ -220,11 +235,12 @@ function Plan({ ref: formRef, target, answers, onAnswers, onRead, progress, onSt
 
   const parsed = useMemo(() => parseEnvText(envText), [envText]);
   const env = useMemo<EnvRow[]>(() => {
-    const own = parsed.entries.filter((e) => e.value !== '').map((e) => ({ ...e, secret: looksSecret(e.key) }));
+    const own = parsed.entries.filter((e) => e.value !== '').map((e) => ({ ...e, secret: looksSecret(e.key, e.value) }));
     const extra = builds ? [] : (framework?.env ?? []).filter((e) => !parsed.entries.some((o) => o.key === e.key)).map((e) => ({ key: e.key, value: e.value, secret: false }));
     return [...extra, ...own];
   }, [parsed, framework, builds]);
 
+  const secrets = env.filter((row) => row.secret).map((row) => row.key);
   const composeTarget = composeService || preview.data?.suggestedService || '';
   const blocked = target.kind === 'compose' && !isOperator;
   const canDeploy = name.trim() !== '' && toInt(portShown) != null && parsed.errors.length === 0 && !blocked
@@ -247,6 +263,7 @@ function Plan({ ref: formRef, target, answers, onAnswers, onRead, progress, onSt
         githubApp: chosen?.type === 'github_app' ? { sourceId: chosen.id, ...(repoId ? { repoId } : {}) } : null,
       }, { t, toast });
     },
+    onError: () => setMade(progress.current),
     onSuccess: (run) => {
       for (const key of ['services', 'dashboard', 'topology']) qc.invalidateQueries({ queryKey: [key] });
       onStarted({ ...run, name: name.trim() });
@@ -326,6 +343,7 @@ function Plan({ ref: formRef, target, answers, onAnswers, onRead, progress, onSt
               placeholder={'API_URL=https://api.example.com\nSECRET_KEY=…'}
               className="font-mono text-sm"
             />
+            {secrets.length > 0 && <p className="mt-1.5 text-sm text-dim">{t('Stored as secrets: {names}. The others stay readable in the panel.', { names: secrets.join(', ') })}</p>}
             <p className={cn('mt-1.5 text-sm', parsed.errors.length > 0 ? 'text-bad' : 'text-faint')}>
               {parsed.errors[0] ?? (wantedKeys?.length ? t('Your project asks for these. Lines left empty are not sent; passwords and keys are stored as secrets.') : t('Paste your .env file. Passwords and keys are stored as secrets.'))}
             </p>
@@ -336,7 +354,13 @@ function Plan({ ref: formRef, target, answers, onAnswers, onRead, progress, onSt
       {deploy.isError && (
         <p role="alert" className="text-bad">
           {deploy.error instanceof Error ? deploy.error.message : t('Deploy failed')}{' '}
-          {progress.current && t('The service was created but setup did not finish — retrying resumes where it stopped.')}
+          {made && t('The service was created but setup did not finish — retrying resumes where it stopped.')}
+        </p>
+      )}
+      {made && (
+        <p className="text-sm text-dim">
+          {t('This changes the service {name} that the first try made.', { name: made.sent.name })}{' '}
+          <button type="button" onClick={() => { progress.current = null; setMade(null); }} className="text-accent-ink hover:underline">{t('Make a new one instead')}</button>
         </p>
       )}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
@@ -344,8 +368,8 @@ function Plan({ ref: formRef, target, answers, onAnswers, onRead, progress, onSt
           {deploy.isPending ? <><Loader2 size={19} className="animate-spin" /> {t('Starting…')}</> : <>{t('Deploy')} <ArrowRight size={19} /></>}
         </button>
         {/* Once a try has made the service, its own Settings has everything; the wizard would make another. */}
-        {progress.current
-          ? <Link to={`/services/${progress.current.serviceId}?tab=settings`} className="text-sm text-dim hover:text-ink hover:underline">{t('Show every setting')}</Link>
+        {made
+          ? <Link to={`/services/${made.serviceId}?tab=settings`} className="text-sm text-dim hover:text-ink hover:underline">{t('Show every setting')}</Link>
           : <button type="button" onClick={allSettings} className="text-sm text-dim hover:text-ink hover:underline">{t('Show every setting')}</button>}
       </div>
     </form>

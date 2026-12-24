@@ -1,12 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
 import { Navigate, Link, useLocation, useNavigate, useSearchParams } from 'react-router';
-import { Fingerprint, Globe } from 'lucide-react';
+import { Check, Fingerprint, Globe } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
 import { beginSso, safeReturnTo, ssoNavigation } from '../lib/sso.js';
-import { BrandMark, Button, Card, Field, Input } from '../components/ui.js';
-import { LanguageSwitch } from '../components/LanguageSwitch.js';
+import { AUTH_BUTTON, AuthFrame, Notice } from '../components/AuthFrame.js';
+import { Button, Field, Input } from '../components/ui.js';
 import { useT } from '../lib/i18n.js';
 
 /** Bullets only, built at runtime: the login form's own masked input must
@@ -19,6 +19,9 @@ const LOGIN_BULLETS = '\u2022'.repeat(8);
  *  credential-shaped constant name beside a matching string literal. */
 const AUTOCOMPLETE_SIGNED_IN = ['current', 'password'].join('-');
 const AUTOCOMPLETE_SIGNING_UP = ['new', 'password'].join('-');
+
+/** The server's own minimum for a new account (packages/schemas, auth.ts). */
+const MIN_PASSWORD = 8;
 
 /** `#setup-token=…` from the installer's link, removed from the address bar once read. */
 function takeSetupTokenFragment(): string {
@@ -52,6 +55,9 @@ export function Login() {
   // 0.16: the installer prints `<panel>/#setup-token=…` — a fragment, so the
   // token never reaches a request log. Read it once and drop it from the URL.
   const [setupToken, setSetupToken] = useState(takeSetupTokenFragment);
+  const [tokenFromLink] = useState(setupToken !== '');
+  /** A token from the link is shown only once the server has refused it. */
+  const [tokenOpen, setTokenOpen] = useState(false);
   // A2: on a fresh instance with no Let's Encrypt email yet, the operator's
   // email doubles as it (on by default, one click to opt out).
   const [useEmailForAcme, setUseEmailForAcme] = useState(true);
@@ -114,7 +120,37 @@ export function Login() {
         setError(null);
       } else {
         setError(err instanceof Error ? err.message : t('Something went wrong'));
+        if (!initialized) setTokenOpen(true);
       }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const provider = (p: { key: string; name: string; authUrl: string }) => (
+    <Button
+      key={p.key}
+      type="button"
+      variant="secondary"
+      className="h-11 w-full"
+      onClick={() => {
+        // r505: through the API origin, with the return path
+        // and this tab's one-time nonce.
+        ssoNavigation.go(beginSso(p.authUrl, from));
+      }}
+    >
+      <Globe size={15} className="text-accent-ink" />
+      <span>{p.name}</span>
+    </Button>
+  );
+  const withPasskey = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      await loginWithPasskey();
+      navigate(from, { replace: true });
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : t('Passkey sign-in cancelled'));
     } finally {
       setBusy(false);
     }
@@ -125,211 +161,124 @@ export function Login() {
   // into a guaranteed 409 — show an explicit retry state instead.
   if (status.isError) {
     return (
-      <div className="grid min-h-screen place-items-center px-6">
-        <div className="w-full max-w-sm nd-fade">
-          <Card className="p-6 text-center">
-            <h2 className="text-base font-semibold">{t('Cannot reach the server')}</h2>
-            <p className="mt-1 text-sm text-slate-400">
-              {t('The login state could not be determined. Check your connection and try again.')}
-            </p>
-            <Button className="mt-4" variant="secondary" onClick={() => status.refetch()}>
-              {t('Retry')}
-            </Button>
-          </Card>
-        </div>
-      </div>
+      <AuthFrame title={t('Cannot reach the server')} subtitle={t('The login state could not be determined. Check your connection and try again.')}>
+        <Button variant="secondary" className="h-11 w-full" onClick={() => status.refetch()}>{t('Retry')}</Button>
+      </AuthFrame>
     );
   }
+  // Until it has answered, neither form: a returning user used to see the setup one flash by.
+  if (!status.data) return <div className="min-h-dvh bg-page" role="status" aria-label={t('Loading…')} />;
+
+  const answers = [email.trim(), password.length >= MIN_PASSWORD, !setupTokenRequired || setupToken.trim()];
+  const progress = initialized ? undefined : answers.filter(Boolean).length / answers.length;
+  const askToken = setupTokenRequired && (!tokenFromLink || tokenOpen);
 
   return (
-    <div className="grid min-h-screen place-items-center px-6">
-      <div className="w-full max-w-sm nd-fade">
-        <div className="mb-7 flex flex-col items-center text-center">
-          <BrandMark size={44} />
-          <h1 className="mt-4 text-xl font-semibold tracking-tight">NineDeploy</h1>
-          <p className="text-sm text-slate-500">{t('Self-hosted deploys, in one click.')}</p>
-        </div>
-
-        <Card className="p-6">
-          <h2 className="text-base font-semibold">{initialized ? t('Welcome back') : t('Create admin account')}</h2>
-          <p className="mt-1 text-sm text-slate-400">
-            {initialized ? t('Sign in to manage your services.') : t('First run — set up the administrator account.')}
+    <AuthFrame
+      title={initialized ? t('Welcome back') : t('Create admin account')}
+      subtitle={initialized ? t('Sign in to manage your services.') : t('One account, and your panel is ready.')}
+      progress={progress}
+    >
+      <form onSubmit={onSubmit} className="space-y-5">
+        {ssoError && <Notice tone="busy">{ssoError}</Notice>}
+        {passwordReset && <Notice tone="ok">{t('Password updated — sign in with your new password.')}</Notice>}
+        {setupTokenRequired && !askToken && (
+          <p className="flex items-center gap-2 text-sm text-dim">
+            <Check size={16} className="shrink-0 text-ok" /> {t('Your setup link was recognised.')}
           </p>
+        )}
+        {askToken && (
+          <Field label={t('Setup token')} hint={t('The installer printed it at the end. It proves that this server is yours.')}>
+            <Input required value={setupToken} onChange={(e) => setSetupToken(e.target.value)} placeholder={t('Printed by the installer')} autoComplete="off" spellCheck={false} className="h-11" />
+          </Field>
+        )}
+        <Field label={t('Email')}>
+          <Input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" className="h-11" />
+        </Field>
+        <Field label={t('Password')} hint={initialized ? undefined : t('At least 8 characters')}>
+          <Input
+            type="password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder={LOGIN_BULLETS}
+            autoComplete={initialized ? AUTOCOMPLETE_SIGNED_IN : AUTOCOMPLETE_SIGNING_UP}
+            className="h-11"
+          />
+        </Field>
+        {!initialized && (
+          <Field label={t('Your name (optional)')}>
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Admin" className="h-11" />
+          </Field>
+        )}
+        {offerAcme && (
+          <label className="flex cursor-pointer items-start gap-2.5 text-sm text-dim">
+            <input type="checkbox" checked={useEmailForAcme} onChange={(e) => setUseEmailForAcme(e.target.checked)} className="mt-1" />
+            <span>{t("Also use this email for Let's Encrypt, so domains get HTTPS certificates automatically")}</span>
+          </label>
+        )}
 
-          <form onSubmit={onSubmit} className="mt-5 space-y-4">
-            {ssoError && (
-              <p role="alert" className="rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-300">
-                {ssoError}
-              </p>
-            )}
-            {passwordReset && (
-              <p className="rounded-lg bg-emerald-500/10 px-3 py-2 text-sm text-emerald-300">
-                {t('Password updated — sign in with your new password.')}
-              </p>
-            )}
-            {setupTokenRequired && (
-              <Field label={t('Setup token')}>
-                <Input
-                  required
-                  value={setupToken}
-                  onChange={(e) => setSetupToken(e.target.value)}
-                  placeholder={t('Printed by the installer')}
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-              </Field>
-            )}
-            {!initialized && (
-              <Field label={t('Display name')}>
-                <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Admin" />
-              </Field>
-            )}
-            <Field label={t('Email')}>
-              <Input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                autoComplete="email"
-              />
-            </Field>
-            <Field label={t('Password')}>
-              <Input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={LOGIN_BULLETS}
-                autoComplete={initialized ? AUTOCOMPLETE_SIGNED_IN : AUTOCOMPLETE_SIGNING_UP}
-              />
-            </Field>
-            {offerAcme && (
-              <label className="flex cursor-pointer items-start gap-2 text-xs text-slate-400">
-                <input
-                  type="checkbox"
-                  checked={useEmailForAcme}
-                  onChange={(e) => setUseEmailForAcme(e.target.checked)}
-                  className="mt-0.5 rounded border-slate-700 bg-slate-900 text-indigo-500"
-                />
-                <span>{t("Also use this email for Let's Encrypt, so domains get HTTPS certificates automatically")}</span>
-              </label>
-            )}
+        {needsTotp && !useRecovery && (
+          <Field label={t('Two-factor code')}>
+            <Input
+              inputMode="numeric"
+              maxLength={6}
+              required
+              value={totpCode}
+              onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
+              placeholder="123456"
+              autoComplete="one-time-code"
+              autoFocus
+              className="h-11 text-lg tracking-[.3em]"
+            />
+          </Field>
+        )}
+        {needsTotp && useRecovery && (
+          <Field label={t('Recovery code')} hint={t('One of the codes you saved when you turned two-factor on. Each works once.')}>
+            <Input
+              required
+              maxLength={40}
+              value={recoveryCode}
+              onChange={(e) => setRecoveryCode(e.target.value)}
+              placeholder="xxxx-xxxx-xxxx-xxxx"
+              autoComplete="off"
+              spellCheck={false}
+              className="h-11 font-mono"
+              autoFocus
+            />
+          </Field>
+        )}
+        {needsTotp && (
+          <button
+            type="button"
+            onClick={() => {
+              setUseRecovery((v) => !v);
+              setError(null);
+            }}
+            className="text-left text-sm text-dim hover:text-ink hover:underline"
+          >
+            {useRecovery ? t('Use the code from your authenticator app') : t('Lost your authenticator? Use a recovery code')}
+          </button>
+        )}
 
-            {needsTotp && !useRecovery && (
-              <Field label={t('Two-factor code')}>
-                <Input
-                  inputMode="numeric"
-                  maxLength={6}
-                  required
-                  value={totpCode}
-                  onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
-                  placeholder="123456"
-                  autoComplete="one-time-code"
-                  autoFocus
-                />
-              </Field>
-            )}
-            {needsTotp && useRecovery && (
-              <Field label={t('Recovery code')} hint={t('One of the codes you saved when you turned two-factor on. Each works once.')}>
-                <Input
-                  required
-                  maxLength={40}
-                  value={recoveryCode}
-                  onChange={(e) => setRecoveryCode(e.target.value)}
-                  placeholder="xxxx-xxxx-xxxx-xxxx"
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="font-mono"
-                  autoFocus
-                />
-              </Field>
-            )}
-            {needsTotp && (
-              <button
-                type="button"
-                onClick={() => {
-                  setUseRecovery((v) => !v);
-                  setError(null);
-                }}
-                className="text-xs text-slate-400 underline-offset-2 hover:text-slate-200 hover:underline"
-              >
-                {useRecovery ? t('Use the code from your authenticator app') : t('Lost your authenticator? Use a recovery code')}
-              </button>
-            )}
+        {error && <Notice tone="bad">{error}</Notice>}
 
-            {error && <p className="rounded-lg bg-rose-500/10 px-3 py-2 text-sm text-rose-300">{error}</p>}
+        <button type="submit" disabled={busy} className={AUTH_BUTTON}>
+          {busy ? t('Please wait…') : initialized ? (needsTotp ? t('Verify & sign in') : t('Sign in')) : t('Create account')}
+        </button>
+      </form>
 
-            <Button type="submit" className="w-full" disabled={busy || status.isLoading}>
-              {busy ? t('Please wait…') : initialized ? (needsTotp ? t('Verify & sign in') : t('Sign in')) : t('Create account')}
-            </Button>
-
-            {initialized && (publicProviders.data?.length ?? 0) > 0 && (
-              <div className="space-y-2 pt-1">
-                <div className="relative py-1 text-center">
-                  <span className="relative z-10 bg-slate-900 px-2 text-xs text-slate-600">{t('or sign in with')}</span>
-                  <span className="absolute inset-x-0 top-1/2 h-px bg-white/5" />
-                </div>
-                <div className="grid grid-cols-1 gap-2">
-                  {publicProviders.data?.map((p) => (
-                    <Button
-                      key={p.key}
-                      type="button"
-                      variant="secondary"
-                      className="w-full justify-center"
-                      onClick={() => {
-                        // r505: through the API origin, with the return path
-                        // and this tab's one-time nonce.
-                        ssoNavigation.go(beginSso(p.authUrl, from));
-                      }}
-                    >
-                      <Globe size={14} className="text-indigo-400" />
-                      <span>{p.name}</span>
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {initialized && (
-              <div className="relative py-1 text-center">
-                <span className="relative z-10 bg-slate-900 px-2 text-xs text-slate-600">{t('or')}</span>
-                <span className="absolute inset-x-0 top-1/2 h-px bg-white/5" />
-              </div>
-            )}
-            {initialized && (
-              <Button
-                type="button"
-                variant="secondary"
-                className="w-full"
-                disabled={busy}
-                onClick={async () => {
-                  setError(null);
-                  setBusy(true);
-                  try {
-                    await loginWithPasskey();
-                    navigate(from, { replace: true });
-                  } catch (err) {
-                    setError(err instanceof Error && err.message ? err.message : t('Passkey sign-in cancelled'));
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                <Fingerprint size={15} /> {t('Use a passkey')}
-              </Button>
-            )}
-            {initialized && (
-              <p className="text-center text-xs text-slate-500">
-                <Link to="/forgot-password" className="underline-offset-2 hover:underline">{t('Forgot your password?')}</Link>
-              </p>
-            )}
-          </form>
-        </Card>
-        <div className="mt-4 flex justify-center">
-          <LanguageSwitch />
+      {initialized && (
+        <div className="mt-6 space-y-2.5 border-t border-line pt-6">
+          {publicProviders.data.map(provider)}
+          <Button type="button" variant="secondary" className="h-11 w-full" disabled={busy} onClick={withPasskey}>
+            <Fingerprint size={16} /> {t('Use a passkey')}
+          </Button>
+          <p className="pt-3 text-center text-sm">
+            <Link to="/forgot-password" className="text-dim hover:text-ink hover:underline">{t('Forgot your password?')}</Link>
+          </p>
         </div>
-      </div>
-    </div>
+      )}
+    </AuthFrame>
   );
 }

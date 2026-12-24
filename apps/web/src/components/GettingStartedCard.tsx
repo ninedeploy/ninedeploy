@@ -8,6 +8,7 @@ import type { OnboardingStepId } from '@ninedeploy/sdk';
 import { api } from '../lib/api.js';
 import { useOpenDeploy } from '../lib/deployLauncher.js';
 import { msg, useT } from '../lib/i18n.js';
+import { usePanelLayout } from '../lib/layout.js';
 import { cn } from './ui.js';
 
 interface StepCopy {
@@ -81,12 +82,14 @@ const STEPS: Record<OnboardingStepId, StepCopy> = {
 /**
  * 0.16.1 Getting started: the operator's setup checklist on the Dashboard,
  * every step derived server-side (`GET /v1/onboarding`). Hidden once dismissed;
- * collapsed by default once the required steps are done.
+ * collapsed by default once the required steps are done, and always in Compact,
+ * where the collapsed list still shows the one step that comes next.
  */
 export function GettingStartedCard() {
   const t = useT();
   const qc = useQueryClient();
   const openDeploy = useOpenDeploy();
+  const { isCompact } = usePanelLayout();
   const q = useQuery({ queryKey: ['onboarding'], queryFn: () => api.onboarding.get(), refetchInterval: 15_000 });
   const [expanded, setExpanded] = useState<boolean | null>(null);
   const dismiss = useMutation({
@@ -109,42 +112,20 @@ export function GettingStartedCard() {
       </button>
     );
   }
-  const open = expanded ?? !data.ready;
-  const pct = Math.round((data.completed / data.total) * 100);
+  const open = expanded ?? (!data.ready && !isCompact);
   const nextStep = data.steps.find((s) => !s.done && !s.optional) ?? data.steps.find((s) => !s.done);
 
+  const shown = open ? data.steps : isCompact && nextStep ? [nextStep] : [];
+
   return (
-    <section aria-label={t('Getting started')} className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
-      <div className="flex items-start gap-3">
+    <section aria-label={t('Getting started')}>
+      <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-300">{t('Getting started')}</p>
-          <h2 className="text-base font-semibold text-white">
-            {data.ready ? t('Your panel is ready — a few extras left') : t('Set up your panel')}
-          </h2>
-          <div className="mt-2 flex items-center gap-3">
-            <div
-              className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/5"
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={data.total}
-              aria-valuenow={data.completed}
-              aria-label={t('Setup progress')}
-            >
-              <div className="h-full rounded-full bg-indigo-500 transition-all duration-500" style={{ width: `${Math.max(4, pct)}%` }} />
-            </div>
-            <span className="shrink-0 text-xs tabular-nums text-slate-400">
-              {t('{done} of {total}', { done: data.completed, total: data.total })}
-            </span>
-          </div>
+          <h2 className="font-display text-xl font-semibold">{data.ready ? t('Your panel is ready — a few extras left') : t('Set up your panel')}</h2>
+          <p className="mt-0.5 text-sm tabular-nums text-dim">{t('{done} of {total}', { done: data.completed, total: data.total })}</p>
         </div>
-        <button
-          type="button"
-          onClick={() => setExpanded(!open)}
-          aria-expanded={open}
-          aria-label={open ? t('Collapse checklist') : t('Expand checklist')}
-          className="rounded-lg p-1.5 text-slate-500 transition hover:bg-white/[0.06] hover:text-slate-300"
-        >
-          {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+        <button type="button" onClick={() => setExpanded(!open)} aria-expanded={open} aria-label={open ? t('Collapse checklist') : t('Expand checklist')} className={ICON}>
+          {open ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
         </button>
         <button
           type="button"
@@ -152,62 +133,40 @@ export function GettingStartedCard() {
           disabled={dismiss.isPending}
           aria-label={t('Hide the checklist')}
           title={t('Hide the checklist (a link on the Dashboard brings it back)')}
-          className="rounded-lg p-1.5 text-slate-500 transition hover:bg-white/[0.06] hover:text-slate-300"
+          className={ICON}
         >
-          <X size={16} />
+          <X size={17} />
         </button>
       </div>
+      {/* One mark per step, filled as it is done. */}
+      <div role="progressbar" aria-valuemin={0} aria-valuemax={data.total} aria-valuenow={data.completed} aria-label={t('Setup progress')} className="mt-3 flex gap-1.5">
+        {data.steps.map((s) => <span key={s.id} className={cn('h-1.5 flex-1 rounded-full', s.done ? 'bg-ok' : s.id === nextStep?.id ? 'bg-busy' : 'bg-line')} />)}
+      </div>
 
-      {open && (
-        <ol className="mt-4 grid grid-cols-1 gap-2 md:grid-cols-2">
-          {data.steps.map((s) => {
+      {shown.length > 0 && (
+        <ol className="mt-3 divide-y divide-line">
+          {shown.map((s) => {
             const step = STEPS[s.id];
             const copy = { ...step, title: t(step.title), hint: t(step.hint), cta: t(step.cta) };
             const Icon = copy.icon;
             const isNext = s.id === nextStep?.id;
-            const cta = (
-              <span
-                className={cn(
-                  'shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium transition',
-                  isNext ? 'bg-indigo-500 text-white hover:bg-indigo-400' : 'bg-white/[0.05] text-slate-300 hover:bg-white/[0.1]',
-                )}
-              >
-                {copy.cta}
-              </span>
+            const look = cn(
+              'inline-flex h-9 shrink-0 items-center rounded-lg px-3.5 text-sm font-medium transition hover:brightness-110',
+              isNext ? 'bg-accent text-on-accent' : 'bg-raised text-ink',
             );
             return (
-              <li
-                key={s.id}
-                className={cn(
-                  'flex items-center gap-3 rounded-xl border px-3 py-2.5',
-                  s.done ? 'border-white/[0.04] bg-transparent' : isNext ? 'border-indigo-500/30 bg-indigo-500/[0.06]' : 'border-white/[0.06] bg-white/[0.02]',
-                )}
-              >
-                <span
-                  className={cn(
-                    'grid h-7 w-7 shrink-0 place-items-center rounded-full',
-                    s.done ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/[0.05] text-slate-400',
-                  )}
-                >
-                  {s.done ? <Check size={14} /> : <Icon size={14} />}
-                </span>
+              <li key={s.id} className="flex items-center gap-4 py-3">
+                {s.done ? <Check size={18} className="shrink-0 text-ok" /> : <Icon size={18} className="shrink-0 text-faint" />}
                 <div className="min-w-0 flex-1">
-                  <div className={cn('flex items-center gap-1.5 text-sm font-medium', s.done ? 'text-slate-500 line-through' : 'text-slate-200')}>
+                  <p className={cn('font-medium', s.done && 'text-faint')}>
                     {copy.title}
-                    {s.optional && !s.done && <span className="text-[10px] font-normal text-slate-500 no-underline">{t('optional')}</span>}
-                  </div>
-                  {!s.done && <div className="truncate text-xs text-slate-500">{copy.hint}</div>}
+                    {s.optional && !s.done && <span className="ml-2 text-sm font-normal text-faint">{t('optional')}</span>}
+                  </p>
+                  {!s.done && <p className="text-sm text-dim">{copy.hint}</p>}
                 </div>
-                {!s.done &&
-                  (copy.to === 'deploy' ? (
-                    <button type="button" onClick={() => openDeploy()} aria-label={`${copy.cta}: ${copy.title}`}>
-                      {cta}
-                    </button>
-                  ) : (
-                    <Link to={copy.to} aria-label={`${copy.cta}: ${copy.title}`}>
-                      {cta}
-                    </Link>
-                  ))}
+                {!s.done && (copy.to === 'deploy' && !isCompact
+                  ? <button type="button" onClick={() => openDeploy()} aria-label={`${copy.cta}: ${copy.title}`} className={look}>{copy.cta}</button>
+                  : <Link to={copy.to === 'deploy' ? '/new' : copy.to} aria-label={`${copy.cta}: ${copy.title}`} className={look}>{copy.cta}</Link>)}
               </li>
             );
           })}
@@ -216,3 +175,5 @@ export function GettingStartedCard() {
     </section>
   );
 }
+
+const ICON = 'grid h-9 w-9 shrink-0 place-items-center rounded-lg text-faint transition-colors hover:bg-raised hover:text-ink';

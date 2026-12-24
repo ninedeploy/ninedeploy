@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState, type ReactNode } from 'react';
-import { ShieldAlert } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
 import { useT } from '../lib/i18n.js';
 import { PasskeyCard, TwoFactorCard } from '../routes/settings/AccountSection.js';
-import { Button, Card, CardBody } from './ui.js';
+import { AUTH_BUTTON, AuthFrame } from './AuthFrame.js';
+import { Button } from './ui.js';
 
 /**
  * G1.4: a workspace the user belongs to requires 2FA and this session did not
@@ -33,35 +33,27 @@ export function TwoFactorGate({ children }: { children: ReactNode }) {
   if (!held) return <>{children}</>;
   const { enrolled, workspaces } = q.data!;
 
+  const names = workspaces.map((w) => w.name).join(', ');
+  const setup = !enrolled || setupShown;
+
   return (
-    <div className="mx-auto max-w-2xl px-4 py-10">
-      <Card className="mb-5">
-        <CardBody className="space-y-2">
-          <h1 className="flex items-center gap-2 text-base font-semibold text-slate-200">
-            <ShieldAlert size={18} className="text-amber-400" /> {t('Two-factor authentication required')}
-          </h1>
-          <p className="text-sm text-slate-400">
-            {enrolled
-              ? t('{workspaces} requires every member to sign in with an authenticator code or a passkey. Sign out, then sign in again with it.', {
-                  workspaces: workspaces.map((w) => w.name).join(', '),
-                })
-              : t('{workspaces} requires two-factor authentication of every member. Set up an authenticator app or a passkey, then sign out and sign in again with it.', {
-                  workspaces: workspaces.map((w) => w.name).join(', '),
-                })}
-          </p>
-          <div className="flex gap-2 pt-1">
-            <Button size="sm" onClick={logout}>
-              {t('Sign out')}
-            </Button>
-          </div>
-        </CardBody>
-      </Card>
-      {(!enrolled || setupShown) && (
+    <AuthFrame
+      wide={setup}
+      title={t('Two-factor authentication required')}
+      subtitle={enrolled
+        ? t('{workspaces} requires every member to sign in with an authenticator code or a passkey. Sign out, then sign in again with it.', { workspaces: names })
+        : t('{workspaces} requires two-factor authentication of every member. Set up an authenticator app or a passkey, then sign out and sign in again with it.', { workspaces: names })}
+    >
+      {setup && (
         <>
           <TwoFactorCard />
           <PasskeyCard />
         </>
       )}
-    </div>
+      {/* Nothing to do here but sign in again once a second factor exists; before that, the cards come first. */}
+      {enrolled
+        ? <button type="button" onClick={logout} className={AUTH_BUTTON}>{t('Sign out')}</button>
+        : <Button variant="secondary" className="h-11 w-full" onClick={logout}>{t('Sign out')}</Button>}
+    </AuthFrame>
   );
 }

@@ -70,5 +70,12 @@ export function knownPort(target: DeployTarget): number | null {
   return IMAGE_PORTS[last] ?? null;
 }
 
-/** Values a person would not want shown again: kept as secrets by default. */
-export const looksSecret = (key: string): boolean => /SECRET|TOKEN|PASS|PRIVATE|CREDENTIAL|API_?KEY|_KEY$|DATABASE_URL|_DSN$/i.test(key);
+const SECRET_KEY = /SECRET|TOKEN|PASS|PRIVATE|CREDENTIAL|API_?KEY|_KEY$|WEBHOOK|DATABASE_URL|_DSN$|_URI$|(?:^|_)AUTH(?:_|$)/i;
+/** `scheme://user:password@host`, a PEM block, or one long run of mixed letters and digits. */
+const SECRET_VALUE = /^[a-z][a-z0-9+.-]*:\/\/[^/\s@]*:[^/\s@]+@|-----BEGIN |^(?=[^\s]*\d)(?=[^\s]*[a-z])[\w+=.-]{24,}$/i;
+
+/**
+ * A value a person would not want shown again. When in doubt it is a secret:
+ * the app gets the same value either way, the panel just stops showing it.
+ */
+export const looksSecret = (key: string, value: string): boolean => SECRET_KEY.test(key) || SECRET_VALUE.test(value.trim());

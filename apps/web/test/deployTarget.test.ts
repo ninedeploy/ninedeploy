@@ -50,6 +50,11 @@ it('ports, names and secrets', () => {
   expect(knownPort(readTarget('acme/shop')!)).toBeNull();
   expect(knownPort(readTarget('github.com/a/nginx')!)).toBeNull();
   expect(serviceNameFrom(`--A b__c!${'x'.repeat(60)}`)).toMatch(/^a-b-c-x{34}$/);
-  expect(['DB_PASSWORD', 'API_KEY', 'SENTRY_DSN', 'DATABASE_URL', 'jwt_secret'].every(looksSecret)).toBe(true);
-  expect(['PORT', 'NODE_ENV', 'API_URL', 'KEYBOARD'].some(looksSecret)).toBe(false);
+  for (const [key, value] of [
+    ['DB_PASSWORD', 'x'], ['API_KEY', 'x'], ['SENTRY_DSN', 'x'], ['DATABASE_URL', 'x'], ['jwt_secret', 'x'], ['MONGO_URI', 'x'], ['SMTP_AUTH', 'x'], ['SLACK_WEBHOOK', 'x'],
+    ['REDIS_URL', 'redis://user:pw@cache:6379'], ['CACHE', 'redis://:pw@cache'], ['STRIPE', 'sk_live_51Habcdefghij0123456789'], ['CERT', '-----BEGIN PRIVATE KEY-----'],
+  ]) expect([key, looksSecret(key!, value!)]).toEqual([key, true]);
+  for (const [key, value] of [['PORT', '3000'], ['NODE_ENV', 'production'], ['API_URL', 'https://api.example.com/v1/some/long/path'], ['KEYBOARD', 'qwerty'], ['AUTHOR', 'Ada'], ['TITLE', 'A long sentence with 1 number in it']]) {
+    expect([key, looksSecret(key!, value!)]).toEqual([key, false]);
+  }
 });

@@ -53,10 +53,21 @@ describe('GettingStartedCard', () => {
     expect(await screen.findByText('Set up your panel')).toBeInTheDocument();
     expect(screen.getByRole('progressbar', { name: 'Setup progress' })).toHaveAttribute('aria-valuenow', '1');
     expect(screen.getByText('1 of 8')).toBeInTheDocument();
-    // Done steps are struck through and offer no action.
+    // Done steps offer no action.
     expect(screen.queryByRole('link', { name: /Give services a URL/ })).not.toBeInTheDocument();
     const next = screen.getByRole('button', { name: 'New service: Create your first service' });
-    expect(next.firstElementChild).toHaveClass('bg-indigo-500');
+    expect(next).toHaveClass('bg-accent');
+  });
+
+  it('Compact shows only the next step until the list is opened; the first service leads to the one-page deploy', async () => {
+    localStorage.setItem('ninedeploy_layout', 'compact');
+    mockOf(api.onboarding.get).mockResolvedValue(status(['auto_url']));
+    renderCard();
+    expect(await screen.findByRole('link', { name: 'New service: Create your first service' })).toBeInTheDocument();
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Expand checklist' }));
+    expect(screen.getAllByRole('listitem')).toHaveLength(8);
+    expect(screen.getByRole('link', { name: 'New service: Create your first service' })).toHaveAttribute('href', '/new');
   });
 
   it('the first-service step opens the Deploy Wizard; others link to their page', async () => {

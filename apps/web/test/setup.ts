@@ -1,6 +1,10 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach, beforeEach } from 'vitest';
+
+// findBy and waitFor give up after one second by default. With every file running at once and coverage on,
+// a page can take longer than that to load its mocked data; a wrong page still fails, only later.
+configure({ asyncUtilTimeout: 15_000 });
 
 // Vitest runs without globals, so React Testing Library's automatic cleanup
 // never registers — unmount explicitly between tests or renders leak across

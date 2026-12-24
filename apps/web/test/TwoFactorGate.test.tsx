@@ -11,6 +11,7 @@ vi.mock('../src/lib/api.js', async () => {
   const { createFakeApiModule } = await import('./apiMock.js');
   return createFakeApiModule();
 });
+vi.mock('../src/lib/theme.js', async () => (await import('./apiMock.js')).createThemeMock());
 vi.mock('../src/lib/auth.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/lib/auth.js')>()),
   useAuth: () => ({ user: { id: 1 }, logout: vi.fn() }),

@@ -147,7 +147,7 @@ function MenuContent() {
   return (
     <>
       <div className="flex h-14 shrink-0 items-center px-4"><Brand /></div>
-      <div className="px-3 pb-3"><WorkspaceSwitcher /></div>
+      <div className="px-3 pb-3"><WorkspaceSwitcher wide /></div>
       <nav aria-label={t('Main menu')} className="flex-1 overflow-y-auto px-3 pb-4">
         <ul>{pinned.map((item) => <MenuLink key={item.to} item={item} active={isActive(item, pathname)} />)}</ul>
         <div className="mt-5">

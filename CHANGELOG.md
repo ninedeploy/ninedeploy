@@ -24,11 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Sign-in, first setup, password reset, invitations and the two-factor prompt have a new design in both layouts. A setup link from the installer now fills in the token for you, so first setup asks only for an email and a password; the token field comes back if the server refuses it.
+- The setup checklist of the Compact layout shows only the step that comes next. The arrow opens the whole list.
 - The Compact layout has one menu instead of an icon bar and a side panel, one **New** button, and the list filters behind one button. On a phone the main pages are in a bar at the bottom. Classic is unchanged apart from the typeface.
 - The panel ships its own typefaces, so it looks the same on every computer. Nothing is loaded from another server.
 
 ### Fixed
 
+- The sign-in page no longer shows the setup form for a moment before the server has answered.
 - The Networks page no longer deletes a project's private network (`nd-proj-…`) or a Compose stack's network (`ndcmp-…`). Docker let such a network go while only stopped containers needed it, and those could not start again. Both are now marked **managed**; the Doctor still offers to remove one that nothing uses any more, and you can still attach a container of your own.
 - A Compose stack's container can no longer be detached from the stack's own network on the Networks page, which cut the stack's services off from each other.
 

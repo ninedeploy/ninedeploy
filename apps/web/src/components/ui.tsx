@@ -1,4 +1,6 @@
 import {
+  createContext,
+  useContext,
   type ButtonHTMLAttributes,
   cloneElement,
   type InputHTMLAttributes,
@@ -16,6 +18,7 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { usePanelLayout } from '../lib/layout.js';
 import { Plus, X } from 'lucide-react';
 import { rejectPanelAutofill } from '../lib/autofill.js';
 import { msg, useT } from '../lib/i18n.js';
@@ -237,6 +240,9 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
   );
 });
 
+/** Set by the pages before the panel, which look the same in both layouts. */
+export const QuietLabels = createContext(false);
+
 export function Field({
   label,
   hint,
@@ -260,7 +266,10 @@ export function Field({
     (children.type === Input || children.type === Textarea || children.type === Select)
       ? children
       : null;
-  const labelClass = 'block text-xs font-semibold uppercase tracking-wide text-slate-400';
+  const { isCompact } = usePanelLayout();
+  const quiet = useContext(QuietLabels) || isCompact;
+  // Classic keeps its small capitals. Same line height: forms line their buttons up by it.
+  const labelClass = quiet ? 'block text-sm leading-4 font-medium text-slate-300' : 'block text-xs font-semibold uppercase tracking-wide text-slate-400';
   // The label must point at the id the control will ACTUALLY carry: a
   // caller-provided id wins over the generated one.
   const controlId = control ? ((control.props as { id?: string }).id ?? id) : id;

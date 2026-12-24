@@ -14,8 +14,9 @@ test('setup: the installer link pre-fills the token, and the form creates the fi
   const w = watch(page, [{ status: 401, path: /^\/v1\/auth\/(me|refresh)$/ }]);
   await page.goto(`/login#setup-token=${token}`);
   await expect(page.getByRole('heading', { name: 'Create admin account' })).toBeVisible();
-  // The fragment fills the field and leaves the address bar.
-  await expect(page.getByPlaceholder('Printed by the installer')).toHaveValue(token);
+  // The fragment is taken as the token, leaves the address bar, and is not shown on the page.
+  await expect(page.getByText('Your setup link was recognised.')).toBeVisible();
+  await expect(page.getByPlaceholder('Printed by the installer')).toHaveCount(0);
   expect(new URL(page.url()).hash).toBe('');
 
   await page.getByPlaceholder('Admin').fill(ADMIN.name);

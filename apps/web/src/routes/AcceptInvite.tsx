@@ -1,12 +1,11 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, KeyRound, LogIn, XCircle } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
 import { rememberWorkspace } from '../lib/workspace.js';
-import { Button, Card, Spinner } from '../components/ui.js';
-import { LanguageSwitch } from '../components/LanguageSwitch.js';
+import { AUTH_BUTTON, AuthFrame, Notice } from '../components/AuthFrame.js';
+import { Spinner } from '../components/ui.js';
 import { fill, useT } from '../lib/i18n.js';
 import type { WorkspaceInvitationPublic } from '@ninedeploy/sdk';
 
@@ -112,122 +111,74 @@ export function AcceptInvite() {
     );
   }
 
+  const home = <Link to="/" className={AUTH_BUTTON}>{t('Return to dashboard')}</Link>;
+
   if (status === 'not-found') {
     return (
-      <div className="min-h-[60vh] flex flex-col items-center justify-center px-4">
-        <Card className="max-w-md w-full p-6 text-center space-y-3">
-          <XCircle size={36} className="mx-auto text-rose-400" />
-          <h1 className="text-lg font-semibold text-white">{t('Invitation no longer valid')}</h1>
-          <p className="text-sm text-slate-400">
-            {t('The link is invalid, expired, or has already been used. Ask the workspace owner to send you a fresh invitation.')}
-          </p>
-          <Link to="/" className="text-xs text-indigo-300 hover:underline">
-            {t('Return to dashboard')}
-          </Link>
-        </Card>
-        <div className="mt-4 flex justify-center">
-          <LanguageSwitch />
-        </div>
-      </div>
+      <AuthFrame
+        title={t('Invitation no longer valid')}
+        subtitle={t('The link is invalid, expired, or has already been used. Ask the workspace owner to send you a fresh invitation.')}
+      >
+        {home}
+      </AuthFrame>
     );
   }
 
   if (status === 'unauthenticated' && preview) {
     return (
-      <div className="min-h-[60vh] flex flex-col items-center justify-center px-4">
-        <Card className="max-w-md w-full p-6 space-y-4">
-          <div className="flex items-center gap-3">
-            <KeyRound size={28} className="text-indigo-400" />
-            <div>
-              <h1 className="text-lg font-semibold text-white">
-                {t('Join {workspace}', { workspace: preview.workspaceName })}
-              </h1>
-              <p className="text-xs text-slate-400">
-                {fill(t('{inviter} invited you to join as {role}.'), {
-                  inviter: preview.invitedByName ?? t('A workspace owner'),
-                  role: <span className="text-indigo-300">{preview.role}</span>,
-                })}
-              </p>
-            </div>
-          </div>
-          <p className="text-sm text-slate-300">
-            {fill(
-              t('This invitation was sent to {email}. Sign in to accept it — if you do not yet have an account, the workspace owner can create one for you from the Users page.'),
-              { email: <strong className="text-white">{preview.email}</strong> },
-            )}
-          </p>
-          <div className="flex gap-2 pt-2">
-            <Button onClick={handleSignIn} className="flex-1">
-              <LogIn size={14} />
-              <span>{t('Sign in to accept')}</span>
-            </Button>
-          </div>
-        </Card>
-        <div className="mt-4 flex justify-center">
-          <LanguageSwitch />
-        </div>
-      </div>
+      <AuthFrame
+        title={t('Join {workspace}', { workspace: preview.workspaceName })}
+        subtitle={fill(t('{inviter} invited you to join as {role}.'), {
+          inviter: preview.invitedByName ?? t('A workspace owner'),
+          role: <strong className="font-semibold text-ink">{preview.role}</strong>,
+        })}
+      >
+        <p className="mb-6 text-dim">
+          {fill(
+            t('This invitation was sent to {email}. Sign in to accept it — if you do not yet have an account, the workspace owner can create one for you from the Users page.'),
+            { email: <strong className="font-semibold text-ink">{preview.email}</strong> },
+          )}
+        </p>
+        <button type="button" onClick={handleSignIn} className={AUTH_BUTTON}>{t('Sign in to accept')}</button>
+      </AuthFrame>
     );
   }
 
   if (status === 'mismatch' && preview) {
     return (
-      <div className="min-h-[60vh] flex flex-col items-center justify-center px-4">
-        <Card className="max-w-md w-full p-6 space-y-3 text-center">
-          <XCircle size={36} className="mx-auto text-amber-400" />
-          <h1 className="text-lg font-semibold text-white">{t('Different email address')}</h1>
-          <p className="text-sm text-slate-300">
-            {fill(
-              t('This invitation was sent to {email}, but you are signed in as {current}. Sign out and back in with the invited address to accept.'),
-              {
-                email: <strong className="text-white">{preview.email}</strong>,
-                current: <strong className="text-white">{user?.email}</strong>,
-              },
-            )}
-          </p>
-          <Link to="/" className="text-xs text-indigo-300 hover:underline">
-            {t('Return to dashboard')}
-          </Link>
-        </Card>
-        <div className="mt-4 flex justify-center">
-          <LanguageSwitch />
-        </div>
-      </div>
+      <AuthFrame
+        title={t('Different email address')}
+        subtitle={fill(
+          t('This invitation was sent to {email}, but you are signed in as {current}. Sign out and back in with the invited address to accept.'),
+          {
+            email: <strong className="font-semibold text-ink">{preview.email}</strong>,
+            current: <strong className="font-semibold text-ink">{user?.email}</strong>,
+          },
+        )}
+      >
+        {home}
+      </AuthFrame>
     );
   }
 
   if (status === 'accepted' && preview) {
     return (
-      <div className="min-h-[60vh] flex flex-col items-center justify-center px-4">
-        <Card className="max-w-md w-full p-6 space-y-3 text-center">
-          <CheckCircle2 size={36} className="mx-auto text-emerald-400" />
-          <h1 className="text-lg font-semibold text-white">{t('Welcome aboard')}</h1>
-          <p className="text-sm text-slate-300">
-            {t('You have joined {workspace} as a {role}. Redirecting to your dashboard…', { workspace: preview.workspaceName, role: preview.role })}
-          </p>
-        </Card>
-        <div className="mt-4 flex justify-center">
-          <LanguageSwitch />
-        </div>
-      </div>
+      <AuthFrame
+        progress={1}
+        title={t('Welcome aboard')}
+        subtitle={t('You have joined {workspace} as a {role}. Redirecting to your dashboard…', { workspace: preview.workspaceName, role: preview.role })}
+      />
     );
   }
 
   if (status === 'error') {
     return (
-      <div className="min-h-[60vh] flex flex-col items-center justify-center px-4">
-        <Card className="max-w-md w-full p-6 space-y-3 text-center">
-          <XCircle size={36} className="mx-auto text-rose-400" />
-          <h1 className="text-lg font-semibold text-white">{t('Could not accept')}</h1>
-          <p className="text-sm text-slate-300">{/* v8 ignore start -- `error` is always populated by onError; the fallback only fires if a future caller forgets to. */ error ?? t('Unknown error') /* v8 ignore stop */}</p>
-          <Button onClick={handleAccept} variant="secondary">
-            {t('Try again')}
-          </Button>
-        </Card>
-        <div className="mt-4 flex justify-center">
-          <LanguageSwitch />
+      <AuthFrame title={t('Could not accept')}>
+        <div className="space-y-6">
+          <Notice tone="bad">{/* v8 ignore start -- `error` is always populated by onError; the fallback only fires if a future caller forgets to. */ error ?? t('Unknown error') /* v8 ignore stop */}</Notice>
+          <button type="button" onClick={handleAccept} className={AUTH_BUTTON}>{t('Try again')}</button>
         </div>
-      </div>
+      </AuthFrame>
     );
   }
 
@@ -237,37 +188,21 @@ export function AcceptInvite() {
    * 'accepting' render, so the optional-chain fallbacks (e.g. invitedByName)
    * stay uncovered. */
   return (
-    <div className="min-h-[60vh] flex flex-col items-center justify-center px-4">
-      <Card className="max-w-md w-full p-6 space-y-4">
-        <div className="flex items-center gap-3">
-          <KeyRound size={28} className="text-indigo-400" />
-          <div>
-            <h1 className="text-lg font-semibold text-white">{t('Join {workspace}', { workspace: preview?.workspaceName ?? '' })}</h1>
-            <p className="text-xs text-slate-400">
-              {fill(t('{inviter} invited {email} as {role}.'), {
-                inviter: preview?.invitedByName ?? t('A workspace owner'),
-                email: <strong className="text-slate-200">{preview?.email}</strong>,
-                role: <span className="text-indigo-300">{preview?.role}</span>,
-              })}
-            </p>
-          </div>
-        </div>
-        <p className="text-sm text-slate-300">
-          {t('Accepting will add you to the workspace immediately. You can leave at any time from the workspace settings.')}
-        </p>
-        <div className="flex justify-end gap-2 pt-2">
-          <Link to="/">
-            <Button variant="secondary">{t('Cancel')}</Button>
-          </Link>
-          <Button onClick={handleAccept} disabled={status === 'accepting'}>
-            {status === 'accepting' ? t('Joining…') : t('Accept invitation')}
-          </Button>
-        </div>
-      </Card>
-      <div className="mt-4 flex justify-center">
-        <LanguageSwitch />
-      </div>
-    </div>
+    <AuthFrame
+      progress={0.5}
+      title={t('Join {workspace}', { workspace: preview?.workspaceName ?? '' })}
+      subtitle={fill(t('{inviter} invited {email} as {role}.'), {
+        inviter: preview?.invitedByName ?? t('A workspace owner'),
+        email: <strong className="font-semibold text-ink">{preview?.email}</strong>,
+        role: <strong className="font-semibold text-ink">{preview?.role}</strong>,
+      })}
+    >
+      <p className="mb-6 text-dim">{t('Accepting will add you to the workspace immediately. You can leave at any time from the workspace settings.')}</p>
+      <button type="button" onClick={handleAccept} disabled={status === 'accepting'} className={AUTH_BUTTON}>
+        {status === 'accepting' ? t('Joining…') : t('Accept invitation')}
+      </button>
+      <p className="mt-4 text-center text-sm"><Link to="/" className="text-dim hover:text-ink hover:underline">{t('Cancel')}</Link></p>
+    </AuthFrame>
   );
   /* v8 ignore end */
 }

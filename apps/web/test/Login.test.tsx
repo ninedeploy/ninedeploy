@@ -8,6 +8,7 @@ import { useAuth } from '../src/lib/auth.js';
 import { ssoNavigation } from '../src/lib/sso.js';
 import { renderWithProviders, mockOf } from './helpers.js';
 
+vi.mock('../src/lib/theme.js', async () => (await import('./apiMock.js')).createThemeMock());
 vi.mock('../src/lib/api.js', async () => {
   // Must be './apiMock.js', not './helpers.js' — see the note in apiMock.ts.
   const { createFakeApiModule } = await import('./apiMock.js');
@@ -148,10 +149,21 @@ describe('Login', () => {
   it('0.16: pre-fills the setup token from the #setup-token fragment and drops it from the URL', async () => {
     window.history.replaceState(null, '', '/login#setup-token=from-link');
     mockOf(api.auth.status).mockResolvedValue({ initialized: false, setupTokenRequired: true } as never);
-    mockOf(useAuth).mockReturnValue(authValue() as never);
+    const setup = vi.fn().mockRejectedValue(new Error('wrong setup token'));
+    mockOf(useAuth).mockReturnValue(authValue({ setup }) as never);
     renderWithProviders(<Login />);
-    expect(await screen.findByPlaceholderText('Printed by the installer')).toHaveValue('from-link');
+    // The link did the work: a line says so, and the raw token is not on the page.
+    expect(await screen.findByText('Your setup link was recognised.')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Printed by the installer')).not.toBeInTheDocument();
     expect(window.location.hash).toBe('');
+    // A refused one comes back as a field to correct.
+    const user = userEvent.setup();
+    await user.type(screen.getByPlaceholderText('you@example.com'), 'a@b.c');
+    await user.type(screen.getByPlaceholderText('••••••••'), 'long-enough');
+    await user.click(screen.getByRole('button', { name: /Create account/ }));
+    expect(setup).toHaveBeenCalledWith('a@b.c', 'long-enough', undefined, 'from-link', undefined);
+    expect(await screen.findByRole('alert')).toHaveTextContent('wrong setup token');
+    expect(screen.getByPlaceholderText('Printed by the installer')).toHaveValue('from-link');
   });
 
   it("A2: offers the admin email for Let's Encrypt when none is configured, on by default", async () => {

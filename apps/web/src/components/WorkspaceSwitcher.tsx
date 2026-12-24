@@ -5,7 +5,8 @@ import { useT } from '../lib/i18n.js';
 import { useWorkspace } from '../lib/workspace.js';
 import { Badge, Button, Modal, Field, Input, Textarea, cn } from './ui.js';
 
-export function WorkspaceSwitcher() {
+/** `wide` fills the menu column it sits in (Compact); otherwise it is a small pill in the header. */
+export function WorkspaceSwitcher({ wide = false }: { wide?: boolean }) {
   const t = useT();
   const { workspaces, currentWorkspace, switchWorkspace, createWorkspace } = useWorkspace();
   const [open, setOpen] = useState(false);
@@ -41,11 +42,16 @@ export function WorkspaceSwitcher() {
         <button
           type="button"
           onClick={() => setOpen((prev) => !prev)}
-          className="flex h-7 items-center gap-1.5 rounded-lg bg-white/[0.04] px-2.5 text-xs font-medium text-slate-300 ring-1 ring-inset ring-white/10 transition hover:bg-white/[0.08] focus:outline-none focus:ring-2 focus:ring-indigo-400/60"
+          className={cn(
+            'flex items-center transition focus:outline-none focus:ring-2 focus:ring-indigo-400/60',
+            wide
+              ? 'h-9 w-full gap-2.5 rounded-lg px-3 text-sm text-dim hover:bg-raised hover:text-ink'
+              : 'h-7 gap-1.5 rounded-lg bg-white/[0.04] px-2.5 text-xs font-medium text-slate-300 ring-1 ring-inset ring-white/10 hover:bg-white/[0.08]',
+          )}
         >
-          <Building2 size={13} className="text-indigo-400" />
-          <span className="max-w-[120px] truncate">{currentWorkspace?.name ?? t('Workspace')}</span>
-          {currentWorkspace?.myRole && (
+          <Building2 size={wide ? 16 : 13} className="shrink-0 text-indigo-400" />
+          <span className={cn('truncate', wide ? 'min-w-0 flex-1 text-left' : 'max-w-[120px]')}>{currentWorkspace?.name ?? t('Workspace')}</span>
+          {!wide && currentWorkspace?.myRole && (
             <Badge tone="neutral" className="text-[10px] uppercase tracking-wider py-0 px-1">
               {currentWorkspace.myRole}
             </Badge>
