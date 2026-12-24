@@ -29,7 +29,8 @@ Every Git source keeps the servers its services use today; the ones that are not
 - The 3D front page no longer slows the panel down on a computer without a graphics card, or one that cannot keep up: it then stands still and is drawn only when something changes.
 - Deleting an environment variable or a scheduled job asks first; one stray click used to delete it.
 - The Docker page lists the largest images first, as its heading says.
-- The schedules to choose from for a job are in Turkish too.
+- The schedules to choose from for a job, the state of Swarm and its firewall ports are in Turkish too.
+- **Disable 2FA** shows only while two-factor sign-in is on.
 - On a phone the toolbar of the Activity page wraps instead of running off the screen.
 - The list of databases no longer shows passwords in the Compact layout; **Copy address** still copies the whole address.
 - Dates and times follow the language of the panel, not the one of the browser, and use a 24-hour clock.
@@ -43,7 +44,7 @@ Every Git source keeps the servers its services use today; the ones that are not
 - The service page of the Compact layout shows the service's state, address and **Deploy**; Restart, Stop, Clone, Export and a shell are under **Service actions**. The tabs are one row above the content. The Overview says how the last deploy ended, draws CPU and memory over their history, and shows the service in 3D with the databases it uses.
 - The database page of the Compact layout shows its state, its address and **Backup now**; Restart, Stop, the shell and the client are under **Database actions**. The Overview says when the last backup was taken, covers the password inside the connection address too, and shows the database in 3D with the services that use it. The Backups tab starts with the backups, and folds copies, point-in-time recovery and the standby until one is on.
 - Topology in the Compact layout is one picture: addresses, the services they reach, the databases those use. A click lights up the whole way and shows the details, volumes and networks beside it. What is linked to nothing stands below. On a narrow screen it is a list.
-- Settings in the Compact layout is titled by the open section, beside a list of one line each.
+- Settings in the Compact layout is titled by the open section, beside a list of one line each. The Configuration Center starts with its groups closed and one list to choose from, and the parts of NineDeploy that are always on are folded under Plugins.
 - Services and Databases in the Compact layout are lists instead of cards: state, name, address, use, and a menu with stop, start, logs or a backup.
 - Monitoring in the Compact layout starts with the server and what runs on it; history export and cost come last. Servers starts with the servers, Tunnels with the tunnels, Workspaces with the people. The Hub has one list of categories instead of 35 buttons.
 - Activity in the Compact layout is a diary: a heading per day, then when, what and who, in words. Press an entry for its details. The export is under **More actions**, and the copies the metric history files are behind a button. The Classic table names the common actions in words too.

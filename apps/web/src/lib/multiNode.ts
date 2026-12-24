@@ -1,3 +1,4 @@
+import { msg } from './i18n.js';
 import { AGENT_SWARM_MANAGER_VAR, type ServerFeatures, type ServerListEntry } from '@ninedeploy/sdk';
 
 /**
@@ -70,8 +71,8 @@ export function formatMs(ms: number | null | undefined): string {
 
 /** The ports a swarm needs between its hosts (Settings → Swarm, the Servers page). */
 export const SWARM_FIREWALL_PORTS = [
-  '2377/tcp (cluster management, manager only)',
-  '7946/tcp and 7946/udp (node gossip)',
-  '4789/udp (overlay VXLAN traffic)',
-  'ESP, IP protocol 50 (encrypted overlays)',
+  msg('2377/tcp (cluster management, manager only)'),
+  msg('7946/tcp and 7946/udp (node gossip)'),
+  msg('4789/udp (overlay VXLAN traffic)'),
+  msg('ESP, IP protocol 50 (encrypted overlays)'),
 ] as const;

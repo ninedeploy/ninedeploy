@@ -4,7 +4,8 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { ConfigItem } from '@ninedeploy/sdk';
-import { Button, Card, CardBody, Input, Modal, Skeleton, cn } from '../../components/ui.js';
+import { Button, Card, CardBody, Input, Modal, Select, Skeleton, cn } from '../../components/ui.js';
+import { usePanelLayout } from '../../lib/layout.js';
 import { useToast } from '../../components/Toast.js';
 import { api } from '../../lib/api.js';
 import { useAuth } from '../../lib/auth.js';
@@ -56,13 +57,14 @@ function resolvePluginMeta(item: ConfigItem, t: Translate): PluginMeta {
     return { id: 'storage', name: t('Backups & Storage Provider Plugin'), description: t('S3/R2 storage buckets, retention timers and prune policies'), icon: HardDrive, badgeTone: 'text-rose-300 bg-rose-500/10 border-rose-500/20' };
   }
   if (pid) {
-    return { id: pid, name: t('Plugin: {id}', { id: pid.toUpperCase() }), description: t('Custom configuration for plugin extension {id}', { id: pid }), icon: Cpu, badgeTone: 'text-indigo-300 bg-indigo-500/10 border-indigo-500/20' };
+    return { id: pid, name: t('Plugin: {id}', { id: pid.charAt(0).toUpperCase() + pid.slice(1).replace(/[-_]/g, ' ') }), description: t('Custom configuration for plugin extension {id}', { id: pid }), icon: Cpu, badgeTone: 'text-indigo-300 bg-indigo-500/10 border-indigo-500/20' };
   }
   return { id: 'core', name: t('NineDeploy Core Platform Vault'), description: t('Base system parameters, instance hostnames and kernel defaults'), icon: Cpu, badgeTone: 'text-slate-300 bg-slate-500/10 border-slate-500/20' };
 }
 
 export function ConfigCenterSection() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const { user } = useAuth();
   const isAdmin = user?.isOperator === true;
   const queryClient = useQueryClient();
@@ -168,8 +170,10 @@ export function ConfigCenterSection() {
       .filter((g) => g.items.length > 0);
   }, [grouped, pluginFilter, searchQuery]);
 
+  // Compact starts with the list of groups; a search or a chosen group opens them.
+  const foldAll = isCompact && pluginFilter === 'all' && !searchQuery.trim();
   const toggleCollapse = (id: string) => {
-    setCollapsedPlugins((prev) => ({ ...prev, [id]: !prev[id] }));
+    setCollapsedPlugins((prev) => ({ ...prev, [id]: !(prev[id] ?? foldAll) }));
   };
 
   return (
@@ -217,6 +221,12 @@ export function ConfigCenterSection() {
 
           {/* Plugin Filter Bar & Search */}
           <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-t border-white/[0.04] pt-3">
+            {isCompact ? (
+              <Select value={pluginFilter} onChange={(e) => setPluginFilter(e.target.value)} aria-label={t('Show settings of')} className="w-full sm:w-72">
+                <option value="all">{t('All Plugins ({n})', { n: entries.length })}</option>
+                {pluginList.map((p) => <option key={p.id} value={p.id}>{`${p.name} (${p.count})`}</option>)}
+              </Select>
+            ) : (
             <div className="flex flex-wrap items-center gap-1.5 overflow-x-auto pb-1">
               <button
                 type="button"
@@ -249,6 +259,7 @@ export function ConfigCenterSection() {
                 </button>
               ))}
             </div>
+            )}
 
             <div className="relative w-full sm:w-64 shrink-0">
               <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
@@ -278,7 +289,7 @@ export function ConfigCenterSection() {
         <div className="space-y-4">
           {filteredGroups.map((group) => {
             const Icon = group.meta.icon;
-            const isCollapsed = !!collapsedPlugins[group.meta.id];
+            const isCollapsed = collapsedPlugins[group.meta.id] ?? foldAll;
             const secretCount = group.items.filter((i) => i.isSecret).length;
 
             return (

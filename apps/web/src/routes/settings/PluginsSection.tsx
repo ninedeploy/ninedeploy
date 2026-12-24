@@ -18,7 +18,9 @@ import {
 import { useState } from 'react';
 import { Link } from 'react-router';
 import type { InstallPluginInput, MarketplacePluginItem } from '@ninedeploy/sdk';
+import { CardFold } from '../../components/CardFold.js';
 import { Button, Card, CardBody, Input, Modal, Skeleton } from '../../components/ui.js';
+import { usePanelLayout } from '../../lib/layout.js';
 import { api } from '../../lib/api.js';
 import { useAuth } from '../../lib/auth.js';
 import { fill, useT } from '../../lib/i18n.js';
@@ -46,6 +48,7 @@ export function PluginsSection() {
   const t = useT();
   const { user } = useAuth();
   const { isSimple } = useExperienceMode();
+  const { isCompact } = usePanelLayout();
   const isAdmin = user?.isOperator === true;
   const queryClient = useQueryClient();
 
@@ -225,6 +228,21 @@ export function PluginsSection() {
               ((p as any).source === 'builtin' || p.id.startsWith('core-') || p.id === 'traefik' || p.id === 'docker' || p.isOfficial);
             const coreList = plugins.filter(isCore);
             const extList = plugins.filter((p) => !isCore(p));
+            const coreCards = coreList.map((p) => (
+                        <PluginCard
+                          key={p.id}
+                          plugin={p}
+                          isAdmin={isAdmin}
+                          onInspect={() => setInspectPluginId(p.id)}
+                          onToggle={/* core plugins render no toggle; this no-op stub is never invoked — v8 ignore start */ () => {} /* v8 ignore stop */}
+                          onReload={() => reloadMutation.mutate(p.id)}
+                          onUninstall={/* same as the toggle stub above — v8 ignore start */ () => {} /* v8 ignore stop */}
+                          isTogglePending={false}
+                          isReloadPending={reloadMutation.isPending}
+                          isUninstallPending={false}
+                          isCore={true}
+                        />
+                      ));
 
             return (
               <div className="space-y-6">
@@ -268,12 +286,14 @@ export function PluginsSection() {
                 {/* Built-in Core Plugins */}
                 {coreList.length > 0 && (
                   <div className="space-y-3 pt-2">
+                    {(isSimple || !isCompact) && (
                     <div className="flex items-center justify-between">
                       <h3 className="text-xs font-semibold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
                         <ShieldCheck size={14} /> {t('Built-in Core Drivers & Kernel ({n})', { n: coreList.length })}
                       </h3>
                       <span className="text-[10px] text-slate-500 font-mono">{t('Always Active')}</span>
                     </div>
+                    )}
                     {isSimple ? (
                       <div className="flex items-center justify-between rounded-xl border border-emerald-500/20 bg-emerald-500/[0.03] p-4">
                         <div className="flex items-center gap-3">
@@ -289,22 +309,12 @@ export function PluginsSection() {
                           {t('Nominal')}
                         </span>
                       </div>
+                    ) : isCompact ? (
+                      <CardFold id="built-in-plugins" title={t('Part of NineDeploy')} hint={t('{n} built-in parts, always on', { n: coreList.length })}>
+                        <div className="space-y-3">{coreCards}</div>
+                      </CardFold>
                     ) : (
-                      coreList.map((p) => (
-                        <PluginCard
-                          key={p.id}
-                          plugin={p}
-                          isAdmin={isAdmin}
-                          onInspect={() => setInspectPluginId(p.id)}
-                          onToggle={/* core plugins render no toggle; this no-op stub is never invoked — v8 ignore start */ () => {} /* v8 ignore stop */}
-                          onReload={() => reloadMutation.mutate(p.id)}
-                          onUninstall={/* same as the toggle stub above — v8 ignore start */ () => {} /* v8 ignore stop */}
-                          isTogglePending={false}
-                          isReloadPending={reloadMutation.isPending}
-                          isUninstallPending={false}
-                          isCore={true}
-                        />
-                      ))
+                      coreCards
                     )}
                   </div>
                 )}

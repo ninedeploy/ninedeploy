@@ -8,10 +8,13 @@ import { errorCode, errorMessage, SWARM_FIREWALL_PORTS, swarmOptInLine } from '.
 import { useToast } from '../../components/Toast.js';
 import { StepUpModal } from '../../components/StepUpModal.js';
 import { Badge, Button, Card, CardBody, ErrorCard, Field, Input, Skeleton, Switch } from '../../components/ui.js';
-import { fill, useT } from '../../lib/i18n.js';
+import { fill, msg, useT } from '../../lib/i18n.js';
 
 /** A loose IPv4 / IPv6 check; the server validates the address exactly. */
 const ADDRESS = /^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F:]*:[0-9a-fA-F:.]*)$/;
+
+/** Docker's own words for whether this host is in a swarm. */
+const LOCAL_STATE: Record<string, string> = { active: msg('active'), inactive: msg('not started'), pending: msg('starting'), error: msg('error'), locked: msg('locked'), unreachable: msg('Docker cannot be reached'), unknown: msg('unknown') };
 
 /**
  * Settings → Swarm (operator only, multi-node design §7): initialise Swarm on
@@ -102,7 +105,7 @@ export function SwarmSection() {
           <>
             <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-4 text-xs">
               <div className="flex flex-wrap items-center gap-2 text-slate-300">
-                {t('Panel host:')} <Badge tone={active ? 'emerald' : view.localState === 'error' || view.localState === 'locked' ? 'rose' : 'neutral'}>{view.localState}</Badge>
+                {t('Panel host:')} <Badge tone={active ? 'emerald' : view.localState === 'error' || view.localState === 'locked' ? 'rose' : 'neutral'}>{t(LOCAL_STATE[view.localState] ?? view.localState)}</Badge>
                 {active && (view.controlAvailable ? <Badge tone="indigo">{t('manager')}</Badge> : <Badge tone="amber">{t('not a manager')}</Badge>)}
                 {view.managerAddr && (
                   <span className="font-mono text-slate-400" title={t('Manager address')}>
@@ -200,7 +203,7 @@ export function SwarmSection() {
               <div className="mb-1 font-medium text-slate-300">{t("Firewall between the swarm's hosts")}</div>
               <ul className="list-disc space-y-0.5 pl-5">
                 {SWARM_FIREWALL_PORTS.map((p) => (
-                  <li key={p}>{p}</li>
+                  <li key={p}>{t(p)}</li>
                 ))}
               </ul>
               <p className="mt-2">

@@ -1,4 +1,4 @@
-﻿import { describe, expect, it, vi, beforeEach } from 'vitest';
+﻿import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Settings } from '../src/routes/settings/index.js';
@@ -181,7 +181,7 @@ describe('Config Center & Plugins Frontend Components', () => {
     // The auth vault group also has a matching filter pill.
     expect(screen.getAllByText('Authentication & Security Vault').length).toBeGreaterThan(1);
     // The group header and its filter pill share the name.
-    expect(screen.getAllByText('Plugin: PAYMENT').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Plugin: Payment').length).toBeGreaterThan(0);
     expect(screen.getByText('Monitoring & Telemetry Plugin')).toBeInTheDocument();
     expect(screen.getByText('Backups & Storage Provider Plugin')).toBeInTheDocument();
     expect(screen.getByText('Traefik Proxy & HTTP/3 Engine')).toBeInTheDocument();
@@ -1070,5 +1070,37 @@ describe('Config Center & Plugins Frontend Components', () => {
         expect(screen.getByText('Plugin Ecosystem')).toBeInTheDocument();
       });
     });
+  });
+});
+
+describe('Config Center and Plugins — Compact', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.setItem('ninedeploy_layout', 'compact');
+    mockOf(useAuth).mockReturnValue({ user: { id: 1, email: 'admin@test.com', name: 'Admin', isOperator: true }, loading: false } as never);
+    mockOf(api.config.list).mockResolvedValue({ entries: sampleConfigEntries });
+    mockOf(api.plugins.list).mockResolvedValue({ plugins: samplePlugins });
+  });
+  afterEach(() => localStorage.clear());
+
+  it('starts with the groups closed; a search opens what it found', async () => {
+    renderWithProviders(<ConfigCenterSection />);
+    const group = await screen.findByRole('button', { name: /NineDeploy Core Platform Vault/ });
+    expect(screen.queryByText('system.site_name')).not.toBeInTheDocument();
+    fireEvent.click(group);
+    expect(screen.getByText('system.site_name')).toBeInTheDocument();
+    fireEvent.click(group);
+    expect(screen.queryByText('system.site_name')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText('Search keys, values, tags...'), { target: { value: 'smtp:password' } });
+    expect(await screen.findByText('plugin:smtp:password')).toBeInTheDocument();
+  });
+
+  it('folds the parts that are always on, and keeps installed plugins in sight', async () => {
+    localStorage.setItem('ninedeploy_experience_mode', 'advanced');
+    renderWithProviders(<ModeProvider><PluginsSection /></ModeProvider>);
+    expect(await screen.findByText('SMTP Email Delivery')).toBeVisible();
+    expect(screen.getByText('Traefik Dynamic Proxy')).not.toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /^Part of NineDeploy/ }));
+    expect(screen.getByText('Traefik Dynamic Proxy')).toBeVisible();
   });
 });

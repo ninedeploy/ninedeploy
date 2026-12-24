@@ -61,7 +61,7 @@ describe('SwarmSection', () => {
     swarm.get.mockResolvedValue(status());
     swarm.init.mockResolvedValue(status({ ...ACTIVE, warnings: ['Firewall 2377/tcp to the cluster'] }));
     renderWithProviders(<SwarmSection />);
-    expect(await screen.findByText('inactive')).toBeInTheDocument();
+    expect(await screen.findByText('not started')).toBeInTheDocument();
     // The firewall hint and the node opt-in line are always shown.
     expect(screen.getByText('4789/udp (overlay VXLAN traffic)')).toBeInTheDocument();
     expect(screen.getByText(/ESP, IP protocol 50/)).toBeInTheDocument();

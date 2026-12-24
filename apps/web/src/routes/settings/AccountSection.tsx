@@ -358,6 +358,8 @@ export function TwoFactorCard() {
   // 0.16.3: recovery codes are shown once — right after enabling or regenerating.
   const [shownCodes, setShownCodes] = useState<string[] | null>(null);
   const qc = useQueryClient();
+  // The same read as the recovery codes'. While it is unknown (an older panel) both ways stay open.
+  const isOn = useQuery({ queryKey: ['2fa-recovery'], queryFn: () => api.auth.twoFactor.recoveryCodes.status(), retry: false }).data?.totpEnabled;
 
   // The server requires the account password when regenerating the secret of
   // an already-enabled 2FA — always offer the field.
@@ -428,12 +430,14 @@ export function TwoFactorCard() {
 
         {!setup && !showDisable && !showSetupPassword && (
           <div className="flex gap-2">
-            <Button size="sm" onClick={() => setShowSetupPassword(true)} disabled={doSetup.isPending}>
-              {doSetup.isPending ? t('Generating…') : t('Set up 2FA')}
+            <Button size="sm" variant={isOn ? 'secondary' : 'primary'} onClick={() => setShowSetupPassword(true)} disabled={doSetup.isPending}>
+              {doSetup.isPending ? t('Generating…') : isOn ? t('Set it up on another device') : t('Set up 2FA')}
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => setShowDisable(true)}>
-              {t('Disable 2FA')}
-            </Button>
+            {isOn !== false && (
+              <Button size="sm" variant="secondary" onClick={() => setShowDisable(true)}>
+                {t('Disable 2FA')}
+              </Button>
+            )}
           </div>
         )}
 

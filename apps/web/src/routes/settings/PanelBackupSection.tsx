@@ -180,7 +180,7 @@ export function PanelBackupSection() {
             <Switch checked={form.enabled} onChange={(v) => set({ enabled: v })} label={t('Enable scheduled panel backups')} />
           </div>
           <Field label={t('Schedule (cron)')} hint={cronOk ? (describeCron(form.cron.trim(), t) ?? t('5 fields, server time')) : undefined} error={cronOk ? undefined : t('Expected 5 fields: minute hour day month weekday')}>
-            <Input value={form.cron} onChange={(e) => set({ cron: e.target.value })} placeholder="0 3 * * *" aria-label={t('Schedule (cron)')} />
+            <Input value={form.cron} onChange={(e) => set({ cron: e.target.value })} placeholder="0 3 * * *" className="font-mono" aria-label={t('Schedule (cron)')} />
           </Field>
           <Field
             label={t('Destination')}

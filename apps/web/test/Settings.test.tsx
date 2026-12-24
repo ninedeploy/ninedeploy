@@ -1269,7 +1269,20 @@ describe('Settings', () => {
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Import failed', 'error'));
   });
 
+  it('offers to turn 2FA off only while it is on', async () => {
+    mockOf(api.auth.twoFactor.recoveryCodes.status).mockResolvedValueOnce({ totpEnabled: false, remaining: 0 } as never);
+    const off = renderWithProviders(<Settings />);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Disable 2FA' })).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Set up 2FA' })).toBeInTheDocument();
+    off.unmount();
+    mockOf(api.auth.twoFactor.recoveryCodes.status).mockResolvedValueOnce({ totpEnabled: true, remaining: 7 } as never);
+    renderWithProviders(<Settings />);
+    expect(await screen.findByRole('button', { name: 'Set it up on another device' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Disable 2FA' })).toBeInTheDocument();
+  });
+
   it('cancels the 2FA password form and ignores an empty password submit', async () => {
+    mockOf(api.auth.twoFactor.recoveryCodes.status).mockResolvedValue({ totpEnabled: false, remaining: 0 } as never);
     renderWithProviders(<Settings />);
     fireEvent.click(await screen.findByRole('button', { name: 'Set up 2FA' }));
     // Cancel hides the password form again without calling setup.

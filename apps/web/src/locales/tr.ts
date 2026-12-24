@@ -7134,4 +7134,17 @@ export const TR: Readonly<Record<string, string>> = {
   'Inspect {name}': '{name} konteynerini incele',
   'Largest images': 'En büyük imajlar',
   'What Docker itself did, for finding a fault': 'Docker\'ın kendi olayları, sorun ararken işe yarar',
+
+  // Settings sections
+  'not started': 'başlatılmadı',
+  'locked': 'kilitli',
+  'Docker cannot be reached': 'Docker\'a ulaşılamıyor',
+  '2377/tcp (cluster management, manager only)': '2377/tcp (küme yönetimi, yalnızca yönetici sunucuda)',
+  '7946/tcp and 7946/udp (node gossip)': '7946/tcp ve 7946/udp (düğümler arası haberleşme)',
+  '4789/udp (overlay VXLAN traffic)': '4789/udp (overlay ağ trafiği, VXLAN)',
+  'ESP, IP protocol 50 (encrypted overlays)': 'ESP, IP protokolü 50 (şifreli overlay ağlar)',
+  'Set it up on another device': 'Başka bir cihazda kur',
+  'Part of NineDeploy': 'NineDeploy\'un parçaları',
+  '{n} built-in parts, always on': '{n} yerleşik parça, her zaman açık',
+  'Show settings of': 'Gösterilecek ayarlar',
 };
