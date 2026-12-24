@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.3] - 2026-12-24
+
 **Highlights**
 
 - The panel has a new design: one menu, your server drawn in 3D on the front page, and text and colours that are easier to read in both themes.

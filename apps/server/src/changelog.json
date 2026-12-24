@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.24.3",
+    "date": "2026-12-24",
+    "title": "A new design for the panel, with your server drawn in 3D on the front page, a deploy that takes one page, and a shorter first setup",
+    "changes": [
+      "The Compact layout, the default, has a new design: one menu, one **New** button, and a front page that draws the server as a container yard with every service and database in its real state. To keep the earlier design, choose **Classic** under **Settings → Appearance**.",
+      "**New** is one page: paste a repository address, an image name or a Compose file, press **Deploy**, and watch it go live where you started it. **Show every setting** opens the full wizard with what you typed so far.",
+      "Sign-in, first setup, password reset, invitations and the two-factor prompt have a new design in both layouts. A setup link from the installer fills in the token for you.",
+      "The setup checklist of the Compact layout shows only the step that comes next; the arrow opens the whole list.",
+      "On a phone the Compact layout keeps the main pages in a bar at the bottom.",
+      "The Networks page no longer deletes a project's or a Compose stack's own network, which kept stopped services from starting again, and no longer detaches a stack's container from it.",
+      "The panel ships its own typefaces. Nothing is loaded from another server.",
+      "No action is needed for the upgrade."
+    ]
+  },
+  {
     "version": "0.24.2",
     "date": "2026-12-23",
     "title": "Terminals open at the panel's own domain, every page has its own help in English and Turkish, and the Doctor watches the Docker networks of the nodes",
