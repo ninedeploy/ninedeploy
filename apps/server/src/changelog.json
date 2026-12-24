@@ -1,5 +1,19 @@
 [
   {
+    "version": "0.24.4",
+    "date": "2026-12-24",
+    "title": "The main pages in the new design, and credentials that go only to the servers they belong to",
+    "changes": [
+      "The service and database pages, Services, Databases, Topology, Monitoring, Activity, Docker, Hub, Servers, Tunnels and Settings have the new design in the Compact layout: the state, the address and the one main action in sight, the rest one click away. **Classic** under **Settings → Appearance** keeps the earlier pages.",
+      "A Git source's token goes only to the source's own server and the hosts listed for it under **System → Sources**. Before, any server a repository address named received it.",
+      "The password of a registry credential goes to a Git server only when both belong to the same provider.",
+      "The 3D front page stands still on a computer without a graphics card, or one that cannot keep up, so clicks are no longer held up.",
+      "Deleting an environment variable or a scheduled job asks first.",
+      "Dates and times follow the panel's language and use a 24-hour clock, and the Docker page lists the largest images first.",
+      "Action needed: check services that build from a private repository with a registry credential selected as their source. Add `ghcr.io` or `registry.gitlab.com` to its registry hosts, or select a Git source; until then their next deploy stops with a message that says so."
+    ]
+  },
+  {
     "version": "0.24.3",
     "date": "2026-12-24",
     "title": "A new design for the panel, with your server drawn in 3D on the front page, a deploy that takes one page, and a shorter first setup",

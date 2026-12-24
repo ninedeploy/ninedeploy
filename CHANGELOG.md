@@ -9,10 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.4] - 2026-12-24
+
 **Highlights**
 
 - The main pages have a new design: services, databases, Topology, Monitoring, Activity, Docker, Hub, Servers, Tunnels and Settings. The state, the address and the one main action are in sight, everything else is one click away.
-- A Git token goes only to its own server. An address that names another one is refused before the clone starts.
+- A Git token, and the password of a registry credential, go only to the servers they belong to. An address that names another one no longer receives them.
+- The 3D front page no longer slows the panel down on a computer without a graphics card.
 
 **Action needed:** Yes: before you update, check services that build from a **private** repository with a **registry** credential selected as their source and no GitHub App link. If its registry hosts (**System → Sources**) lack `ghcr.io` for GitHub or `registry.gitlab.com` for GitLab, add them; if the registry is on another host name than the Git server, select a Git source instead. Until then their next deploy stops with a message that says so. For everyone else there is nothing to do.
 
@@ -30,7 +33,7 @@ Every Git source keeps the servers its services use today; the ones that are not
 - Deleting an environment variable or a scheduled job asks first; one stray click used to delete it.
 - The Docker page lists the largest images first, as its heading says.
 - The schedules to choose from for a job, the state of Swarm and its firewall ports are in Turkish too.
-- **Disable 2FA** shows only while two-factor sign-in is on.
+- **Disable 2FA** shows only while two-factor sign-in is on, and replacing the authenticator app says first that two-factor sign-in is off until the new one is confirmed.
 - On a phone the toolbar of the Activity page wraps instead of running off the screen.
 - The list of databases no longer shows passwords in the Compact layout; **Copy address** still copies the whole address.
 - Dates and times follow the language of the panel, not the one of the browser, and use a 24-hour clock.
