@@ -253,7 +253,8 @@ describe('complete parallel release smoke gate', () => {
     const all = jobs(), previous = all['smoke-published-image'].steps!.find(step => step.id === 'previous');
     expect(previous?.if).toBe("matrix.suite == 'upgrade'");
     expect([all['promote-release'].needs ?? []].flat()).toEqual(expect.arrayContaining(['publish-image', 'smoke-published-image']));
-    expect(all['promote-release'].if).toBeUndefined(); expect(all['promote-release']['continue-on-error']).not.toBe(true);
+    // Not the implicit success(): `desktop` may have had no Mac. The whole matrix must still have passed.
+    expect(all['promote-release'].if).toContain("&& needs.smoke-published-image.result == 'success'"); expect(all['promote-release']['continue-on-error']).not.toBe(true);
     expect([all['publish-npm'].needs ?? []].flat()).toContain('promote-release');
   });
   it('pulls the candidate on every fresh runner before any smoke command', () => {
