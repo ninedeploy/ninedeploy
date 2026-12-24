@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import type { ServiceLifecycleView } from '@ninedeploy/sdk';
 import {
-  Activity, ArrowLeft, Boxes, ChevronDown, Copy, Download, ExternalLink, FileCode2, FileStack, FolderTree, GitBranch, Globe, HardDrive, KeyRound, LayoutDashboard, MoreHorizontal, Network, Play, Rocket, RotateCcw, Settings, ShieldAlert, Square, Terminal, Workflow,
+  Activity, ArrowLeft, Boxes, ChevronDown, Copy, Download, ExternalLink, FileCode2, FileStack, FolderTree, GitBranch, Globe, HardDrive, KeyRound, LayoutDashboard, Network, Play, Rocket, RotateCcw, Settings, ShieldAlert, Square, Terminal, Workflow,
 } from 'lucide-react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, authedFetch } from '../../lib/api.js';
@@ -11,6 +11,8 @@ import { useToast } from '../../components/Toast.js';
 import { Button, Card, CardBody, ConfirmDialog, ErrorCard, Skeleton, cn } from '../../components/ui.js';
 import { downloadBlob } from '../../lib/format.js';
 import { OverviewTab } from './OverviewTab.js';
+import { ServiceHeader } from './ServiceHeader.js';
+import { ServiceOverview } from './ServiceOverview.js';
 import { ServiceTrafficCard } from './ServiceTrafficCard.js';
 import { ArchitectureTab } from './ArchitectureTab.js';
 import { ManifestTab } from './ManifestTab.js';
@@ -231,8 +233,7 @@ export function ServiceDetail() {
 
   const [showRuntimeLogs, setShowRuntimeLogs] = useState(false);
   // N10: the compact Logs tab shows the runtime log without asking. This is
-  // whether the person hid it there; it does not touch the header toggle's
-  // own state, which is for the other tabs.
+  // whether the person hid it there. The classic header has its own toggle.
   const [logsHiddenOnTab, setLogsHiddenOnTab] = useState(false);
   const [showExec, setShowExec] = useState(false);
 
@@ -260,7 +261,7 @@ export function ServiceDetail() {
   // A3/N10: compact's Logs tab owns the runtime log while it is open.
   const logsOnTab = isCompact && tab === 'activity';
   // The header button says what it does: whether the runtime log is on the page.
-  const runtimeLogsShown = svc?.runtimeId != null && (logsOnTab ? !logsHiddenOnTab : showRuntimeLogs);
+  const runtimeLogsShown = svc?.runtimeId != null && (isCompact ? logsOnTab && !logsHiddenOnTab : showRuntimeLogs);
   const byId = (ids: TabId[]) => ids.flatMap((tid) => visibleTabs.filter((tabDef) => tabDef.id === tid));
   const primaryTabs = byId(COMPACT_PRIMARY);
   const moreTabs = byId(COMPACT_MORE);
@@ -281,7 +282,10 @@ export function ServiceDetail() {
         aria-controls="service-tab-panel"
         ref={isActive ? activeTabRef : undefined}
         onClick={() => switchTab(tabDef.id)}
-        className={cn(
+        className={isCompact ? cn(
+          'relative shrink-0 whitespace-nowrap px-3 py-2.5 text-sm font-medium transition-colors after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full',
+          isActive ? 'text-ink after:bg-accent' : isDanger ? 'text-bad hover:brightness-110' : 'text-dim hover:text-ink',
+        ) : cn(
           'flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2 text-left text-xs font-medium transition-all lg:w-full lg:gap-3',
           isActive
             ? isDanger
@@ -292,7 +296,7 @@ export function ServiceDetail() {
               : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200',
         )}
       >
-        <Icon size={15} className={cn(isActive ? (isDanger ? 'text-rose-400' : 'text-indigo-400') : 'opacity-70')} />
+        {!isCompact && <Icon size={15} className={cn(isActive ? (isDanger ? 'text-rose-400' : 'text-indigo-400') : 'opacity-70')} />}
         <span>{t(label)}</span>
       </button>
     );
@@ -314,6 +318,10 @@ export function ServiceDetail() {
     if (svc?.status === 'running') setConfirmRedeploy(true);
     else trigger.mutate(id);
   };
+  const move = (action: 'stop' | 'start' | 'restart') => () => lifecycle.mutate({ action, serviceId: id });
+  const canStart = svc?.status === 'stopped' && !unselectedNode;
+  const commandOpen = lifecycleCommand?.current && !['completed', 'superseded'].includes(lifecycleCommand.phase) && lifecycleCommand.action !== 'stop';
+  const canStopEarly = svc?.status !== 'running' && (initialNodeWork || commandOpen);
   const activeDeployRow = deploys.data?.find((d) => d.id === activeDeploy) ?? null;
 
   const lastStatus = useRef<string | null>(null);
@@ -349,6 +357,24 @@ export function ServiceDetail() {
 
   return (
     <div className="nd-fade">
+      {isCompact ? (
+        <ServiceHeader
+          svc={svc}
+          sleep={svc.status === 'running' && <SleepActions svc={svc} command={lifecycleCommand} />}
+          actions={{
+            deploy: requestDeploy,
+            deploying: trigger.isPending,
+            start: canStart ? move('start') : undefined,
+            restart: svc.status === 'running' ? move('restart') : undefined,
+            stop: svc.status === 'running' || canStopEarly ? move('stop') : undefined,
+            shell: svc.runtimeId ? () => switchTab('terminal') : undefined,
+            clone: () => cloneMutation.mutate(),
+            exportFile: doExportService,
+            moving: lifecycle.isPending,
+          }}
+        />
+      ) : (
+      <>
       <Link to="/services" className="inline-flex items-center gap-1.5 text-sm text-slate-400 transition hover:text-slate-200">
         <ArrowLeft size={14} /> {t('Services')}
       </Link>
@@ -406,12 +432,12 @@ export function ServiceDetail() {
               </Button>
             </>
           )}
-          {svc.status === 'stopped' && !unselectedNode && (
+          {canStart && (
             <Button variant="secondary" size="md" onClick={() => lifecycle.mutate({ action: 'start', serviceId: id })} disabled={lifecycle.isPending}>
               <Play size={15} /> {t('Start')}
             </Button>
           )}
-          {svc.status !== 'running' && (initialNodeWork || lifecycleState.data?.command?.current && !['completed', 'superseded'].includes(lifecycleState.data.command.phase) && lifecycleState.data.command.action !== 'stop') && (
+          {canStopEarly && (
             <Button variant="secondary" size="md" onClick={() => lifecycle.mutate({ action: 'stop', serviceId: id })} disabled={lifecycle.isPending} title={t('Stop')}>
               <Square size={15} /> {t('Stop')}
             </Button>
@@ -420,7 +446,7 @@ export function ServiceDetail() {
             <Button
               variant="ghost"
               size="md"
-              onClick={() => (logsOnTab ? setLogsHiddenOnTab((v) => !v) : setShowRuntimeLogs((v) => !v))}
+              onClick={() => setShowRuntimeLogs((v) => !v)}
             >
               <Terminal size={15} /> {runtimeLogsShown ? t('Hide logs') : t('Runtime logs')}
             </Button>
@@ -435,6 +461,8 @@ export function ServiceDetail() {
           </Button>
         </div>
       </div>
+      </>
+      )}
 
       {/* 0.16.9: a canary runs for minutes and needs Promote / Abort from
           whichever tab is open, so it sits under the header, not in a tab.
@@ -451,32 +479,33 @@ export function ServiceDetail() {
       <NodeLifecycleCard serviceId={id} command={lifecycleState.data?.command ?? null} />
       {lifecycleState.isError && <ErrorCard title={t('Could not load runtime commands')} error={lifecycleState.error} onRetry={() => void lifecycleState.refetch()} />}
 
-      {showExec && svc.runtimeId && tab !== 'terminal' && (
+      {!isCompact && showExec && svc.runtimeId && tab !== 'terminal' && (
         <div className="mt-5">
           <ContainerTerminal serviceId={id} serviceName={svc.name} onClose={() => setShowExec(false)} />
         </div>
       )}
 
       {/* Service Detail Layout: Left Vertical Sidebar + Right Content Pane */}
-      <div className="mt-6 flex flex-col lg:flex-row items-start gap-6">
+      <div className={cn('flex flex-col items-start gap-6', isCompact ? 'mt-8' : 'mt-6 lg:flex-row')}>
         {/* Left Vertical Navigation Menu */}
         {/* Below lg: one scrolling row of tabs; as a list it pushed the tab's
             content a whole phone screen down. */}
-        <aside className="w-full min-w-0 lg:w-60 shrink-0">
+        <aside className={cn('w-full min-w-0 shrink-0', !isCompact && 'lg:w-60')}>
           <div
             className={cn(
-              'flex gap-1 rounded-2xl border border-white/[0.06] bg-white/[0.02] p-2 lg:block lg:space-y-1',
-              // Classic keeps its one scrolling row.
-              !isCompact && 'overflow-x-auto lg:overflow-visible',
+              'flex',
+              isCompact
+                ? 'items-center border-b border-line'
+                : 'gap-1 overflow-x-auto rounded-2xl border border-white/[0.06] bg-white/[0.02] p-2 lg:block lg:space-y-1 lg:overflow-visible',
             )}
           >
-            <div className="hidden px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-500 lg:block">
+            {!isCompact && <div className="hidden px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-500 lg:block">
               {t('Service Navigation')}
-            </div>
+            </div>}
             {isCompact && (
-              // Below lg the six tabs scroll inside their own box, so More stays beside them
-              // on screen: the row is wider than a phone, and More is what reaches the other eight.
-              <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto lg:block lg:space-y-1 lg:overflow-visible">
+              // The six tabs scroll inside their own box, so More stays beside them on
+              // screen: the row is wider than a phone, and More is what reaches the other eight.
+              <div className="-ml-3 flex min-w-0 overflow-x-auto [scrollbar-width:none]">
                 {primaryTabs.map(renderTab)}
               </div>
             )}
@@ -490,17 +519,16 @@ export function ServiceDetail() {
                 disabled={moreActive}
                 title={moreActive ? t('Open a tab above to close More') : undefined}
                 onClick={() => setMoreOpen((v) => !v)}
-                className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-400 transition-all hover:bg-white/[0.04] hover:text-slate-200 disabled:cursor-default disabled:opacity-60 lg:w-full lg:gap-3"
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap px-3 py-2.5 text-sm font-medium text-dim transition-colors hover:text-ink disabled:cursor-default disabled:text-faint"
               >
-                <MoreHorizontal size={15} className="opacity-70" />
                 <span>{t('More')}</span>
-                <ChevronDown size={13} className={cn('ml-auto opacity-60 transition-transform', moreShown && 'rotate-180')} />
+                <ChevronDown size={15} className={cn('transition-transform', moreShown && 'rotate-180')} />
               </button>
             )}
           </div>
-          {/* Below lg the More tabs are a second scrolling row; on lg they continue the list. */}
+          {/* The tabs under More are a second row; on a phone it scrolls. */}
           {isCompact && moreShown && (
-            <div id="service-more-tabs" className="mt-2 flex gap-1 overflow-x-auto rounded-2xl border border-white/[0.06] bg-white/[0.02] p-2 lg:block lg:space-y-1 lg:overflow-visible">
+            <div id="service-more-tabs" className="nd-fade -ml-3 flex overflow-x-auto border-b border-line [scrollbar-width:none]">
               {moreTabs.map(renderTab)}
             </div>
           )}
@@ -511,7 +539,7 @@ export function ServiceDetail() {
         <div id="service-tab-panel" role="tabpanel" className="flex-1 min-w-0 w-full">
           {tab === 'overview' && (
             <>
-              <OverviewTab serviceId={id} svc={svc} />
+              {isCompact ? <ServiceOverview key={id} svc={svc} /> : <OverviewTab serviceId={id} svc={svc} />}
               {/* 0.15: per-service traffic analytics (opt-in instance-wide). */}
               <ServiceTrafficCard serviceId={id} />
             </>
@@ -572,6 +600,11 @@ export function ServiceDetail() {
           {tab === 'framework' && <FrameworkTab serviceId={id} svc={svc} />}
           {tab === 'activity' && (
             <>
+              {logsOnTab && svc.runtimeId && (
+                <Button variant="ghost" size="sm" className="mb-3" onClick={() => setLogsHiddenOnTab((v) => !v)}>
+                  <Terminal size={15} /> {runtimeLogsShown ? t('Hide logs') : t('Runtime logs')}
+                </Button>
+              )}
               {logsOnTab && runtimeLogsShown && <RuntimeLogsCard serviceId={id} slug={svc.slug} />}
               <ActivityTab serviceId={id} name={svc.name} />
               <ShippedLogSearchCard serviceId={id} />

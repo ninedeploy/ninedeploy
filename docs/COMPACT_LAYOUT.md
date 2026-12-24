@@ -7,7 +7,8 @@ Starting state: local `main` at `841b2b270f6534e8fbf9525d66a46eede0f922fb`. Clas
 > **December 2026 redesign.** Compact got its own frame, front page and one-page deploy. The tables below measured
 > the version before it. What changed in them: Compact has one menu with Dashboard, Services, Databases, Domains and
 > Topology always in sight and the other pages inside their group; **Hub** is reached through the **New** button; and a
-> PostgreSQL backup takes 2 clicks instead of 3. The service page's tabs, **More** and the folded settings are the same.
+> PostgreSQL backup takes 2 clicks instead of 3. The service page's tabs, **More** and the folded settings are the same,
+> but the tabs are one row above the content and every action except **Deploy** and **Start** is under **Service actions**.
 > Classic did not change. `e2e/tests/11-task-paths.spec.ts` holds the current click counts.
 
 ## How to repeat the comparison

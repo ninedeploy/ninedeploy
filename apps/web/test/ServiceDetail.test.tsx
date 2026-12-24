@@ -2349,18 +2349,89 @@ describe('ServiceDetail', () => {
       expect(screen.getByRole('button', { name: 'More' })).toHaveAttribute('aria-expanded', 'false');
     });
 
-    it('shows runtime logs on the Logs tab, once even with the header toggle on', async () => {
+    it('the header keeps Deploy in sight and the rest behind one button', async () => {
       localStorage.setItem(LAYOUT_STORAGE_KEY, 'compact');
-      mockOf(api.services.logs).mockResolvedValue({ lines: 'line one\nline two' } as never);
+      mockOf(api.services.get).mockResolvedValue({ ...service, status: 'running', runtimeId: 'c1' } as never);
       const user = userEvent.setup();
       renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1' });
-      await user.click(await screen.findByRole('button', { name: /Runtime logs/ }));
-      await screen.findByText((_c, el) => el?.textContent === 'line one\nline two');
-      await user.click(screen.getByRole('tab', { name: 'Logs' }));
-      await waitFor(() => expect(screen.getAllByText((_c, el) => el?.tagName === 'PRE' && el.textContent === 'line one\nline two')).toHaveLength(1));
+      expect(await screen.findByRole('button', { name: 'Deploy' })).toBeInTheDocument();
+      for (const name of ['Restart', 'Stop', 'Clone', 'Export', 'Runtime logs']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Service actions' }));
+      expect(screen.getByRole('button', { name: 'Clone' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Export' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Restart' }));
+      await waitFor(() => expect(api.services.restart).toHaveBeenCalledWith(1));
+      expect(screen.queryByRole('button', { name: 'Clone' })).not.toBeInTheDocument();
+      // A shell opens on its own tab.
+      await user.click(screen.getByRole('button', { name: 'Service actions' }));
+      await user.click(screen.getByRole('button', { name: 'Open a shell' }));
+      expect(screen.getByRole('tab', { name: 'Terminal & Exec' })).toHaveAttribute('aria-selected', 'true');
     });
 
-    it('N10: the header toggle hides the runtime log on the Logs tab, where the log is shown without asking', async () => {
+    it('Stop, Clone and Export run from the menu; a repository service names its branch', async () => {
+      localStorage.setItem(LAYOUT_STORAGE_KEY, 'compact');
+      mockOf(api.services.get).mockResolvedValue({ ...service, status: 'running', runtimeId: 'c1', repoUrl: 'https://u:tok@github.com/acme/shop.git', branch: 'main' } as never);
+      mockOf(api.services.clone).mockResolvedValue({ id: 9, name: 'api-copy' } as never);
+      const user = userEvent.setup();
+      renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1' });
+      // Never the credential an address may carry.
+      expect(await screen.findByText('github.com/acme/shop, branch main')).toBeInTheDocument();
+      const pick = async (name: string) => {
+        await user.click(screen.getByRole('button', { name: 'Service actions' }));
+        await user.click(screen.getByRole('button', { name }));
+      };
+      await pick('Stop');
+      await waitFor(() => expect(api.services.stop).toHaveBeenCalledWith(1));
+      await pick('Export');
+      expect(api.services.exportUrl).toHaveBeenCalledWith(1);
+      await pick('Clone');
+      await waitFor(() => expect(api.services.clone).toHaveBeenCalledWith(1));
+    });
+
+    it('a stopped service offers Start next to Deploy, and no Restart or Stop', async () => {
+      localStorage.setItem(LAYOUT_STORAGE_KEY, 'compact');
+      mockOf(api.services.get).mockResolvedValue({ ...service, status: 'stopped' } as never);
+      const user = userEvent.setup();
+      renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1' });
+      await user.click(await screen.findByRole('button', { name: 'Service actions' }));
+      expect(screen.queryByRole('button', { name: 'Restart' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Start' }));
+      await waitFor(() => expect(api.services.start).toHaveBeenCalledWith(1));
+    });
+
+    it('the address in the header: one domain is a link, several are a list, none falls back to the test URL', async () => {
+      localStorage.setItem(LAYOUT_STORAGE_KEY, 'compact');
+      const domain = { id: 1, serviceId: 1, hostname: 'shop.example', path: '/app', ssl: true };
+      mockOf(api.services.get).mockResolvedValue({ ...service, autoUrl: 'api.1.2.3.4.sslip.io' } as never);
+      mockOf(api.domains.all).mockResolvedValue([domain] as never);
+      const one = renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1' });
+      expect(await screen.findByRole('link', { name: 'shop.example/app' })).toHaveAttribute('href', 'https://shop.example/app');
+      one.unmount();
+      mockOf(api.domains.all).mockResolvedValue([domain, { ...domain, id: 2, hostname: 'www.shop.example' }] as never);
+      const two = renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1' });
+      expect(await screen.findByRole('button', { name: 'Open api domains' })).toBeInTheDocument();
+      two.unmount();
+      mockOf(api.domains.all).mockResolvedValue([] as never);
+      renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1' });
+      expect(await screen.findByRole('link', { name: 'api.1.2.3.4.sslip.io' })).toHaveAttribute('href', 'http://api.1.2.3.4.sslip.io');
+    });
+
+    it.each([
+      ['running', 'The last deploy went live', 'See its log'], ['failed', 'The last deploy failed', 'See what went wrong'],
+      ['cancelled', 'The last deploy was cancelled', 'See its log'], ['superseded', 'The last deploy is no longer serving', 'See its log'],
+      ['building', 'A deploy is under way', 'See its log'],
+    ])('the overview says how the last deploy ended: %s', async (status, sentence, link) => {
+      localStorage.setItem(LAYOUT_STORAGE_KEY, 'compact');
+      mockOf(api.deploys.list).mockResolvedValue([{ id: 5, serviceId: 1, status, commitSha: 'abcdef1234', message: 'fix cart', trigger: 'manual', startedAt: null, finishedAt: null }] as never);
+      renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1' });
+      expect(await screen.findByText(sentence)).toBeInTheDocument();
+      expect(screen.getByText('abcdef1 fix cart')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: link })).toHaveAttribute('href', '/services/1?tab=deploys');
+    });
+
+    it('N10: the Logs tab shows the runtime log without asking, once, and can hide it', async () => {
       localStorage.setItem(LAYOUT_STORAGE_KEY, 'compact');
       mockOf(api.services.logs).mockResolvedValue({ lines: 'line one\nline two' } as never);
       const log = () => screen.findByText((_c, el) => el?.tagName === 'PRE' && el.textContent === 'line one\nline two');
@@ -2374,23 +2445,6 @@ describe('ServiceDetail', () => {
       // And to show it again.
       await user.click(screen.getByRole('button', { name: /Runtime logs/ }));
       await log();
-    });
-
-    it('N10: hiding the log on the Logs tab leaves the other tabs\' header toggle as it was', async () => {
-      localStorage.setItem(LAYOUT_STORAGE_KEY, 'compact');
-      mockOf(api.services.logs).mockResolvedValue({ lines: 'line one\nline two' } as never);
-      const log = () => screen.findByText((_c, el) => el?.tagName === 'PRE' && el.textContent === 'line one\nline two');
-      const user = userEvent.setup();
-      renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1' });
-      await user.click(await screen.findByRole('button', { name: /Runtime logs/ }));
-      await log();
-      await user.click(screen.getByRole('tab', { name: 'Logs' }));
-      await user.click(screen.getByRole('button', { name: /Hide logs/ }));
-      await waitFor(() => expect(screen.queryByText('line one')).not.toBeInTheDocument());
-      // The Overview still shows the log the header toggle opened there.
-      await user.click(screen.getByRole('tab', { name: 'Overview' }));
-      await log();
-      expect(screen.getByRole('button', { name: /Hide logs/ })).toBeInTheDocument();
     });
 
     it('folds rarely used settings that are off, keeps the deploy hook out, and opens the fold on request', async () => {

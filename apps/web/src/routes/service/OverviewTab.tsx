@@ -10,7 +10,7 @@ import { useState } from 'react';
 import { PluginSlot } from '../../components/PluginSlot.js';
 import { ServiceUptimeCard } from '../../components/uptime/ServiceUptimeCard.js';
 import { AutoscalePanel } from './AutoscalePanel.js';
-import { useT } from '../../lib/i18n.js';
+import { type Translate, useT } from '../../lib/i18n.js';
 
 /** Health, metrics and runtime metadata for one service. */
 export function OverviewTab({ serviceId, svc }: { serviceId: number; svc: Service }) {
@@ -41,7 +41,7 @@ export function OverviewTab({ serviceId, svc }: { serviceId: number; svc: Servic
 }
 
 // ── Repository contents (framework analysis) ──────────────────────────────
-function RepoInsightsCard({ serviceId }: { serviceId: number }) {
+export function RepoInsightsCard({ serviceId }: { serviceId: number }) {
   const t = useT();
   const qc = useQueryClient();
   const { toast } = useToast();
@@ -153,11 +153,10 @@ function Fact({ label, value }: { label: string; value: string }) {
   );
 }
 
-// ── Metrics (CPU / memory sparklines) ─────────────────────────────────────
-function MetricsCard({ serviceId, svc }: { serviceId: number; svc: Service }) {
+/** The live sample and the recorded history of one service, as both layouts show them. */
+export function useServiceMetrics(serviceId: number, svc: Service, historyMinutes: number) {
   const t = useT();
   const isOnline = svc.status === 'running';
-  const [historyMinutes, setHistoryMinutes] = useState(60);
 
   const snapshot = useQuery({
     queryKey: ['live-stats-snapshot'],
@@ -198,6 +197,15 @@ function MetricsCard({ serviceId, svc }: { serviceId: number; svc: Service }) {
     : isOnline
       ? t('No data')
       : t('Offline');
+
+  return { isOnline, snapshot, cpu, mem, liveStat, cpuPoints, memPoints, currentCpu, currentMem, displayCpu, displayMem };
+}
+
+// ── Metrics (CPU / memory sparklines) ─────────────────────────────────────
+function MetricsCard({ serviceId, svc }: { serviceId: number; svc: Service }) {
+  const t = useT();
+  const [historyMinutes, setHistoryMinutes] = useState(60);
+  const { isOnline, snapshot, cpu, mem, liveStat, cpuPoints, memPoints, currentCpu, currentMem, displayCpu, displayMem } = useServiceMetrics(serviceId, svc, historyMinutes);
 
   return (
     <Card>
@@ -259,10 +267,8 @@ function MetricsCard({ serviceId, svc }: { serviceId: number; svc: Service }) {
   );
 }
 
-// ── Runtime metadata ───────────────────────────────────────────────────────
-function RuntimeInfoCard({ svc }: { svc: Service }) {
-  const t = useT();
-  const rows: Array<[string, string]> = [
+export function runtimeRows(svc: Service, t: Translate): Array<[string, string]> {
+  return [
     [t('Status'), svc.status],
     [t('Runtime Container'), svc.runtimeId ?? t('not deployed')],
     [t('Commit SHA'), svc.commitSha ? svc.commitSha.slice(0, 12) : '—'],
@@ -277,6 +283,12 @@ function RuntimeInfoCard({ svc }: { svc: Service }) {
       svc.type !== 'docker' ? '—' : svc.autoscale ? t('{min}–{max}, autoscaled', { min: svc.autoscale.minReplicas, max: svc.autoscale.maxReplicas }) : String(svc.replicas ?? 1),
     ],
   ];
+}
+
+// ── Runtime metadata ───────────────────────────────────────────────────────
+function RuntimeInfoCard({ svc }: { svc: Service }) {
+  const t = useT();
+  const rows = runtimeRows(svc, t);
 
   return (
     <Card>

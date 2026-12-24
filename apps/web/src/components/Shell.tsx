@@ -18,6 +18,7 @@ import { ModeToggle } from './ModeToggle.js';
 import { COMPACT_GROUPS, findGroup, matchItem, type NavGroup, type NavItem, useNavGroups } from './nav.js';
 import { TopBarFilters } from './TopBarFilters.js';
 import { cn, useDialogFocus } from './ui.js';
+import { Popover } from './Popover.js';
 import { UpdateBanner } from './UpdateBanner.js';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher.js';
 
@@ -216,42 +217,6 @@ export function Fold({ open, children }: { open: boolean; children: ReactNode })
   );
 }
 
-/** A small panel under (or over) its button. Escape and a click elsewhere close it. */
-function Popover({ label, button, children, side = 'below', buttonClass }: {
-  label: string; button: ReactNode; children: (close: () => void) => ReactNode; side?: 'below' | 'above'; buttonClass?: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      setOpen(false);
-      trigger.current?.focus();
-    };
-    document.addEventListener('pointerdown', away);
-    document.addEventListener('keydown', key);
-    return () => {
-      document.removeEventListener('pointerdown', away);
-      document.removeEventListener('keydown', key);
-    };
-  }, [open]);
-  return (
-    <div ref={box} className="relative min-w-0">
-      <button ref={trigger} type="button" aria-label={label} title={label} aria-expanded={open} onClick={() => setOpen((v) => !v)} className={buttonClass ?? ICON_BUTTON}>
-        {button}
-      </button>
-      {open && (
-        <div className={cn('nd-fade absolute z-40 rounded-xl border border-line bg-surface p-3 shadow-2xl shadow-black/30', side === 'above' ? 'bottom-full left-0 mb-2 w-56' : 'right-0 top-full mt-2 w-[min(26rem,calc(100vw-1.5rem))] max-md:fixed max-md:inset-x-3 max-md:top-14 max-md:w-auto')}>
-          {children(() => setOpen(false))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** Which workspaces, projects and labels every list shows. A dot says a filter is on. */
 function ScopeButton() {
   const t = useT();
@@ -260,6 +225,7 @@ function ScopeButton() {
   return (
     <Popover
       label={count > 0 ? t('Filter lists ({n} active)', { n: count }) : t('Filter lists')}
+      buttonClass={ICON_BUTTON}
       button={<><Filter size={17} />{count > 0 && <span aria-hidden="true" className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-accent ring-2 ring-page" />}</>}
     >
       {() => (

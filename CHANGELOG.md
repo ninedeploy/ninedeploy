@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- The service page has a new design: its state, its address and **Deploy** in sight, every other action behind one button, and an overview without boxes in boxes.
+
+**Action needed:** No. **Classic** under **Settings → Appearance** keeps the earlier page.
+
+### Changed
+
+- The service page of the Compact layout shows the service's state, address and **Deploy**; Restart, Stop, Clone, Export and a shell are under **Service actions**. The tabs are one row above the content. The Overview says how the last deploy ended, draws CPU and memory over their history, and shows the service in 3D with the databases it uses.
+- In the Compact layout the runtime log is on the **Logs** tab and the shell on **Terminal & Exec** only, not also above the other tabs.
+
 ## [0.24.3] - 2026-12-24
 
 **Highlights**

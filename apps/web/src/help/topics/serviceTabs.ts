@@ -15,19 +15,19 @@ export const SERVICE_TAB_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'Quick actions',
         bullets: [
-          'Start / Stop / Restart, in the page header, control the current container without a rebuild.',
+          'Start, Stop and Restart control the current container without a rebuild. Start is beside Deploy; Stop and Restart are under Service actions (the … button). In the Classic layout all three are in the page header.',
           'Deploy kicks off a new build + release (see the Deploys tab for history and rollback).',
-          'Open site opens the service through its domain, when one is attached.',
-          'Runtime logs and Exec open the live log and a shell on whichever tab you are.',
-          'Clone copies the service configuration and environment variables into a new service.',
+          'The address under the name opens the service in a new tab. With several domains, or in the Classic layout, press Open site.',
+          'The live log is on the Logs tab, and Service actions → Open a shell leads to a shell in the container. The Classic layout has Runtime logs and Exec in the page header.',
+          'Clone, under Service actions, copies the service configuration and environment variables into a new service.',
         ],
       },
       {
         heading: 'Reading this tab',
         bullets: [
           'Status mirrors the container: running, stopped, deploying, error or idle.',
-          'Resource Telemetry shows live CPU and memory, with the memory limit beside it when one is set, and the history below.',
-          'Runtime & Architecture lists the port, health endpoint, limits and replicas.',
+          'CPU load and memory usage are live, with the memory limit beside the value when one is set, and the history below.',
+          'Details lists the port, health endpoint, limits and replicas (Runtime & Architecture in the Classic layout).',
           'For a service built from a repository, Repository Contents shows what the last analysis found.',
         ],
       },
@@ -35,7 +35,7 @@ export const SERVICE_TAB_TOPICS: Record<string, HelpTopic> = {
         heading: 'If something looks wrong',
         steps: [
           'Check the Deploys tab — did the latest run fail, and why (build log)?',
-          'Press Runtime logs in the page header for the container\'s output.',
+          'Open the Logs tab for the container\'s output (in the Classic layout, Runtime logs in the page header).',
           'Verify that the Health path in Settings matches an address your app answers.',
         ],
         tip: 'When a new release fails, the previous one usually keeps serving and the service still says running — so look at the latest deployment too, not only at the status.',

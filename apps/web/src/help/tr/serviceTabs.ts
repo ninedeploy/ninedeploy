@@ -15,19 +15,19 @@ export const SERVICE_TAB_TOPICS_TR: Record<string, HelpTopic> = {
       {
         heading: 'Hızlı işlemler',
         bullets: [
-          'Sayfanın üstündeki Başlat / Durdur / Yeniden başlat, mevcut konteyneri yeniden derleme yapmadan yönetir.',
+          'Başlat, Durdur ve Yeniden başlat, mevcut konteyneri yeniden derleme yapmadan yönetir. Başlat, Dağıt düğmesinin yanındadır; Durdur ve Yeniden başlat, Servis işlemleri menüsündedir (… düğmesi). Klasik düzende üçü de sayfanın üstündedir.',
           'Dağıt, yeni bir derleme başlatır ve yeni sürümü yayına alır (geçmiş ve geri alma için Dağıtımlar sekmesine bakın).',
-          'Servise bir alan adı bağlıysa Siteyi aç, servisi o adresten açar.',
-          'Çalışma logları ve Exec, hangi sekmede olursanız olun canlı logu ve konteyner kabuğunu açar.',
-          'Klonla, servisin yapılandırmasını ve ortam değişkenlerini yeni bir servise kopyalar.',
+          'Adın altındaki adres, servisi yeni sekmede açar. Birden fazla alan adı varsa ya da Klasik düzendeyseniz Siteyi aç düğmesine basın.',
+          'Canlı log, Loglar sekmesindedir; Servis işlemleri → Kabuk aç, konteynerin içindeki kabuğa götürür. Klasik düzende Çalışma logları ve Exec sayfanın üstündedir.',
+          'Servis işlemleri menüsündeki Klonla, servisin yapılandırmasını ve ortam değişkenlerini yeni bir servise kopyalar.',
         ],
       },
       {
         heading: 'Bu sekme nasıl okunur?',
         bullets: [
           'Durum, konteynerin halini gösterir: çalışıyor, durduruldu, dağıtılıyor, hata veya boşta.',
-          'Kaynak telemetrisi anlık CPU ve bellek kullanımını, bir bellek sınırı varsa onu da yanında, altında ise geçmişi gösterir.',
-          'Çalışma zamanı ve mimari kartında port, sağlık kontrolü adresi, sınırlar ve kopya sayısı yazar.',
+          'CPU yükü ve bellek kullanımı anlıktır; bir bellek sınırı varsa değerin yanında, geçmiş ise altında görünür.',
+          'Ayrıntılar bölümünde port, sağlık kontrolü adresi, sınırlar ve kopya sayısı yazar (Klasik düzende Çalışma zamanı ve mimari kartı).',
           'Depodan derlenen servislerde Depo içeriği, son analizin bulduklarını gösterir.',
         ],
       },
@@ -35,7 +35,7 @@ export const SERVICE_TAB_TOPICS_TR: Record<string, HelpTopic> = {
         heading: 'Bir sorun varsa',
         steps: [
           'Dağıtımlar sekmesine bakın: son dağıtım başarısız mı oldu, neden (derleme logu)?',
-          'Konteynerin çıktısını görmek için sayfanın üstündeki Çalışma logları düğmesine basın.',
+          'Konteynerin çıktısını görmek için Loglar sekmesini açın (Klasik düzende sayfanın üstündeki Çalışma logları düğmesi).',
           'Ayarlar sekmesindeki Sağlık kontrolü yolunun, uygulamanızın yanıt verdiği bir adres olduğunu doğrulayın.',
         ],
         tip: 'Yeni sürüm başarısız olduğunda çoğu zaman öncekisi yayında kalır ve servis hâlâ “çalışıyor” görünür. Bu yüzden yalnızca duruma değil, son dağıtıma da bakın.',
