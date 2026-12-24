@@ -144,5 +144,5 @@ if (failed.length) {
 
 // Every chunk's output goes to the log as the single invocation's did: which files ran, how long
 // each took, and what failed. After the verdict: a hosted log can lose its tail, and the verdict
-// is what is read.
-for (const [i, outcome] of outcomes.entries()) console.log(`\n===== ${outcome.line} =====\n${logs[i].join('\n')}`);
+// is what is read. The failed chunks come first for the same reason: theirs is the output that is needed.
+for (const [i, outcome] of [...outcomes.entries()].sort(([, a], [, b]) => Number(a.ok) - Number(b.ok))) console.log(`\n===== ${outcome.line} =====\n${logs[i].join('\n')}`);

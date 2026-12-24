@@ -193,6 +193,9 @@ describe('Healthcheck mode field (0.16.1)', () => {
     expect(select).toHaveValue('http');
     fireEvent.submit(screen.getByRole('button', { name: /Save settings/ }).closest('form')!);
     expect((await lastPatch()).healthCheck).toBeUndefined();
+    // As a person would: the button says "Saving…" until the first save has ended.
+    await screen.findByText('Settings saved — redeploy to apply');
+    await waitFor(() => expect(screen.getByRole('button', { name: /Save settings/ })).toBeEnabled());
 
     vi.clearAllMocks();
     fireEvent.change(select, { target: { value: 'running' } });

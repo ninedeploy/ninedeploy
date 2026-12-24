@@ -14,12 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The main pages have a new design: services, databases, Topology, Monitoring, Activity, Docker, Hub, Servers, Tunnels and Settings. The state, the address and the one main action are in sight, everything else is one click away.
 - A Git token goes only to its own server. An address that names another one is refused before the clone starts.
 
-**Action needed:** Only if a service builds from a **private** repository with a **registry** credential selected as its source, and no GitHub App link. Before you update, check these two cases; in both the next deploy stops with a message that says what to do:
+**Action needed:** Yes: before you update, check services that build from a **private** repository with a **registry** credential selected as their source and no GitHub App link. If its registry hosts (**System → Sources**) lack `ghcr.io` for GitHub or `registry.gitlab.com` for GitLab, add them; if the registry is on another host name than the Git server, select a Git source instead. Until then their next deploy stops with a message that says so. For everyone else there is nothing to do.
 
-- A GHCR or GitLab registry credential without registry hosts: add `ghcr.io` or `registry.gitlab.com` to it under **System → Sources**, if its token may also read the repository.
-- A registry on another host name than the Git server, such as `registry.example.com` and `gitlab.example.com`: select a Git source for the service.
-
-Everything else goes on as before. Every Git source keeps the servers its services use today; the ones that are not its own are named in the server log and the audit log, so look through them once. **Classic** under **Settings → Appearance** keeps the earlier pages.
+Every Git source keeps the servers its services use today; the ones that are not its own are named in the server log and the audit log, so look through them once. **Classic** under **Settings → Appearance** keeps the earlier pages.
 
 ### Security
 
