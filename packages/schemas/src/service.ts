@@ -604,6 +604,11 @@ export const registryHost = z
   .string()
   .max(255)
   .regex(/^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:\d{1,5})?$/, 'Expected a registry host such as ghcr.io or registry.local:5000');
+/** A host name (no scheme, no port) a Git source's token may be sent to, such as `git.example.com`. */
+export const tokenHost = z
+  .string()
+  .max(255)
+  .regex(/^(?:[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])$/, 'Expected a host name such as git.example.com, without a scheme or port');
 export const createSource = z.object({
   name: z.string().min(1).max(100),
   type: z.enum(['github', 'gitlab', 'gitea', 'bitbucket', 'custom', 'registry']),
@@ -613,6 +618,12 @@ export const createSource = z.object({
   registryUsername: z.string().max(255).optional(),
   /** r512: registry hosts this credential may be sent to (Docker Hub = docker.io). */
   registryHosts: z.array(registryHost).max(20).optional(),
+  /**
+   * Hosts the Git token may be sent to besides the source's own (the base
+   * URL's, or github.com / gitlab.com / bitbucket.org by type), e.g. a GitHub
+   * Enterprise server. Not for `registry` sources.
+   */
+  tokenHosts: z.array(tokenHost).max(20).optional(),
   defaultBranch: z.string().optional(),
   /**
    * 0.13: self-hosted provider base (Gitea; GitLab since G1.2, where absent means gitlab.com), e.g. `https://git.example.com`.
@@ -632,6 +643,8 @@ export const source = z.object({
   registryUsername: z.string().nullable().optional(),
   /** r512: hosts a registry credential is bound to (registry sources only). */
   registryHosts: z.array(z.string()).optional(),
+  /** Hosts the Git token may be sent to besides the source's own (absent on registry and GitHub App sources, and on older panels). */
+  tokenHosts: z.array(z.string()).optional(),
   defaultBranch: z.string().nullable(),
   /** 0.13: self-hosted provider base URL (Gitea, or a self-hosted GitLab); null/absent = not set. */
   baseUrl: z.string().nullable().optional(),

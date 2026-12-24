@@ -4,6 +4,7 @@ import { config } from '../config.js';
 import { reconcileDeploymentHistory } from '../engine/pipeline.js';
 import { ensureDeactivatedOwnersRepaired, ensureOwnershipBackfilled } from '../lib/ownershipBackfill.js';
 import { ensureRegistryBindingsInitialised } from '../lib/registryBinding.js';
+import { ensureTokenHostsInitialised } from '../lib/sourceTokenHosts.js';
 import { ensureVaultAllowlistInitialised } from '../lib/vault.js';
 import { repairOwnerSeats } from '../lib/ownerSeatRepair.js';
 
@@ -104,6 +105,12 @@ export default fp(
         await ensureRegistryBindingsInitialised(db, (msg, detail) => fastify.log.warn(detail, msg));
       } catch (err) {
         fastify.log.warn({ err }, 'registry credential binding initialisation deferred');
+      }
+      // The same for Git tokens: keep every host they are used with today.
+      try {
+        await ensureTokenHostsInitialised(db, (msg, detail) => fastify.log.warn(detail, msg));
+      } catch (err) {
+        fastify.log.warn({ err }, 'Git token host initialisation deferred');
       }
       // r710: hand resources of creators who lost their seat before r695
       // (SCIM removals up to 0.10.42) to the workspace owner, once.

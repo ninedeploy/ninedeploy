@@ -15,6 +15,7 @@ import { apiBase, appJwt, GithubAppError, githubApi, installationToken } from '.
 import { providerErrorText } from '../lib/redactSecret.js';
 import { githubRepoFromUrl } from '../lib/sourceCreds.js';
 import { ensureRegistryBindingsInitialised, setBoundRegistryHosts, type RegistryBindings } from '../lib/registryBinding.js';
+import { declaredTokenHost, ensureTokenHostsInitialised, hasTokenHosts, setTokenHosts } from '../lib/sourceTokenHosts.js';
 import { assertStepUp } from '../lib/stepUp.js';
 import { hostKeyLines } from '../lib/git.js';
 import { newHostKeyGeneration } from '../lib/hostKeyPinning.js';
@@ -28,7 +29,7 @@ function pinnedHostKeys(hostKeys: string | null): Array<{ host: string; type: st
   });
 }
 
-function serialize(s: Source, bindings: RegistryBindings) {
+function serialize(s: Source, bindings: RegistryBindings, tokenHosts: Record<string, string[]>) {
   return {
     id: s.id,
     name: s.name,
@@ -38,6 +39,8 @@ function serialize(s: Source, bindings: RegistryBindings) {
     registryUsername: s.registryUsername ?? null,
     // r512: where a registry credential may be sent (additive field).
     ...(s.type === 'registry' ? { registryHosts: bindings[String(s.id)] ?? [] } : {}),
+    // Hosts the Git token may be sent to besides the source's own (additive field).
+    ...(hasTokenHosts(s.type) ? { tokenHosts: tokenHosts[String(s.id)] ?? [] } : {}),
     defaultBranch: s.defaultBranch,
     // 0.13: self-hosted provider base (Gitea); additive field, null when unset.
     baseUrl: s.baseUrl ?? null,
@@ -171,6 +174,10 @@ function assertBaseUrlAllowed(type: string, baseUrl: string): void {
   }
 }
 
+function assertTokenHostsAllowed(type: string): void {
+  if (!hasTokenHosts(type)) throw badRequest('tokenHosts applies to sources with a Git token only', 'token_hosts_unsupported');
+}
+
 /** A self-hosted provider's web root, re-checked at use time (the egress setting may have changed since it was saved). */
 function providerBase(baseUrl: string, label: string): { base: string } | { error: string } {
   let url: URL;
@@ -254,12 +261,14 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
   app.get('/', async () => {
     const rows = await app.db.query.sources.findMany({ orderBy: (s, { desc }) => [desc(s.id)] });
     const bindings = await ensureRegistryBindingsInitialised(app.db);
-    return rows.map((s) => serialize(s, bindings));
+    const tokenHosts = await ensureTokenHostsInitialised(app.db);
+    return rows.map((s) => serialize(s, bindings, tokenHosts));
   });
 
   app.post('/', async (req) => {
     const input = createSource.parse(req.body);
     if (input.baseUrl !== undefined) assertBaseUrlAllowed(input.type, input.baseUrl);
+    if (input.tokenHosts !== undefined) assertTokenHostsAllowed(input.type);
     const [created] = await app.db
       .insert(sources)
       .values({
@@ -275,13 +284,20 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
     // r512: always (re)write the binding — an id SQLite reuses after a
     // delete must not inherit a previous credential's hosts.
     if (created!.type === 'registry') await setBoundRegistryHosts(app.db, created!.id, input.registryHosts ?? []);
+    // A source that names no host stays unclaimed until an operator saves a repository with it.
+    else await setTokenHosts(app.db, created!.id, input.tokenHosts ?? (declaredTokenHost(created!) === null ? null : []));
     void audit(app.db, req.user!.id, 'source.create', input.name);
-    return serialize(created!, await ensureRegistryBindingsInitialised(app.db));
+    return serialize(created!, await ensureRegistryBindingsInitialised(app.db), await ensureTokenHostsInitialised(app.db));
   });
 
   app.patch('/:id', async (req) => {
     const id = parseId((req.params as { id: string }).id);
     const input = sourcePatch.parse(req.body ?? {});
+    if (input.tokenHosts !== undefined) {
+      const current = await app.db.query.sources.findFirst({ where: eq(sources.id, id) });
+      if (!current) throw notFound('Source not found');
+      assertTokenHostsAllowed(current.type);
+    }
     const patch: Partial<Source> = {};
     if (input.name !== undefined) patch.name = input.name;
     if (input.defaultBranch !== undefined) patch.defaultBranch = input.defaultBranch;
@@ -366,8 +382,9 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
     if (input.registryHosts !== undefined && updated.type === 'registry') {
       await setBoundRegistryHosts(app.db, id, input.registryHosts);
     }
+    if (input.tokenHosts !== undefined) await setTokenHosts(app.db, id, input.tokenHosts);
     // Which credential fields changed — never their values.
-    const changed = (['token', 'deployKey', 'registryUsername', 'registryHosts', 'name', 'defaultBranch', 'baseUrl'] as const).filter((k) => input[k] !== undefined);
+    const changed = (['token', 'deployKey', 'registryUsername', 'registryHosts', 'tokenHosts', 'name', 'defaultBranch', 'baseUrl'] as const).filter((k) => input[k] !== undefined);
     void audit(app.db, req.user!.id, 'source.update', `${updated.name}: ${changed.join(',') || 'no-op'}`);
     if (allowOnNodesBefore !== undefined && input.allowOnNodes !== allowOnNodesBefore) {
       void audit(app.db, req.user!.id, 'source.allow_on_nodes', updated.name, {
@@ -386,7 +403,7 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
     if (input.resetHostKeys) {
       void audit(app.db, req.user!.id, 'source.reset_host_keys', updated.name, { sourceId: updated.id, forgotten }, { ip: req.ip, userAgent: req.headers['user-agent'] });
     }
-    return serialize(updated, await ensureRegistryBindingsInitialised(app.db));
+    return serialize(updated, await ensureRegistryBindingsInitialised(app.db), await ensureTokenHostsInitialised(app.db));
   });
 
   app.get('/:id/repos', async (req, reply) => {
@@ -893,6 +910,7 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
     const id = parseId((req.params as { id: string }).id);
     await app.db.delete(sources).where(eq(sources.id, id));
     await setBoundRegistryHosts(app.db, id, []);
+    await setTokenHosts(app.db, id, null);
     void audit(app.db, req.user!.id, 'source.delete', String(id));
     return { ok: true };
   });

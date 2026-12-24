@@ -139,6 +139,7 @@ export const SYSTEM_TOPICS_TR: Record<string, HelpTopic> = {
           "“Yeni kaynak” düğmesine basın, türü seçin ve token'ı ya da anahtarı yapıştırın. Sonra kartındaki “Token'ı test et” düğmesine basın.",
           "Git'ten dağıtım yaparken onu seçin. Token kullanıyorsanız sihirbaz depolarınızı listeler.",
         ],
+        tip: "Token yalnızca kendi sunucusuna gönderilir: github.com, gitlab.com, bitbucket.org ya da temel URL. Kişisel token ile GitHub Enterprise gibi başka bir sunucu kullanıyorsanız karttaki sunucuların yanında “Düzenle”ye basıp adını ekleyin.",
       },
       {
         heading: 'GitHub App (GitHub için önerilir)',

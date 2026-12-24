@@ -3,9 +3,10 @@ import { eq } from 'drizzle-orm';
 import { sources } from '@ninedeploy/db';
 import { serviceCommitStatusInput } from '@ninedeploy/schemas';
 import { audit } from '../lib/audit.js';
-import { badRequest, parseId } from '../lib/errors.js';
+import { badRequest, HttpError, parseId } from '../lib/errors.js';
 import { getCommitStatusSetting, parseRepoUrl, reportsCommitStatus, setCommitStatusSetting } from '../lib/gitCommitStatus.js';
 import { assertServiceRole, loadServiceForUser } from '../lib/resourceAccess.js';
+import { assertTokenHost } from '../lib/sourceTokenHosts.js';
 
 /**
  * `GET|PUT /v1/services/:id/commit-status` (ROADMAP 0.16.8 item 8): commit
@@ -28,7 +29,13 @@ export const commitStatusRoutes: FastifyPluginAsync = async (app) => {
     const repo = parseRepoUrl(svc.repoUrl);
     if (!repo) return 'The repository URL is not an https URL';
     if (src.type === 'bitbucket' && repo.host !== 'bitbucket.org') return 'Bitbucket statuses are for bitbucket.org repositories';
-    return null;
+    return assertTokenHost(app.db, src, svc.repoUrl).then(
+      () => null,
+      (err: unknown) => {
+        if (err instanceof HttpError) return err.message;
+        throw err;
+      },
+    );
   };
 
   app.get('/:id/commit-status', async (req) => {

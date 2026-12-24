@@ -181,7 +181,7 @@ export const insightsRoutes: FastifyPluginAsync = async (app) => {
       if (input.sourceId != null && !req.user!.isOperator) {
         throw forbidden('Only operators may analyze a repository with a managed source');
       }
-      const creds = await resolveCloneCreds(app.db, { sourceId: input.sourceId, repoUrl: input.repoUrl }).catch((err: unknown) => {
+      const creds = await resolveCloneCreds(app.db, { sourceId: input.sourceId, repoUrl: input.repoUrl }, { allowUnclaimedHost: true }).catch((err: unknown) => {
         throw toApiError(err);
       });
       const dir = path.join(config.paths.reposDir, '_inspections', randomUUID());

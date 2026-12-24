@@ -94,6 +94,17 @@ A `gitlab` source means gitlab.com unless it has a **base URL**. For a self-host
 
 The base URL is used for the live token test (`GET <base>/api/v4/user`), the Deploy Wizard's project list (`<base>/api/v4/projects`) and the branch picker. Projects in nested groups (`group/subgroup/project`) are supported. Set it the same way as for Gitea: the *GitLab base URL* field, `ninedeploy sources add --base-url …`, or `baseUrl` in the API. The https and private-address rules above apply too. When a node clones with the source (*Allow on nodes*), the credential is only sent to repositories on the base URL's host.
 
+### Which hosts get a source's token
+
+The panel sends a source's token only to the hosts the source belongs to:
+
+- its base URL's host, or `github.com`, `gitlab.com` or `bitbucket.org` by type;
+- the source's **token hosts**, a list for everything else, e.g. a GitHub Enterprise server used with a personal access token: **Edit** beside the hosts on the source's card, or `tokenHosts` on `POST /v1/sources` and `PATCH /v1/sources/:id`, host names without a scheme or port.
+
+A `custom` source, or a Gitea source without a base URL, is bound to the host of the first repository an operator saves with it. Editing a service never adds a host. For any other host the clone stops before git runs, with `Refusing to send the token of source ...`; commit statuses follow the same rule. Plain `http` is refused for the three public providers. Deploy keys are not bound, because SSH never sends the private key.
+
+On the first start after the update, every source keeps the hosts its services use at that moment. Hosts that are not the source's own are named in the server log and in the audit log (`source.token_hosts_seeded`): review them, because a service that already pointed to the wrong server is kept too. Remove a host on the source's card, or with `PATCH /v1/sources/:id` and a `tokenHosts` list without it.
+
 ### Bitbucket specifics
 
 Create the Source with type `bitbucket` and a **Bitbucket Cloud API token**

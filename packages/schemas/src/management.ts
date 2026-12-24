@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { gitBranch, providerBaseUrl } from './common.js';
-import { registryHost } from './service.js';
+import { registryHost, tokenHost } from './service.js';
 
 /**
  * Zod schemas for management/admin endpoints that previously used ad-hoc
@@ -101,6 +101,8 @@ export const sourcePatch = z.object({
   registryUsername: z.string().max(255).optional(),
   /** r512: replace the registry hosts this credential may be sent to. */
   registryHosts: z.array(registryHost).max(20).optional(),
+  /** Replace the hosts the Git token may be sent to besides the source's own. */
+  tokenHosts: z.array(tokenHost).max(20).optional(),
   defaultBranch: z.string().max(255).optional(),
   /** 0.13: set the self-hosted provider base URL (Gitea, or a self-hosted GitLab); null clears it. */
   baseUrl: providerBaseUrl.nullable().optional(),

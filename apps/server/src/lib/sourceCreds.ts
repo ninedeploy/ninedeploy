@@ -14,6 +14,7 @@ import { decrypt } from './crypto.js';
 import { type CloneCreds, hostKeyLines } from './git.js';
 import { hostKeyGeneration } from './hostKeyPinning.js';
 import { GithubAppError, githubApi, installationToken, revokeInstallationToken } from './githubApp.js';
+import { assertTokenHost, hasTokenHosts } from './sourceTokenHosts.js';
 
 /**
  * Clone credentials for a service (0.13). Replaces the credential blocks the
@@ -25,7 +26,9 @@ import { GithubAppError, githubApi, installationToken, revokeInstallationToken }
  * 2. Otherwise a `github_app` source clones through its installation.
  * 3. Otherwise the attached source's token / deploy key, exactly as before:
  *    `{ type, token, deployKey }` with `undefined` for a missing secret, and
- *    `undefined` with no source (or a deleted one).
+ *    `undefined` with no source (or a deleted one). A token that git would
+ *    send to a host the source does not belong to is refused
+ *    (lib/sourceTokenHosts.ts).
  *
  * An App path returns `{ type: 'github_app', token }`: a `contents: read`
  * installation token scoped to the one repository (the whole installation
@@ -53,6 +56,8 @@ export interface CloneCredsTarget {
  */
 export interface CloneCredsOptions {
   perJob?: boolean;
+  /** An operator's one-off read: a source with no host of its own yet may be used (lib/sourceTokenHosts.ts). */
+  allowUnclaimedHost?: boolean;
 }
 
 /** {@link resolveCloneCreds}' answer; `revoke` is set only for a `perJob` App token. */
@@ -267,6 +272,10 @@ export async function resolveCloneCreds(
   const src = await db.query.sources.findFirst({ where: eq(sources.id, target.sourceId) });
   if (!src) return undefined;
   if (src.type === 'github_app') return viaSourceInstallation(db, target, target.sourceId, opts);
+  // The token goes to the address's host. A source with only a deploy key
+  // clones over SSH and an SSH address never carries the token. A registry
+  // credential on a repository build (r592) has hosts of another kind.
+  if (src.tokenEncrypted && hasTokenHosts(src.type)) await assertTokenHost(db, src, target.repoUrl ?? '', { allowUnclaimed: opts.allowUnclaimedHost });
   const base = {
     type: src.type,
     token: src.tokenEncrypted ? decrypt(src.tokenEncrypted) : undefined,

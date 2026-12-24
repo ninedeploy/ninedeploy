@@ -101,6 +101,7 @@ import { reconcileEnvironment } from './templates.js';
 import { resolveStackEnvironment } from '../engine/magicVars.js';
 import { previewPatternError } from '../lib/previewDomain.js';
 import { bindRegistryHostForImage, boundRegistryHosts, registryHostOf } from '../lib/registryBinding.js';
+import { claimTokenHost } from '../lib/sourceTokenHosts.js';
 // ── 0.16 T8 surfaces ──
 import { placementView } from './servicePlacement.js';
 // ── end 0.16 T8 ──
@@ -630,6 +631,7 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
     // r512: attaching a registry source is operator-only (above), so this is
     // the operator binding the credential to the image's registry host.
     if (svc.sourceId != null && svc.image) await bindRegistryHostForImage(app.db, svc.sourceId, svc.image);
+    await claimTokenHost(app.db, svc.sourceId, svc.repoUrl);
     await app.db
       .insert(buildConfigs)
       .values({
@@ -1127,6 +1129,11 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
     // a service that uses one binds the credential to that registry host.
     if (req.user!.isOperator && (patch.image !== undefined || patch.sourceId !== undefined) && svc.sourceId != null && svc.image) {
       await bindRegistryHostForImage(app.db, svc.sourceId, svc.image);
+    }
+    // The same for a Git token whose source has no host yet; one that has a
+    // host keeps it, and the next clone refuses another.
+    if (req.user!.isOperator && (patch.repoUrl !== undefined || patch.sourceId !== undefined)) {
+      await claimTokenHost(app.db, svc.sourceId, svc.repoUrl);
     }
     if (build) {
       // Only overwrite the keys the client sent — a PATCH must not reset the

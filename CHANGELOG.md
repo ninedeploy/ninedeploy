@@ -12,13 +12,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Highlights**
 
 - The service page has a new design: its state, its address and **Deploy** in sight, every other action behind one button, and an overview without boxes in boxes.
+- A Git token goes only to its own server. An address that names another one is refused before the clone starts.
 
-**Action needed:** No. **Classic** under **Settings → Appearance** keeps the earlier page.
+**Action needed:** No. Every source keeps the servers its services use today; the ones that are not its own are named in the server log and the audit log, so look through them once. **Classic** under **Settings → Appearance** keeps the earlier service page.
+
+### Security
+
+- A Git source's token was sent to whatever host the repository address named, so a mistyped or changed address handed it to another server. It now goes only to the source's own host (its base URL, or `github.com`, `gitlab.com`, `bitbucket.org`) and the hosts listed for it under **System → Sources**. Clones, polling, GitOps, the repository analysis and commit statuses follow the same rule, and plain `http` is refused for the three public providers. The API field is `tokenHosts`.
 
 ### Changed
 
 - The service page of the Compact layout shows the service's state, address and **Deploy**; Restart, Stop, Clone, Export and a shell are under **Service actions**. The tabs are one row above the content. The Overview says how the last deploy ended, draws CPU and memory over their history, and shows the service in 3D with the databases it uses.
 - In the Compact layout the runtime log is on the **Logs** tab and the shell on **Terminal & Exec** only, not also above the other tabs.
+- A release goes out when GitHub has no Mac to build the desktop app on; its disk images are added to the release later, with their own signed checksums.
 
 ## [0.24.3] - 2026-12-24
 

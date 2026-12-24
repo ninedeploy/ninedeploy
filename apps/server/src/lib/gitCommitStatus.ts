@@ -5,6 +5,7 @@ import { guardedFetch } from './egressGuard.js';
 import { commitStateFor, type CommitState, type FeedbackLog } from './githubFeedback.js';
 import { redactSecrets } from './redactSecret.js';
 import { setSettingJson } from './settings.js';
+import { assertTokenHost } from './sourceTokenHosts.js';
 import { readOwnedSettingJson } from './ownedSettingSchemas.js';
 
 /**
@@ -131,6 +132,8 @@ async function target(db: DB, serviceId: number): Promise<Target | null> {
     const base = parseRepoUrl(`${src.baseUrl.replace(/\/+$/, '')}/x/y`);
     if (!base || base.host !== repo.host) return null;
   }
+  // The clone's own rule; a refusal is logged by the caller.
+  await assertTokenHost(db, src, owner.repoUrl);
   return { service, owner, provider: src.type, token: decrypt(src.tokenEncrypted), repo };
 }
 

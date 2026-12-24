@@ -6916,4 +6916,12 @@ export const TR: Readonly<Record<string, string>> = {
   '{repo}, branch {branch}': '{repo}, {branch} dalı',
   ', started {ago}': ', {ago} başladı',
   'CPU and memory show up here once the service runs.': 'Servis çalışınca CPU ve bellek burada görünür.',
+  'Allowed hosts saved': 'İzinli sunucular kaydedildi',
+  'The token goes only to {hosts}.': 'Token yalnızca şuraya gönderilir: {hosts}.',
+  'The token goes only to the server of the first repository you save with this source.': 'Token yalnızca bu kaynakla kaydedeceğiniz ilk deponun sunucusuna gönderilir.',
+  'Edit the allowed hosts of {name}': '{name} için izinli sunucuları düzenle',
+  'Other hosts that may get the token': 'Token gönderilebilecek diğer sunucular',
+  'Besides {host}. Host names only, separated by commas.': '{host} dışındakiler. Yalnızca sunucu adları, virgülle ayırın.',
+  'Host names only, separated by commas.': 'Yalnızca sunucu adları, virgülle ayırın.',
+  'Could not save the allowed hosts': 'İzinli sunucular kaydedilemedi',
 };

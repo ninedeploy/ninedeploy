@@ -171,6 +171,7 @@ export const SINGLETON_SETTINGS = {
   panel_backup_state: { title: 'How the last panel backup run went', secret: false, schema: z.object({ lastRun: panelBackupRunState.nullable(), lastSuccessAt: z.string().nullable() }) },
   // ── Registry webhook hosts and AI diagnosis ──────────────────────────────
   registry_source_hosts: { title: 'Per registry id, the image hosts a webhook may redeploy', secret: false, schema: z.record(z.string().regex(/^\d+$/), z.array(z.string())) },
+  git_source_token_hosts: { title: 'Per Git source id, the hosts its token may be sent to besides its own', secret: false, schema: z.record(z.string().regex(/^\d+$/), z.array(z.string())) },
   ai_diagnosis_config: {
     title: 'The AI diagnosis provider, base URL, model and its alert switch',
     secret: false,

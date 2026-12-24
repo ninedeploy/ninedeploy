@@ -37,6 +37,9 @@ describe('db plugin — r510/r512/r710 upgrade seeding on first boot', () => {
       .insert(sources)
       .values({ type: 'registry', name: 'ghcr', registryUsername: 'ci', tokenEncrypted: encrypt('pat') })
       .returning();
+    // A GitHub Enterprise token under type github: only its service names the host.
+    const [ghe] = await pre.db.insert(sources).values({ type: 'github', name: 'ghe', tokenEncrypted: encrypt('pat') }).returning();
+    await pre.db.insert(services).values({ name: 'ghe-app', slug: 'ghe-app', ownerUserId: member!.id, repoUrl: 'https://ghe.example.com/a/b.git', sourceId: ghe!.id });
     const [svc] = await pre.db
       .insert(services)
       .values({ name: 'legacy', slug: 'legacy', ownerUserId: member!.id, image: 'ghcr.io/acme/legacy:1', sourceId: src!.id })
@@ -72,6 +75,10 @@ describe('db plugin — r510/r512/r710 upgrade seeding on first boot', () => {
     expect(await getVaultAllowlist(app.db)).toEqual({ workspaceIds: [], serviceIds: [svc!.id] });
     expect(await getRegistryBindings(app.db)).toEqual({ [String(src!.id)]: ['ghcr.io'] });
     const { eq } = await import('drizzle-orm');
+    const { settings } = await import('@ninedeploy/db');
+    // Read from the table: the boot itself seeded it, not a lazy read here.
+    const tokenHosts = await app.db.query.settings.findFirst({ where: eq(settings.key, 'git_source_token_hosts') });
+    expect(tokenHosts?.value).toEqual({ [String(ghe!.id)]: ['ghe.example.com'] });
     const rehomed = await app.db.query.services.findFirst({ where: eq(services.id, orphan!.id) });
     expect(rehomed!.ownerUserId).toBe(teamOwner!.id);
     // The un-tagged legacy service is personal and stays its creator's.

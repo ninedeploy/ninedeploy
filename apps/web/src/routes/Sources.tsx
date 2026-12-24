@@ -15,6 +15,7 @@ import { copyText } from '../lib/format.js';
 import { fill, msg, useT } from '../lib/i18n.js';
 import { useToast } from '../components/Toast.js';
 import { Button, Card, ConfirmDialog, EmptyState, ErrorCard, Field, Input, PageHeader, Select, Skeleton, Switch, Textarea, cn } from '../components/ui.js';
+import { TokenHosts } from '../components/TokenHosts.js';
 import { StepUpModal } from '../components/StepUpModal.js';
 import { errorMessage, isStepUpRefusal } from '../lib/multiNode.js';
 import { GithubAppsPanel } from './githubApps/GithubAppsPanel.js';
@@ -444,6 +445,7 @@ export function Sources() {
                   )}
                 </div>
               )}
+              <TokenHosts source={s} />
               {s.type === 'github_app' && (
                 <div className="mt-3 flex flex-wrap gap-2 border-t border-white/5 pt-3">
                   <Button

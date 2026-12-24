@@ -80,6 +80,7 @@ table.
 | `panel_backup_passphrase_encrypted` | The panel backup passphrase, encrypted | yes |
 | `panel_backup_state` | How the last panel backup run went | no |
 | `registry_source_hosts` | Per registry id, the image hosts a webhook may redeploy | no |
+| `git_source_token_hosts` | Per Git source id, the hosts its token may be sent to besides its own | no |
 | `ai_diagnosis_config` | The AI diagnosis provider, base URL, model and its alert switch | no |
 | `ai_diagnosis_key_encrypted` | The AI diagnosis key, encrypted | yes |
 | `instance_gitops` | Where the instance file is read from and how often | no |

@@ -13,6 +13,7 @@ vi.hoisted(() => {
 vi.mock('../../src/lib/audit.js', () => ({ audit: vi.fn(async () => undefined) }));
 
 const lib = await import('../../src/lib/gitCommitStatus.js');
+const { ensureTokenHostsInitialised } = await import('../../src/lib/sourceTokenHosts.js');
 const { commitStatusRoutes } = await import('../../src/modules/commitStatus.js');
 const { encrypt } = await import('../../src/lib/crypto.js');
 const { buildTestApp, asUser } = await import('../helpers.js');
@@ -108,6 +109,17 @@ describe('what does not report', () => {
     await lib.outcomeCommitStatus(db, log, await deployment(6), 'success');
     await lib.outcomeCommitStatus(db, log, await deployment(7), 'success');
     expect(sent).toEqual([]);
+  });
+
+  it('never sends the token of a source without a base URL to a host it does not belong to', async () => {
+    // The boot seed ran before the service was pointed elsewhere.
+    await ensureTokenHostsInitialised(db);
+    await lib.outcomeCommitStatus(db, log, await deployment(5), 'success');
+    expect(sent).toHaveLength(1);
+    await db.update(services).set({ repoUrl: 'https://evil.example.net/acme/platform/api' }).where(eq(services.id, 5));
+    await lib.outcomeCommitStatus(db, log, await deployment(5), 'success');
+    expect(sent).toHaveLength(1);
+    expect(JSON.stringify(log.warn.mock.calls.at(-1))).toContain('evil.example.net');
   });
 
   it('a refused or failing request is logged without the token and never throws', async () => {

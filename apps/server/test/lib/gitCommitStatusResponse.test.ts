@@ -5,7 +5,7 @@ vi.mock('../../src/lib/settings.js',async original=>({...await original<object>(
 vi.mock('../../src/lib/crypto.js',async original=>({...await original<object>(),decrypt:()=> 'inert-fixture-token'}));
 const lib=await import('../../src/lib/gitCommitStatus.js');
 let provider='gitlab';
-const db={query:{deployments:{findFirst:async()=>({serviceId:1,commitSha:'a'.repeat(40)})},services:{findFirst:async()=>({id:1,name:'Fixture',slug:'fixture',sourceId:1,repoUrl:provider==='bitbucket'?'https://bitbucket.org/acme/app':'https://git.example.test/acme/app'})},sources:{findFirst:async()=>({type:provider,tokenEncrypted:'fixture'})},domains:{findFirst:async()=>undefined}}};
+const db={query:{deployments:{findFirst:async()=>({serviceId:1,commitSha:'a'.repeat(40)})},services:{findFirst:async()=>({id:1,name:'Fixture',slug:'fixture',sourceId:1,repoUrl:provider==='bitbucket'?'https://bitbucket.org/acme/app':'https://git.example.test/acme/app'})},sources:{findFirst:async()=>({type:provider,tokenEncrypted:'fixture',baseUrl:provider==='bitbucket'?null:'https://git.example.test'})},domains:{findFirst:async()=>undefined}}};
 const log={warn:vi.fn()};
 
 beforeEach(()=>{provider='gitlab';log.warn.mockReset();});

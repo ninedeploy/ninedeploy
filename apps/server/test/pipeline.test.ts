@@ -1479,6 +1479,20 @@ describe('runDeployment', () => {
     expect(shaUpdate).toBeDefined();
   });
 
+  it('fails the deployment with the reason, before git runs, when the token belongs to another host', async () => {
+    const { db, updates } = makeDb();
+    baseSetup(db, { sourceId: 7, repoUrl: 'https://git.other.example/a/b.git' });
+    db.query.sources.findFirst.mockResolvedValue({ id: 7, name: 'gh', type: 'github', tokenEncrypted: 'tok', deployKeyEncrypted: null });
+    db.query.settings.findFirst.mockResolvedValue({ key: 'git_source_token_hosts', value: { '7': [] } });
+
+    await runDeployment(db as never, 1);
+
+    expect(h.checkoutCommit).not.toHaveBeenCalled();
+    expect(updates.find((u) => u.table === deployments && u.values.status === 'failed')).toBeDefined();
+    const refusal = 'Refusing to send the token of source "gh" to git.other.example: it belongs to github.com.';
+    expect(readFileSync(path.join(logsDir, '1.log'), 'utf8')).toContain(refusal);
+  });
+
   it('builds creds with undefined token/deployKey when the source has none and defaults the repoUrl', async () => {
     const { db } = makeDb();
     // 0.16.1: a repo-less DOCKER service builds its uploaded source instead

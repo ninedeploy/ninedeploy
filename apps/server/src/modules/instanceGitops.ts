@@ -16,6 +16,7 @@ import { audit } from '../lib/audit.js';
 import { aliasFor } from '../lib/databaseAlias.js';
 import { repoAddress } from '../lib/cloneFailure.js';
 import { badRequest } from '../lib/errors.js';
+import { claimTokenHost } from '../lib/sourceTokenHosts.js';
 import {
   buildAfter,
   changedBuild,
@@ -69,6 +70,8 @@ export function instanceGitopsRoutes(deps?: GitopsDeps): FastifyPluginAsync {
       if (cfg.sourceId != null && !(await app.db.query.sources.findFirst({ where: eq(sources.id, cfg.sourceId) }))) {
         throw badRequest('That git source does not exist', 'gitops_source_unknown');
       }
+      // Operator-only route: a source with no host of its own is bound to this one.
+      await claimTokenHost(app.db, cfg.sourceId, cfg.repoUrl);
       await setGitopsConfig(app.db, cfg);
       void audit(app.db, req.user!.id, 'gitops.config', `${cfg.repoUrl}#${cfg.branch}:${cfg.path}${cfg.enabled ? '' : ' (paused)'}`);
       return { config: cfg, lastCheck: await getLastCheck(app.db) };

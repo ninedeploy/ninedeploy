@@ -139,6 +139,7 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
           'Press New source, choose the type and paste the token or key. Then press Test token on its card.',
           'Choose it when you deploy from Git. With a token, the wizard lists your repositories.',
         ],
+        tip: 'A token is sent only to its own server: github.com, gitlab.com, bitbucket.org or the base URL. For another server, such as GitHub Enterprise with a personal token, press Edit beside the hosts on the card and add its name.',
       },
       {
         heading: 'GitHub App (recommended for GitHub)',
