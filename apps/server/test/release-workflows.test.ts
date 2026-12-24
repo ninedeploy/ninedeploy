@@ -6,6 +6,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { load } from 'js-yaml';
 import { afterAll, describe, expect, it } from 'vitest';
+// @ts-expect-error -- a plain script, run by the release workflow.
+import { desktopVerdict } from '../../../scripts/desktop-verdict.mjs';
 
 type Step = { name?: string; run?: string; uses?: string; with?: Record<string, unknown>; env?: Record<string, string> };
 type Workflow = { jobs: Record<string, { steps: Step[] }> };
@@ -41,7 +43,8 @@ describe('N08 release browser gate', () => {
     }
     expect(run?.run).not.toContain('--project=screens');
     expect(promotion.needs).toContain('browser-release-gate');
-    expect(promotion.if).toBeUndefined();
+    // `desktop` alone may have failed (no Mac to build on); the promotion's own step decides about it.
+    expect(promotion.if).toBe("!cancelled() && needs.publish-image.result == 'success' && needs.smoke-published-image.result == 'success' && needs.browser-release-gate.result == 'success'");
     expect(promotion['continue-on-error']).toBeUndefined();
   });
 
@@ -599,7 +602,7 @@ describe('r581: publication is gated on the end-to-end smokes', () => {
     const promote = all['promote-release']!;
     expect(needsOf(promote)).toEqual(expect.arrayContaining(['publish-image', 'smoke-published-image', 'browser-release-gate']));
     // r701: + the OIDC token for the keyless SHA256SUMS signature.
-    expect(promote.permissions).toEqual({ contents: 'write', packages: 'write', 'id-token': 'write' });
+    expect(promote.permissions).toEqual({ contents: 'write', packages: 'write', 'id-token': 'write', actions: 'read' });
     const steps = promote.steps;
     // No rebuild on the way to :latest.
     expect(steps.some((s) => uses(s, 'docker/build-push-action'))).toBe(false);
@@ -865,6 +868,46 @@ describe('R6: the desktop installers ship with the release, under its signed che
     // A release published before R6 is left as it is, and not failed for lacking them.
     expect(attach).toMatch(/assets are left as they are\."\n\s+# [^\n]*\n\s+desktop=\(\)/);
     expect(attach).toContain('The installers are not code-signed yet');
+  });
+
+  it('goes out without the disk images only when GitHub had no Mac to build them', () => {
+    const steps = release()['promote-release']!.steps!;
+    const check = steps.findIndex((s) => s.name === 'Check the desktop builds');
+    const build = steps.findIndex((s) => s.run?.includes('git archive'));
+    expect(check).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(build);
+    expect(steps[check]!.env?.['DESKTOP_RESULT']).toBe('${{ needs.desktop.result }}');
+    expect(steps[check]!.run).toMatch(/if ! node scripts\/desktop-verdict\.mjs < jobs\.ndjson; then[\s\S]*?exit 1/);
+    expect(steps[build]!.env?.['ND_MACOS']).toBe('${{ steps.desktop.outputs.macos }}');
+    expect(steps[build]!.run).toMatch(/if \[ "\$ND_MACOS" != no-runner \]; then\s+nd_installers\+=\("NineDeploy-\$\{nd_v\}\.dmg" "NineDeploy-\$\{nd_v\}-arm64\.dmg"\)/);
+    // What follows the promotion must not be skipped for the Mac either.
+    for (const name of ['publish-npm', 'refresh-site']) expect((release()[name] as { if?: string }).if, name).toContain("!cancelled() && needs.promote-release.result == 'success'");
+
+    // The macOS job of run 51482862425, attempt 1 (v0.24.3), as GitHub reported it.
+    const job = (os: string, over: object = {}) => ({ name: `desktop / Test · package · launch (${os})`, conclusion: 'success', runner_id: 7, steps: [{}], ...over });
+    const noRunner = { conclusion: 'cancelled', runner_id: 0, steps: [] };
+    const others = [job('ubuntu-latest'), job('windows-latest')];
+    expect(desktopVerdict([...others, job('macos-latest', noRunner), { name: 'publish-image', conclusion: 'success' }])).toEqual({ macos: 'no-runner' });
+    for (const held of [
+      [...others, job('macos-latest', { conclusion: 'failure' })],
+      [...others, job('macos-latest', { conclusion: 'cancelled' })],
+      [job('ubuntu-latest', noRunner), job('windows-latest'), job('macos-latest')],
+      [job('ubuntu-latest', { conclusion: 'failure' }), job('windows-latest'), job('macos-latest', noRunner)],
+      others,
+      [],
+    ]) expect(desktopVerdict(held)).toHaveProperty('failed');
+  });
+
+  it('adds the disk images afterwards under a signed list of their own, never rewriting SHA256SUMS', () => {
+    const later = readWorkflow('release-macos.yml').jobs as unknown as Record<string, CallJob>;
+    expect(later['build']).toMatchObject({ uses: './.github/workflows/desktop.yml', permissions: { contents: 'read' } });
+    expect(JSON.parse(later['build']!.with!['platforms']!)).toEqual(['macos-latest']);
+    expect(Object.keys(later['build']!.secrets as object).every((name) => /^(MAC_|APPLE_)/.test(name))).toBe(true);
+    const attach = later['attach']!.steps!.find((s) => s.run?.includes('gh release upload'))!.run!;
+    expect(attach.match(/SHA256SUMS(?!-macos)/g)).toBeNull();
+    // The list goes up last, so it never names a file that is not there.
+    expect(attach.lastIndexOf('gh release upload')).toBe(attach.indexOf('gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber SHA256SUMS-macos\n'));
+    expect(later['find']!.steps![0]!.run).toContain('is not published yet');
   });
 
   it('names the Windows installer without spaces, as the workflow and the release expect', () => {

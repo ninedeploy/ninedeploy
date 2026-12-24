@@ -852,7 +852,9 @@ jobs:
   # R6: the desktop installers, built from the tag on each platform's own
   # runner, unit-tested there and launched as installed (desktop.yml), in
   # parallel with the image smokes. promote-release attaches them to the
-  # GitHub Release under SHA256SUMS; a failed build holds the release. They are
+  # GitHub Release under SHA256SUMS; a failed build holds the release. Only a
+  # macOS runner GitHub never assigned does not: the release goes out without
+  # the disk images and release-macos.yml adds them later. They are
   # unsigned until the signing secrets exist (docs/DESKTOP.md).
   desktop:
     needs: publish-image
@@ -946,6 +948,12 @@ jobs:
 
   promote-release:
     needs: [publish-image, smoke-published-image, desktop, browser-release-gate]
+    # `desktop` may have failed only in the way the macOS step below accepts; it decides.
+    if: >-
+      !cancelled()
+      && needs.publish-image.result == 'success'
+      && needs.smoke-published-image.result == 'success'
+      && needs.browser-release-gate.result == 'success'
     runs-on: ubuntu-latest
     # Downloading and attaching ~600 MB of desktop installers (R6).
     timeout-minutes: 30
@@ -962,6 +970,8 @@ jobs:
       contents: write
       # Re-pointing `:latest` is a registry write.
       packages: write
+      # Whether the macOS job ever got a runner is read from this run's jobs.
+      actions: read
       # r701: keyless `cosign sign-blob` of SHA256SUMS (GitHub OIDC → Fulcio).
       id-token: write
     steps:
@@ -996,6 +1006,28 @@ jobs:
       - name: Install cosign
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
 
+      # A macOS job that GitHub gave no runner is cancelled after 15 minutes
+      # with no runner and no step. Only that lets the release go out without
+      # the disk images; a build that ran and failed, on any platform, holds it.
+      - name: Check the desktop builds
+        id: desktop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DESKTOP_RESULT: ${{ needs.desktop.result }}
+        run: |
+          set -euo pipefail
+          if [ "$DESKTOP_RESULT" = success ]; then
+            echo "macos=built" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" --jq '.jobs[]' > jobs.ndjson
+          if ! node scripts/desktop-verdict.mjs < jobs.ndjson; then
+            echo "::error::A desktop build failed — not publishing ${RELEASE_TAG}"
+            exit 1
+          fi
+          echo "::warning::GitHub gave the macOS build no runner. ${RELEASE_TAG} goes out without the disk images; release-macos.yml adds them."
+          echo "macos=no-runner" >> "$GITHUB_OUTPUT"
+
       # R6: what the desktop job built from this tag and launched on each platform.
       - name: Download the desktop installers
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -1013,6 +1045,8 @@ jobs:
       # regexp, the bundle format and the SHA256SUMS parsing every installer
       # will use — before anything is published.
       - name: Build and sign the release assets (archive, install.sh, SHA256SUMS)
+        env:
+          ND_MACOS: ${{ steps.desktop.outputs.macos }}
         run: |
           set -euo pipefail
           git fetch --no-tags --depth=1 origin "+refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
@@ -1040,7 +1074,10 @@ jobs:
           # electron-builder.yml names it (no spaces: the asset name must match).
           # nd_-prefixed: install.sh is sourced into this shell below.
           nd_v="${RELEASE_TAG#v}"
-          nd_installers=("NineDeploy-Setup-${nd_v}.exe" "NineDeploy-${nd_v}.dmg" "NineDeploy-${nd_v}-arm64.dmg" "NineDeploy-${nd_v}.AppImage" "ninedeploy-desktop_${nd_v}_amd64.deb")
+          nd_installers=("NineDeploy-Setup-${nd_v}.exe" "NineDeploy-${nd_v}.AppImage" "ninedeploy-desktop_${nd_v}_amd64.deb")
+          if [ "$ND_MACOS" != no-runner ]; then
+            nd_installers+=("NineDeploy-${nd_v}.dmg" "NineDeploy-${nd_v}-arm64.dmg")
+          fi
           for nd_f in "${nd_installers[@]}"; do
             if [ ! -s "desktop-installers/${nd_f}" ]; then
               echo "::error::The desktop installer ${nd_f} is missing — not publishing ${RELEASE_TAG}"
@@ -1071,6 +1108,7 @@ jobs:
       # an installer never sees checksums whose archive is not there yet.
       - name: Attach the assets to a draft GitHub Release
         env:
+          ND_MACOS: ${{ steps.desktop.outputs.macos }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
@@ -1094,6 +1132,9 @@ jobs:
                   printf '**Verify it:** the image is signed with cosign (keyless) and carries build provenance; `SHA256SUMS` covers the source archive, `install.sh` and the desktop installers, and `SHA256SUMS.sigstore.json` is its signature. See [Verifying a release](https://github.com/%s/blob/%s/README.md#verifying-a-release).\n\n' "$GITHUB_REPOSITORY" "$RELEASE_TAG"
                   printf '**Desktop app:** Windows (`.exe`), macOS (`.dmg`, Intel and Apple silicon) and Linux (`.AppImage`, `.deb`). The installers are not code-signed yet: Windows SmartScreen warns about an unknown publisher, and macOS opens the app only after you allow it under System Settings → Privacy & Security. Keeping the sign-in through the macOS Keychain is not verified yet. See [Desktop client](https://github.com/%s/blob/%s/docs/DESKTOP.md).\n' "$GITHUB_REPOSITORY" "$RELEASE_TAG"
                 } > "$notes"
+              fi
+              if [ "$ND_MACOS" = no-runner ]; then
+                printf '\n**macOS:** the disk images follow on this page, with their own signed checksums (`SHA256SUMS-macos`). GitHub had no Mac to build them when this version was released.\n' >> "$notes"
               fi
               gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
                 --title "$RELEASE_TAG" --notes-file "$notes" \
@@ -1185,7 +1226,8 @@ jobs:
   # Refresh the website alongside npm, without waiting for package publishing.
   refresh-site:
     needs: [promote-release]
-    if: needs.promote-release.outputs.move_latest == 'true'
+    # Named results: an implicit success() also asks the jobs behind promote-release, and `desktop` may have had no Mac.
+    if: ${{ !cancelled() && needs.promote-release.result == 'success' && needs.promote-release.outputs.move_latest == 'true' }}
     permissions:
       contents: read
     uses: ./.github/workflows/refresh-site.yml
@@ -1203,6 +1245,7 @@ jobs:
   # dist-tag so `latest` never moves backwards (same r573 rule as `:latest`).
   publish-npm:
     needs: [promote-release]
+    if: ${{ !cancelled() && needs.promote-release.result == 'success' }}
     permissions:
       contents: read
       id-token: write

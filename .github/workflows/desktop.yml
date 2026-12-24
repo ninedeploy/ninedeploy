@@ -15,6 +15,10 @@ on:
         description: The release tag to build (vX.Y.Z).
         required: true
         type: string
+      platforms:
+        description: The runners to build on, as a JSON list; empty builds on all three.
+        required: false
+        type: string
     # Only the signing material, passed by name: never `secrets: inherit`.
     secrets:
       WIN_CSC_LINK: { required: false }
@@ -50,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(inputs.platforms || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
