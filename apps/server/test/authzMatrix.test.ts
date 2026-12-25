@@ -1364,6 +1364,7 @@ export const MATRIX: Record<string, Rule> = {
   'DELETE /v1/users/:id': OP,
   'PATCH /v1/users/:id/operator': OP,
   'PATCH /v1/users/:id/password': OP,
+  'POST /v1/users/:id/2fa/reset': OP,
   'POST /v1/users/:id/reset-link': OP,
   'GET /v1/volumes': OP,
   'POST /v1/volumes/prune': OP,

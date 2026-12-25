@@ -1,6 +1,6 @@
 import type { NineDeployClient } from '../client.js';
 import { c, error, fmtTime, header, info, spinner, success, table } from '../lib/format.js';
-import { prompt } from '../prompts.js';
+import { prompt, promptHidden } from '../prompts.js';
 
 /** F537: canonical decimal ids only — the server's `parseId` rule (r260).
  *  Bare `Number()` turned `0x10`/`1e1`/`0b11` into 16/10/3 and `""` into 0,
@@ -542,16 +542,38 @@ export async function usersList(client: NineDeployClient): Promise<void> {
   });
 }
 
-/** `ninedeploy users reset-link <id|email>` — mint a one-time reset link. */
+/**
+ * Run a call that may need your own password, and with two-factor on a code:
+ * each is asked for only when the server says so, and never taken from argv.
+ */
+async function withProof<T>(call: (proof?: { password: string; code?: string; recoveryCode?: string }) => Promise<T>): Promise<T> {
+  const refusal = (err: unknown) => (err as { code?: string } | null)?.code;
+  try {
+    return await call();
+  } catch (err) {
+    if (refusal(err) !== 'reauth_required') throw err;
+  }
+  const password = await promptHidden('Your own password');
+  try {
+    return await call({ password });
+  } catch (err) {
+    if (refusal(err) !== 'totp_required') throw err;
+  }
+  const code = (await prompt('Two-factor code (or a recovery code)')).trim();
+  return call({ password, ...(/^\d{6}$/.test(code) ? { code } : { recoveryCode: code }) });
+}
+
+/** `ninedeploy reset-link <id|email>` — mint a one-time reset link. */
 export async function usersResetLink(client: NineDeployClient, who: string): Promise<void> {
   header('Password reset link');
   try {
-    const link = await spinner('Resolving user', async () => {
+    const target = await spinner('Resolving user', async () => {
       const users = await client.users.list();
-      const target = users.find((u) => String(u.id) === who || u.email === who);
-      if (!target) throw new Error(`No user matches "${who}"`);
-      return client.users.resetLink(target.id);
+      const found = users.find((u) => String(u.id) === who || u.email === who);
+      if (!found) throw new Error(`No user matches "${who}"`);
+      return found;
     });
+    const link = await withProof((proof) => (proof ? client.users.resetLink(target.id, proof) : client.users.resetLink(target.id)));
     success('One-time reset link (copy it now — shown once):');
     console.log(`  ${c.cyan(link.url)}`);
     info(`Expires ${new Date(link.expiresAt).toLocaleString()}`);

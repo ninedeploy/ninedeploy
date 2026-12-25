@@ -91,7 +91,8 @@ export const userCreate = z.object({
 });
 export type UserCreate = z.infer<typeof userCreate>;
 
-export const passwordReset = z.object({
+/** An operator sets someone's password. For another operator's it takes the caller's own proof as well. */
+export const passwordReset = stepUpWithCode.extend({
   newPassword: z.string().min(8).max(128),
 });
 export type PasswordReset = z.infer<typeof passwordReset>;
@@ -181,9 +182,10 @@ export type ScopeResource = (typeof KNOWN_SCOPE_RESOURCES)[number];
  * This is not a workspace role. It gates the operator-only routes and the
  * host-privilege boundary (PM2/compose deploys, lifecycle hooks, docker-socket
  * templates), so it can only be changed by an existing operator, and the last
- * one cannot revoke itself.
+ * one cannot revoke itself. Granting it needs that operator's own proof: the
+ * password, and with 2FA on a code. Revoking it does not.
  */
-export const operatorGrant = z.object({
+export const operatorGrant = stepUpWithCode.extend({
   isOperator: z.boolean(),
 });
 export type OperatorGrant = z.infer<typeof operatorGrant>;
@@ -234,6 +236,8 @@ export const publicUser = z.object({
    * the operator (or `transferTo`). Only `GET /v1/users` fills it.
    */
   ownedWorkspaces: z.array(z.object({ id: z.number().int(), name: z.string() })).optional(),
+  /** Whether the account has two-factor sign-in on. Only `GET /v1/users` fills it. */
+  totpEnabled: z.boolean().optional(),
   createdAt: z.string().datetime(),
 });
 export type PublicUser = z.infer<typeof publicUser>;

@@ -77,7 +77,7 @@ Rules:
 1. The **first** account on a fresh instance receives it (`/setup`, the first
    `/auth/register`, or the first SSO auto-enrolment).
 2. Everyone else must be granted it by an existing operator — Settings → Users →
-   *Make operator*, or `PATCH /v1/users/:id/operator`.
+   *Make operator*, or `PATCH /v1/users/:id/operator`; both ask for your own password, and a code with 2FA on.
 3. **Creating a workspace does not confer it.** Before 0.3.5 the flag was
    inferred from holding `owner`/`admin` in any workspace, and since any user
    can create a workspace they own, any user could self-promote to full instance

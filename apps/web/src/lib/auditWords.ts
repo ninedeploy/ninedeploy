@@ -64,6 +64,7 @@ const WORDS: Record<string, string> = {
   'auth.password_changed': msg('Changed their password'),
   'auth.2fa_enabled': msg('Turned two-factor sign-in on'),
   'auth.2fa_disabled': msg('Turned two-factor sign-in off'),
+  'user.2fa_reset': msg("Turned off someone's two-factor sign-in"),
   'user.create': msg('Added a user'),
   'user.delete': msg('Deleted a user'),
   'token.create': msg('Created an access token'),

@@ -19,6 +19,7 @@ import { generateSecret, otpauthUri } from '../lib/totp.js';
 import { confirmPendingTotp, consumeTotpCode, openPendingTotp, sealPendingTotp } from '../lib/totpReplay.js';
 import { clearRecoveryCodes, consumeRecoveryCode, issueRecoveryCodes, remainingRecoveryCodes } from '../lib/recoveryCodes.js';
 import { audit } from '../lib/audit.js';
+import { spendSecondProof, tryCode, turnOffSecondFactor } from '../lib/secondFactor.js';
 import { assertStepUp } from '../lib/stepUp.js';
 import { assertSetupToken, clearSetupTokenFile, requiredSetupToken } from '../lib/setupToken.js';
 import { seedFreshInstallAutoUrl } from '../lib/autoUrl.js';
@@ -395,36 +396,6 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     };
   });
 
-  /**
-   * Codes tried from a signed-in session: five wrong ones refuse the source for
-   * 15 minutes, or a stolen session and the password could try codes at the pace
-   * of the rate limit. The rules are those of sign-in, the count is its own:
-   * anyone can fill the sign-in one with wrong passwords, and would then keep the
-   * signed-in owner from managing two-factor.
-   */
-  const tryCode = async (user: User, ip: string, accepts: () => Promise<boolean>, refusal: [message: string, code: string]): Promise<void> => {
-    const key = `2fa:${user.id}`;
-    if (isLocked(key, ip)) throw new HttpError(429, 'second_factor_locked', 'Too many wrong codes. Try again in 15 minutes.');
-    if (!(await accepts())) {
-      if (recordFailure(key, ip)) void audit(app.db, user.id, 'auth.lockout', user.email);
-      throw badRequest(...refusal);
-    }
-    recordSuccess(key, ip);
-  };
-
-  /** Spend the second proof of a signed-in account with 2FA on: a code of its authenticator app, or a recovery code. */
-  async function spendSecondProof(user: User, ip: string, input: { code?: string; recoveryCode?: string }, meta: Record<string, unknown> = {}): Promise<void> {
-    const { code, recoveryCode } = input;
-    if (code) {
-      await tryCode(user, ip, () => consumeTotpCode(app.db, user, code), ['Invalid two-factor code', 'totp_invalid']);
-    } else if (recoveryCode) {
-      await tryCode(user, ip, () => consumeRecoveryCode(app.db, user.id, recoveryCode), ['Invalid recovery code', 'recovery_code_invalid']);
-      void audit(app.db, user.id, 'auth.recovery_code_used', user.email, { remaining: await remainingRecoveryCodes(app.db, user.id), ...meta });
-    } else {
-      throw badRequest('Enter a code from the authenticator app you use now, or a recovery code', 'totp_required');
-    }
-  }
-
   // ── Passkeys (WebAuthn) ──────────────────────────────────────────────────
   // Registration ceremony: options (challenge) → browser prompt → verify.
   app.post('/passkey/register/options', { onRequest: [app.authenticate, app.requireInteractive], config: { rateLimit: AUTH_LIMIT } }, async (req) => {
@@ -442,7 +413,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     // 2FA off takes. Asked here only: verify accepts nothing but the answer to
     // these options, and they are handed out after the proof. Last, so that a
     // ceremony that cannot start (no usable hostname) spends no code.
-    if (user.totpEnabled) await spendSecondProof(user, req.ip, input, { passkey: true });
+    if (user.totpEnabled) await spendSecondProof(app.db, user, req.ip, input, { passkey: true });
     return { options };
   });
 
@@ -619,7 +590,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     if (user.totpEnabled) {
       const input = twoFactorSetup.parse(req.body ?? {});
       if (!(await verifyPassword(user.passwordHash, input.password))) throw unauthorized('Invalid password');
-      await spendSecondProof(user, req.ip, input, { replacing: true });
+      await spendSecondProof(app.db, user, req.ip, input, { replacing: true });
     } else {
       await assertStepUp(app.db, req, user, stepUpWithCode.parse(req.body ?? {}).password);
     }
@@ -654,7 +625,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       // use means nothing here, and must not be told right from wrong.
       const pending = user.totpPendingSecretEncrypted;
       if (!pending || !openPendingTotp(pending)) throw badRequest('Start replacing the authenticator app again', 'two_factor_setup_expired');
-      await tryCode(user, req.ip, () => confirmPendingTotp(app.db, user, input.code), ['Invalid two-factor code', 'totp_invalid']);
+      await tryCode(app.db, user, req.ip, () => confirmPendingTotp(app.db, user, input.code), ['Invalid two-factor code', 'totp_invalid']);
     } else {
       if (!(await consumeTotpCode(app.db, user, input.code))) throw badRequest('Invalid two-factor code');
       const turnedOn = await app.db
@@ -688,7 +659,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     if (!user) throw unauthorized();
     if (!user.totpEnabled || !user.totpSecretEncrypted) throw badRequest('Turn two-factor authentication on first');
     await assertStepUp(app.db, req, user, input.password);
-    await spendSecondProof(user, req.ip, { code: input.code });
+    await spendSecondProof(app.db, user, req.ip, { code: input.code });
     const recoveryCodes = await issueRecoveryCodes(app.db, user.id);
     void audit(app.db, user.id, 'auth.recovery_codes_regenerated', user.email);
     return { recoveryCodes };
@@ -700,17 +671,10 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     if (!user) throw unauthorized();
     if (!(await verifyPassword(user.passwordHash, input.password))) throw unauthorized('Invalid password');
     const proven = user.totpEnabled && Boolean(user.totpSecretEncrypted);
-    if (proven) await spendSecondProof(user, req.ip, { code: input.code });
-    // Bump tokenVersion: every outstanding session is re-issued without 2FA claims pending.
-    const turnedOff = await app.db
-      .update(users)
-      .set({ totpEnabled: false, totpSecretEncrypted: null, totpPendingSecretEncrypted: null, tokenVersion: sql`${users.tokenVersion} + 1` })
-      // Without a code this must not end a 2FA that was turned on since the read.
-      .where(and(eq(users.id, user.id), proven ? undefined : eq(users.totpEnabled, user.totpEnabled)))
-      .returning({ id: users.id });
-    if (turnedOff.length === 0) throw conflict('Two-factor authentication was just turned on. Reload the page');
-    await revokeAllSessions(app.db, user.id);
-    await clearRecoveryCodes(app.db, user.id);
+    if (proven) await spendSecondProof(app.db, user, req.ip, { code: input.code });
+    // Without a code this must not end a 2FA that was turned on since the read.
+    const off = await turnOffSecondFactor(app.db, user.id, proven ? undefined : eq(users.totpEnabled, user.totpEnabled));
+    if (!off) throw conflict('Two-factor authentication was just turned on. Reload the page');
     void audit(app.db, user.id, 'auth.2fa_disabled', user.email);
     return { ok: true, totpEnabled: false };
   });

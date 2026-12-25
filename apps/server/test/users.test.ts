@@ -4,6 +4,7 @@ import { asUser, buildTestApp, createFakeDb, userRow } from './helpers.js';
 
 const cryptoMock = vi.hoisted(() => ({
   hashPassword: vi.fn(async () => 'new-hash'),
+  verifyPassword: vi.fn(async () => true),
   randomToken: vi.fn(() => 'r'.repeat(43)),
   sha256: vi.fn(() => 'tok-hash'),
 }));
@@ -161,7 +162,7 @@ describe('users routes', () => {
       method: 'PATCH',
       url: '/5/operator',
       headers: asUser(),
-      payload: { isOperator: true },
+      payload: { isOperator: true, password: 'x' },
     });
     expect(granted.statusCode).toBe(200);
     expect(granted.json()).toMatchObject({ ok: true, id: 5, isOperator: true });
@@ -209,7 +210,7 @@ describe('users routes', () => {
   });
 
   it('resets a user password as operator (hash + tokenVersion bump)', async () => {
-    const updated = userRow({ id: 7 });
+    const updated = userRow({ id: 7, isInstanceOperator: false });
     const app = await appWith({
       findFirst: { users: updated },
       update: { users: [updated] },
@@ -228,7 +229,7 @@ describe('users routes', () => {
     // The tokenVersion bump only kills JWTs; session rows and API tokens are
     // separate credentials a compromised account's attacker may hold.
     const { apiTokens, sessions } = await import('@ninedeploy/db');
-    const updated = userRow({ id: 7 });
+    const updated = userRow({ id: 7, isInstanceOperator: false });
     const db = createFakeDb({ findFirst: { users: updated }, update: { users: [updated] } } as never);
     const del = vi.spyOn(db, 'delete');
     const upd = vi.spyOn(db, 'update');
@@ -247,7 +248,7 @@ describe('users routes', () => {
 
   it('r444: an operator reset also bumps the studio-cookie epoch (studio sessions die too)', async () => {
     const insertedSettings: Array<Record<string, unknown>> = [];
-    const updated = userRow({ id: 7 });
+    const updated = userRow({ id: 7, isInstanceOperator: false });
     const db = createFakeDb({
       findFirst: { users: updated },
       update: { users: [updated] },
@@ -296,7 +297,7 @@ describe('users routes', () => {
   });
 
   it('mints a one-time reset link for an existing user', async () => {
-    const app = await appWith({ findFirst: { users: userRow({ id: 3 }) } });
+    const app = await appWith({ findFirst: { users: userRow({ id: 3, isInstanceOperator: false }) } });
     const res = await app.inject({ method: 'POST', url: '/3/reset-link', headers: asUser() });
     expect(res.statusCode).toBe(200);
     expect(res.json().url).toMatch(/\/reset-password\?token=/);

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, Link2 as LinkIcon, ShieldCheck, Trash2, UserPlus, Users as UsersIcon, Building2 } from 'lucide-react';
+import { KeyRound, Link2 as LinkIcon, ShieldCheck, ShieldOff, Trash2, UserPlus, Users as UsersIcon, Building2 } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
@@ -10,6 +10,7 @@ import { formatDateTime, useCopy } from '../lib/format.js';
 import { fill, useT } from '../lib/i18n.js';
 import { usePanelLayout } from '../lib/layout.js';
 import { PeopleList } from './users/PeopleList.js';
+import { ProofDialog } from './users/ProofDialog.js';
 
 /**
  * People view (post team-overhaul).
@@ -79,13 +80,14 @@ export function Users() {
   // ── Operator password reset ────────────────────────────────────────────
   const [resetFor, setResetFor] = useState<number | null>(null);
   const [resetPw, setResetPw] = useState('');
+  const passwordSet = () => {
+    setResetFor(null);
+    setResetPw('');
+    toast(t('Password reset — the user must sign in again'), 'success');
+  };
   const resetPassword = useMutation({
     mutationFn: ({ id, newPassword }: { id: number; newPassword: string }) => api.users.resetPassword(id, { newPassword }),
-    onSuccess: () => {
-      setResetFor(null);
-      setResetPw('');
-      toast(t('Password reset — the user must sign in again'), 'success');
-    },
+    onSuccess: passwordSet,
     onError: () => toast(t('Password reset failed'), 'error'),
   });
   const submitReset = () => {
@@ -94,7 +96,9 @@ export function Users() {
       return;
     }
     // The Save button only renders while a reset row is open, so resetFor is set.
-    resetPassword.mutate({ id: resetFor as number, newPassword: resetPw });
+    const person = list.data?.find((u) => u.id === resetFor);
+    if (person?.isOperator) setPendingPassword({ id: person.id, name: person.name || person.email });
+    else resetPassword.mutate({ id: resetFor as number, newPassword: resetPw });
   };
 
   // ── One-time reset link (works without an email channel) ──────────────
@@ -108,9 +112,8 @@ export function Users() {
   // operator-only routes and the host-privilege boundary (PM2/compose deploys,
   // lifecycle hooks, docker-socket templates). Creating a workspace used to
   // confer it implicitly; it is now granted explicitly, here.
-  const setOperator = useMutation({
-    mutationFn: ({ id, isOperator }: { id: number; isOperator: boolean }) =>
-      api.users.setOperator(id, isOperator),
+  const revokeOperator = useMutation({
+    mutationFn: (id: number) => api.users.setOperator(id, false),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['users'] });
     },
@@ -120,6 +123,14 @@ export function Users() {
   // exec, the Docker socket) — a single misclick on a member row used to
   // grant it, while deleting a user asks for a typed confirmation.
   const [pendingOperator, setPendingOperator] = useState<{ id: number; name: string; grant: boolean } | null>(null);
+  const [pendingTwoFactor, setPendingTwoFactor] = useState<{ id: number; name: string } | null>(null);
+  // Both need this operator's own proof: a stolen session alone must not make a
+  // second operator, or take someone's second factor away.
+  const [pendingLink, setPendingLink] = useState<{ id: number; name: string } | null>(null);
+  const [pendingPassword, setPendingPassword] = useState<{ id: number; name: string } | null>(null);
+  const isOperator = (id: number) => list.data?.some((u) => u.id === id && u.isOperator) === true;
+  const askLink = (u: { id: number; name: string | null; email: string }) => (isOperator(u.id) ? setPendingLink({ id: u.id, name: u.name || u.email }) : resetLink.mutate(u.id));
+  const hasCode = list.data?.find((u) => u.id === me?.id)?.totpEnabled;
 
   const resetLink = useMutation({
     mutationFn: (id: number) => api.users.resetLink(id),
@@ -175,17 +186,63 @@ export function Users() {
       />
 
       <ConfirmDialog
-        open={pendingOperator != null}
-        title={pendingOperator?.grant ? t('Grant instance-operator?') : t('Revoke instance-operator?')}
-        message={
-          pendingOperator?.grant
-            ? t('{name} gains FULL control of this server: host-privileged deploys (PM2, compose, lifecycle hooks), the exec terminal, volumes and the Docker socket — on every workspace and service.', { name: pendingOperator.name })
-            : t('{name} loses instance-operator access. Workspace-level roles are unaffected. Deploys that need host privilege will refuse for them afterwards.', { name: pendingOperator?.name ?? '' })
-        }
-        confirmLabel={pendingOperator?.grant ? t('Grant') : t('Revoke')}
-        onConfirm={() => pendingOperator && setOperator.mutate({ id: pendingOperator.id, isOperator: pendingOperator.grant })}
+        open={pendingOperator?.grant === false}
+        title={t('Revoke instance-operator?')}
+        message={t('{name} loses instance-operator access. Workspace-level roles are unaffected. Deploys that need host privilege will refuse for them afterwards.', { name: pendingOperator?.name ?? '' })}
+        confirmLabel={t('Revoke')}
+        onConfirm={() => pendingOperator && revokeOperator.mutate(pendingOperator.id)}
         onClose={() => setPendingOperator(null)}
       />
+
+      {pendingOperator?.grant && (
+        <ProofDialog
+          title={t('Grant instance-operator?')}
+          warning={t('{name} gains FULL control of this server: host-privileged deploys (PM2, compose, lifecycle hooks), the exec terminal, volumes and the Docker socket — on every workspace and service.', { name: pendingOperator.name })}
+          confirmLabel={t('Grant')}
+          hasCode={hasCode}
+          run={(proof) => api.users.setOperator(pendingOperator.id, true, proof)}
+          onDone={() => void qc.invalidateQueries({ queryKey: ['users'] })}
+          onClose={() => setPendingOperator(null)}
+        />
+      )}
+
+      {pendingLink && (
+        <ProofDialog
+          title={t('Make a reset link for {name}?', { name: pendingLink.name })}
+          warning={t('{name} is an operator. Whoever holds this link can set their password and sign in as them.', { name: pendingLink.name })}
+          confirmLabel={t('Make the link')}
+          hasCode={hasCode}
+          run={async (proof) => setRevealedLink(await api.users.resetLink(pendingLink.id, proof))}
+          onClose={() => setPendingLink(null)}
+        />
+      )}
+
+      {pendingPassword && (
+        <ProofDialog
+          title={t('Set a new password for {name}?', { name: pendingPassword.name })}
+          warning={t('{name} is an operator. They are signed out everywhere, and the new password signs in as them.', { name: pendingPassword.name })}
+          confirmLabel={t('Set password')}
+          hasCode={hasCode}
+          run={(proof) => api.users.resetPassword(pendingPassword.id, { newPassword: resetPw, ...proof })}
+          onDone={passwordSet}
+          onClose={() => setPendingPassword(null)}
+        />
+      )}
+
+      {pendingTwoFactor && (
+        <ProofDialog
+          title={t('Turn two-factor off for {name}?', { name: pendingTwoFactor.name })}
+          warning={t('Do this only when you are sure who is asking: from then on the password alone signs in. They are signed out everywhere, and their recovery codes stop working. Passkeys stay.')}
+          confirmLabel={t('Turn off')}
+          hasCode={hasCode}
+          run={(proof) => api.users.reset2fa(pendingTwoFactor.id, proof)}
+          onDone={() => {
+            void qc.invalidateQueries({ queryKey: ['users'] });
+            toast(t('Two-factor is off for {name}', { name: pendingTwoFactor.name }), 'success');
+          }}
+          onClose={() => setPendingTwoFactor(null)}
+        />
+      )}
     </>
   );
 
@@ -222,7 +279,8 @@ export function Users() {
             meId={me.id}
             reset={{ id: resetFor, value: resetPw, busy: resetPassword.isPending, open: (id) => { setResetFor(id); setResetPw(''); }, change: setResetPw, submit: submitReset }}
             onOperator={(u) => setPendingOperator({ id: u.id, name: u.name || u.email, grant: !u.isOperator })}
-            onLink={(u) => resetLink.mutate(u.id)}
+            onLink={askLink}
+            onTwoFactor={(u) => setPendingTwoFactor({ id: u.id, name: u.name || u.email })}
             onDelete={(u) => setPendingDelete({ id: u.id, email: u.email, ownedWorkspaces: u.ownedWorkspaces })}
           />
         )}
@@ -337,7 +395,7 @@ export function Users() {
                         <button
                           type="button"
                           onClick={() => setPendingOperator({ id: u.id, name: u.name || u.email, grant: !u.isOperator })}
-                          disabled={setOperator.isPending}
+                          disabled={revokeOperator.isPending}
                           className="ml-2 text-xs text-slate-500 underline-offset-2 transition hover:text-indigo-300 hover:underline"
                           title={
                             u.isOperator
@@ -387,7 +445,7 @@ export function Users() {
                                   <KeyRound size={14} />
                                 </button>
                                 <button type="button"
-                                  onClick={() => resetLink.mutate(u.id)}
+                                  onClick={() => askLink(u)}
                                   disabled={resetLink.isPending}
                                   className="text-slate-600 transition hover:text-indigo-300"
                                   title={t('Generate a one-time reset link (no email needed)')}
@@ -395,6 +453,15 @@ export function Users() {
                                   <LinkIcon size={14} />
                                 </button>
                               </>
+                            )}
+                            {u.totpEnabled && (
+                              <button type="button"
+                                onClick={() => setPendingTwoFactor({ id: u.id, name: u.name || u.email })}
+                                className="text-slate-600 transition hover:text-amber-400"
+                                title={t('Turn off two-factor')}
+                              >
+                                <ShieldOff size={14} />
+                              </button>
                             )}
                             <button type="button"
                               onClick={() => setPendingDelete({ id: u.id, email: u.email, ownedWorkspaces: u.ownedWorkspaces })}

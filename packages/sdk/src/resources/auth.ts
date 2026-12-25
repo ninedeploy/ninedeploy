@@ -16,6 +16,7 @@ import type {
   Register,
   Setup,
   Session,
+  StepUpWithCode,
   UserCreate,
   WorkspaceEntry,
   WorkspaceDetail,
@@ -228,10 +229,21 @@ export interface AuthApi {
      * or to `opts.transferTo` (an existing, active user id).
      */
     remove: (id: number, opts?: { transferTo?: number }) => Promise<void>;
-    /** Operator reset of another user's password (revokes their sessions). */
+    /**
+     * Operator reset of another user's password (revokes their sessions). When
+     * that user is an operator it needs the caller's own proof too: `password`,
+     * and with two-factor on `code` or `recoveryCode`.
+     */
     resetPassword: (id: number, input: PasswordReset) => Promise<{ ok: boolean }>;
-    /** Mint a one-time reset link for a user (returned exactly once). */
-    resetLink: (id: number) => Promise<{ url: string; expiresAt: string }>;
+    /** Mint a one-time reset link for a user (returned exactly once). For an operator it needs `proof`, as `resetPassword` does. */
+    resetLink: (id: number, proof?: StepUpWithCode) => Promise<{ url: string; expiresAt: string }>;
+    /**
+     * Operator-only: turn another user's two-factor sign-in off, for someone
+     * who lost both the authenticator app and the recovery codes. Their
+     * sessions end; the password and passkeys stay. Needs the caller's own
+     * proof, as `setOperator` does, and a session, not an API token.
+     */
+    reset2fa: (id: number, proof: StepUpWithCode) => Promise<{ ok: boolean }>;
     /**
      * Operator-only: grant or revoke the INSTANCE-operator flag.
      *
@@ -239,8 +251,12 @@ export interface AuthApi {
      * and the host-privilege boundary (PM2/compose deploys, lifecycle hooks,
      * docker-socket templates). Creating a workspace does NOT confer it. The
      * last remaining operator cannot be demoted.
+     *
+     * Granting it needs the caller's own `proof`: the password, and with
+     * two-factor on `code` or `recoveryCode` (403 `reauth_required`, 400
+     * `totp_required`). Revoking it does not.
      */
-    setOperator: (id: number, isOperator: boolean) => Promise<{ ok: boolean; id: number; isOperator: boolean }>;
+    setOperator: (id: number, isOperator: boolean, proof?: StepUpWithCode) => Promise<{ ok: boolean; id: number; isOperator: boolean }>;
   };
   scim: {
     /** SCIM 2.0 provisioning tokens (operator-managed). */
@@ -398,9 +414,10 @@ export function authApi(t: Transport): AuthApi {
       list: () => get<PublicUser[]>('/v1/users'),
       create: (input) => send<PublicUser>('POST', '/v1/users', input),
       resetPassword: (id, input) => send<{ ok: boolean }>('PATCH', `/v1/users/${id}/password`, input),
-      resetLink: (id) => send<{ url: string; expiresAt: string }>('POST', `/v1/users/${id}/reset-link`),
-      setOperator: (id, isOperator) =>
-        send<{ ok: boolean; id: number; isOperator: boolean }>('PATCH', `/v1/users/${id}/operator`, { isOperator }),
+      resetLink: (id, proof) => send<{ url: string; expiresAt: string }>('POST', `/v1/users/${id}/reset-link`, proof),
+      reset2fa: (id, proof) => send<{ ok: boolean }>('POST', `/v1/users/${id}/2fa/reset`, proof),
+      setOperator: (id, isOperator, proof) =>
+        send<{ ok: boolean; id: number; isOperator: boolean }>('PATCH', `/v1/users/${id}/operator`, { isOperator, ...proof }),
       remove: async (id, opts) => {
         // r540: owned workspaces go to the caller unless `transferTo` names another user.
         const q = opts?.transferTo != null ? `?transferTo=${encodeURIComponent(String(opts.transferTo))}` : '';

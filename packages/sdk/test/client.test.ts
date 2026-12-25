@@ -1093,6 +1093,8 @@ describe('createClient', () => {
       await client.users.resetLink(1);
       expect(last(calls).url).toBe('/v1/users/1/reset-link');
       expect(last(calls).init.method).toBe('POST');
+      await client.users.resetLink(1, { password: 'p' });
+      expect(JSON.parse(last(calls).init.body ?? '{}')).toEqual({ password: 'p' });
 
       // The INSTANCE-operator flag — distinct from a workspace role, and the
       // only way to gain operator rights now that creating a workspace no
@@ -1100,6 +1102,11 @@ describe('createClient', () => {
       await client.users.setOperator(1, true);
       expect(last(calls)).toMatchObject({ url: '/v1/users/1/operator', init: { method: 'PATCH' } });
       expect(JSON.parse(last(calls).init.body ?? '{}')).toEqual({ isOperator: true });
+      await client.users.setOperator(1, true, { password: 'p', code: '123456' });
+      expect(JSON.parse(last(calls).init.body ?? '{}')).toEqual({ isOperator: true, password: 'p', code: '123456' });
+      await client.users.reset2fa(2, { password: 'p', recoveryCode: 'r' });
+      expect(last(calls)).toMatchObject({ url: '/v1/users/2/2fa/reset', init: { method: 'POST' } });
+      expect(JSON.parse(last(calls).init.body ?? '{}')).toEqual({ password: 'p', recoveryCode: 'r' });
       await client.users.setOperator(1, false);
       expect(JSON.parse(last(calls).init.body ?? '{}')).toEqual({ isOperator: false });
 

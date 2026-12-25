@@ -8,8 +8,8 @@ import {
   usersList, usersResetLink, volumesList, volumesRemove,
 } from '../src/commands/manage.js';
 
-const h = vi.hoisted(() => ({ prompt: vi.fn() }));
-vi.mock('../src/prompts.js', () => ({ prompt: h.prompt }));
+const h = vi.hoisted(() => ({ prompt: vi.fn(), promptHidden: vi.fn() }));
+vi.mock('../src/prompts.js', () => ({ prompt: h.prompt, promptHidden: h.promptHidden }));
 
 const sys = vi.hoisted(() => ({
   writeFileSync: vi.fn(),
@@ -1121,6 +1121,30 @@ describe('usersResetLink', () => {
     expect(client.users.resetLink).toHaveBeenCalledWith(1);
     text = logSpy.mock.calls.map((c) => c[0]).join('\n');
     expect(text).toContain('reset-password?token=abc');
+  });
+
+  it('asks for your password and code only when the server wants them', async () => {
+    const refuse = (code: string) => Object.assign(new Error(code), { code });
+    const resetLink = vi.fn()
+      .mockRejectedValueOnce(refuse('reauth_required')).mockRejectedValueOnce(refuse('totp_required'))
+      .mockResolvedValueOnce({ url: 'http://srv.test/reset-password?token=abc', expiresAt: '2026-08-15T12:30:00Z' });
+    h.promptHidden.mockResolvedValue('mine');
+    h.prompt.mockResolvedValue(' 123456 ');
+    await usersResetLink({ users: { list: vi.fn().mockResolvedValue(users), resetLink } } as never, '1');
+    expect(resetLink.mock.calls).toEqual([[1], [1, { password: 'mine' }], [1, { password: 'mine', code: '123456' }]]);
+    expect(logSpy.mock.calls.map((c) => c[0]).join('\n')).toContain('token=abc');
+
+    resetLink.mockReset().mockRejectedValueOnce(refuse('reauth_required')).mockRejectedValueOnce(refuse('totp_required')).mockRejectedValueOnce(refuse('recovery_code_invalid'));
+    h.prompt.mockResolvedValue('abcd-efgh');
+    await usersResetLink({ users: { list: vi.fn().mockResolvedValue(users), resetLink } } as never, '1');
+    expect(resetLink).toHaveBeenLastCalledWith(1, { password: 'mine', recoveryCode: 'abcd-efgh' });
+    expect(errorSpy).toHaveBeenCalled();
+
+    errorSpy.mockClear();
+    resetLink.mockReset().mockRejectedValueOnce(refuse('reauth_required')).mockRejectedValueOnce(refuse('invalid_password'));
+    await usersResetLink({ users: { list: vi.fn().mockResolvedValue(users), resetLink } } as never, '1');
+    expect(resetLink).toHaveBeenCalledTimes(2);
+    expect(errorSpy).toHaveBeenCalled();
   });
 
   it('errors when no user matches', async () => {

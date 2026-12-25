@@ -214,7 +214,8 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
         heading: 'What operators can do here',
         bullets: [
           'See every account, how many workspaces it is in, and whether it is an operator.',
-          'Set a new password, which signs the person out everywhere, or generate a one-time reset link to send them yourself.',
+          'Set a new password, which signs the person out everywhere, or generate a one-time reset link to send them yourself. For another operator it needs your own password first.',
+          'Turn off two-factor for someone who lost both the authenticator app and the recovery codes. Be sure who is asking. It needs your own password, and your code when you use two-factor.',
           'Delete an account. Its sessions, API tokens and workspace memberships go with it; workspaces it owns pass to you.',
           'Create an account with Add user. It starts in no workspace: invite the person from the Workspaces page.',
         ],
@@ -222,9 +223,9 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'How permissions actually work',
         body: [
-          'There are two levels. An operator has full control of the whole panel and its servers; Make operator and Revoke change that. Everyone else can only do what their role in a workspace allows: owner, admin, member or viewer.',
+          'There are two levels. An operator has full control of the whole panel and its servers; Make operator gives it, after asking for your password, and it is taken back in the same place. Everyone else can only do what their role in a workspace allows: owner, admin, member or viewer.',
         ],
-        tip: 'Need to lock someone out quickly? If they are an operator, press Revoke first. Then remove them from their workspaces. Deleting the account does it all at once.',
+        tip: 'Need to lock someone out quickly? If they are an operator, take that back first. Then remove them from their workspaces. Deleting the account does it all at once.',
       },
     ],
     related: [

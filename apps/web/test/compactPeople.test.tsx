@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { About } from '../src/routes/About.js';
 import { Users } from '../src/routes/Users.js';
@@ -62,8 +62,10 @@ describe('the compact list of people', () => {
   it('asks before it makes an operator, takes it back or deletes', async () => {
     await pick('Elif', 'Make operator');
     expect(api.users.setOperator).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Your password'), { target: { value: 'mine' } });
     fireEvent.click(screen.getByRole('button', { name: 'Grant' }));
-    await waitFor(() => expect(api.users.setOperator).toHaveBeenCalledWith(2, true));
+    await waitFor(() => expect(api.users.setOperator).toHaveBeenCalledWith(2, true, { password: 'mine' }));
+    await waitFor(() => expect(screen.queryByLabelText('Your password')).toBeNull());
     await pick('Co', 'Revoke operator access');
     fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
     await waitFor(() => expect(api.users.setOperator).toHaveBeenCalledWith(4, false));
@@ -71,6 +73,54 @@ describe('the compact list of people', () => {
     expect(api.users.remove).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(api.users.remove).toHaveBeenCalledWith(3));
+  });
+
+  it('turns two-factor off for who has it on, with the password and the code the server asks for', async () => {
+    mockOf(api.users.list).mockResolvedValue([person(1, 'admin@example.com', 'Admin', true, 0), { ...person(2, 'elif@example.com', 'Elif', false, 1), totpEnabled: true }] as never);
+    cleanup();
+    renderWithProviders(<Users />);
+    expect(within(await row('Elif')).getByText('Two-factor on')).toBeInTheDocument();
+    await pick('Elif', 'Turn off two-factor');
+    expect(screen.getByText(/sure who is asking/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Your password'), { target: { value: 'mine' } });
+    // This page does not know yet that the operator turned two-factor on elsewhere.
+    mockOf(api.users.reset2fa).mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'totp_required' }) as never);
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off' }));
+    fireEvent.change(await screen.findByLabelText('Code from your authenticator app'), { target: { value: '12345' } });
+    expect(screen.getByRole('button', { name: 'Turn off' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Code from your authenticator app'), { target: { value: '123456' } });
+    mockOf(api.users.reset2fa).mockResolvedValue({ ok: true } as never);
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off' }));
+    await waitFor(() => expect(api.users.reset2fa).toHaveBeenLastCalledWith(2, { password: 'mine', code: '123456' }));
+    await waitFor(() => expect(screen.queryByLabelText('Your password')).toBeNull());
+  });
+
+  it('offers that for nobody who has it off', async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for Elif' }));
+    expect(screen.queryByRole('button', { name: 'Turn off two-factor' })).toBeNull();
+  });
+
+  it('asks for the own password before it touches the password of another operator', async () => {
+    const prove = (button: string) => {
+      fireEvent.change(screen.getByLabelText('Your password'), { target: { value: 'mine' } });
+      fireEvent.click(screen.getByRole('button', { name: button }));
+    };
+    mockOf(api.users.resetLink).mockResolvedValue({ url: 'https://panel.test/reset/op', expiresAt: '2026-03-01T00:00:00Z' } as never);
+    await pick('Co', 'Get a one-time reset link');
+    expect(api.users.resetLink).not.toHaveBeenCalled();
+    prove('Make the link');
+    expect(await screen.findByText('https://panel.test/reset/op')).toBeInTheDocument();
+    expect(api.users.resetLink).toHaveBeenCalledWith(4, { password: 'mine' });
+    await waitFor(() => expect(screen.queryByLabelText('Your password')).toBeNull());
+
+    mockOf(api.users.resetPassword).mockResolvedValue({ ok: true } as never);
+    await pick('Co', 'Set a new password');
+    fireEvent.change(screen.getByLabelText('New password for Co'), { target: { value: NEW_PASSWORD } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(api.users.resetPassword).not.toHaveBeenCalled();
+    prove('Set password');
+    await waitFor(() => expect(api.users.resetPassword).toHaveBeenCalledWith(4, { newPassword: NEW_PASSWORD, password: 'mine' }));
+    await waitFor(() => expect(screen.queryByLabelText('New password for Co')).toBeNull());
   });
 
   it('shows a one-time reset link', async () => {

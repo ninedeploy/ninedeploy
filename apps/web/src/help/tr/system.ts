@@ -214,7 +214,8 @@ export const SYSTEM_TOPICS_TR: Record<string, HelpTopic> = {
         heading: 'Operatörler burada ne yapabilir?',
         bullets: [
           'Tüm hesapları, kaç çalışma alanında olduklarını ve operatör olup olmadıklarını görebilir.',
-          'Yeni bir parola belirleyebilir (kişinin her yerdeki oturumu kapanır) ya da kişiye kendisinin göndereceği tek kullanımlık bir sıfırlama bağlantısı oluşturabilir.',
+          'Yeni bir parola belirleyebilir (kişinin her yerdeki oturumu kapanır) ya da kişiye kendisinin göndereceği tek kullanımlık bir sıfırlama bağlantısı oluşturabilir. Kişi operatörse önce kendi parolanız istenir.',
+          'Hem doğrulama uygulamasını hem kurtarma kodlarını kaybeden biri için iki adımlı doğrulamayı kapatabilir. İsteyenin gerçekten o kişi olduğundan emin olun. Bunun için kendi parolanız, iki adımlı doğrulama kullanıyorsanız kendi kodunuz da istenir.',
           "Bir hesabı silebilir. Oturumları, API token'ları ve çalışma alanı üyelikleri de silinir; sahibi olduğu çalışma alanları silen operatöre geçer.",
           '“Kullanıcı ekle” ile hesap oluşturabilir. Yeni hesap hiçbir çalışma alanında değildir: kişiyi Çalışma alanları sayfasından davet etmesi gerekir.',
         ],
@@ -222,9 +223,9 @@ export const SYSTEM_TOPICS_TR: Record<string, HelpTopic> = {
       {
         heading: 'Yetkiler gerçekte nasıl işler?',
         body: [
-          'İki düzey vardır. Operatör, panelin ve sunucuların tamamını yönetir; bunu “Operatör yap” ve “İptal et” düğmeleri değiştirir. Diğer herkes yalnızca çalışma alanındaki rolünün izin verdiğini yapabilir: owner (sahip), admin (yönetici), member (üye) ya da viewer (izleyici).',
+          'İki düzey vardır. Operatör, panelin ve sunucuların tamamını yönetir; bu yetki “Operatör yap” ile, parolanız sorularak verilir ve aynı yerden geri alınır. Diğer herkes yalnızca çalışma alanındaki rolünün izin verdiğini yapabilir: owner (sahip), admin (yönetici), member (üye) ya da viewer (izleyici).',
         ],
-        tip: 'Birinin erişimini hemen kesmeniz mi gerekiyor? Operatörse önce “İptal et” düğmesine basın, sonra onu çalışma alanlarından çıkarın. Hesabı silmek hepsini tek seferde yapar.',
+        tip: 'Birinin erişimini hemen kesmeniz mi gerekiyor? Operatörse önce bu yetkisini geri alın, sonra onu çalışma alanlarından çıkarın. Hesabı silmek hepsini tek seferde yapar.',
       },
     ],
     related: [

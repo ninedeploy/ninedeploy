@@ -33,9 +33,9 @@ export function ActionMenu({ label, groups, quiet = false }: { label: string; gr
                   type="button"
                   disabled={disabled}
                   onClick={() => { close(); run!(); }}
-                  className={cn('flex h-10 w-full items-center gap-3 rounded-lg px-3 text-left text-sm transition-colors hover:bg-raised disabled:pointer-events-none disabled:opacity-45', danger ? 'text-bad' : 'text-dim hover:text-ink')}
+                  className={cn('flex min-h-10 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm leading-snug transition-colors hover:bg-raised disabled:pointer-events-none disabled:opacity-45', danger ? 'text-bad' : 'text-dim hover:text-ink')}
                 >
-                  <Icon size={16} aria-hidden="true" /> {name}
+                  <Icon size={16} aria-hidden="true" className="shrink-0" /> {name}
                 </button>
               ))}
             </div>

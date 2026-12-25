@@ -322,3 +322,20 @@ The deploy log prints the path it picked: `📁 Auto-detected Dockerfile at apps
 - **Bare metal:** loopback is always allowed, so you can open an SSH tunnel and sign in through it: `ssh -L 3000:127.0.0.1:3000 you@panel-host`, then go to `http://localhost:3000`. Alternatively, add `NINEDEPLOY_PANEL_ACCESS=off` to the panel's `.env` and run `sudo systemctl restart ninedeploy`.
 - **Docker:** add `NINEDEPLOY_PANEL_ACCESS=off` to `/opt/ninedeploy-docker/.env`, then run `docker compose up -d` there. Check that `docker-compose.yml` passes the variable: it should list `NINEDEPLOY_PANEL_ACCESS: ${NINEDEPLOY_PANEL_ACCESS:-on}` under `environment`. A compose file from a release older than this feature does not; add that line, or re-run the installer, which writes the current file. In Docker mode, a browser on the host reaches the panel through the Docker bridge, not loopback.
 - Sign in, fix the list, then remove the variable and restart once more so the list applies again.
+
+---
+
+## 🔑 15. Locked Out by Two-Factor Sign-In
+
+**Symptoms**:
+- The authenticator app is lost, and so are the recovery codes.
+
+**Resolution**:
+- **Another operator can sign in:** **Users**, the menu of the person, **Turn off two-factor**.
+- **Nobody else can:** run this on the panel's server. It turns two-factor off for that one account and ends its sessions. The panel keeps running.
+  ```bash
+  docker exec ninedeploy node apps/server/dist/resetTwoFactor.js you@example.com      # Docker install
+  cd /opt/ninedeploy && sudo node apps/server/dist/resetTwoFactor.js you@example.com  # bare metal, in the folder of the panel
+  ```
+- Sign in with the password, then turn two-factor on again in **Settings → Account** and keep the new recovery codes.
+- After several wrong codes the sign-in stays locked for up to 15 minutes, also after the reset. Wait, or restart the panel.

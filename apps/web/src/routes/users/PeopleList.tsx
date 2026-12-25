@@ -1,4 +1,4 @@
-import { KeyRound, Link2, ShieldCheck, ShieldOff, Trash2 } from 'lucide-react';
+import { KeyRound, Link2, ShieldCheck, ShieldOff, Smartphone, Trash2 } from 'lucide-react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router';
 import type { api } from '../../lib/api.js';
@@ -9,13 +9,14 @@ import { useT } from '../../lib/i18n.js';
 export type Person = Awaited<ReturnType<typeof api.users.list>>[number];
 
 /** The accounts of this panel in the Compact layout: who it is and what they can reach in sight, what can be done to them in a menu. */
-export function PeopleList({ people, meId, reset, onOperator, onLink, onDelete }: {
+export function PeopleList({ people, meId, reset, onOperator, onLink, onTwoFactor, onDelete }: {
   people: Person[];
   meId: number;
   /** The one open "new password" form, and its value. */
   reset: { id: number | null; value: string; busy: boolean; open: (id: number | null) => void; change: (value: string) => void; submit: () => void };
   onOperator: (person: Person) => void;
   onLink: (person: Person) => void;
+  onTwoFactor: (person: Person) => void;
   onDelete: (person: Person) => void;
 }) {
   const t = useT();
@@ -36,6 +37,7 @@ export function PeopleList({ people, meId, reset, onOperator, onLink, onDelete }
                 {person.isOperator && (
                   <span className="inline-flex items-center gap-1.5 font-medium text-ink"><ShieldCheck size={14} aria-hidden="true" /> {t('Operator')}</span>
                 )}
+                {person.totpEnabled && <span>{t('Two-factor on')}</span>}
                 {person.workspaceCount > 0
                   ? <span>{person.workspaceCount === 1 ? t('{n} workspace', { n: 1 }) : t('{n} workspaces', { n: person.workspaceCount })}</span>
                   // An operator reaches everything; anyone else can do nothing yet.
@@ -50,6 +52,8 @@ export function PeopleList({ people, meId, reset, onOperator, onLink, onDelete }
                   [
                     { icon: KeyRound, label: t('Set a new password'), run: () => reset.open(person.id) },
                     { icon: Link2, label: t('Get a one-time reset link'), run: () => onLink(person) },
+                    // For someone who lost the app and the recovery codes.
+                    { icon: Smartphone, label: t('Turn off two-factor'), run: person.totpEnabled ? () => onTwoFactor(person) : undefined },
                   ],
                   [person.isOperator
                     ? { icon: ShieldOff, label: t('Revoke operator access'), run: () => onOperator(person) }

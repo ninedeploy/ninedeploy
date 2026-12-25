@@ -1,10 +1,11 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { audit } from '../lib/audit.js';
 import { type DB, users, workspaceMembers, workspaces } from '@ninedeploy/db';
+import { assertPresent, turnOffSecondFactor } from '../lib/secondFactor.js';
 import { revokeAllSessions, revokeApiTokens } from '../lib/sessions.js';
-import type { FastifyPluginAsync } from 'fastify';
-import { operatorGrant, passwordReset, userCreate } from '@ninedeploy/schemas';
-import { badRequest, forbidden, notFound, parseId } from '../lib/errors.js';
+import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
+import { operatorGrant, passwordReset, stepUpWithCode, userCreate } from '@ninedeploy/schemas';
+import { badRequest, conflict, forbidden, notFound, parseId, unauthorized } from '../lib/errors.js';
 import { hashPassword } from '../lib/crypto.js';
 import { setSettingString } from '../lib/settings.js';
 import { STUDIO_EPOCH_KEY } from './studioProxy.js';
@@ -72,8 +73,12 @@ interface UserListEntry {
   isOperator: boolean;
   workspaceCount: number;
   ownedWorkspaces: Array<{ id: number; name: string }>;
+  totpEnabled: boolean;
   createdAt: string;
 }
+
+/** The password and codes of the acting operator are checked here, so guessing them is slowed as at sign-in. */
+const PROOF_LIMIT = { max: 20, timeWindow: '1 minute' };
 
 /** User management (operator only). Mounted under /users. */
 export const userRoutes: FastifyPluginAsync = async (app) => {
@@ -88,6 +93,13 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
       throw forbidden('Operator access required');
     }
   });
+
+  /** The account of the operator who asks. */
+  const actor = async (req: FastifyRequest) => {
+    const user = await app.db.query.users.findFirst({ where: eq(users.id, req.user!.id) });
+    if (!user) throw unauthorized();
+    return user;
+  };
 
   app.get('/', async () => {
     // List every user together with their workspace-count and operator flag.
@@ -130,6 +142,7 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
         // r540: what a delete would hand over — the People view names these
         // in its delete confirmation.
         ownedWorkspaces: owned.get(u.id) ?? [],
+        totpEnabled: u.totpEnabled === true,
         createdAt: u.createdAt instanceof Date ? u.createdAt.toISOString() : new Date(u.createdAt as unknown as number).toISOString(),
       };
     });
@@ -169,9 +182,9 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
   // `PATCH /v1/workspaces/:id/members/:memberId`. The endpoint below is a
   // different thing: the INSTANCE-operator flag, which is what actually gates
   // host-privileged deploys, user management and system import/export.
-  app.patch('/:id/operator', async (req) => {
+  app.patch('/:id/operator', { config: { rateLimit: PROOF_LIMIT } }, async (req) => {
     const id = parseId((req.params as { id: string }).id);
-    const { isOperator } = operatorGrant.parse(req.body);
+    const { isOperator, ...proof } = operatorGrant.parse(req.body);
     const target = await app.db.query.users.findFirst({ where: eq(users.id, id) });
     if (!target) throw notFound('User not found');
 
@@ -179,6 +192,16 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
     // the flag back. Self-demotion is the realistic way to hit this.
     if (!isOperator && (await operatorCount(app.db)) <= 1 && target.isInstanceOperator) {
       throw badRequest('Cannot remove the last instance operator');
+    }
+
+    // A new operator outlives the session that made them, and can turn off
+    // anyone's 2FA: a stolen session alone must not be enough. Taking the flag
+    // away gives nobody anything.
+    if (isOperator) {
+      // Nothing is written for someone who has the flag already. An operator who
+      // is being removed could otherwise put their own back, without the proof.
+      if (target.isInstanceOperator) return { ok: true, id, isOperator };
+      await assertPresent(app.db, req, await actor(req), proof, { operatorGrant: id });
     }
 
     await app.db.update(users).set({ isInstanceOperator: isOperator }).where(eq(users.id, id));
@@ -244,10 +267,15 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
   // Operator-initiated password reset: sets a new password and bumps
   // tokenVersion so the target user's sessions (including stolen ones) are
   // all revoked.
-  app.patch('/:id/password', async (req) => {
+  // An operator's password is a way to be them, and to pass the proof above in
+  // their name, so it takes that proof itself (also the caller's own).
+  app.patch('/:id/password', { config: { rateLimit: PROOF_LIMIT } }, async (req) => {
     const id = parseId((req.params as { id: string }).id);
-    const input = passwordReset.parse(req.body);
-    const passwordHash = await hashPassword(input.newPassword);
+    const { newPassword, ...proof } = passwordReset.parse(req.body);
+    const target = await app.db.query.users.findFirst({ where: eq(users.id, id) });
+    if (!target) throw notFound('User not found');
+    if (target.isInstanceOperator) await assertPresent(app.db, req, await actor(req), proof, { passwordOf: id });
+    const passwordHash = await hashPassword(newPassword);
     const [updated] = await app.db
       .update(users)
       .set({ passwordHash, tokenVersion: sql`${users.tokenVersion} + 1` })
@@ -269,14 +297,33 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
     return { ok: true };
   });
 
+  // For someone who lost the authenticator app and the recovery codes. Never for
+  // the operator's own account: /auth/2fa/disable asks for a code there, and an
+  // operator nobody else can help uses resetTwoFactor.ts on the server.
+  app.post('/:id/2fa/reset', { preHandler: [app.requireInteractive], config: { rateLimit: PROOF_LIMIT } }, async (req) => {
+    const id = parseId((req.params as { id: string }).id);
+    const proof = stepUpWithCode.parse(req.body ?? {});
+    if (id === req.user!.id) throw badRequest('Turn off your own two-factor sign-in in Settings → Account', 'own_account');
+    const target = await app.db.query.users.findFirst({ where: eq(users.id, id) });
+    if (!target) throw notFound('User not found');
+    if (!target.totpEnabled) throw badRequest('Two-factor sign-in is already off for this user', 'two_factor_off');
+    await assertPresent(app.db, req, await actor(req), proof, { resetOf: id });
+    // Only the app that was read: they may have set up a new one meanwhile.
+    const off = await turnOffSecondFactor(app.db, id, sql`${users.totpSecretEncrypted} IS ${target.totpSecretEncrypted}`);
+    if (!off) throw conflict('This account has just changed. Reload the page and look again');
+    void audit(app.db, req.user!.id, 'user.2fa_reset', target.email, undefined, { ip: req.ip, userAgent: req.headers['user-agent'] });
+    return { ok: true };
+  });
+
   // Operator-issued one-time reset link: mints a 30-minute single-use token
   // and returns the raw link exactly once (webhook-secret pattern). For
   // instances without an email channel the operator hands the link to the
   // user directly.
-  app.post('/:id/reset-link', async (req) => {
+  app.post('/:id/reset-link', { config: { rateLimit: PROOF_LIMIT } }, async (req) => {
     const id = parseId((req.params as { id: string }).id);
     const target = await app.db.query.users.findFirst({ where: eq(users.id, id) });
     if (!target) throw notFound('User not found');
+    if (target.isInstanceOperator) await assertPresent(app.db, req, await actor(req), stepUpWithCode.parse(req.body ?? {}), { passwordOf: id });
     const { token, expiresAt } = await issueResetToken(app.db, target, `admin:${req.user!.id}`);
     void audit(app.db, req.user!.id, 'user.reset_link', target.email);
     return {

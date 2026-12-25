@@ -158,8 +158,10 @@ describe('Users', () => {
     mockOf(api.users.setOperator).mockResolvedValue({ ok: true, id: 2, isOperator: true } as never);
     renderWithProviders(<Users />);
     fireEvent.click(await screen.findByTitle('Grant instance-operator access (full control of this server)'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Grant' }));
-    await waitFor(() => expect(api.users.setOperator).toHaveBeenCalledWith(2, true));
+    fireEvent.change(await screen.findByLabelText('Your password'), { target: { value: 'mine' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Grant' }));
+    await waitFor(() => expect(api.users.setOperator).toHaveBeenCalledWith(2, true, { password: 'mine' }));
+    await waitFor(() => expect(screen.queryByLabelText('Your password')).toBeNull());
   });
 
   it('revokes the flag from another operator (after confirming)', async () => {
@@ -177,15 +179,13 @@ describe('Users', () => {
     await waitFor(() => expect(api.users.setOperator).toHaveBeenCalledWith(3, false));
   });
 
-  it('toasts when an operator grant is refused', async () => {
+  it('says so in the dialog when an operator grant is refused', async () => {
     mockOf(api.users.list).mockResolvedValue(users as never);
-    mockOf(api.users.setOperator).mockRejectedValue(new Error('Cannot remove the last instance operator') as never);
+    mockOf(api.users.setOperator).mockRejectedValue(Object.assign(new Error('Invalid password'), { code: 'invalid_password' }) as never);
     renderWithProviders(<Users />);
     fireEvent.click(await screen.findByTitle('Grant instance-operator access (full control of this server)'));
     fireEvent.click(await screen.findByRole('button', { name: 'Grant' }));
-    await waitFor(() =>
-      expect(toastSpy.toast).toHaveBeenCalledWith('Cannot remove the last instance operator', 'error'),
-    );
+    expect(await screen.findByText('That password is wrong.')).toBeInTheDocument();
   });
 
   it('does not delete when the dialog is cancelled', async () => {
