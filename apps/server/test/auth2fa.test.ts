@@ -100,7 +100,7 @@ describe('auth two-factor routes', () => {
     expect(cryptoMocks.encrypt).toHaveBeenCalledWith('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ');
   });
 
-  it('regenerating with 2FA enabled requires the account password', async () => {
+  it('regenerating with 2FA enabled requires the account password and a code', async () => {
     const app = await buildTestApp({
       db: createFakeDb({ findFirst: { users: twoFactorUser({ totpEnabled: true }) }, update: { users: [userRow({ id: 1 })] } }),
     });
@@ -111,10 +111,13 @@ describe('auth two-factor routes', () => {
     expect(bare.statusCode).toBe(400);
     // Wrong password → 401.
     cryptoMocks.verifyPassword.mockResolvedValueOnce(false);
-    const wrong = await app.inject({ method: 'POST', url: '/2fa/setup', headers: asUser(), payload: { password: 'nope' } });
+    const wrong = await app.inject({ method: 'POST', url: '/2fa/setup', headers: asUser(), payload: { password: 'nope', code: '123456' } });
     expect(wrong.statusCode).toBe(401);
-    // Correct password → a fresh pending secret.
-    const ok = await app.inject({ method: 'POST', url: '/2fa/setup', headers: asUser(), payload: { password: GOOD } });
+    // Correct password, no code → asked for one.
+    const noCode = await app.inject({ method: 'POST', url: '/2fa/setup', headers: asUser(), payload: { password: GOOD } });
+    expect([noCode.statusCode, noCode.json().error.code]).toEqual([400, 'totp_required']);
+    // Both → a fresh pending secret.
+    const ok = await app.inject({ method: 'POST', url: '/2fa/setup', headers: asUser(), payload: { password: GOOD, code: '123456' } });
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toMatchObject({ secret: expect.any(String), replacing: true });
   });

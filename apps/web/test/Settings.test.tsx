@@ -86,6 +86,8 @@ const tabsOf = (container: HTMLElement) =>
 describe('Settings', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // Clearing keeps the answers of the test before: start each one with 2FA off.
+    mockOf(api.auth.twoFactor.recoveryCodes.status).mockResolvedValue({ totpEnabled: false, remaining: 0 } as never);
     authState.user = { id: 1, isOperator: true };
     toastSpy.toast.mockClear();
     vi.stubGlobal('fetch', vi.fn());
@@ -1136,10 +1138,12 @@ describe('Settings', () => {
     fireEvent.change(codeInput, { target: { value: '123' } });
     fireEvent.submit(codeInput.closest('form')!);
     expect(api.auth.twoFactor.enable).not.toHaveBeenCalled();
+  });
 
-    // Disable with an empty password: no call.
-    fireEvent.click(screen.getByText('Cancel setup')); // close the setup panel first
-    fireEvent.click(screen.getByRole('button', { name: 'Disable 2FA' }));
+  it('does not turn 2FA off with an empty password', async () => {
+    mockOf(api.auth.twoFactor.recoveryCodes.status).mockResolvedValue({ totpEnabled: true, remaining: 7 } as never);
+    renderWithProviders(<Settings />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Disable 2FA' }));
     const pwInput = await screen.findByPlaceholderText('Password');
     fireEvent.change(screen.getByPlaceholderText('6-digit code'), { target: { value: '123456' } });
     fireEvent.submit(pwInput.closest('form')!);
@@ -1285,7 +1289,13 @@ describe('Settings', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Replace the authenticator app' }));
       expect(screen.getByText(/keep working until you confirm a code from the new app/)).toBeInTheDocument();
       fireEvent.change(await screen.findByPlaceholderText('Password'), { target: { value: PW } });
+      // A code of the app in use is asked for too: letters are dropped, and six digits are needed.
+      const proof = screen.getByLabelText('Code from the app you use now');
+      fireEvent.change(proof, { target: { value: '12a34' } });
+      expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+      fireEvent.change(proof, { target: { value: '123456' } });
       fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+      await waitFor(() => expect(api.auth.twoFactor.setup).toHaveBeenLastCalledWith({ password: PW, code: '123456' }));
     };
     expect(replace).toBeEnabled();
     mockOf(api.auth.twoFactor.recoveryCodes.status).mockResolvedValue({ totpEnabled: true, remaining: 7 } as never);
@@ -1300,6 +1310,42 @@ describe('Settings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel setup' }));
     expect(await screen.findByRole('button', { name: 'Set up 2FA' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Disable 2FA' })).not.toBeInTheDocument();
+  });
+
+  it('a recovery code can start the replacement, and each refusal says what is wrong', async () => {
+    mockOf(api.auth.twoFactor.recoveryCodes.status).mockResolvedValue({ totpEnabled: true, remaining: 7 } as never);
+    renderWithProviders(<Settings />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace the authenticator app' }));
+    fireEvent.change(await screen.findByPlaceholderText('Password'), { target: { value: PW } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lost your authenticator? Use a recovery code' }));
+    expect(screen.getByText('It is used up here, even if you do not finish.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Recovery code'), { target: { value: ' k7m2-9q4x-p0ab-3hrt ' } });
+    const refuse = async (code: string, text: string) => {
+      mockOf(api.auth.twoFactor.setup).mockRejectedValueOnce(Object.assign(new Error('refused'), { code }) as never);
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+      await waitFor(() => expect(toastSpy.toast).toHaveBeenLastCalledWith(text, 'error'));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
+    };
+    await refuse('recovery_code_invalid', 'That recovery code is wrong or was already used.');
+    expect(api.auth.twoFactor.setup).toHaveBeenLastCalledWith({ password: PW, recoveryCode: 'k7m2-9q4x-p0ab-3hrt' });
+    fireEvent.click(screen.getByRole('button', { name: 'Use the code from your authenticator app' }));
+    const field = screen.getByLabelText('Code from the app you use now');
+    expect(field).toHaveValue('');
+    fireEvent.change(field, { target: { value: '123456' } });
+    await refuse('totp_invalid', 'That code is wrong or was already used. Wait for the next one.');
+  });
+
+  it('brings the code field up when only the server knows that 2FA is on', async () => {
+    mockOf(api.auth.twoFactor.recoveryCodes.status).mockRejectedValue(new Error('no such route') as never);
+    renderWithProviders(<Settings />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up 2FA' }));
+    fireEvent.change(await screen.findByPlaceholderText('Password'), { target: { value: PW } });
+    expect(screen.queryByLabelText('Code from the app you use now')).not.toBeInTheDocument();
+    mockOf(api.auth.twoFactor.setup).mockRejectedValueOnce(Object.assign(new Error('code'), { code: 'totp_required' }) as never);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByLabelText('Code from the app you use now')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
   });
 
   it('cancels the 2FA password form and ignores an empty password submit', async () => {

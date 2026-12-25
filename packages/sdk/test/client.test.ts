@@ -214,6 +214,8 @@ describe('createClient', () => {
 
       await client.auth.twoFactor.setup();
       expect(last(calls).url).toBe('/v1/auth/2fa/setup');
+      await client.auth.twoFactor.setup({ password: 'pw', recoveryCode: 'aaaa-bbbb' });
+      expect(JSON.parse(last(calls).init.body ?? '{}')).toEqual({ password: 'pw', recoveryCode: 'aaaa-bbbb' });
       await client.auth.twoFactor.enable('123456');
       expect(last(calls).url).toBe('/v1/auth/2fa/enable');
       expect(JSON.parse(last(calls).init.body ?? '{}')).toEqual({ code: '123456' });

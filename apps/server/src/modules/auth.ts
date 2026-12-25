@@ -576,11 +576,20 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
   app.post('/2fa/setup', { onRequest: [app.authenticate, app.requireInteractive], config: { rateLimit: AUTH_LIMIT } }, async (req) => {
     const user = await app.db.query.users.findFirst({ where: eq(users.id, req.user!.id) });
     if (!user) throw unauthorized();
-    // With 2FA on, this starts the replacement of the authenticator app: never
-    // reachable with a bare token, it requires the password.
+    // With 2FA on, this starts the replacement of the authenticator app. It
+    // needs what turning 2FA off needs, or a session and the password alone
+    // would be enough to move the second factor to another device.
     if (user.totpEnabled) {
       const input = twoFactorSetup.parse(req.body ?? {});
       if (!(await verifyPassword(user.passwordHash, input.password))) throw unauthorized('Invalid password');
+      if (input.code) {
+        if (!(await consumeTotpCode(app.db, user, input.code))) throw badRequest('Invalid two-factor code', 'totp_invalid');
+      } else if (input.recoveryCode) {
+        if (!(await consumeRecoveryCode(app.db, user.id, input.recoveryCode))) throw badRequest('Invalid recovery code', 'recovery_code_invalid');
+        void audit(app.db, user.id, 'auth.recovery_code_used', user.email, { remaining: await remainingRecoveryCodes(app.db, user.id), replacing: true });
+      } else {
+        throw badRequest('Enter a code from the authenticator app you use now, or a recovery code', 'totp_required');
+      }
     } else {
       await assertStepUp(app.db, req, user, stepUp.parse(req.body ?? {}).password);
     }

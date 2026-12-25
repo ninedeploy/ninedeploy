@@ -124,7 +124,7 @@ describe('two-factor recovery codes', () => {
     const { app, stored, remaining } = await enrolled();
     const before = (await stored()).map((r) => r.codeHash);
     // Not yet: the app in use and its codes work until the new one is confirmed.
-    expect((await app.inject({ method: 'POST', url: '/2fa/setup', headers: asUser(), payload: { password: PASSWORD } })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'POST', url: '/2fa/setup', headers: asUser(), payload: { password: PASSWORD, code: '123456' } })).statusCode).toBe(200);
     expect((await stored()).map((r) => r.codeHash)).toEqual(before);
     expect(await remaining()).toEqual({ totpEnabled: true, remaining: 10 });
 

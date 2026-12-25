@@ -184,7 +184,7 @@ export const authSpecs: RouteSpecMap = {
     tag: 'auth',
     floor: 'self',
     body: twoFactorSetup,
-    description: 'With two-factor on, starts the replacement of the authenticator app (`replacing: true`): the app in use and the recovery codes stay valid until `2fa/enable` confirms a code of the new one.',
+    description: 'With two-factor on, starts the replacement of the authenticator app (`replacing: true`) and needs `code` (of the app in use) or `recoveryCode` besides the password, else 400 `totp_required`; either is spent. The app in use and the recovery codes stay valid until `2fa/enable` confirms a code of the new one.',
     responseType: '{ secret: string; otpauthUri: string; replacing: boolean }',
     validation: 'zod',
     sensitive: true,

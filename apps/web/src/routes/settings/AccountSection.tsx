@@ -362,12 +362,27 @@ export function TwoFactorCard() {
   // The same read as the recovery codes'. While it is unknown (an older panel) both ways stay open.
   const isOn = useQuery({ queryKey: ['2fa-recovery'], queryFn: () => api.auth.twoFactor.recoveryCodes.status(), retry: false }).data?.totpEnabled;
 
-  // The server requires the account password when regenerating the secret of
-  // an already-enabled 2FA — always offer the field.
+  // Replacing the app needs a code of the one in use, or a recovery code. While
+  // it is unknown whether 2FA is on, the server's answer brings the field up.
+  const [proofAsked, setProofAsked] = useState(false);
+  const needsProof = isOn === true || proofAsked;
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [proof, setProof] = useState('');
+  const proofReady = !needsProof || (useRecovery ? proof.trim() !== '' : proof.length === 6);
+  const clearProof = () => {
+    setProof('');
+    setUseRecovery(false);
+    setProofAsked(false);
+  };
   const doSetup = useMutation({
-    mutationFn: () => api.auth.twoFactor.setup(setupPassword ? { password: setupPassword } : undefined),
+    mutationFn: () =>
+      api.auth.twoFactor.setup({
+        password: setupPassword,
+        ...(needsProof ? (useRecovery ? { recoveryCode: proof.trim() } : { code: proof }) : {}),
+      }),
     onSuccess: (res) => {
       setSetup(res);
+      clearProof();
       setCode('');
       setStepPassword(setupPassword);
       setSetupPassword('');
@@ -377,7 +392,13 @@ export function TwoFactorCard() {
       void qc.invalidateQueries({ queryKey: ['2fa-recovery'] });
       void qc.invalidateQueries({ queryKey: ['2fa-requirement'] });
     },
-    onError: () => toast(showSetupPassword ? t('Could not start 2FA setup — check your password') : t('Could not start 2FA setup'), 'error'),
+    onError: (err) => {
+      const errCode = (err as { code?: string } | null)?.code;
+      if (errCode === 'totp_required') setProofAsked(true);
+      else if (errCode === 'totp_invalid') toast(t('That code is wrong or was already used. Wait for the next one.'), 'error');
+      else if (errCode === 'recovery_code_invalid') toast(t('That recovery code is wrong or was already used.'), 'error');
+      else toast(showSetupPassword ? t('Could not start 2FA setup — check your password') : t('Could not start 2FA setup'), 'error');
+    },
   });
   const enable = useMutation({
     mutationFn: () => api.auth.twoFactor.enable(code, stepPassword || undefined),
@@ -455,11 +476,11 @@ export function TwoFactorCard() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (setupPassword) doSetup.mutate();
+              if (setupPassword && proofReady) doSetup.mutate();
             }}
-            className="flex max-w-md items-end gap-2 rounded-lg border border-slate-700 bg-white/[0.02] p-4"
+            className="grid max-w-md gap-3 rounded-lg border border-slate-700 bg-white/[0.02] p-4"
           >
-            <label className="flex-1">
+            <label>
               <span className="mb-1 block text-xs text-slate-400">{t('Confirm your current password')}</span>
               <input
                 type="password"
@@ -470,12 +491,51 @@ export function TwoFactorCard() {
                 className="w-full rounded-lg border border-slate-700 bg-slate-900/60 px-3 py-2 text-sm outline-none focus:border-indigo-500"
               />
             </label>
-            <Button type="submit" size="sm" disabled={!setupPassword || doSetup.isPending}>
-              {doSetup.isPending ? t('Generating…') : t('Continue')}
-            </Button>
-            <button type="button" onClick={() => { setShowSetupPassword(false); setSetupPassword(''); }} className="text-xs text-slate-400 hover:underline">
-              {t('Cancel')}
-            </button>
+            {needsProof && (
+              <div>
+                <label>
+                  <span className="mb-1 block text-xs text-slate-400">{useRecovery ? t('Recovery code') : t('Code from the app you use now')}</span>
+                  <input
+                    key={useRecovery ? 'recovery' : 'code'}
+                    value={proof}
+                    onChange={(e) => setProof(useRecovery ? e.target.value : e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    inputMode={useRecovery ? 'text' : 'numeric'}
+                    maxLength={useRecovery ? 40 : undefined}
+                    placeholder={useRecovery ? 'xxxx-xxxx-xxxx-xxxx' : '123456'}
+                    autoComplete={useRecovery ? 'off' : 'one-time-code'}
+                    spellCheck={false}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900/60 px-3 py-2 font-mono text-sm outline-none focus:border-indigo-500"
+                  />
+                </label>
+                {useRecovery && <p className="mt-1 text-xs text-slate-500">{t('It is used up here, even if you do not finish.')}</p>}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUseRecovery((v) => !v);
+                    setProof('');
+                  }}
+                  className="mt-1.5 text-left text-xs text-slate-400 hover:text-slate-200 hover:underline"
+                >
+                  {useRecovery ? t('Use the code from your authenticator app') : t('Lost your authenticator? Use a recovery code')}
+                </button>
+              </div>
+            )}
+            <div className="flex items-center gap-2">
+              <Button type="submit" size="sm" disabled={!setupPassword || !proofReady || doSetup.isPending}>
+                {doSetup.isPending ? t('Generating…') : t('Continue')}
+              </Button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSetupPassword(false);
+                  setSetupPassword('');
+                  clearProof();
+                }}
+                className="text-xs text-slate-400 hover:underline"
+              >
+                {t('Cancel')}
+              </button>
+            </div>
           </form>
         )}
 

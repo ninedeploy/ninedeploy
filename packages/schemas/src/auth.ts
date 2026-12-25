@@ -33,8 +33,16 @@ export type Login = z.infer<typeof login>;
 export const twoFactorCode = z.object({ code: z.string().regex(/^\d{6}$/) });
 export type TwoFactorCode = z.infer<typeof twoFactorCode>;
 
-/** Regenerating the 2FA secret: password required when 2FA is already enabled. */
-export const twoFactorSetup = z.object({ password: z.string().min(1) });
+/**
+ * Starting the replacement of the authenticator app while 2FA is on: the
+ * password, and a code of the app in use or an unused recovery code. The
+ * server answers 400 `totp_required` when both are missing.
+ */
+export const twoFactorSetup = z.object({
+  password: z.string().min(1),
+  code: z.string().regex(/^\d{6}$/).optional(),
+  recoveryCode: z.string().min(1).max(64).optional(),
+});
 export type TwoFactorSetup = z.infer<typeof twoFactorSetup>;
 
 /**
