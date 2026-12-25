@@ -247,15 +247,17 @@ it('does not replace a runtime owner newer than the measured owner', async () =>
   expect(await c.db.select().from(nodeAutoscaleTransitions)).toEqual([]);
 });
 it('refuses to freeze inventory if the decision sample expires after admission', async () => {
+  // The clock stands still: the sample has 100 ms left, which a slow machine spends on the admission.
   const now = Date.now();
-  const measurement = { serverId: 4, serviceId: 1, deploymentId: 9, sampledAt: now - 89_900, requestId: 'd'.repeat(32),
-    targets: [{ name: 'web-9', id: 'a'.repeat(64) }] };
-  const admitted = (await admitNodeAutoscale(c.db, await service(), 2, measurement))!;
-  const { timeoutMs: _timeout, ...fence } = nodeAutoscaleFence(admitted);
-  const items = [{ id: 'a'.repeat(64), name: 'web-9', deploymentId: 9, running: true },
-    { id: 'b'.repeat(64), name: 'web-9-r2', deploymentId: 9, running: false }];
-  const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 200);
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
   try {
+    const measurement = { serverId: 4, serviceId: 1, deploymentId: 9, sampledAt: now - 89_900, requestId: 'd'.repeat(32),
+      targets: [{ name: 'web-9', id: 'a'.repeat(64) }] };
+    const admitted = (await admitNodeAutoscale(c.db, await service(), 2, measurement))!;
+    const { timeoutMs: _timeout, ...fence } = nodeAutoscaleFence(admitted);
+    const items = [{ id: 'a'.repeat(64), name: 'web-9', deploymentId: 9, running: true },
+      { id: 'b'.repeat(64), name: 'web-9-r2', deploymentId: 9, running: false }];
+    clock.mockReturnValue(now + 200);
     await expect(freezeNodeAutoscaleInventory(c.db, admitted, { ...fence, complete: true, items })).rejects.toThrow(/measurement.*expired/i);
     expect((await c.db.select().from(nodeAutoscaleTransitions))[0]!.replicaInventory).toBeNull();
   } finally { clock.mockRestore(); }
