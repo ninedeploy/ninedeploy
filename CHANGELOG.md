@@ -9,10 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.5] - 2026-12-26
+
 **Highlights**
 
-- Replacing the authenticator app no longer turns two-factor sign-in off: the old app works until you confirm the new one.
-- A service's Settings are in groups in the Compact layout, and the parts you rarely change are closed, each with a line that says what is set.
+- The new design reaches the lists of the Compact layout too: Domains, Volumes, Backups, Users, Servers and ten more show what matters in one line each, with the rest in a menu.
+- Someone who lost both the authenticator app and the recovery codes can get back in: another operator, or a command on the server, turns two-factor off for them.
+- A stolen operator session alone can no longer make an operator, change an operator's password or open another way to sign in: these ask for your password, and for a code when you use two-factor.
 
 **Action needed:** No. Only a script that makes someone an operator, sets an operator's password, or adds a sign-in provider or an email channel must now also send your own password.
 

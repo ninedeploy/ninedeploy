@@ -1,5 +1,19 @@
 [
   {
+    "version": "0.24.5",
+    "date": "2026-12-26",
+    "title": "The lists in the new design, a way back in after a lost two-factor, and proof for what a stolen session could do",
+    "changes": [
+      "More pages of the Compact layout have the new design: Domains, Queue, Volumes, Networks, Projects, Labels, Terminal sessions, Doctor, Backups, Workspaces, Sources, Traefik, Servers, Tunnels, Users and About are plain lists with one menu per row. **Classic** under **Settings → Appearance** keeps the earlier pages.",
+      "A service's Settings are in groups, and the parts you rarely change are closed, each with a line that says what is set.",
+      "Another operator can turn two-factor off in **Users** for someone who lost the authenticator app and the recovery codes. When nobody else can sign in, a command on the server does it.",
+      "Making an operator, setting an operator's password, adding an email channel or a sign-in provider and linking an identity ask for your own password, and for a code when you use two-factor.",
+      "Replacing the authenticator app leaves two-factor on: the old app works until a code of the new one is confirmed.",
+      "Moving secrets to a new master key keeps a secret that was changed at the same moment.",
+      "Action needed: none, unless a script of yours makes someone an operator, sets an operator's password, or adds a sign-in provider or an email channel. It must now also send your own password."
+    ]
+  },
+  {
     "version": "0.24.4",
     "date": "2026-12-24",
     "title": "The main pages in the new design, and credentials that go only to the servers they belong to",
