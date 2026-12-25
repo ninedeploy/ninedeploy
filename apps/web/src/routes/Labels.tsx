@@ -6,6 +6,8 @@ import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
 import { useWorkspace } from '../lib/workspace.js';
 import { useTagScope } from '../lib/projects.js';
+import { ActionMenu, PRIMARY_ACTION } from '../components/PageActions.js';
+import { PlainRow, RowList } from '../components/RowList.js';
 import { useToast } from '../components/Toast.js';
 import { Badge, Button, Card, ConfirmDialog, EmptyState, ErrorCard, Field, Input, Modal, PageHeader, Skeleton, cn } from '../components/ui.js';
 import { formatDateTime } from '../lib/format.js';
@@ -144,107 +146,14 @@ export function Labels() {
     saveMutation.mutate();
   };
 
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        icon={<Tag size={18} />}
-        title={t('Labels')}
-        subtitle={t('Free-form tags for slicing services outside the project hierarchy — production, staging, team-x. A service can carry any number of them.')}
-        actions={
-          <Button onClick={openCreate}>
-            <Plus size={16} /> {t('New label')}
-          </Button>
-        }
-      />
-
-      {isLoading ? (
-        <Card className="p-5"><Skeleton className="h-10 w-full" /></Card>
-      ) : isError ? (
-        <ErrorCard title={t("Couldn't load labels")} error={error} onRetry={() => refetch()} />
-      ) : labels.length === 0 ? (
-        <Card>
-          <EmptyState
-            icon={<Tag size={26} />}
-            title={t('No labels yet')}
-            hint={t("Create a label here, or add one inline from the tag filter in the top bar. Assign it to a service from the service's Tags card.")}
-            action={<Button onClick={openCreate}><Plus size={16} /> {t('Create label')}</Button>}
-          />
-        </Card>
-      ) : (
-        <Card className="overflow-hidden">
-          <table className="nd-stack w-full text-sm">
-            <thead>
-              <tr className="border-b border-white/5 text-left text-xs uppercase tracking-wide text-slate-500">
-                <th className="px-5 py-3 font-medium">{t('Label')}</th>
-                <th className="px-5 py-3 font-medium">{t('Scope')}</th>
-                <th className="px-5 py-3 font-medium">{t('Services')}</th>
-                <th className="px-5 py-3 font-medium">{t('Updated')}</th>
-                <th className="px-5 py-3" />
-              </tr>
-            </thead>
-            <tbody>
-              {labels.map((l) => {
-                const ws = l.workspaceId ? workspaces.find((w) => w.id === l.workspaceId) : null;
-                const tone = LABEL_COLOR_CLASS[colorOf(l.color)];
-                return (
-                  <tr key={l.id} className="border-b border-white/5 last:border-0 hover:bg-white/[0.02]">
-                    <td className="px-5 py-3">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          // Drive the shared top-bar chip scope rather than a
-                          // one-off query string — the services list reads its
-                          // filter from the scope, and the chip stays visible.
-                          scope.setLabelIds([l.id]);
-                          navigate('/services');
-                        }}
-                        className="text-left"
-                        title={t('Show services labelled "{name}"', { name: l.name })}
-                      >
-                        <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium', tone)}>
-                          <Tag size={11} /> {l.name}
-                        </span>
-                      </button>
-                    </td>
-                    <td className="px-5 py-3">
-                      <Badge tone={ws ? 'indigo' : 'neutral'} className="text-[10px] uppercase">
-                        {ws ? ws.name : t('No workspace')}
-                      </Badge>
-                    </td>
-                    <td className="px-5 py-3 text-xs text-slate-300">{t('{n} svc', { n: l.serviceCount })}</td>
-                    <td className="px-5 py-3 text-xs text-slate-500">{formatDateTime(l.updatedAt)}</td>
-                    <td className="px-5 py-3 text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => openEdit(l)}
-                          title={t('Edit label')}
-                          className="h-7 w-7 p-0"
-                          aria-label={t('Edit label')}
-                        >
-                          <Edit2 size={13} />
-                        </Button>
-                        <Button
-                          variant={isCompact ? 'ghost' : 'danger'}
-                          size="sm"
-                          onClick={() => setPendingDelete(l)}
-                          title={t('Delete label')}
-                          className="h-7 w-7 p-0"
-                          aria-label={t('Delete label')}
-                        >
-                          <Trash2 size={13} />
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </Card>
-      )}
-
+  // Drive the shared top-bar chip scope rather than a one-off query string:
+  // the services list reads its filter from the scope, and the chip stays visible.
+  const showServices = (l: Label) => {
+    scope.setLabelIds([l.id]);
+    navigate('/services');
+  };
+  const dialogs = (
+    <>
       {showForm && (
         <Modal onClose={closeForm} title={editing ? t('Edit label') : t('New label')}>
           <form onSubmit={submitForm} className="space-y-4">
@@ -316,6 +225,149 @@ export function Labels() {
         onConfirm={() => pendingDelete && deleteMutation.mutate(pendingDelete.id)}
         onClose={() => setPendingDelete(null)}
       />
+    </>
+  );
+
+  if (isCompact) {
+    return (
+      <div>
+        <PageHeader
+          title={t('Labels')}
+          subtitle={t('Your own words for sorting services, such as production or a client. A service can carry several.')}
+          actions={labels.length > 0 && <button type="button" onClick={openCreate} className={PRIMARY_ACTION}><Plus size={18} aria-hidden="true" /> {t('New label')}</button>}
+        />
+        {isLoading ? <Skeleton className="h-32 w-full" /> : isError ? (
+          <ErrorCard title={t("Couldn't load labels")} error={error} onRetry={() => refetch()} />
+        ) : labels.length === 0 ? (
+          <EmptyState icon={<Tag size={26} />} title={t('No labels yet')} hint={t("Create a label here, or add one inline from the tag filter in the top bar. Assign it to a service from the service's Tags card.")} action={<Button onClick={openCreate}><Plus size={16} /> {t('Create label')}</Button>} />
+        ) : (
+          <RowList label={t('Labels')}>
+            {labels.map((l) => (
+              <PlainRow
+                key={l.id}
+                mark={<span aria-hidden="true" className={cn('h-4 w-4 rounded-full', SWATCH[colorOf(l.color)])} />}
+                name={<button type="button" onClick={() => showServices(l)} title={t('Show services labelled "{name}"', { name: l.name })} className="break-words text-left underline-offset-4 hover:underline">{l.name}</button>}
+                about={(
+                  <>
+                    <span>{l.serviceCount === 1 ? t('{n} service', { n: 1 }) : t('{n} services', { n: l.serviceCount })}</span>
+                    <span>{l.workspaceId ? (workspaces.find((w) => w.id === l.workspaceId)?.name ?? t('Another workspace')) : t('In every workspace')}</span>
+                  </>
+                )}
+                action={(
+                  <ActionMenu
+                    quiet
+                    label={t('Actions for {name}', { name: l.name })}
+                    groups={[
+                      [{ icon: Edit2, label: t('Edit label'), run: () => openEdit(l) }],
+                      [{ icon: Trash2, label: t('Delete label'), run: () => setPendingDelete(l), danger: true }],
+                    ]}
+                  />
+                )}
+              />
+            ))}
+          </RowList>
+        )}
+        {dialogs}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        icon={<Tag size={18} />}
+        title={t('Labels')}
+        subtitle={t('Free-form tags for slicing services outside the project hierarchy — production, staging, team-x. A service can carry any number of them.')}
+        actions={
+          <Button onClick={openCreate}>
+            <Plus size={16} /> {t('New label')}
+          </Button>
+        }
+      />
+
+      {isLoading ? (
+        <Card className="p-5"><Skeleton className="h-10 w-full" /></Card>
+      ) : isError ? (
+        <ErrorCard title={t("Couldn't load labels")} error={error} onRetry={() => refetch()} />
+      ) : labels.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon={<Tag size={26} />}
+            title={t('No labels yet')}
+            hint={t("Create a label here, or add one inline from the tag filter in the top bar. Assign it to a service from the service's Tags card.")}
+            action={<Button onClick={openCreate}><Plus size={16} /> {t('Create label')}</Button>}
+          />
+        </Card>
+      ) : (
+        <Card className="overflow-hidden">
+          <table className="nd-stack w-full text-sm">
+            <thead>
+              <tr className="border-b border-white/5 text-left text-xs uppercase tracking-wide text-slate-500">
+                <th className="px-5 py-3 font-medium">{t('Label')}</th>
+                <th className="px-5 py-3 font-medium">{t('Scope')}</th>
+                <th className="px-5 py-3 font-medium">{t('Services')}</th>
+                <th className="px-5 py-3 font-medium">{t('Updated')}</th>
+                <th className="px-5 py-3" />
+              </tr>
+            </thead>
+            <tbody>
+              {labels.map((l) => {
+                const ws = l.workspaceId ? workspaces.find((w) => w.id === l.workspaceId) : null;
+                const tone = LABEL_COLOR_CLASS[colorOf(l.color)];
+                return (
+                  <tr key={l.id} className="border-b border-white/5 last:border-0 hover:bg-white/[0.02]">
+                    <td className="px-5 py-3">
+                      <button
+                        type="button"
+                        onClick={() => showServices(l)}
+                        className="text-left"
+                        title={t('Show services labelled "{name}"', { name: l.name })}
+                      >
+                        <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium', tone)}>
+                          <Tag size={11} /> {l.name}
+                        </span>
+                      </button>
+                    </td>
+                    <td className="px-5 py-3">
+                      <Badge tone={ws ? 'indigo' : 'neutral'} className="text-[10px] uppercase">
+                        {ws ? ws.name : t('No workspace')}
+                      </Badge>
+                    </td>
+                    <td className="px-5 py-3 text-xs text-slate-300">{t('{n} svc', { n: l.serviceCount })}</td>
+                    <td className="px-5 py-3 text-xs text-slate-500">{formatDateTime(l.updatedAt)}</td>
+                    <td className="px-5 py-3 text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => openEdit(l)}
+                          title={t('Edit label')}
+                          className="h-7 w-7 p-0"
+                          aria-label={t('Edit label')}
+                        >
+                          <Edit2 size={13} />
+                        </Button>
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          onClick={() => setPendingDelete(l)}
+                          title={t('Delete label')}
+                          className="h-7 w-7 p-0"
+                          aria-label={t('Delete label')}
+                        >
+                          <Trash2 size={13} />
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </Card>
+      )}
+
+      {dialogs}
     </div>
   );
 }

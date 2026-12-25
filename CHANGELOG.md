@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Backups** showed an error card about the off-site destinations to everyone who is not an operator. The section is left out for them now.
 - Moving secrets to a new master key while the panel is in use could bring an old one back: a password, token or authenticator app changed at that very moment got its previous value again. The new value stays now. If a row keeps changing, the rotation stops with 409 and asks you to run it again.
 - A running deploy no longer says "Waiting for its turn" for a moment between two of its steps.
 - **Save settings** on a service, pressed at the very moment the form appeared, sent nothing and showed a technical error.
@@ -41,6 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Compact layout: the service form shows the source, port and health first; build, deploy commands and restarts open on a click, and open by themselves when a value in them keeps **Save settings** off. The cards below stand under "When it deploys", "Size and scaling", "Where it runs", "Who can reach it" and "Where it belongs". Classic is unchanged.
 - Compact layout: **Users** is a list with one menu per person and **Add user** beside the title. It says who is in no workspace yet, and so can do nothing until you invite them. Classic is unchanged.
 - Compact layout: **About** starts with the release you run and whether a newer one is out. Its changes come next, three at first; the installer command and the tech stack open on a click. Classic is unchanged.
+- Compact layout: **Domains**, **Queue**, **Volumes**, **Networks**, **Projects**, **Labels**, **Terminal sessions** and **Doctor** are plain lists with one menu per row. Domains offers a free address to who has no domain, Volumes keeps what a deleted service or database left behind apart, Networks folds the ones the panel made and asks before it detaches a container, and Doctor says in its title whether anything is broken. Classic is unchanged.
+- Compact layout: **Backups** is a list that names a state only when a backup did not finish, with the storage for a second copy below it. **Workspaces** is about the workspace you are in: its people first, and roles, limits, access and emails each open on a click. Handing a workspace over to someone else asks first. Classic is unchanged.
+- Compact layout: **Sources** is a list with one menu per key, which offers only what that kind of key can do. **Traefik** says in its title whether it runs, and lists the addresses it answers with the service behind each, in place of rules and counters. Classic is unchanged.
+- Compact layout: a dialog opened from a "…" menu gives the keyboard focus back to that menu when it closes. It was lost before.
 - The card for pull request previews shows its **Save** button only when there is something to save, not while previews are off.
 
 ## [0.24.4] - 2026-12-24

@@ -62,7 +62,8 @@ test('database backup and restore: the browser restores a protected row from a P
   expect(query(database, values)).toBe('after-snapshot\nin-snapshot');
   await page.goto('/backups');
   // Exact name: the compact run's "e2e-restore-compact" also contains "e2e-restore".
-  await page.getByRole('row').filter({ has: page.getByText(database.name, { exact: true }) }).getByTitle('Restore', { exact: true }).click();
+  const row = page.getByRole(layout === 'compact' ? 'listitem' : 'row').filter({ has: page.getByText(database.name, { exact: true }) });
+  await row.getByRole('button', { name: 'Restore', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Restore backup' });
   await expect(dialog).toContainText('Current data will be overwritten.');
   const restored = page.waitForResponse(response =>

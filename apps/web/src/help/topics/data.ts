@@ -48,7 +48,7 @@ export const DATA_TOPICS: Record<string, HelpTopic> = {
         bullets: [
           'Each row shows the volume, its size and the service or database that uses it.',
           'The built-in browser can open, edit, upload and delete files; volumes are attached to a service on that service\'s Volumes tab.',
-          'Retained volumes belonged to something that was deleted. Deleting a database keeps its volume here, so remove it only when you no longer need the data.',
+          'Volumes under Left behind (Classic layout: Retained) belonged to something that was deleted. Deleting a database keeps its volume here, so remove it only when you no longer need the data.',
         ],
       },
       {
@@ -76,9 +76,9 @@ export const DATA_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'Destinations (operators)',
         steps: [
-          'Press Add destination and enter the endpoint, bucket and keys of an S3-compatible store (Cloudflare R2, AWS S3, MinIO, Wasabi, …).',
-          'Press Save destination. It is active at once, so press test on it to check that the bucket and keys work.',
-          'New database and volume backups are now uploaded automatically. Click active to pause a destination.',
+          'Press Add storage (Classic layout: Add destination) and enter the endpoint, bucket and keys of an S3-compatible store (Cloudflare R2, AWS S3, MinIO, Wasabi, …).',
+          'Press Save destination. It is active at once, so test its connection from its menu (Classic layout: test) to check that the bucket and keys work.',
+          'New database and volume backups are now uploaded automatically. The menu also pauses a destination (Classic layout: click active).',
         ],
       },
       {

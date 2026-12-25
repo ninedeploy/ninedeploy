@@ -152,7 +152,7 @@ test('N10 task paths: six operator tasks through the sidebar and the service tab
   // 6. Restore: Data → Backups; the snapshot's row has the Restore control.
   await dashboard();
   clicks.restore = await nav.open('Data', 'Backups');
-  await expect(page.getByRole('row').filter({ has: page.getByText(database!.name, { exact: true }) }).getByTitle('Restore', { exact: true })).toBeVisible();
+  await expect(page.getByRole(layout === 'compact' ? 'listitem' : 'row').filter({ has: page.getByText(database!.name, { exact: true }) }).getByRole('button', { name: 'Restore', exact: true })).toBeVisible();
 
   // 7. Team access: System → Users creates the account; Organize → Workspaces gives it a seat.
   await dashboard();

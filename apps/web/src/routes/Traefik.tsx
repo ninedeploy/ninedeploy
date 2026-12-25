@@ -1,21 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Shield, ShieldCheck, ShieldX, RefreshCw, Globe, Server, Activity, FileText, Download, Clock, AlertCircle, Upload } from 'lucide-react';
+import { Shield, ShieldCheck, ShieldX, RefreshCw, Globe, Lock, Server, Activity, FileText, Download, Clock, AlertCircle, Upload } from 'lucide-react';
 import { useState } from 'react';
 import type { TraefikCertificate, TraefikInfo, TraefikStatus } from '@ninedeploy/sdk';
 import { api, authedFetch } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
 import { useToast } from '../components/Toast.js';
-import { Button, Card, ErrorCard, PageHeader, Skeleton, StatusBadge, Tabs, cn } from '../components/ui.js';
+import { Button, Card, EmptyState, ErrorCard, PageHeader, Skeleton, StatusBadge, Tabs, cn } from '../components/ui.js';
 import { CertificatesCard } from './traefik/CertificatesCard.js';
 import { SharedCertificatesCard } from './traefik/SharedCertificatesCard.js';
 import { CustomConfigCard } from './traefik/CustomConfigCard.js';
 import { TrafficAnalyticsCard } from './traefik/TrafficAnalyticsCard.js';
 import { Http3Card } from './traefik/Http3Card.js';
 import { useT } from '../lib/i18n.js';
+import { usePanelLayout } from '../lib/layout.js';
+import { ActionMenu, PRIMARY_ACTION } from '../components/PageActions.js';
+import { Lamp, PlainRow, RowList } from '../components/RowList.js';
 import { formatDate } from '../lib/format.js';
 
 export function Traefik() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
+  const { restart, backup, update } = useTraefikActions();
   const { user: me } = useAuth();
   const isAdmin = me?.isOperator === true;
 
@@ -37,6 +42,77 @@ export function Traefik() {
   });
 
   const [activeTab, setActiveTab] = useState('overview');
+
+  const logsPane = !isAdmin ? (
+  <Card className="p-10 text-center text-sm text-slate-500">
+    {t('Traefik logs are available to instance operators only.')}
+  </Card>
+) : logs.isError && !logs.data ? (
+  <ErrorCard title={t("Couldn't load Traefik logs")} error={logs.error} onRetry={() => void logs.refetch()} />
+) : (
+  <LogsTab logs={logs.data?.logs ?? []} isLoading={logs.isLoading} />
+);
+
+  if (isCompact) {
+    const status = info.data?.status;
+    const tab = activeTab === 'overview' ? 'routers' : activeTab;
+    return (
+      <div>
+        <PageHeader
+          title={!status ? 'Traefik' : status.running ? t('Traefik is running') : t('Traefik is not running')}
+          subtitle={status && !status.running
+            ? t('No domain answers until it runs again.')
+            : t('Every visitor of your domains comes in through it.')}
+          actions={isAdmin && status?.running && (
+            <>
+              {status.outdated && (
+                <button type="button" onClick={() => update.mutate()} disabled={update.isPending} className={PRIMARY_ACTION}>
+                  <Upload size={18} aria-hidden="true" /> {update.isPending ? t('Updating…') : t('Update to v{version}', { version: status.versionLatest ?? '' })}
+                </button>
+              )}
+              <ActionMenu
+                label={t('Traefik actions')}
+                groups={[[
+                  { icon: Download, label: t('Backup Certs'), run: () => backup.mutate(), disabled: backup.isPending },
+                  { icon: RefreshCw, label: t('Restart'), run: () => restart.mutate(), disabled: restart.isPending },
+                ]]}
+              />
+            </>
+          )}
+        />
+        {info.isLoading ? <Skeleton className="h-32 w-full" /> : info.isError ? (
+          <ErrorCard title={t("Couldn't load Traefik status")} error={info.error} onRetry={() => info.refetch()} />
+        ) : (
+          <>
+            <p className="mb-6 flex flex-wrap gap-x-4 text-sm text-dim">
+              {status!.version && <span>{t('Version {version}', { version: status!.version })}</span>}
+              {status!.uptime && <span>{t('Uptime: {uptime}', { uptime: status!.uptime })}</span>}
+              <span>{t('Ports {http} and {https}', { http: status!.ports.http, https: status!.ports.https })}</span>
+            </p>
+            <Tabs
+              active={tab}
+              onChange={setActiveTab}
+              tabs={[
+                { id: 'routers', label: t('Routers') },
+                { id: 'certificates', label: t('Certificates') },
+                { id: 'logs', label: t('Logs') },
+                ...(isAdmin ? [{ id: 'custom', label: t('Custom config') }, { id: 'traffic', label: t('Traffic') }] : []),
+              ]}
+            />
+            <div className="mt-6 space-y-6">
+              {tab === 'routers' && <RouterRows data={info.data!} />}
+              {tab === 'routers' && isAdmin && <Http3Card />}
+              {tab === 'certificates' && <CertificateRows certificates={info.data!.certificates} />}
+              {tab === 'certificates' && isAdmin && <><CertificatesCard /><SharedCertificatesCard /></>}
+              {tab === 'logs' && logsPane}
+              {tab === 'custom' && isAdmin && <CustomConfigCard />}
+              {tab === 'traffic' && isAdmin && <TrafficAnalyticsCard />}
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="nd-fade">
@@ -85,15 +161,7 @@ export function Traefik() {
         )}
         {activeTab === 'routers' && info.data && <RoutersTab data={info.data} />}
         {activeTab === 'logs' &&
-          (!isAdmin ? (
-            <Card className="p-10 text-center text-sm text-slate-500">
-              {t('Traefik logs are available to instance operators only.')}
-            </Card>
-          ) : logs.isError && !logs.data ? (
-            <ErrorCard title={t("Couldn't load Traefik logs")} error={logs.error} onRetry={() => void logs.refetch()} />
-          ) : (
-            <LogsTab logs={logs.data?.logs ?? []} isLoading={logs.isLoading} />
-          ))}
+          logsPane}
         {activeTab === 'custom' && isAdmin && <CustomConfigCard />}
         {activeTab === 'traffic' && isAdmin && <TrafficAnalyticsCard />}
       </div>
@@ -101,7 +169,68 @@ export function Traefik() {
   );
 }
 
-function StatusBanner({ status, isAdmin }: { status: TraefikStatus; isAdmin: boolean }) {
+/** The addresses a rule answers, as people write them; a rule with none is shown as it is. */
+function addresses(rule: string): string {
+  const hosts = [...rule.matchAll(/Host\(([^)]*)\)/g)].flatMap((m) => [...m[1]!.matchAll(/`([^`]+)`/g)].map((h) => h[1]!));
+  const path = /PathPrefix\(`([^`]+)`\)/.exec(rule)?.[1];
+  if (hosts.length === 0) return rule;
+  return [...new Set(hosts)].map((host) => host + (path && path !== '/' ? path : '')).join(', ');
+}
+
+/** Compact: which address goes where. */
+function RouterRows({ data }: { data: TraefikInfo }) {
+  const t = useT();
+  if (data.routers.length === 0) return <EmptyState icon={<Globe size={26} />} title={t('No routers configured.')} hint={t('Add domains to services to create routing rules.')} />;
+  return (
+    <RowList label={t('Routers')}>
+      {data.routers.map((router) => {
+        const target = data.services.find((svc) => svc.name === router.service);
+        return (
+          <PlainRow
+            key={router.name}
+            mark={router.tls ? <Lock size={18} className="text-ok" aria-hidden="true" /> : <Globe size={18} className="text-dim" aria-hidden="true" />}
+            name={<span className="break-all">{addresses(router.rule)}</span>}
+            about={(
+              <>
+                <span>{router.tls ? 'HTTPS' : 'HTTP'}</span>
+                <span className="break-all" title={router.rule}>{router.name}</span>
+                <span className="break-all">{target?.url || router.service}</span>
+              </>
+            )}
+          />
+        );
+      })}
+    </RowList>
+  );
+}
+
+function CertificateRows({ certificates }: { certificates: TraefikCertificate[] }) {
+  const t = useT();
+  if (certificates.length === 0) return <EmptyState icon={<Shield size={26} />} title={t('No SSL certificates configured.')} hint={t("Enable SSL on domains to automatically provision Let's Encrypt certificates.")} />;
+  return (
+    <RowList label={t('Certificates')}>
+      {certificates.map((cert) => {
+        const days = cert.daysUntilExpiry;
+        return (
+          <PlainRow
+            key={cert.domain}
+            mark={<Lamp state={days === null || days > 30 ? 'live' : days > 7 ? 'busy' : 'bad'} />}
+            name={<span className="break-all">{cert.domain}</span>}
+            about={(
+              <>
+                <span>{cert.issuer}</span>
+                {cert.expiresAt && <span>{t('Valid until {date}', { date: formatDate(cert.expiresAt) })}</span>}
+                {days !== null && days <= 30 && <span className={days <= 7 ? 'text-bad' : 'text-busy'}>{days < 0 ? t('Expired') : t('{n} days left', { n: days })}</span>}
+              </>
+            )}
+          />
+        );
+      })}
+    </RowList>
+  );
+}
+
+function useTraefikActions() {
   const t = useT();
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -138,6 +267,13 @@ function StatusBanner({ status, isAdmin }: { status: TraefikStatus; isAdmin: boo
     },
     onError: (err) => toast(t('Failed to update Traefik: {error}', { error: err.message }), 'error'),
   });
+
+  return { restart, backup, update };
+}
+
+function StatusBanner({ status, isAdmin }: { status: TraefikStatus; isAdmin: boolean }) {
+  const t = useT();
+  const { restart, backup, update } = useTraefikActions();
 
   return (
     <Card className="mb-6 overflow-hidden">

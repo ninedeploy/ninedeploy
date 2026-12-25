@@ -78,7 +78,7 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'Fixing a finding',
         steps: [
-          'Start with critical, then warn. Info is good to know and can wait.',
+          'Start with what is broken (Classic layout: critical), then what is worth a look (warn). The rest can wait.',
           'Read the detail line; it names the service, volume or container.',
           'Press Fix. Fixes that remove something ask you to confirm. The panel looks at the live state again first and does nothing if the problem is already gone.',
           'A finding without a Fix button needs you: its detail line says what to do.',
@@ -88,7 +88,7 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'When to run it',
         body: [
-          'Opening the page scans, and Scan repeats it. It is most useful after a server restart, when the disk fills up, or when a service is shown as running but does not answer.',
+          'Opening the page scans, and Look again (Classic layout: Scan) repeats it. It is most useful after a server restart, when the disk fills up, or when a service is shown as running but does not answer.',
         ],
       },
     ],
@@ -136,10 +136,10 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
         heading: 'Adding a Git credential',
         steps: [
           'Create a read-scoped token (or deploy key) at your Git host.',
-          'Press New source, choose the type and paste the token or key. Then press Test token on its card.',
+          'Press New source, choose the type and paste the token or key. Then test the token from its menu (Classic layout: on its card).',
           'Choose it when you deploy from Git. With a token, the wizard lists your repositories.',
         ],
-        tip: 'A token is sent only to its own server: github.com, gitlab.com, bitbucket.org or the base URL. For another server, such as GitHub Enterprise with a personal token, press Edit beside the hosts on the card and add its name.',
+        tip: 'A token is sent only to its own server: github.com, gitlab.com, bitbucket.org or the base URL. For another server, such as GitHub Enterprise with a personal token, press Edit beside the hosts and add its name.',
       },
       {
         heading: 'GitHub App (recommended for GitHub)',

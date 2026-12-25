@@ -33,3 +33,28 @@ export function Row({ to, name, lamp, about, facts, state, menu }: {
     </li>
   );
 }
+
+/**
+ * One thing that has no page of its own: a mark, its name, a line on what it
+ * is, and what can be done with it. What opens under it goes in `children`.
+ */
+export function PlainRow({ mark, name, about, action, children }: { mark: ReactNode; name: ReactNode; about?: ReactNode; action?: ReactNode; children?: ReactNode }) {
+  return (
+    <li className="px-2 py-3.5">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-4">
+        {mark}
+        <div className="min-w-0">
+          <div className="text-lg font-semibold leading-snug">{name}</div>
+          {about && <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-sm text-dim">{about}</div>}
+        </div>
+        {action && <div className="relative has-[[aria-expanded=true]]:z-30">{action}</div>}
+      </div>
+      {children}
+    </li>
+  );
+}
+
+/** A lamp as a row's mark. */
+export function Lamp({ state }: { state: YardState }) {
+  return <span aria-hidden="true" className={cn('h-2.5 w-2.5 rounded-full', LAMP[state])} />;
+}

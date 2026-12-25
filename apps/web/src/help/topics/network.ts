@@ -11,7 +11,7 @@ export const NETWORK_TOPICS: Record<string, HelpTopic> = {
         bullets: [
           'Answer "which service is this domain on?" without hunting through services.',
           'See how many days a certificate has left, or that it has expired.',
-          "Press Manage on a row for its DNS check, redirects and security rules. The same settings are on the service's Domains tab.",
+          "Open the menu of a row (Classic layout: Manage) for its DNS check, redirects and security rules. The same settings are on the service's Domains tab.",
         ],
       },
       {
@@ -21,7 +21,7 @@ export const NETWORK_TOPICS: Record<string, HelpTopic> = {
           'Point its DNS at this server. The panel can create the Cloudflare record for you once that is turned on in Settings → Integrations.',
           "With HTTPS on and a Let's Encrypt email set in Settings → Security, the certificate is issued automatically.",
         ],
-        tip: '“pending” means the panel is waiting for proof that the domain is yours, and does not route it yet. Publish the TXT record shown, then press Verify under Manage.',
+        tip: '“pending” means the panel is waiting for proof that the domain is yours, and does not route it yet. Publish the TXT record shown, then press Verify in the same place.',
       },
     ],
     related: [
@@ -153,7 +153,7 @@ export const NETWORK_TOPICS: Record<string, HelpTopic> = {
   networks: {
     title: 'Networks',
     summary:
-      'The Docker networks on this server, with the containers on each one. Networks marked “managed” belong to the panel. Operators only. In the compact layout, open this page in Advanced view from Topology → Docker networks.',
+      'The Docker networks on this server, with the containers on each one. The ones the panel made for services and databases are kept apart (Classic layout: marked “managed”). Operators only. In the compact layout, open this page in Advanced view from Topology → Docker networks.',
     sections: [
       {
         heading: 'How the panel uses networks',
@@ -161,7 +161,7 @@ export const NETWORK_TOPICS: Record<string, HelpTopic> = {
           'Each Docker service has a network of its own, shared with the databases attached to it. Traefik joins it to bring in visitors.',
           'So two services cannot reach each other this way by default. To let them, put them in one project, edit the project and turn on Private network; each service joins at its next deploy.',
           'New network and Attach are for containers you run yourself, outside the panel.',
-          "You cannot delete a network marked “managed”, or attach and detach the containers the panel runs. The Doctor offers to remove a managed network that nothing uses any more.",
+          "You cannot delete a network the panel made, or attach and detach the containers the panel runs. The Doctor offers to remove a managed network that nothing uses any more.",
         ],
         tip: 'Open as few ports on the server as you can: traffic inside a Docker network never needs one.',
       },

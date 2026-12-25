@@ -34,12 +34,12 @@ export function VolumeBackupsPanel({ volumeName }: { volumeName: string }) {
 
   return (
     <div className="space-y-3" data-testid="volume-backups-panel">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Archive size={16} className="text-amber-400" />
           <h3 className="text-sm font-semibold text-slate-200 uppercase tracking-wide">{t('Volume Backups ({n})', { n: list.length })}</h3>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           {/* Optional name for THIS snapshot — ends up on the row and in the
               tar.gz filename; leaving it empty falls back to "manual". */}
           <Input

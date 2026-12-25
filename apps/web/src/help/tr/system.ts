@@ -78,7 +78,7 @@ export const SYSTEM_TOPICS_TR: Record<string, HelpTopic> = {
       {
         heading: 'Bir bulguyu düzeltme',
         steps: [
-          'Önce “kritik”, sonra “uyarı” olanlardan başlayın. “bilgi” olanlar bekleyebilir.',
+          'Önce bozuk olanlardan (Klasik düzende “kritik”), sonra bakmaya değer olanlardan (“uyarı”) başlayın. Kalanlar bekleyebilir.',
           'Ayrıntı satırını okuyun; servisin, birimin ya da konteynerin adı orada yazar.',
           '“Düzelt” düğmesine basın. Bir şey silen düzeltmeler önce onayınızı ister. Panel güncel duruma yeniden bakar, sorun zaten ortadan kalktıysa hiçbir şey yapmaz.',
           '“Düzelt” düğmesi olmayan bulguyu sizin çözmeniz gerekir: ne yapılacağı ayrıntı satırında yazar.',
@@ -88,7 +88,7 @@ export const SYSTEM_TOPICS_TR: Record<string, HelpTopic> = {
       {
         heading: 'Ne zaman çalıştırmalı?',
         body: [
-          'Sayfayı açınca tarama yapılır; “Tara” düğmesi taramayı yineler. En çok sunucu yeniden başladıktan sonra, disk dolmaya başladığında ya da bir servis çalışıyor görünüp yanıt vermediğinde işe yarar.',
+          'Sayfayı açınca tarama yapılır; “Yeniden bak” (Klasik düzende “Tara”) taramayı yineler. En çok sunucu yeniden başladıktan sonra, disk dolmaya başladığında ya da bir servis çalışıyor görünüp yanıt vermediğinde işe yarar.',
         ],
       },
     ],
@@ -136,10 +136,10 @@ export const SYSTEM_TOPICS_TR: Record<string, HelpTopic> = {
         heading: 'Git kimlik bilgisi ekleme',
         steps: [
           'Git sağlayıcınızda yalnızca okuma yetkisi olan bir token (ya da dağıtım anahtarı) oluşturun.',
-          "“Yeni kaynak” düğmesine basın, türü seçin ve token'ı ya da anahtarı yapıştırın. Sonra kartındaki “Token'ı test et” düğmesine basın.",
+          "“Yeni kaynak” düğmesine basın, türü seçin ve token'ı ya da anahtarı yapıştırın. Sonra token'ı menüsünden test edin (Klasik düzende kartından).",
           "Git'ten dağıtım yaparken onu seçin. Token kullanıyorsanız sihirbaz depolarınızı listeler.",
         ],
-        tip: "Token yalnızca kendi sunucusuna gönderilir: github.com, gitlab.com, bitbucket.org ya da temel URL. Kişisel token ile GitHub Enterprise gibi başka bir sunucu kullanıyorsanız karttaki sunucuların yanında “Düzenle”ye basıp adını ekleyin.",
+        tip: "Token yalnızca kendi sunucusuna gönderilir: github.com, gitlab.com, bitbucket.org ya da temel URL. Kişisel token ile GitHub Enterprise gibi başka bir sunucu kullanıyorsanız sunucuların yanında “Düzenle”ye basıp adını ekleyin.",
       },
       {
         heading: 'GitHub App (GitHub için önerilir)',

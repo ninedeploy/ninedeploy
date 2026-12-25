@@ -48,7 +48,7 @@ export const DATA_TOPICS_TR: Record<string, HelpTopic> = {
         bullets: [
           'Her satır bir birimi, boyutunu ve onu kullanan servisi veya veritabanını gösterir.',
           'Yerleşik dosya gezginiyle dosyaları açabilir, değiştirebilir, yükleyebilir ve silebilirsiniz. Birimleri bir servise, o servisin Birimler sekmesinden bağlarsınız.',
-          'Saklanan birimler, silinmiş bir kaynaktan kalmıştır. Bir veritabanını sildiğinizde birimi burada durur; onu yalnızca verilere artık ihtiyacınız yoksa silin.',
+          '“Geride kalanlar” altındaki birimler (Klasik düzende “Saklanan”) silinmiş bir kaynaktan kalmıştır. Bir veritabanını sildiğinizde birimi burada durur; onu yalnızca verilere artık ihtiyacınız yoksa silin.',
         ],
       },
       {
@@ -76,9 +76,9 @@ export const DATA_TOPICS_TR: Record<string, HelpTopic> = {
       {
         heading: 'Hedefler (operatörler)',
         steps: [
-          'Hedef ekle düğmesine basın; S3 uyumlu bir depolamanın (Cloudflare R2, AWS S3, MinIO, Wasabi, …) uç noktasını, bucket adını ve anahtarlarını girin.',
-          "Hedefi kaydet düğmesine basın. Hedef hemen etkin olur; bucket'ın ve anahtarların çalıştığını görmek için yanındaki test et düğmesine basın.",
-          'Yeni veritabanı ve birim yedekleri artık kendiliğinden yüklenir. Bir hedefi duraklatmak için etkin yazısına tıklayın.',
+          'Depolama ekle (Klasik düzende Hedef ekle) düğmesine basın; S3 uyumlu bir depolamanın (Cloudflare R2, AWS S3, MinIO, Wasabi, …) uç noktasını, bucket adını ve anahtarlarını girin.',
+          "Hedefi kaydet düğmesine basın. Hedef hemen etkin olur; bucket'ın ve anahtarların çalıştığını görmek için menüsünden bağlantıyı test edin (Klasik düzende yanındaki test et).",
+          'Yeni veritabanı ve birim yedekleri artık kendiliğinden yüklenir. Bir hedefi yine menüsünden duraklatırsınız (Klasik düzende etkin yazısına tıklayarak).',
         ],
       },
       {

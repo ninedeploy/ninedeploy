@@ -5,7 +5,10 @@ import { Link } from 'react-router';
 import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
 import { useToast } from '../components/Toast.js';
-import { Button, Card, ConfirmDialog, EmptyState, ErrorCard, Input, PageHeader, Select, Skeleton, cn } from '../components/ui.js';
+import { ActionMenu, SECOND_ACTION } from '../components/PageActions.js';
+import { PlainRow, RowList } from '../components/RowList.js';
+import { usePanelLayout } from '../lib/layout.js';
+import { Button, Card, ConfirmDialog, EmptyState, ErrorCard, Field, Input, PageHeader, Select, Skeleton, cn } from '../components/ui.js';
 import { errorMessage, registeredNodes } from '../lib/multiNode.js';
 import { formatBytes } from '../lib/format.js';
 import { VolumeBrowser } from '../components/VolumeBrowser.js';
@@ -14,6 +17,7 @@ import { fill, useT } from '../lib/i18n.js';
 
 export function Volumes() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const { user } = useAuth();
@@ -61,10 +65,12 @@ export function Volumes() {
     onError: (err) => toast(err instanceof Error ? err.message : t('Prune failed'), 'error'),
   });
   const [newName, setNewName] = useState('');
+  const [creating, setCreating] = useState(false);
   const create = useMutation({
     mutationFn: (name: string) => api.volumes.create(nodeId == null ? { name } : { name, serverId: nodeId }),
     onSuccess: (res) => {
       setNewName('');
+      setCreating(false);
       qc.invalidateQueries({ queryKey: ['volumes'] });
       toast(t('Volume {name} created', { name: res.name }), 'success');
     },
@@ -80,6 +86,154 @@ export function Volumes() {
 
   if (!user?.isOperator) {
     return <PageHeader icon={<Layers size={18} />} title={t('Volumes & Storage')} subtitle={t('Instance-wide storage inventory — operators only.')} />;
+  }
+
+  const hostSelect = nodes.length > 0 && (
+    <Select
+      aria-label={t('Volume host')}
+      value={hostId}
+      onChange={(e) => {
+        setHostId(e.target.value);
+        setBrowsing(null);
+        setSnapshotting(null);
+      }}
+      className="h-8 w-56 text-xs"
+    >
+      <option value="">{t('Panel host')}</option>
+      {nodes.map((n) => (
+        <option key={n.id} value={String(n.id)} disabled={n.features?.volumes === false}>
+          {n.name}
+          {n.features?.volumes === false ? ` (${t('update the agent')})` : n.status === 'online' ? '' : ` — ${n.status}`}
+        </option>
+      ))}
+    </Select>
+  );
+  const dialogs = (
+    <>
+      <ConfirmDialog
+        open={pendingDelete != null}
+        title={t('Delete volume')}
+        message={pendingDelete
+          ? fill(t('Volume {name} and all data in it will be removed permanently. This cannot be undone.'), { name: <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono text-[11px]">{pendingDelete}</code> })
+          : ''}
+        confirmLabel={t('Delete')}
+        confirmWord={pendingDelete ?? undefined}
+        onConfirm={() => pendingDelete && remove.mutate(pendingDelete)}
+        onClose={() => setPendingDelete(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmPrune}
+        title={t('Prune retained volumes')}
+        message={t('Permanently delete {n} retained volume(s) and free {size} of disk space? This cannot be undone.', { n: retained, size: formatBytes(retainedBytes) })}
+        confirmLabel={t('Prune all')}
+        onConfirm={() => prune.mutate()}
+        onClose={() => setConfirmPrune(false)}
+      />
+    </>
+  );
+
+  if (isCompact) {
+    const bySize = (list.data ?? []).slice().sort((a, b) => b.sizeBytes - a.sizeBytes);
+    const rows = (volumes: typeof bySize, label: string) => (
+      <RowList label={label}>
+        {volumes.map((v) => {
+          const Icon = !v.owner ? HardDrive : v.owner.kind === 'database' ? Database : Server;
+          return (
+            <PlainRow
+              key={v.name}
+              mark={<Icon size={18} className="text-dim" aria-hidden="true" />}
+              name={v.owner?.id
+                ? <Link to={v.owner.kind === 'database' ? `/databases/${v.owner.id}` : `/services/${v.owner.id}`} className="break-words underline-offset-4 hover:underline">{v.owner.name}</Link>
+                : <span className="break-all">{v.owner?.name ?? v.name}</span>}
+              about={(
+                <>
+                  <span className="font-medium tabular-nums text-ink">{formatBytes(v.sizeBytes)}</span>
+                  {v.owner && <span>{v.inUse ? t('In use') : t('Stopped')}</span>}
+                  {v.owner && <span className="break-all">{v.name}</span>}
+                </>
+              )}
+              action={(
+                <ActionMenu
+                  quiet
+                  label={t('Actions for {name}', { name: v.name })}
+                  groups={[
+                    [
+                      { icon: FolderOpen, label: t('Browse its files'), run: () => setBrowsing({ name: v.name, ...(nodeId == null ? {} : { serverId: nodeId }) }) },
+                      { icon: Archive, label: snapshotting === v.name ? t('Close its snapshots') : t('Snapshots'), run: nodeId == null ? () => setSnapshotting((cur) => (cur === v.name ? null : v.name)) : undefined },
+                    ],
+                    // A running container holds it: Docker would refuse.
+                    [{ icon: Trash2, label: t('Delete volume'), run: v.inUse ? undefined : () => setPendingDelete(v.name), danger: true }],
+                  ]}
+                />
+              )}
+            >
+              {snapshotting === v.name && <div className="mt-4 rounded-xl bg-surface p-4 sm:ml-[2.1rem]"><VolumeBackupsPanel volumeName={v.name} /></div>}
+            </PlainRow>
+          );
+        })}
+      </RowList>
+    );
+    const owned = bySize.filter((v) => v.owner);
+    return (
+      <div className="space-y-10">
+        <PageHeader
+          title={t('Volumes')}
+          subtitle={t('Where services and databases keep their files. A new deploy does not touch them.')}
+          actions={(
+            <>
+              {hostSelect}
+              {!creating && <button type="button" onClick={() => setCreating(true)} className={SECOND_ACTION}><Plus size={18} aria-hidden="true" /> {t('New volume')}</button>}
+            </>
+          )}
+        />
+        {creating && (
+          <Card className="p-6">
+            <form onSubmit={(e) => { e.preventDefault(); if (newNameValid) create.mutate(newName.trim()); }}>
+              <h2 className="mb-4 font-display text-xl font-semibold">{t('New volume')}</h2>
+              <div className="max-w-md">
+                <Field label={t('Name')} hint={t('Starts with nd-svc- or nd-db-, then small letters, digits, dots and dashes.')}>
+                  <Input autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="nd-svc-app-data" />
+                </Field>
+              </div>
+              <div className="mt-5 flex gap-2">
+                <Button type="submit" disabled={!newNameValid || create.isPending} title={t('Create a managed volume on the {host}', { host: hostName })}>{t('Create')}</Button>
+                <Button type="button" variant="ghost" onClick={() => setCreating(false)}>{t('Cancel')}</Button>
+              </div>
+            </form>
+          </Card>
+        )}
+        {list.isLoading ? <Skeleton className="h-40 w-full" /> : list.isError ? (
+          <ErrorCard title={t("Couldn't load volumes")} error={list.error} onRetry={() => list.refetch()} />
+        ) : bySize.length === 0 ? (
+          <EmptyState icon={<HardDrive size={26} />} title={t('No volumes')} hint={t('Deploy a service with a volume or create a database.')} />
+        ) : (
+          <>
+            {owned.length > 0 && (
+              <section>
+                <h2 className="mb-3 font-display text-xl font-semibold">{t('In your services and databases')}</h2>
+                {rows(owned, t('In your services and databases'))}
+              </section>
+            )}
+            {retained > 0 && (
+              <section>
+                <div className="mb-3 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+                  <div>
+                    <h2 className="font-display text-xl font-semibold">{t('Left behind')}</h2>
+                    <p className="mt-1 max-w-[65ch] text-sm text-dim">{t('Their database or service was deleted, the data was kept. A database made again with the same name finds it.')}</p>
+                  </div>
+                  {nodeId == null && <Button variant="secondary" onClick={() => setConfirmPrune(true)} disabled={prune.isPending}>{t('Delete them all ({size})', { size: formatBytes(retainedBytes) })}</Button>}
+                </div>
+                {rows(retainedList.slice().sort((a, b) => b.sizeBytes - a.sizeBytes), t('Left behind'))}
+              </section>
+            )}
+          </>
+        )}
+        {nodeId == null && <DockerResources />}
+        {browsing && <VolumeBrowser volume={browsing.name} serverId={browsing.serverId} onClose={() => setBrowsing(null)} />}
+        {dialogs}
+      </div>
+    );
   }
 
   return (
@@ -108,26 +262,7 @@ export function Volumes() {
       <div className="mb-3 mt-8 flex flex-wrap items-end justify-between gap-3">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">{t('Persistent volumes')}</h2>
         <div className="flex flex-wrap items-end gap-2">
-          {nodes.length > 0 && (
-            <Select
-              aria-label={t('Volume host')}
-              value={hostId}
-              onChange={(e) => {
-                setHostId(e.target.value);
-                setBrowsing(null);
-                setSnapshotting(null);
-              }}
-              className="h-8 w-56 text-xs"
-            >
-              <option value="">{t('Panel host')}</option>
-              {nodes.map((n) => (
-                <option key={n.id} value={String(n.id)} disabled={n.features?.volumes === false}>
-                  {n.name}
-                  {n.features?.volumes === false ? ` (${t('update the agent')})` : n.status === 'online' ? '' : ` — ${n.status}`}
-                </option>
-              ))}
-            </Select>
-          )}
+          {hostSelect}
           <form
             className="flex items-end gap-2"
             onSubmit={(e) => {
@@ -276,32 +411,14 @@ export function Volumes() {
         })}
       </p>
 
-      <ConfirmDialog
-        open={pendingDelete != null}
-        title={t('Delete volume')}
-        message={pendingDelete
-          ? fill(t('Volume {name} and all data in it will be removed permanently. This cannot be undone.'), { name: <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono text-[11px]">{pendingDelete}</code> })
-          : ''}
-        confirmLabel={t('Delete')}
-        confirmWord={pendingDelete ?? undefined}
-        onConfirm={() => pendingDelete && remove.mutate(pendingDelete)}
-        onClose={() => setPendingDelete(null)}
-      />
-
-      <ConfirmDialog
-        open={confirmPrune}
-        title={t('Prune retained volumes')}
-        message={t('Permanently delete {n} retained volume(s) and free {size} of disk space? This cannot be undone.', { n: retained, size: formatBytes(retainedBytes) })}
-        confirmLabel={t('Prune all')}
-        onConfirm={() => prune.mutate()}
-        onClose={() => setConfirmPrune(false)}
-      />
+      {dialogs}
     </div>
   );
 }
 
 function DockerResources() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const res = useQuery({ queryKey: ['docker-resources'], queryFn: () => api.system.resources(), refetchInterval: 20000 });
@@ -314,6 +431,20 @@ function DockerResources() {
     onError: () => toast(t('Prune failed'), 'error'),
   });
   const s = res.data?.imagesSummary;
+
+  if (isCompact) {
+    if (!s) return null;
+    const free = s.reclaimable && !/^0 ?B/.test(s.reclaimable) ? s.reclaimable : null;
+    return (
+      <section className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <div>
+          <h2 className="font-display text-xl font-semibold">{t('Docker images')}</h2>
+          <p className="mt-1 text-sm text-dim">{free ? t('They use {size}. {free} of it can be freed.', { size: s.size, free }) : t('They use {size}, and none of it can be freed.', { size: s.size })}</p>
+        </div>
+        {free && <Button variant="secondary" onClick={() => prune.mutate()} disabled={prune.isPending}>{t('Free it up')}</Button>}
+      </section>
+    );
+  }
 
   return (
     <Card className="p-5">

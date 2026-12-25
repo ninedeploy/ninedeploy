@@ -1,22 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, ChevronDown, Globe, Lock, Pencil, Plus, Trash2, Wand2 } from 'lucide-react';
-import { Fragment, useState } from 'react';
+import { type FormEvent, Fragment, useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../lib/api.js';
 import { useT } from '../lib/i18n.js';
 import { useToast } from '../components/Toast.js';
-import { Button, Card, CardBody, ConfirmDialog, EmptyState, ErrorCard, Input, PageHeader, Select, Skeleton, StatusBadge, Switch, cn } from '../components/ui.js';
+import { Button, Card, CardBody, ConfirmDialog, EmptyState, ErrorCard, Field, Input, PageHeader, Select, Skeleton, StatusBadge, Switch, cn } from '../components/ui.js';
+import { PRIMARY_ACTION } from '../components/PageActions.js';
+import { usePanelLayout } from '../lib/layout.js';
+import { daysUntil, DomainRows } from './domains/DomainRows.js';
 import { cleanDomainInput, cleanPathInput, DomainItemRow, pastedPath, type DomainChallenge } from './service/NetworkTab.js';
 
 import type { DomainEntry } from '@ninedeploy/sdk';
 
-/** Whole days between now and an ISO expiry timestamp. */
-function daysUntil(iso: string): number {
-  return Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000);
-}
-
 export function Domains() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
+  const [adding, setAdding] = useState(false);
   const qc = useQueryClient();
   const { toast } = useToast();
   const list = useQuery({ queryKey: ['domains-all'], queryFn: () => api.domains.all() });
@@ -43,6 +43,55 @@ export function Domains() {
     },
     onError: (err) => toast(err instanceof Error && err.message ? err.message : t('Could not remove the domain'), 'error'),
   });
+
+  const dialog = (
+    <ConfirmDialog
+      open={removing != null}
+      title={t('Remove {title}?', { title: removing?.hostname ?? t('domain') })}
+      message={t('The domain stops routing immediately — requests to it will fail until it is added back and verified. The service itself keeps running.')}
+      confirmLabel={t('Remove')}
+      onConfirm={() => removing && remove.mutate(removing)}
+      onClose={() => setRemoving(null)}
+    />
+  );
+  const managed = (d: DomainEntry, editing: boolean) => (
+    <ManagedDomain
+      // Remount on Edit vs Manage so the row opens in the right mode.
+      key={editing ? 'edit' : 'manage'}
+      entry={d}
+      editing={editing}
+      challenges={challenges}
+      onChallenge={(id, ch) => setChallenges((c) => ({ ...c, [id]: ch }))}
+      onReplaced={() => setOpen(null)}
+    />
+  );
+
+  if (isCompact) {
+    const empty = list.data?.length === 0;
+    return (
+      <div>
+        <PageHeader
+          title={t('Domains')}
+          subtitle={t('The addresses your services answer at.')}
+          actions={!adding && !empty && <button type="button" onClick={() => setAdding(true)} className={PRIMARY_ACTION}><Plus size={18} aria-hidden="true" /> {t('Add domain')}</button>}
+        />
+        {(adding || empty) && <AddDomainCard onChallenge={(id, ch) => setChallenges((c) => ({ ...c, [id]: ch }))} onClose={empty ? undefined : () => setAdding(false)} />}
+        {list.isLoading ? <Skeleton className="h-40 w-full" /> : list.isError ? (
+          <ErrorCard title={t("Couldn't load domains")} error={list.error} onRetry={() => list.refetch()} />
+        ) : !empty && (
+          <DomainRows
+            domains={list.data ?? []}
+            open={open}
+            onOpen={setOpen}
+            onHttps={(d) => toggle.mutate({ id: d.id, ssl: !d.ssl })}
+            onRemove={setRemoving}
+            managed={managed}
+          />
+        )}
+        {dialog}
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -177,15 +226,7 @@ export function Domains() {
                 {open?.id === d.id && d.serviceName != null && (
                   <tr className="border-b border-white/5 bg-slate-950/30">
                     <td colSpan={6} className="px-5 py-3">
-                      <ManagedDomain
-                        // Remount on Edit vs Manage so the row opens in the right mode.
-                        key={open.editing ? 'edit' : 'manage'}
-                        entry={d}
-                        editing={open.editing}
-                        challenges={challenges}
-                        onChallenge={(id, ch) => setChallenges((c) => ({ ...c, [id]: ch }))}
-                        onReplaced={() => setOpen(null)}
-                      />
+                      {managed(d, open.editing)}
                     </td>
                   </tr>
                 )}
@@ -195,14 +236,7 @@ export function Domains() {
           </table>
         </Card>
       )}
-      <ConfirmDialog
-        open={removing != null}
-        title={t('Remove {title}?', { title: removing?.hostname ?? t('domain') })}
-        message={t('The domain stops routing immediately — requests to it will fail until it is added back and verified. The service itself keeps running.')}
-        confirmLabel={t('Remove')}
-        onConfirm={() => removing && remove.mutate(removing)}
-        onClose={() => setRemoving(null)}
-      />
+      {dialog}
       <p className="mt-3 text-xs text-slate-600">{t("HTTPS uses Traefik's certificate on :443. On a public domain, NineDeploy provisions a Let's Encrypt cert automatically.")}</p>
     </div>
   );
@@ -248,8 +282,9 @@ function ManagedDomain({
 }
 
 /** Attach a domain to any service — the same add / generate the service's Network tab offers. */
-function AddDomainCard({ onChallenge }: { onChallenge: (domainId: number, ch: DomainChallenge) => void }) {
+function AddDomainCard({ onChallenge, onClose }: { onChallenge: (domainId: number, ch: DomainChallenge) => void; /** Compact: the card can be put away again. */ onClose?: () => void }) {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const services = useQuery({ queryKey: ['services'], queryFn: () => api.services.list(), staleTime: 60_000 });
@@ -290,6 +325,64 @@ function AddDomainCard({ onChallenge }: { onChallenge: (domainId: number, ch: Do
     onError: (err: Error) => toast(err.message, 'error'),
   });
 
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const host = cleanDomainInput(hostname);
+    const routePath = cleanPathInput(path || pastedPath(hostname));
+    setHostname(host);
+    if (sid && host.includes('.')) add.mutate({ host, routePath });
+  };
+  const tidyHost = () => {
+    // A pasted URL's path moves into the path field.
+    const carried = pastedPath(hostname);
+    if (carried && !path) setPath(cleanPathInput(carried));
+    const host = cleanDomainInput(hostname);
+    if (host !== hostname) setHostname(host);
+  };
+  const record = challenge && (
+    <div className="mt-3 rounded-lg bg-amber-500/[0.04] px-3 py-2 text-[11px] text-slate-400 ring-1 ring-inset ring-amber-500/15">
+      <p>{t('Prove you control {host}: publish this DNS record, then press Verify under Manage.', { host: challenge.hostname })}</p>
+      <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 font-mono">
+        <dt className="text-slate-500">{challenge.ch.recordType}</dt>
+        <dd className="break-all text-slate-200">{challenge.ch.recordName}</dd>
+        <dt className="text-slate-500">{t('value')}</dt>
+        <dd className="break-all text-slate-200">{challenge.ch.recordValue}</dd>
+      </dl>
+    </div>
+  );
+
+  if (isCompact) {
+    return (
+      <Card className="mb-8 p-6">
+        <form onSubmit={submit}>
+          <h2 className="mb-4 font-display text-xl font-semibold">{t('Add domain')}</h2>
+          <div className="grid gap-4 sm:grid-cols-[14rem_minmax(0,1fr)_9rem]">
+            <Field label={t('Service')}>
+              <Select value={serviceId} onChange={(e) => setServiceId(e.target.value)}>
+                <option value="">{services.isLoading ? t('Loading services…') : t('Choose a service')}</option>
+                {services.data?.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </Select>
+            </Field>
+            <Field label={t('Domain')} hint={t('You can paste a full URL; its path goes to the path field.')}>
+              <Input value={hostname} onChange={(e) => setHostname(e.target.value)} onBlur={tidyHost} placeholder="app.example.com" />
+            </Field>
+            <Field label={t('Path (optional)')}>
+              <Input value={path} onChange={(e) => setPath(e.target.value)} onBlur={() => path && setPath(cleanPathInput(path))} placeholder="/api" />
+            </Field>
+          </div>
+          <div className="mt-5 flex flex-wrap items-center gap-2">
+            <Button type="submit" disabled={!sid || !hostname.trim() || add.isPending}>{t('Add domain')}</Button>
+            {onClose && <Button type="button" variant="ghost" onClick={onClose}>{t('Close')}</Button>}
+            <button type="button" onClick={() => generate.mutate()} disabled={!sid || generate.isPending} className="ml-auto inline-flex min-h-10 items-center gap-2 text-sm font-medium text-accent-ink underline-offset-4 hover:underline disabled:pointer-events-none disabled:opacity-45">
+              <Wand2 size={15} aria-hidden="true" /> {generate.isPending ? t('Generating…') : t('No domain? Use a free address')}
+            </button>
+          </div>
+          {record}
+        </form>
+      </Card>
+    );
+  }
+
   return (
     <Card className="mb-4">
       <CardBody>
@@ -309,13 +402,7 @@ function AddDomainCard({ onChallenge }: { onChallenge: (domainId: number, ch: Do
           </Button>
         </div>
         <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const host = cleanDomainInput(hostname);
-            const routePath = cleanPathInput(path || pastedPath(hostname));
-            setHostname(host);
-            if (sid && host.includes('.')) add.mutate({ host, routePath });
-          }}
+          onSubmit={submit}
           className="flex flex-wrap gap-2 md:flex-nowrap"
         >
           <Select
@@ -332,13 +419,7 @@ function AddDomainCard({ onChallenge }: { onChallenge: (domainId: number, ch: Do
           <Input
             value={hostname}
             onChange={(e) => setHostname(e.target.value)}
-            onBlur={() => {
-              // A pasted URL's path moves into the path field.
-              const carried = pastedPath(hostname);
-              if (carried && !path) setPath(cleanPathInput(carried));
-              const host = cleanDomainInput(hostname);
-              if (host !== hostname) setHostname(host);
-            }}
+            onBlur={tidyHost}
             placeholder="app.example.com"
             aria-label={t('Domain')}
             title={t('You can paste a full URL; its path goes to the path field.')}
@@ -357,17 +438,7 @@ function AddDomainCard({ onChallenge }: { onChallenge: (domainId: number, ch: Do
             <Plus size={14} /> {t('Add')}
           </Button>
         </form>
-        {challenge && (
-          <div className="mt-3 rounded-lg bg-amber-500/[0.04] px-3 py-2 text-[11px] text-slate-400 ring-1 ring-inset ring-amber-500/15">
-            <p>{t('Prove you control {host}: publish this DNS record, then press Verify under Manage.', { host: challenge.hostname })}</p>
-            <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 font-mono">
-              <dt className="text-slate-500">{challenge.ch.recordType}</dt>
-              <dd className="break-all text-slate-200">{challenge.ch.recordName}</dd>
-              <dt className="text-slate-500">{t('value')}</dt>
-              <dd className="break-all text-slate-200">{challenge.ch.recordValue}</dd>
-            </dl>
-          </div>
-        )}
+        {record}
       </CardBody>
     </Card>
   );

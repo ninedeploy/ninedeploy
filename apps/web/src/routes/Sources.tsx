@@ -8,11 +8,15 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
-import { AlertTriangle, Check, Copy, ExternalLink, KeyRound, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { AlertTriangle, Check, Copy, ExternalLink, Fingerprint, KeyRound, Pencil, Plus, RotateCcw, Server, ShieldCheck, Trash2 } from 'lucide-react';
+import type { Source } from '@ninedeploy/sdk';
 import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
 import { copyText } from '../lib/format.js';
 import { fill, msg, useT } from '../lib/i18n.js';
+import { usePanelLayout } from '../lib/layout.js';
+import { ActionMenu, PRIMARY_ACTION } from '../components/PageActions.js';
+import { PlainRow, RowList } from '../components/RowList.js';
 import { useToast } from '../components/Toast.js';
 import { Button, Card, ConfirmDialog, EmptyState, ErrorCard, Field, Input, PageHeader, Select, Skeleton, Switch, Textarea, cn } from '../components/ui.js';
 import { TokenHosts } from '../components/TokenHosts.js';
@@ -60,6 +64,7 @@ type SourceTestResult = Awaited<ReturnType<typeof api.sources.test>> & {
 
 export function Sources() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const { user } = useAuth();
@@ -216,366 +221,179 @@ export function Sources() {
     return <PageHeader icon={<KeyRound size={18} />} title={t('Sources')} subtitle={t('Private repo & registry credentials — operators only.')} />;
   }
 
-  return (
-    <div>
-      <PageHeader
-        icon={<KeyRound size={18} />}
-        title={t('Sources')}
-        subtitle={t('Credentials for cloning private repositories.')}
-        actions={
-          <Button onClick={() => setOpen((v) => !v)}>
-            <Plus size={16} /> {t('New source')}
-          </Button>
-        }
-      />
-
-      {open && (
-        <Card className="mb-5 p-5 nd-fade">
-          <form
-            onSubmit={(e: FormEvent) => {
-              e.preventDefault();
-              const hasCredential = authKind === 'token' ? token.trim().length > 0 : deployKey.trim().length > 0;
-              if (name.trim() && hasCredential) create.mutate();
-            }}
-            className="space-y-4"
-          >
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <Field label={t('Name')}>
-                <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="github-personal" required />
-              </Field>
-              <Field label={t('Type')}>
-                <Select value={type} onChange={(e) => setType(e.target.value as (typeof TYPES)[number])}>
-                  {TYPES.map((ty) => (
-                    <option key={ty} value={ty}>
-                      {t(LABEL[ty]!)}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              {!isRegistry && (
-                <Field label={t('Auth method')}>
-                  <div className="flex h-10 items-center gap-1 rounded-lg bg-black/30 p-1 ring-1 ring-inset ring-white/10">
-                    {(['token', 'ssh'] as const).map((k) => (
-                      <button
-                        key={k}
-                        type="button"
-                        onClick={() => setAuthKind(k)}
-                        className={cn(
-                          'flex-1 rounded-md py-1 text-xs font-medium transition',
-                          authKind === k ? 'bg-indigo-500 text-white' : 'text-slate-400',
-                        )}
-                      >
-                        {k === 'token' ? t('Token (HTTPS)') : t('SSH deploy key')}
-                      </button>
-                    ))}
-                  </div>
-                </Field>
-              )}
-              {isRegistry && <div />}
-            </div>
-
-            {authKind === 'token' && !isRegistry && (
-              <Field label={t('Access token (PAT)')}>
-                <Input
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                  placeholder={type === 'github' ? 'ghp_… / github_pat_…' : type === 'gitlab' ? 'glpat-…' : t('access token')}
-                  className="font-mono text-xs"
-                />
-              </Field>
-            )}
-            {type === 'gitea' && (
-              <Field label={t('Gitea base URL')} hint={t('enables the live test and the repository list')}>
-                <Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://git.example.com" className="font-mono text-xs" />
-              </Field>
-            )}
-            {type === 'gitlab' && (
-              <Field label={t('GitLab base URL')} hint={t('self-hosted GitLab only; leave empty for gitlab.com')}>
-                <Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://gitlab.example.com" className="font-mono text-xs" />
-              </Field>
-            )}
-            {authKind === 'ssh' && !isRegistry && (
-              <>
-                <Field label={t('SSH private key (paste the contents of ~/.ssh/id_ed25519)')}>
-                  <Textarea
-                    value={deployKey}
-                    onChange={(e) => setDeployKey(e.target.value)}
-                    placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-                    rows={4}
-                    className="font-mono text-[11px]"
-                  />
-                </Field>
-                <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3 text-[11px] leading-relaxed text-slate-400">
-                  <div className="font-medium text-slate-300">{t('Need a key first?')}</div>
-                  <ol className="mt-1 list-decimal space-y-1 pl-4">
-                    <li>
-                      {fill(t('On your workstation: {cmd}'), {
-                        cmd: (
-                          <code className="rounded bg-black/40 px-1 py-0.5 font-mono text-[11px] text-slate-200">ssh-keygen -t ed25519 -C &quot;ninedeploy@your-host&quot;</code>
-                        ),
-                      })}
-                    </li>
-                    <li>
-                      {fill(t('Add the {public} key (the {pub} file) as a Deploy key in {where}. Enable {read} access.'), {
-                        public: <span className="font-medium text-slate-300">{t('public')}</span>,
-                        pub: <code className="font-mono">.pub</code>,
-                        where: deployKeyLabel(type),
-                        read: <span className="font-medium text-slate-300">{t('read')}</span>,
-                      })}
-                    </li>
-                    <li>{fill(t('Paste the private key (the file without {pub}) above.'), { pub: <code className="font-mono">.pub</code> })}</li>
-                  </ol>
-                </div>
-              </>
-            )}
-
-            {isRegistry && (
-              <>
-                <Field label={t('Registry username')}>
-                  <Input
-                    value={registryUsername}
-                    onChange={(e) => setRegistryUsername(e.target.value)}
-                    placeholder="dockerhub-user"
-                    className="font-mono text-xs"
-                  />
-                </Field>
-                <Field label={t('Registry password / access token')}>
-                  <Input
-                    value={token}
-                    onChange={(e) => setToken(e.target.value)}
-                    placeholder={t('dckr_pat_… / password')}
-                    type="password"
-                    className="font-mono text-xs"
-                  />
-                </Field>
-              </>
-            )}
-
-            <div className="flex justify-end">
-              <Button
-                type="submit"
-                disabled={
-                  create.isPending ||
-                  !name.trim() ||
-                  (authKind === 'token' ? !token.trim() && !isRegistry : !deployKey.trim()) ||
-                  (isRegistry && !token.trim())
-                }
-              >
-                {create.isPending ? t('Saving…') : t('Save source')}
-              </Button>
-            </div>
-            <p className="text-xs text-slate-500">{t('Credentials are encrypted at rest and never returned by the API.')}</p>
-          </form>
-        </Card>
-      )}
-
-      {list.isLoading ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {[0, 1].map((i) => (
-            <Card key={i} className="p-5">
-              <Skeleton className="h-4 w-1/2" />
-            </Card>
-          ))}
-        </div>
-      ) : list.isError ? (
-        <ErrorCard title={t("Couldn't load sources")} error={list.error} onRetry={() => list.refetch()} />
-      ) : !list.data || list.data.length === 0 ? (
-        <Card>
-          <EmptyState icon={<KeyRound size={26} />} title={t('No sources')} hint={t('Add a GitHub/GitLab token or SSH deploy key to deploy private repos.')} />
-        </Card>
-      ) : (
-        <div className="nd-stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {list.data.map((s) => (
-            <Card key={s.id} className="p-5">
-              <div className="flex items-start justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="grid h-10 w-10 place-items-center rounded-xl bg-white/[0.04] text-amber-300 ring-1 ring-inset ring-white/10">
-                    <KeyRound size={18} />
-                  </div>
-                  <div>
-                    <div className="font-semibold leading-tight">{s.name}</div>
-                    <div className="text-[11px] text-slate-500">{LABEL[s.type] ? t(LABEL[s.type]!) : s.type}</div>
-                  </div>
-                </div>
-                <button type="button" onClick={() => setPendingDelete({ id: s.id, name: s.name })} className="text-slate-600 transition hover:text-rose-400">
-                  <Trash2 size={14} />
-                </button>
-              </div>
-              {s.type === 'github_app' ? (
-                <div className="mt-4 text-[11px] leading-relaxed text-slate-500">
-                  {t('Clones with short-lived installation tokens; managed under GitHub Apps below.')}
-                </div>
-              ) : (
-                <div className="mt-4 flex flex-wrap gap-2">
-                  <Tag ok={s.hasToken} label={t('Token')} />
-                  <Tag ok={s.hasDeployKey} label={t('Deploy key')} />
-                </div>
-              )}
-              {(s.type === 'gitea' || s.type === 'gitlab') && (
-                <div className="mt-3 text-[11px] text-slate-400">
-                  {editingBaseUrl?.id === s.id ? (
-                    <form
-                      className="flex gap-2"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        saveBaseUrl.mutate(editingBaseUrl);
-                      }}
-                    >
-                      <Input
-                        aria-label={s.type === 'gitlab' ? t('GitLab base URL') : t('Gitea base URL')}
-                        value={editingBaseUrl.value}
-                        onChange={(e) => setEditingBaseUrl({ id: s.id, value: e.target.value })}
-                        placeholder={s.type === 'gitlab' ? 'https://gitlab.example.com' : 'https://git.example.com'}
-                        className="flex-1 font-mono text-[11px]"
-                      />
-                      <Button type="submit" size="sm" disabled={saveBaseUrl.isPending}>
-                        {t('Save')}
-                      </Button>
-                    </form>
-                  ) : (
-                    <button type="button" className="text-left hover:text-indigo-300" onClick={() => setEditingBaseUrl({ id: s.id, value: s.baseUrl ?? '' })}>
-                      {fill(t('Base URL: {url} · edit'), {
-                        url: (
-                          <span className="font-mono">
-                            {s.baseUrl || (s.type === 'gitlab' ? t('gitlab.com (default)') : t('not set (live test disabled)'))}
-                          </span>
-                        ),
-                      })}
-                    </button>
-                  )}
-                </div>
-              )}
-              <TokenHosts source={s} />
-              {s.type === 'github_app' && (
-                <div className="mt-3 flex flex-wrap gap-2 border-t border-white/5 pt-3">
-                  <Button
+  const createCard = (
+    <Card className="mb-5 p-5 nd-fade">
+      <form
+        onSubmit={(e: FormEvent) => {
+          e.preventDefault();
+          const hasCredential = authKind === 'token' ? token.trim().length > 0 : deployKey.trim().length > 0;
+          if (name.trim() && hasCredential) create.mutate();
+        }}
+        className="space-y-4"
+      >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <Field label={t('Name')}>
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="github-personal" required />
+          </Field>
+          <Field label={t('Type')}>
+            <Select value={type} onChange={(e) => setType(e.target.value as (typeof TYPES)[number])}>
+              {TYPES.map((ty) => (
+                <option key={ty} value={ty}>
+                  {t(LABEL[ty]!)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {!isRegistry && (
+            <Field label={t('Auth method')}>
+              <div className="flex h-10 items-center gap-1 rounded-lg bg-black/30 p-1 ring-1 ring-inset ring-white/10">
+                {(['token', 'ssh'] as const).map((k) => (
+                  <button
+                    key={k}
                     type="button"
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => testSource.mutate(s.id)}
-                    disabled={testSource.isPending && testSource.variables === s.id}
+                    onClick={() => setAuthKind(k)}
+                    className={cn(
+                      'flex-1 rounded-md py-1 text-xs font-medium transition',
+                      authKind === k ? 'bg-indigo-500 text-white' : 'text-slate-400',
+                    )}
                   >
-                    <ShieldCheck size={12} /> {testSource.isPending && testSource.variables === s.id ? t('Testing…') : t('Test installation')}
-                  </Button>
-                </div>
-              )}
-              {/* Only Git/SSH-flavored providers can use a generated deploy key. */}
-              {s.type !== 'registry' && s.type !== 'github_app' && (
-                <div className="mt-3 flex flex-wrap gap-2 border-t border-white/5 pt-3">
-                  <KeygenButton
-                    source={s}
-                    onClick={() => onKeygenClick(s.id, s.name, s.type)}
-                    disabled={isKeygenDisabled(s.id)}
-                  />
-                  {s.hasToken && TESTABLE.has(s.type) && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => testSource.mutate(s.id)}
-                      disabled={testSource.isPending && testSource.variables === s.id}
-                    >
-                      <ShieldCheck size={12} /> {testSource.isPending && testSource.variables === s.id ? t('Testing…') : t('Test token')}
-                    </Button>
-                  )}
-                  {DEPLOY_KEY_DOCS[s.type]?.url && (
-                    <a
-                      className="inline-flex h-8 items-center gap-1 rounded-md px-3 text-xs text-slate-400 transition hover:text-indigo-300"
-                      href={DEPLOY_KEY_DOCS[s.type]!.url}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {t('Open deploy-keys page')} <ExternalLink size={11} />
-                    </a>
-                  )}
-                </div>
-              )}
-              {/* Multi-node (owner decision O5): opt-in per source, off by default. Absent on an older panel. */}
-              {s.allowOnNodes !== undefined && s.type !== 'registry' && s.type !== 'github_app' && (
-                <div className="mt-3 flex items-center justify-between gap-3 border-t border-white/5 pt-3 text-[11px] text-slate-400">
-                  <span>
-                    <span className="text-slate-300">{t('Allow on nodes')}</span>
-                    <span className="block text-slate-500">
-                      {s.allowOnNodes ? t('Sent to a node for each clone there.') : t('Stays on the panel: a node cannot clone with it.')}
-                    </span>
-                  </span>
-                  <Switch
-                    label={t('Allow {name} on nodes', { name: s.name })}
-                    checked={s.allowOnNodes}
-                    disabled={allowOnNodes.isPending}
-                    onChange={(on) => {
-                      if (on) {
-                        setAllowError(null);
-                        setAllowFor({ id: s.id, name: s.name });
-                      } else allowOnNodes.mutate({ id: s.id, on: false });
-                    }}
-                  />
-                </div>
-              )}
-              {/* 0.15.8: opt-in, off by default. Absent on an older panel. */}
-              {s.pinHostKeys !== undefined && s.type !== 'registry' && s.type !== 'github_app' && (
-                <div className="mt-3 border-t border-white/5 pt-3 text-[11px] text-slate-400">
-                  <div className="flex items-center justify-between gap-3">
-                    <span>
-                      <span className="text-slate-300">{t('Pin git host keys')}</span>
-                      <span className="block text-slate-500">
-                        {s.pinHostKeys
-                          ? t('A clone over SSH is refused if the host presents a different key than the one learnt.')
-                          : t('Off: every deploy accepts the host key it is shown (a changed key is only caught within one deploy).')}
-                      </span>
-                    </span>
-                    <Switch
-                      label={t('Pin host keys of {name}', { name: s.name })}
-                      checked={s.pinHostKeys}
-                      disabled={pinHostKeys.isPending}
-                      onChange={(on) => {
-                        if (on) pinHostKeys.mutate({ id: s.id, body: { pinHostKeys: true } });
-                        else {
-                          setPinError(null);
-                          setPinStep({ id: s.id, name: s.name, kind: 'off' });
-                        }
-                      }}
-                    />
-                  </div>
-                  {s.pinHostKeys && (
-                    <div className="mt-2">
-                      {(s.pinnedHostKeys ?? []).length === 0 ? (
-                        <p className="text-slate-500">{t('The first clone learns the host keys; nothing is pinned yet.')}</p>
-                      ) : (
-                        <ul className="space-y-1 font-mono text-[10px]">
-                          {(s.pinnedHostKeys ?? []).map((k) => (
-                            <li key={`${k.host}-${k.type}-${k.fingerprint ?? ''}`} className="flex flex-wrap gap-x-2">
-                              <span className="text-slate-300">{k.host}</span>
-                              <span className="text-slate-500">{k.type}</span>
-                              <span className="break-all text-slate-400">{k.fingerprint ?? t('(unreadable)')}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      <button
-                        type="button"
-                        aria-label={t('Reset pinned keys of {name}', { name: s.name })}
-                        className="mt-2 text-[11px] text-amber-300 hover:underline"
-                        onClick={() => {
-                          setPinError(null);
-                          setPinStep({ id: s.id, name: s.name, kind: 'reset' });
-                        }}
-                      >
-                        {t('Reset pinned keys')}
-                      </button>
-                      <p className="mt-1 text-slate-500">{t('Applies to clones the panel makes with the SSH deploy key. A node clones with its own per-job policy.')}</p>
-                    </div>
-                  )}
-                </div>
-              )}
-              {testResults[s.id] && <TestResult result={testResults[s.id]!} />}
-            </Card>
-          ))}
+                    {k === 'token' ? t('Token (HTTPS)') : t('SSH deploy key')}
+                  </button>
+                ))}
+              </div>
+            </Field>
+          )}
+          {isRegistry && <div />}
         </div>
-      )}
 
-      <GithubAppsPanel />
+        {authKind === 'token' && !isRegistry && (
+          <Field label={t('Access token (PAT)')}>
+            <Input
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder={type === 'github' ? 'ghp_… / github_pat_…' : type === 'gitlab' ? 'glpat-…' : t('access token')}
+              className="font-mono text-xs"
+            />
+          </Field>
+        )}
+        {type === 'gitea' && (
+          <Field label={t('Gitea base URL')} hint={t('enables the live test and the repository list')}>
+            <Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://git.example.com" className="font-mono text-xs" />
+          </Field>
+        )}
+        {type === 'gitlab' && (
+          <Field label={t('GitLab base URL')} hint={t('self-hosted GitLab only; leave empty for gitlab.com')}>
+            <Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://gitlab.example.com" className="font-mono text-xs" />
+          </Field>
+        )}
+        {authKind === 'ssh' && !isRegistry && (
+          <>
+            <Field label={t('SSH private key (paste the contents of ~/.ssh/id_ed25519)')}>
+              <Textarea
+                value={deployKey}
+                onChange={(e) => setDeployKey(e.target.value)}
+                placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                rows={4}
+                className="font-mono text-[11px]"
+              />
+            </Field>
+            <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3 text-[11px] leading-relaxed text-slate-400">
+              <div className="font-medium text-slate-300">{t('Need a key first?')}</div>
+              <ol className="mt-1 list-decimal space-y-1 pl-4">
+                <li>
+                  {fill(t('On your workstation: {cmd}'), {
+                    cmd: (
+                      <code className="rounded bg-black/40 px-1 py-0.5 font-mono text-[11px] text-slate-200">ssh-keygen -t ed25519 -C &quot;ninedeploy@your-host&quot;</code>
+                    ),
+                  })}
+                </li>
+                <li>
+                  {fill(t('Add the {public} key (the {pub} file) as a Deploy key in {where}. Enable {read} access.'), {
+                    public: <span className="font-medium text-slate-300">{t('public')}</span>,
+                    pub: <code className="font-mono">.pub</code>,
+                    where: deployKeyLabel(type),
+                    read: <span className="font-medium text-slate-300">{t('read')}</span>,
+                  })}
+                </li>
+                <li>{fill(t('Paste the private key (the file without {pub}) above.'), { pub: <code className="font-mono">.pub</code> })}</li>
+              </ol>
+            </div>
+          </>
+        )}
 
+        {isRegistry && (
+          <>
+            <Field label={t('Registry username')}>
+              <Input
+                value={registryUsername}
+                onChange={(e) => setRegistryUsername(e.target.value)}
+                placeholder="dockerhub-user"
+                className="font-mono text-xs"
+              />
+            </Field>
+            <Field label={t('Registry password / access token')}>
+              <Input
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                placeholder={t('dckr_pat_… / password')}
+                type="password"
+                className="font-mono text-xs"
+              />
+            </Field>
+          </>
+        )}
+
+        <div className="flex justify-end gap-2">
+          {isCompact && <Button type="button" variant="ghost" onClick={() => setOpen(false)}>{t('Cancel')}</Button>}
+          <Button
+            type="submit"
+            disabled={
+              create.isPending ||
+              !name.trim() ||
+              (authKind === 'token' ? !token.trim() && !isRegistry : !deployKey.trim()) ||
+              (isRegistry && !token.trim())
+            }
+          >
+            {create.isPending ? t('Saving…') : t('Save source')}
+          </Button>
+        </div>
+        <p className="text-xs text-slate-500">{t('Credentials are encrypted at rest and never returned by the API.')}</p>
+      </form>
+    </Card>
+  );
+  const baseUrlForm = (s: Source) => editingBaseUrl && (
+    <form
+      className="flex gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        saveBaseUrl.mutate(editingBaseUrl);
+      }}
+    >
+      <Input
+        aria-label={s.type === 'gitlab' ? t('GitLab base URL') : t('Gitea base URL')}
+        value={editingBaseUrl.value}
+        onChange={(e) => setEditingBaseUrl({ id: s.id, value: e.target.value })}
+        placeholder={s.type === 'gitlab' ? 'https://gitlab.example.com' : 'https://git.example.com'}
+        className="flex-1 font-mono text-[11px]"
+      />
+      <Button type="submit" size="sm" disabled={saveBaseUrl.isPending}>
+        {t('Save')}
+      </Button>
+    </form>
+  );
+  const pinnedKeys = (s: Source) => (
+    <ul className="space-y-1 font-mono text-[10px]">
+      {(s.pinnedHostKeys ?? []).map((k) => (
+        <li key={`${k.host}-${k.type}-${k.fingerprint ?? ''}`} className="flex flex-wrap gap-x-2">
+          <span className="text-slate-300">{k.host}</span>
+          <span className="text-slate-500">{k.type}</span>
+          <span className="break-all text-slate-400">{k.fingerprint ?? t('(unreadable)')}</span>
+        </li>
+      ))}
+    </ul>
+  );
+  const rest = (
+    <>
       {/* Server-side deploy-key generation result panel. The public key lives
        * here until the operator copies it into their Git host; the private key
        * is encrypted server-side and is never shown. */}
@@ -717,6 +535,282 @@ export function Sources() {
         onConfirm={() => pendingDelete && remove.mutate(pendingDelete.id)}
         onClose={() => setPendingDelete(null)}
       />
+    </>
+  );
+
+  if (isCompact) {
+    return (
+      <div>
+        <PageHeader
+          title={t('Sources')}
+          subtitle={t('Keys to your private repositories and image registries. They are stored encrypted and never shown again.')}
+          actions={!open && <button type="button" onClick={() => setOpen(true)} className={PRIMARY_ACTION}><Plus size={18} aria-hidden="true" /> {t('New source')}</button>}
+        />
+        {open && createCard}
+        {list.isLoading ? <Skeleton className="h-32 w-full" /> : list.isError ? (
+          <ErrorCard title={t("Couldn't load sources")} error={list.error} onRetry={() => list.refetch()} />
+        ) : !list.data?.length ? (
+          <EmptyState icon={<KeyRound size={26} />} title={t('No sources')} hint={t('Public repositories need none. For private ones, connect a GitHub App below or add a token.')} />
+        ) : (
+          <RowList label={t('Sources')}>
+            {list.data.map((s) => {
+              const app = s.type === 'github_app';
+              const git = !app && s.type !== 'registry';
+              const docs = DEPLOY_KEY_DOCS[s.type]?.url;
+              const testing = testSource.isPending && testSource.variables === s.id;
+              return (
+                <PlainRow
+                  key={s.id}
+                  mark={<KeyRound size={18} className="text-dim" aria-hidden="true" />}
+                  name={<span className="break-words">{s.name}</span>}
+                  about={(
+                    <>
+                      <span>{LABEL[s.type] ? t(LABEL[s.type]!) : s.type}</span>
+                      {s.hasToken && !app && <span>{t('Token')}</span>}
+                      {s.hasDeployKey && <span>{t('Deploy key')}</span>}
+                      {s.baseUrl && <span className="break-all">{s.baseUrl}</span>}
+                      {git && s.allowOnNodes && <span>{t('Allowed on nodes')}</span>}
+                      {git && s.pinHostKeys && <span>{t('Host keys pinned')}</span>}
+                    </>
+                  )}
+                  action={(
+                    <ActionMenu
+                      quiet
+                      label={t('Actions for {name}', { name: s.name })}
+                      groups={[
+                        [
+                          { icon: ShieldCheck, label: app ? t('Test installation') : t('Test token'), run: app || (git && s.hasToken && TESTABLE.has(s.type)) ? () => testSource.mutate(s.id) : undefined, disabled: testing },
+                          { icon: KeyRound, label: s.hasDeployKey ? t('Rotate deploy key') : t('Generate deploy key'), run: git ? () => onKeygenClick(s.id, s.name, s.type) : undefined, disabled: isKeygenDisabled(s.id) },
+                          { icon: ExternalLink, label: t('Open deploy-keys page'), run: git && docs ? () => window.open(docs, '_blank', 'noopener,noreferrer') : undefined },
+                          { icon: Pencil, label: t('Change its server address'), run: s.type === 'gitea' || s.type === 'gitlab' ? () => setEditingBaseUrl({ id: s.id, value: s.baseUrl ?? '' }) : undefined },
+                        ],
+                        // Absent on an older panel.
+                        git ? [
+                          { icon: Server, label: s.allowOnNodes ? t('Keep off the nodes') : t('Allow on nodes'), run: s.allowOnNodes === undefined ? undefined : () => { if (s.allowOnNodes) allowOnNodes.mutate({ id: s.id, on: false }); else { setAllowError(null); setAllowFor({ id: s.id, name: s.name }); } } },
+                          { icon: Fingerprint, label: s.pinHostKeys ? t('Stop pinning') : t('Pin git host keys'), run: s.pinHostKeys === undefined ? undefined : () => { if (!s.pinHostKeys) pinHostKeys.mutate({ id: s.id, body: { pinHostKeys: true } }); else { setPinError(null); setPinStep({ id: s.id, name: s.name, kind: 'off' }); } } },
+                          { icon: RotateCcw, label: t('Reset pinned keys'), run: s.pinHostKeys ? () => { setPinError(null); setPinStep({ id: s.id, name: s.name, kind: 'reset' }); } : undefined },
+                        ] : [],
+                        [{ icon: Trash2, label: t('Delete source'), run: () => setPendingDelete({ id: s.id, name: s.name }), danger: true }],
+                      ]}
+                    />
+                  )}
+                >
+                  <div className="ml-8 max-w-[75ch]">
+                    <TokenHosts source={s} />
+                    {editingBaseUrl?.id === s.id && <div className="mt-3">{baseUrlForm(s)}</div>}
+                    {s.pinHostKeys && (s.pinnedHostKeys ?? []).length > 0 && <div className="mt-3">{pinnedKeys(s)}</div>}
+                    {testing && <p role="status" className="mt-3 text-sm text-dim">{t('Testing…')}</p>}
+                    {testResults[s.id] && <TestResult result={testResults[s.id]!} />}
+                  </div>
+                </PlainRow>
+              );
+            })}
+          </RowList>
+        )}
+        <GithubAppsPanel />
+        {rest}
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <PageHeader
+        icon={<KeyRound size={18} />}
+        title={t('Sources')}
+        subtitle={t('Credentials for cloning private repositories.')}
+        actions={
+          <Button onClick={() => setOpen((v) => !v)}>
+            <Plus size={16} /> {t('New source')}
+          </Button>
+        }
+      />
+
+      {open && createCard}
+
+      {list.isLoading ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {[0, 1].map((i) => (
+            <Card key={i} className="p-5">
+              <Skeleton className="h-4 w-1/2" />
+            </Card>
+          ))}
+        </div>
+      ) : list.isError ? (
+        <ErrorCard title={t("Couldn't load sources")} error={list.error} onRetry={() => list.refetch()} />
+      ) : !list.data || list.data.length === 0 ? (
+        <Card>
+          <EmptyState icon={<KeyRound size={26} />} title={t('No sources')} hint={t('Add a GitHub/GitLab token or SSH deploy key to deploy private repos.')} />
+        </Card>
+      ) : (
+        <div className="nd-stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {list.data.map((s) => (
+            <Card key={s.id} className="p-5">
+              <div className="flex items-start justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="grid h-10 w-10 place-items-center rounded-xl bg-white/[0.04] text-amber-300 ring-1 ring-inset ring-white/10">
+                    <KeyRound size={18} />
+                  </div>
+                  <div>
+                    <div className="font-semibold leading-tight">{s.name}</div>
+                    <div className="text-[11px] text-slate-500">{LABEL[s.type] ? t(LABEL[s.type]!) : s.type}</div>
+                  </div>
+                </div>
+                <button type="button" onClick={() => setPendingDelete({ id: s.id, name: s.name })} className="text-slate-600 transition hover:text-rose-400">
+                  <Trash2 size={14} />
+                </button>
+              </div>
+              {s.type === 'github_app' ? (
+                <div className="mt-4 text-[11px] leading-relaxed text-slate-500">
+                  {t('Clones with short-lived installation tokens; managed under GitHub Apps below.')}
+                </div>
+              ) : (
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <Tag ok={s.hasToken} label={t('Token')} />
+                  <Tag ok={s.hasDeployKey} label={t('Deploy key')} />
+                </div>
+              )}
+              {(s.type === 'gitea' || s.type === 'gitlab') && (
+                <div className="mt-3 text-[11px] text-slate-400">
+                  {editingBaseUrl?.id === s.id ? (
+                    baseUrlForm(s)
+                  ) : (
+                    <button type="button" className="text-left hover:text-indigo-300" onClick={() => setEditingBaseUrl({ id: s.id, value: s.baseUrl ?? '' })}>
+                      {fill(t('Base URL: {url} · edit'), {
+                        url: (
+                          <span className="font-mono">
+                            {s.baseUrl || (s.type === 'gitlab' ? t('gitlab.com (default)') : t('not set (live test disabled)'))}
+                          </span>
+                        ),
+                      })}
+                    </button>
+                  )}
+                </div>
+              )}
+              <TokenHosts source={s} />
+              {s.type === 'github_app' && (
+                <div className="mt-3 flex flex-wrap gap-2 border-t border-white/5 pt-3">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => testSource.mutate(s.id)}
+                    disabled={testSource.isPending && testSource.variables === s.id}
+                  >
+                    <ShieldCheck size={12} /> {testSource.isPending && testSource.variables === s.id ? t('Testing…') : t('Test installation')}
+                  </Button>
+                </div>
+              )}
+              {/* Only Git/SSH-flavored providers can use a generated deploy key. */}
+              {s.type !== 'registry' && s.type !== 'github_app' && (
+                <div className="mt-3 flex flex-wrap gap-2 border-t border-white/5 pt-3">
+                  <KeygenButton
+                    source={s}
+                    onClick={() => onKeygenClick(s.id, s.name, s.type)}
+                    disabled={isKeygenDisabled(s.id)}
+                  />
+                  {s.hasToken && TESTABLE.has(s.type) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => testSource.mutate(s.id)}
+                      disabled={testSource.isPending && testSource.variables === s.id}
+                    >
+                      <ShieldCheck size={12} /> {testSource.isPending && testSource.variables === s.id ? t('Testing…') : t('Test token')}
+                    </Button>
+                  )}
+                  {DEPLOY_KEY_DOCS[s.type]?.url && (
+                    <a
+                      className="inline-flex h-8 items-center gap-1 rounded-md px-3 text-xs text-slate-400 transition hover:text-indigo-300"
+                      href={DEPLOY_KEY_DOCS[s.type]!.url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {t('Open deploy-keys page')} <ExternalLink size={11} />
+                    </a>
+                  )}
+                </div>
+              )}
+              {/* Multi-node (owner decision O5): opt-in per source, off by default. Absent on an older panel. */}
+              {s.allowOnNodes !== undefined && s.type !== 'registry' && s.type !== 'github_app' && (
+                <div className="mt-3 flex items-center justify-between gap-3 border-t border-white/5 pt-3 text-[11px] text-slate-400">
+                  <span>
+                    <span className="text-slate-300">{t('Allow on nodes')}</span>
+                    <span className="block text-slate-500">
+                      {s.allowOnNodes ? t('Sent to a node for each clone there.') : t('Stays on the panel: a node cannot clone with it.')}
+                    </span>
+                  </span>
+                  <Switch
+                    label={t('Allow {name} on nodes', { name: s.name })}
+                    checked={s.allowOnNodes}
+                    disabled={allowOnNodes.isPending}
+                    onChange={(on) => {
+                      if (on) {
+                        setAllowError(null);
+                        setAllowFor({ id: s.id, name: s.name });
+                      } else allowOnNodes.mutate({ id: s.id, on: false });
+                    }}
+                  />
+                </div>
+              )}
+              {/* 0.15.8: opt-in, off by default. Absent on an older panel. */}
+              {s.pinHostKeys !== undefined && s.type !== 'registry' && s.type !== 'github_app' && (
+                <div className="mt-3 border-t border-white/5 pt-3 text-[11px] text-slate-400">
+                  <div className="flex items-center justify-between gap-3">
+                    <span>
+                      <span className="text-slate-300">{t('Pin git host keys')}</span>
+                      <span className="block text-slate-500">
+                        {s.pinHostKeys
+                          ? t('A clone over SSH is refused if the host presents a different key than the one learnt.')
+                          : t('Off: every deploy accepts the host key it is shown (a changed key is only caught within one deploy).')}
+                      </span>
+                    </span>
+                    <Switch
+                      label={t('Pin host keys of {name}', { name: s.name })}
+                      checked={s.pinHostKeys}
+                      disabled={pinHostKeys.isPending}
+                      onChange={(on) => {
+                        if (on) pinHostKeys.mutate({ id: s.id, body: { pinHostKeys: true } });
+                        else {
+                          setPinError(null);
+                          setPinStep({ id: s.id, name: s.name, kind: 'off' });
+                        }
+                      }}
+                    />
+                  </div>
+                  {s.pinHostKeys && (
+                    <div className="mt-2">
+                      {(s.pinnedHostKeys ?? []).length === 0 ? (
+                        <p className="text-slate-500">{t('The first clone learns the host keys; nothing is pinned yet.')}</p>
+                      ) : (
+                        pinnedKeys(s)
+                      )}
+                      <button
+                        type="button"
+                        aria-label={t('Reset pinned keys of {name}', { name: s.name })}
+                        className="mt-2 text-[11px] text-amber-300 hover:underline"
+                        onClick={() => {
+                          setPinError(null);
+                          setPinStep({ id: s.id, name: s.name, kind: 'reset' });
+                        }}
+                      >
+                        {t('Reset pinned keys')}
+                      </button>
+                      <p className="mt-1 text-slate-500">{t('Applies to clones the panel makes with the SSH deploy key. A node clones with its own per-job policy.')}</p>
+                    </div>
+                  )}
+                </div>
+              )}
+              {testResults[s.id] && <TestResult result={testResults[s.id]!} />}
+            </Card>
+          ))}
+        </div>
+      )}
+
+      <GithubAppsPanel />
+
+      {rest}
     </div>
   );
 }

@@ -8,6 +8,12 @@ export function Popover({ label, button, children, side = 'below', buttonClass }
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  // What was pressed inside goes away with the panel. Its button takes the
+  // focus, so a dialog that opens next has somewhere to hand it back to.
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus();
+  };
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
@@ -30,7 +36,7 @@ export function Popover({ label, button, children, side = 'below', buttonClass }
       </button>
       {open && (
         <div className={cn('nd-fade absolute z-40 rounded-xl border border-line bg-surface p-3 shadow-2xl shadow-black/30', side === 'above' ? 'bottom-full left-0 mb-2 w-56' : side === 'menu' ? 'right-0 top-full mt-2 w-60' : 'right-0 top-full mt-2 w-[min(26rem,calc(100vw-1.5rem))] max-md:fixed max-md:inset-x-3 max-md:top-14 max-md:w-auto')}>
-          {children(() => setOpen(false))}
+          {children(close)}
         </div>
       )}
     </div>

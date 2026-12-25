@@ -6,6 +6,8 @@ import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
 import { useWorkspace } from '../lib/workspace.js';
 import { useTagScope } from '../lib/projects.js';
+import { ActionMenu, PRIMARY_ACTION } from '../components/PageActions.js';
+import { PlainRow, RowList } from '../components/RowList.js';
 import { useToast } from '../components/Toast.js';
 import { Badge, Button, Card, ConfirmDialog, EmptyState, ErrorCard, Field, Input, Modal, PageHeader, Skeleton, Switch, Textarea } from '../components/ui.js';
 import { formatDateTime } from '../lib/format.js';
@@ -144,160 +146,14 @@ export function Projects() {
     },
   });
 
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        icon={<FolderKanban size={18} />}
-        title={t('Projects')}
-        subtitle={t('Group services and shared environment variables by purpose. A service can be tagged into many projects.')}
-        actions={
-          <Button onClick={openCreate} disabled={!operator && workspaces.length === 0}>
-            <Plus size={16} /> {t('New project')}
-          </Button>
-        }
-      />
-
-      {!operator && workspaces.length === 0 && (
-        <Card>
-          <EmptyState
-            icon={<FolderKanban size={26} />}
-            title={t('No workspaces yet')}
-            hint={t('Projects need a workspace to live in. Ask an operator to invite you into one first.')}
-          />
-        </Card>
-      )}
-
-      {isLoading ? (
-        <Card className="p-5"><Skeleton className="h-10 w-full" /></Card>
-      ) : isError ? (
-        <ErrorCard title={t("Couldn't load projects")} error={error} onRetry={() => refetch()} />
-      ) : projects.length === 0 ? (
-        <Card>
-          <EmptyState
-            icon={<FolderKanban size={26} />}
-            title={t('No projects yet')}
-            hint={operator
-              ? t('Create your first project to start grouping services and shared env vars.')
-              : t('No projects in this workspace yet. Ask an operator to create one.')}
-            action={
-              operator ? (
-                <Button onClick={openCreate}>
-                  <Plus size={16} /> {t('Create project')}
-                </Button>
-              ) : null
-            }
-          />
-        </Card>
-      ) : (
-        <Card className="overflow-hidden">
-          <table className="nd-stack w-full text-sm">
-            <thead>
-              <tr className="border-b border-white/5 text-left text-xs uppercase tracking-wide text-slate-500">
-                <th className="px-5 py-3 font-medium">{t('Name')}</th>
-                <th className="px-5 py-3 font-medium">{t('Scope')}</th>
-                <th className="px-5 py-3 font-medium">{t('Resources')}</th>
-                <th className="px-5 py-3 font-medium">{t('Updated')}</th>
-                <th className="px-5 py-3" />
-              </tr>
-            </thead>
-            <tbody>
-              {projects.map((p) => {
-                const ws = p.workspaceId ? workspaces.find((w) => w.id === p.workspaceId) : null;
-                return (
-                  <tr key={p.id} className="border-b border-white/5 last:border-0 hover:bg-white/[0.02]">
-                    <td className="px-5 py-3">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          // `/services` filters off the shared tag scope, not
-                          // a query string — set the chip so the list actually
-                          // narrows and the selection stays visible.
-                          scope.setProjectIds([p.id]);
-                          navigate('/services');
-                        }}
-                        className="text-left"
-                      >
-                        <div className="font-medium text-slate-200 hover:text-indigo-300">{p.name}</div>
-                        {p.description && (
-                          <div className="text-xs text-slate-500 mt-0.5 line-clamp-1 max-w-md">{p.description}</div>
-                        )}
-                        {p.privateNetwork && (
-                          <Badge tone="indigo" className="mt-1 text-[10px] uppercase">{t('Private network')}</Badge>
-                        )}
-                        <div className="text-[10px] font-mono text-slate-600 mt-0.5">/{p.slug}</div>
-                      </button>
-                    </td>
-                    <td className="px-5 py-3">
-                      <Badge tone={ws ? 'indigo' : 'neutral'} className="text-[10px] uppercase">
-                        {ws ? ws.name : t('No workspace')}
-                      </Badge>
-                    </td>
-                    <td className="px-5 py-3 text-xs text-slate-300">
-                      <span title={t('{s} service(s), {d} database(s)', { s: String(p.serviceCount), d: String(p.databaseCount) })}>
-                        {t('{s} svc · {d} db', { s: p.serviceCount, d: p.databaseCount })}
-                      </span>
-                    </td>
-                    <td className="px-5 py-3 text-xs text-slate-500">
-                      {formatDateTime(p.updatedAt)}
-                    </td>
-                    <td className="px-5 py-3 text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => openEnv(p.id)}
-                          title={t('Shared variables: every service in this project receives them')}
-                          className="h-7 w-7 p-0"
-                          aria-label={t('Shared variables')}
-                        >
-                          <KeyRound size={13} />
-                        </Button>
-                        {p.workspaceId != null && (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => setAccessFor(p)}
-                            title={t('Who has access')}
-                            className="h-7 w-7 p-0"
-                            aria-label={t('Project access')}
-                          >
-                            <Users size={13} />
-                          </Button>
-                        )}
-                        {operator && (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => openEdit(p)}
-                            title={t('Edit project')}
-                            className="h-7 w-7 p-0"
-                            aria-label={t('Edit project')}
-                          >
-                            <Edit2 size={13} />
-                          </Button>
-                        )}
-                        {operator && (
-                          <Button
-                            variant={isCompact ? 'ghost' : 'danger'}
-                            size="sm"
-                            onClick={() => setPendingDelete(p)}
-                            title={t('Delete project')}
-                            className="h-7 w-7 p-0"
-                            aria-label={t('Delete project')}
-                          >
-                            <Trash2 size={13} />
-                          </Button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </Card>
-      )}
-
+  // `/services` filters off the shared tag scope, not a query string: set the
+  // chip so the list actually narrows and the selection stays visible.
+  const showServices = (p: ProjectEntry) => {
+    scope.setProjectIds([p.id]);
+    navigate('/services');
+  };
+  const dialogs = (
+    <>
       {/* Create / Edit form modal */}
       {showForm && (
         <Modal
@@ -404,6 +260,218 @@ export function Projects() {
           <EnvCard serviceId={envProject.id} variant="project" />
         </Modal>
       )}
+    </>
+  );
+
+  if (isCompact) {
+    const noTeam = !operator && workspaces.length === 0;
+    return (
+      <div>
+        <PageHeader
+          title={t('Projects')}
+          subtitle={t('Services that belong together, with variables they share. A service can be in several projects.')}
+          actions={projects.length > 0 && !noTeam && <button type="button" onClick={openCreate} className={PRIMARY_ACTION}><Plus size={18} aria-hidden="true" /> {t('New project')}</button>}
+        />
+        {noTeam ? (
+          <EmptyState icon={<FolderKanban size={26} />} title={t('No workspaces yet')} hint={t('Projects need a workspace to live in. Ask an operator to invite you into one first.')} />
+        ) : isLoading ? <Skeleton className="h-32 w-full" /> : isError ? (
+          <ErrorCard title={t("Couldn't load projects")} error={error} onRetry={() => refetch()} />
+        ) : projects.length === 0 ? (
+          <EmptyState
+            icon={<FolderKanban size={26} />}
+            title={t('No projects yet')}
+            hint={t('Create your first project to start grouping services and shared env vars.')}
+            action={<Button onClick={openCreate}><Plus size={16} /> {t('Create project')}</Button>}
+          />
+        ) : (
+          <RowList label={t('Projects')}>
+            {projects.map((p) => (
+              <PlainRow
+                key={p.id}
+                mark={<FolderKanban size={18} className="text-dim" aria-hidden="true" />}
+                name={<button type="button" onClick={() => showServices(p)} title={t('Show its services')} className="break-words text-left underline-offset-4 hover:underline">{p.name}</button>}
+                about={(
+                  <>
+                    <span>{p.serviceCount === 1 ? t('{n} service', { n: 1 }) : t('{n} services', { n: p.serviceCount })}</span>
+                    {p.databaseCount > 0 && <span>{p.databaseCount === 1 ? t('{n} database', { n: 1 }) : t('{n} databases', { n: p.databaseCount })}</span>}
+                    {p.privateNetwork && <span>{t('Private network')}</span>}
+                    {/* One workspace needs no name: everything is in it. */}
+                    {workspaces.length > 1 && <span>{p.workspaceId ? (workspaces.find((w) => w.id === p.workspaceId)?.name ?? t('Another workspace')) : t('No workspace')}</span>}
+                    {p.description && <span className="min-w-0 truncate">{p.description}</span>}
+                  </>
+                )}
+                action={(
+                  <ActionMenu
+                    quiet
+                    label={t('Actions for {name}', { name: p.name })}
+                    groups={[
+                      [
+                        { icon: KeyRound, label: t('Shared variables'), run: () => openEnv(p.id) },
+                        { icon: Users, label: t('Who has access'), run: p.workspaceId != null ? () => setAccessFor(p) : undefined },
+                        { icon: Edit2, label: t('Edit project'), run: operator ? () => openEdit(p) : undefined },
+                      ],
+                      [{ icon: Trash2, label: t('Delete project'), run: operator ? () => setPendingDelete(p) : undefined, danger: true }],
+                    ]}
+                  />
+                )}
+              />
+            ))}
+          </RowList>
+        )}
+        {dialogs}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        icon={<FolderKanban size={18} />}
+        title={t('Projects')}
+        subtitle={t('Group services and shared environment variables by purpose. A service can be tagged into many projects.')}
+        actions={
+          <Button onClick={openCreate} disabled={!operator && workspaces.length === 0}>
+            <Plus size={16} /> {t('New project')}
+          </Button>
+        }
+      />
+
+      {!operator && workspaces.length === 0 && (
+        <Card>
+          <EmptyState
+            icon={<FolderKanban size={26} />}
+            title={t('No workspaces yet')}
+            hint={t('Projects need a workspace to live in. Ask an operator to invite you into one first.')}
+          />
+        </Card>
+      )}
+
+      {isLoading ? (
+        <Card className="p-5"><Skeleton className="h-10 w-full" /></Card>
+      ) : isError ? (
+        <ErrorCard title={t("Couldn't load projects")} error={error} onRetry={() => refetch()} />
+      ) : projects.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon={<FolderKanban size={26} />}
+            title={t('No projects yet')}
+            hint={operator
+              ? t('Create your first project to start grouping services and shared env vars.')
+              : t('No projects in this workspace yet. Ask an operator to create one.')}
+            action={
+              operator ? (
+                <Button onClick={openCreate}>
+                  <Plus size={16} /> {t('Create project')}
+                </Button>
+              ) : null
+            }
+          />
+        </Card>
+      ) : (
+        <Card className="overflow-hidden">
+          <table className="nd-stack w-full text-sm">
+            <thead>
+              <tr className="border-b border-white/5 text-left text-xs uppercase tracking-wide text-slate-500">
+                <th className="px-5 py-3 font-medium">{t('Name')}</th>
+                <th className="px-5 py-3 font-medium">{t('Scope')}</th>
+                <th className="px-5 py-3 font-medium">{t('Resources')}</th>
+                <th className="px-5 py-3 font-medium">{t('Updated')}</th>
+                <th className="px-5 py-3" />
+              </tr>
+            </thead>
+            <tbody>
+              {projects.map((p) => {
+                const ws = p.workspaceId ? workspaces.find((w) => w.id === p.workspaceId) : null;
+                return (
+                  <tr key={p.id} className="border-b border-white/5 last:border-0 hover:bg-white/[0.02]">
+                    <td className="px-5 py-3">
+                      <button
+                        type="button"
+                        onClick={() => showServices(p)}
+                        className="text-left"
+                      >
+                        <div className="font-medium text-slate-200 hover:text-indigo-300">{p.name}</div>
+                        {p.description && (
+                          <div className="text-xs text-slate-500 mt-0.5 line-clamp-1 max-w-md">{p.description}</div>
+                        )}
+                        {p.privateNetwork && (
+                          <Badge tone="indigo" className="mt-1 text-[10px] uppercase">{t('Private network')}</Badge>
+                        )}
+                        <div className="text-[10px] font-mono text-slate-600 mt-0.5">/{p.slug}</div>
+                      </button>
+                    </td>
+                    <td className="px-5 py-3">
+                      <Badge tone={ws ? 'indigo' : 'neutral'} className="text-[10px] uppercase">
+                        {ws ? ws.name : t('No workspace')}
+                      </Badge>
+                    </td>
+                    <td className="px-5 py-3 text-xs text-slate-300">
+                      <span title={t('{s} service(s), {d} database(s)', { s: String(p.serviceCount), d: String(p.databaseCount) })}>
+                        {t('{s} svc · {d} db', { s: p.serviceCount, d: p.databaseCount })}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3 text-xs text-slate-500">
+                      {formatDateTime(p.updatedAt)}
+                    </td>
+                    <td className="px-5 py-3 text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => openEnv(p.id)}
+                          title={t('Shared variables: every service in this project receives them')}
+                          className="h-7 w-7 p-0"
+                          aria-label={t('Shared variables')}
+                        >
+                          <KeyRound size={13} />
+                        </Button>
+                        {p.workspaceId != null && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setAccessFor(p)}
+                            title={t('Who has access')}
+                            className="h-7 w-7 p-0"
+                            aria-label={t('Project access')}
+                          >
+                            <Users size={13} />
+                          </Button>
+                        )}
+                        {operator && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => openEdit(p)}
+                            title={t('Edit project')}
+                            className="h-7 w-7 p-0"
+                            aria-label={t('Edit project')}
+                          >
+                            <Edit2 size={13} />
+                          </Button>
+                        )}
+                        {operator && (
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            onClick={() => setPendingDelete(p)}
+                            title={t('Delete project')}
+                            className="h-7 w-7 p-0"
+                            aria-label={t('Delete project')}
+                          >
+                            <Trash2 size={13} />
+                          </Button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </Card>
+      )}
+
+      {dialogs}
     </div>
   );
 }

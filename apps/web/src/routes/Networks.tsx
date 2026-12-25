@@ -1,9 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Cable, Network, Plus, ShieldAlert, Trash2, Unplug } from 'lucide-react';
+import { Cable, Network, Plus, ShieldAlert, Trash2, Unplug, X } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useToast } from '../components/Toast.js';
-import { Button, Card, ConfirmDialog, EmptyState, ErrorCard, PageHeader, Skeleton } from '../components/ui.js';
+import { ActionMenu, PRIMARY_ACTION } from '../components/PageActions.js';
+import { CardFold } from '../components/CardFold.js';
+import { PlainRow, RowList } from '../components/RowList.js';
+import { Button, Card, ConfirmDialog, EmptyState, ErrorCard, Field, Input, PageHeader, Select, Skeleton } from '../components/ui.js';
+import { usePanelLayout } from '../lib/layout.js';
 import { fill, useT } from '../lib/i18n.js';
 
 type NetworkRow = {
@@ -23,6 +27,7 @@ const isLikelyManagedContainer = (name: string): boolean =>
 /** Docker network management: list, create, delete, attach/detach containers. */
 export function Networks() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const list = useQuery({ queryKey: ['networks'], queryFn: () => api.networks.list(), refetchInterval: 15000 });
@@ -33,6 +38,8 @@ export function Networks() {
   const [attachTo, setAttachTo] = useState<string | null>(null);
   const [container, setContainer] = useState('');
   const [pendingDelete, setPendingDelete] = useState<NetworkRow | null>(null);
+
+  const [pendingDetach, setPendingDetach] = useState<{ network: string; container: string } | null>(null);
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ['networks'] });
 
@@ -80,6 +87,170 @@ export function Networks() {
   const networks = list.data?.networks ?? [];
   const attachLooksManaged = isLikelyManagedContainer(container);
 
+  const nameOk = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(newName);
+  const managedWarning = attachLooksManaged && (
+    <div
+      role="alert"
+      className="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+    >
+      <ShieldAlert size={13} className="mt-0.5 shrink-0" />
+      <span>
+        {fill(t('{container} looks like a NineDeploy-managed container. The server will reject this attach — managed containers must stay on their reserved networks.'), {
+          container: <span className="font-mono">{container}</span>,
+        })}
+      </span>
+    </div>
+  );
+  const dialogs = (
+    <ConfirmDialog
+      open={pendingDelete != null}
+      title={t('Delete network')}
+      message={
+        pendingDelete ? (
+          <div className="space-y-3">
+            <p>
+              {fill(t('Network {name} will be removed. Every attached container will be disconnected from it.'), {
+                name: <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono text-[11px]">{pendingDelete.name}</code>,
+              })}
+            </p>
+            {pendingDelete.members.length > 0 && (
+              <div>
+                <p className="mb-1.5 text-xs uppercase tracking-wider text-slate-500">
+                  {t('Containers that will lose connectivity')}
+                </p>
+                <ul className="flex flex-wrap gap-1.5">
+                  {pendingDelete.members.map((m) => (
+                    <li
+                      key={m}
+                      className="flex items-center gap-1.5 rounded bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-slate-300 ring-1 ring-inset ring-white/5"
+                    >
+                      {m}
+                      {isLikelyManagedContainer(m) && (
+                        <span className="rounded bg-amber-500/15 px-1 text-[9px] font-medium text-amber-300">{t('managed')}</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        ) : (
+          ''
+        )
+      }
+      confirmLabel={t('Delete')}
+      onConfirm={() => pendingDelete && remove.mutate(pendingDelete.name)}
+      onClose={() => setPendingDelete(null)}
+    />
+  );
+
+  if (isCompact) {
+    const own = networks.filter((n) => !n.isManaged);
+    const kept = networks.filter((n) => n.isManaged);
+    const rows = (list: NetworkRow[], label: string) => (
+      <RowList label={label}>
+        {list.map((n) => (
+          <PlainRow
+            key={n.name}
+            mark={<Network size={18} className="text-dim" aria-hidden="true" />}
+            name={<span className="break-all">{n.name}</span>}
+            about={(
+              <>
+                <span>{n.members.length === 0 ? t('No attached containers') : n.members.length === 1 ? t('{n} container attached', { n: 1 }) : t('{n} containers attached', { n: n.members.length })}</span>
+                {n.driver !== 'bridge' && <span>{n.driver}</span>}
+              </>
+            )}
+            action={(
+              <ActionMenu
+                quiet
+                label={t('Actions for {name}', { name: n.name })}
+                groups={[
+                  [{ icon: Cable, label: t('Attach a container'), run: () => { setAttachTo(n.name); setContainer(''); } }],
+                  [{ icon: Trash2, label: t('Delete network'), run: n.isManaged ? undefined : () => setPendingDelete(n), danger: true }],
+                ]}
+              />
+            )}
+          >
+            {n.members.length > 0 && (
+              <ul aria-label={t('Containers on {name}', { name: n.name })} className="mt-2.5 flex flex-wrap gap-2 pl-[2.1rem]">
+                {n.members.map((m) => (
+                  <li key={m} className="flex min-h-8 items-center gap-1 rounded-lg bg-raised pl-3 text-sm">
+                    <span className="break-all">{m}</span>
+                    <button type="button" onClick={() => setPendingDetach({ network: n.name, container: m })} disabled={detach.isPending} title={t('Detach')} aria-label={t('Detach {name}', { name: m })} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-dim hover:text-bad disabled:opacity-45">
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {attachTo === n.name && (
+              <form className="mt-4 flex flex-wrap items-end gap-2 sm:pl-[2.1rem]" onSubmit={(e) => { e.preventDefault(); if (container) attach.mutate(); }}>
+                <div className="w-full max-w-xs"><Field label={t('Container name')}><Input autoFocus value={container} onChange={(e) => setContainer(e.target.value)} placeholder="my-app-42" /></Field></div>
+                <Button type="submit" disabled={attach.isPending || !container}>{attach.isPending ? t('Attaching…') : t('Attach')}</Button>
+                <Button type="button" variant="ghost" onClick={() => setAttachTo(null)}>{t('Cancel')}</Button>
+                {managedWarning}
+              </form>
+            )}
+          </PlainRow>
+        ))}
+      </RowList>
+    );
+    return (
+      <div>
+        <PageHeader
+          title={t('Docker Networks')}
+          subtitle={t('Containers on the same network reach each other by name. Services and databases get theirs by themselves.')}
+          actions={!showCreate && <button type="button" onClick={() => setShowCreate(true)} className={PRIMARY_ACTION}><Plus size={18} aria-hidden="true" /> {t('New network')}</button>}
+        />
+        {showCreate && (
+          <Card className="mb-8 p-6">
+            <form onSubmit={(e) => { e.preventDefault(); if (nameOk) create.mutate(); }}>
+              <h2 className="mb-4 font-display text-xl font-semibold">{t('New network')}</h2>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label={t('Name')}><Input autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="my-network" /></Field>
+                <Field label={t('Reaches')}>
+                  <Select value={newDriver} onChange={(e) => setNewDriver(e.target.value as 'bridge' | 'overlay')}>
+                    <option value="bridge">{t('This server (bridge)')}</option>
+                    <option value="overlay">{t('Every server of the Swarm (overlay)')}</option>
+                  </Select>
+                </Field>
+              </div>
+              <div className="mt-5 flex gap-2">
+                <Button type="submit" disabled={create.isPending || !nameOk}>{create.isPending ? t('Creating…') : t('Create')}</Button>
+                <Button type="button" variant="ghost" onClick={() => setShowCreate(false)}>{t('Cancel')}</Button>
+              </div>
+            </form>
+          </Card>
+        )}
+        {list.isLoading ? <Skeleton className="h-24 w-full" /> : list.isError ? (
+          <ErrorCard title={t("Couldn't load networks")} error={list.error} onRetry={() => list.refetch()} />
+        ) : networks.length === 0 ? (
+          <EmptyState icon={<Network size={26} />} title={t('No user-defined networks')} hint={t('Create one to connect containers across services.')} />
+        ) : (
+          <div className="space-y-8">
+            {own.length > 0
+              ? rows(own, t('Your networks'))
+              : <p className="text-dim">{t('You have made none. Create one to connect containers across services.')}</p>}
+            {kept.length > 0 && (
+              <CardFold id="kept-networks" title={t('Kept by NineDeploy')} hint={t('One for each service and database, {n} in all', { n: kept.length })}>
+                <div>{rows(kept, t('Kept by NineDeploy'))}</div>
+              </CardFold>
+            )}
+          </div>
+        )}
+        {dialogs}
+        <ConfirmDialog
+          open={pendingDetach != null}
+          title={t('Detach {name}?', { name: pendingDetach?.container ?? '' })}
+          message={t('It can no longer reach the other containers on {network}. If it is what brings visitors in, the site stops answering.', { network: pendingDetach?.network ?? '' })}
+          confirmLabel={t('Detach')}
+          onConfirm={() => pendingDetach && detach.mutate(pendingDetach)}
+          onClose={() => setPendingDetach(null)}
+        />
+      </div>
+    );
+  }
+
   return (
     <div>
       <PageHeader
@@ -119,7 +290,7 @@ export function Networks() {
             <Button
               size="sm"
               onClick={() => create.mutate()}
-              disabled={create.isPending || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(newName)}
+              disabled={create.isPending || !nameOk}
             >
               {create.isPending ? t('Creating…') : t('Create')}
             </Button>
@@ -149,19 +320,7 @@ export function Networks() {
               {t('Cancel')}
             </button>
           </div>
-          {attachLooksManaged && (
-            <div
-              role="alert"
-              className="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
-            >
-              <ShieldAlert size={13} className="mt-0.5 shrink-0" />
-              <span>
-                {fill(t('{container} looks like a NineDeploy-managed container. The server will reject this attach — managed containers must stay on their reserved networks.'), {
-                  container: <span className="font-mono">{container}</span>,
-                })}
-              </span>
-            </div>
-          )}
+          {managedWarning}
         </Card>
       )}
 
@@ -238,46 +397,7 @@ export function Networks() {
         </div>
       )}
 
-      <ConfirmDialog
-        open={pendingDelete != null}
-        title={t('Delete network')}
-        message={
-          pendingDelete ? (
-            <div className="space-y-3">
-              <p>
-                {fill(t('Network {name} will be removed. Every attached container will be disconnected from it.'), {
-                  name: <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono text-[11px]">{pendingDelete.name}</code>,
-                })}
-              </p>
-              {pendingDelete.members.length > 0 && (
-                <div>
-                  <p className="mb-1.5 text-xs uppercase tracking-wider text-slate-500">
-                    {t('Containers that will lose connectivity')}
-                  </p>
-                  <ul className="flex flex-wrap gap-1.5">
-                    {pendingDelete.members.map((m) => (
-                      <li
-                        key={m}
-                        className="flex items-center gap-1.5 rounded bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-slate-300 ring-1 ring-inset ring-white/5"
-                      >
-                        {m}
-                        {isLikelyManagedContainer(m) && (
-                          <span className="rounded bg-amber-500/15 px-1 text-[9px] font-medium text-amber-300">{t('managed')}</span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          ) : (
-            ''
-          )
-        }
-        confirmLabel={t('Delete')}
-        onConfirm={() => pendingDelete && remove.mutate(pendingDelete.name)}
-        onClose={() => setPendingDelete(null)}
-      />
+      {dialogs}
     </div>
   );
 }

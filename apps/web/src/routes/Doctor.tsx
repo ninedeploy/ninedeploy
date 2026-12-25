@@ -7,6 +7,10 @@ import { Badge, Button, Card, CardBody, ConfirmDialog, EmptyState, ErrorCard, Pa
 import { useToast } from '../components/Toast.js';
 import { useAuth } from '../lib/auth.js';
 import { msg, useT } from '../lib/i18n.js';
+import { usePanelLayout } from '../lib/layout.js';
+import { SECOND_ACTION } from '../components/PageActions.js';
+import { Lamp, PlainRow, RowList } from '../components/RowList.js';
+import type { YardState } from '../scene/yardLayout.js';
 
 function fmtBytes(n: number | null | undefined): string {
   if (n == null || n <= 0) return '—';
@@ -40,6 +44,7 @@ function needsConfirm(finding: DoctorFinding): boolean {
 
 export function Doctor() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const { user } = useAuth();
@@ -76,6 +81,80 @@ export function Doctor() {
     warn: findings.filter((f) => f.severity === 'warn'),
     info: findings.filter((f) => f.severity === 'info'),
   };
+
+  const dialogs = (
+    <ConfirmDialog
+      open={confirming !== null}
+      title={confirming ? t('Fix: {action}', { action: String(confirming.action) }) : ''}
+      message={
+        confirming?.action
+          ? t('This will {action} {target}. For volumes this DESTROYS the data permanently. The action re-validates live state before executing.', {
+              action: confirming.action.replaceAll('_', ' '),
+              target: confirming.target.name ?? confirming.target.id ?? '',
+            })
+          : ''
+      }
+      confirmLabel={t('Fix it')}
+      onConfirm={() => {
+        if (confirming) fix.mutate(confirming.id);
+        setConfirming(null);
+      }}
+      onClose={() => setConfirming(null)}
+    />
+  );
+
+  if (isCompact) {
+    const free = report && report.totals.reclaimableBytes > 0 ? fmtBytes(report.totals.reclaimableBytes) : null;
+    const groups: Array<[string, DoctorFinding[], YardState]> = [
+      [t('Broken'), grouped.critical, 'bad'], [t('Worth a look'), grouped.warn, 'busy'], [t('Can be tidied up'), grouped.info, 'off'],
+    ];
+    return (
+      <div className="space-y-10">
+        <PageHeader
+          title={!report ? t('Doctor') : grouped.critical.length > 0 ? t('Something is broken') : grouped.warn.length > 0 ? t('Something needs a look') : t('Your servers are healthy')}
+          subtitle={report
+            ? [t('The disk is {n}% full.', { n: report.host.diskUsedPercent }), free && t('{size} of it can be freed.', { size: free })].filter(Boolean).join(' ')
+            : t('Looks for what is broken, left behind or filling the disk, here and on your nodes.')}
+          actions={(
+            <button type="button" onClick={() => scan.refetch()} disabled={scan.isFetching} className={SECOND_ACTION}>
+              <RefreshCw size={18} aria-hidden="true" className={scan.isFetching ? 'animate-spin' : undefined} /> {t('Look again')}
+            </button>
+          )}
+        />
+        {scan.isLoading && <Skeleton className="h-40" />}
+        {scan.isError && !report && <ErrorCard title={t('The Doctor scan failed')} error={scan.error} onRetry={() => void scan.refetch()} />}
+        {report && findings.length === 0 && (
+          <EmptyState icon={<CheckCircle2 size={26} />} title={t('Nothing to fix')} hint={t('No dead containers, orphan volumes, desynced rows or bloat were found on this host.')} />
+        )}
+        {groups.map(([title, group, state]) => group.length > 0 && (
+          <section key={title}>
+            <h2 className="mb-3 font-display text-xl font-semibold">{title}</h2>
+            <RowList label={title}>
+              {group.map((f) => (
+                <PlainRow
+                  key={f.id}
+                  mark={state === 'busy' ? <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-busy" /> : <Lamp state={state} />}
+                  name={<span className="break-words">{f.title}</span>}
+                  about={(
+                    <>
+                      {f.sizeBytes != null && f.sizeBytes > 0 && <span className="font-medium tabular-nums text-ink">{fmtBytes(f.sizeBytes)}</span>}
+                      <span className="max-w-[75ch]" title={f.id}>{f.detail}</span>
+                    </>
+                  )}
+                  action={f.action && (
+                    <Button variant="secondary" onClick={() => (needsConfirm(f) ? setConfirming(f) : fix.mutate(f.id))} disabled={fix.isPending} aria-label={t('Fix {name}', { name: f.title })}>
+                      {t('Fix')}
+                    </Button>
+                  )}
+                />
+              ))}
+            </RowList>
+          </section>
+        ))}
+        {dialogs}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -170,24 +249,7 @@ export function Doctor() {
         ) : null,
       )}
 
-      <ConfirmDialog
-        open={confirming !== null}
-        title={confirming ? t('Fix: {action}', { action: String(confirming.action) }) : ''}
-        message={
-          confirming?.action
-            ? t('This will {action} {target}. For volumes this DESTROYS the data permanently. The action re-validates live state before executing.', {
-                action: confirming.action.replaceAll('_', ' '),
-                target: confirming.target.name ?? confirming.target.id ?? '',
-              })
-            : ''
-        }
-        confirmLabel={t('Fix it')}
-        onConfirm={() => {
-          if (confirming) fix.mutate(confirming.id);
-          setConfirming(null);
-        }}
-        onClose={() => setConfirming(null)}
-      />
+      {dialogs}
     </div>
   );
 }

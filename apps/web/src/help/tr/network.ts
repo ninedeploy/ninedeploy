@@ -11,7 +11,7 @@ export const NETWORK_TOPICS_TR: Record<string, HelpTopic> = {
         bullets: [
           'Bir alan adının hangi servise ait olduğunu, servisleri tek tek gezmeden bulursunuz.',
           'Sertifikanın kaç günü kaldığını ya da süresinin dolduğunu görürsünüz.',
-          'Satırdaki “Yönet” ile DNS kontrolünü, yönlendirmeleri ve güvenlik kurallarını açarsınız. Aynı ayarlar servisin Alan adları sekmesinde de vardır.',
+          'Satırın menüsünden (Klasik düzende “Yönet” ile) DNS kontrolünü, yönlendirmeleri ve güvenlik kurallarını açarsınız. Aynı ayarlar servisin Alan adları sekmesinde de vardır.',
         ],
       },
       {
@@ -21,7 +21,7 @@ export const NETWORK_TOPICS_TR: Record<string, HelpTopic> = {
           'DNS kaydını bu sunucuya yönlendirin. Ayarlar → Entegrasyonlar bölümünde açtıysanız Cloudflare kaydını panel sizin yerinize oluşturur.',
           "HTTPS açıksa ve Ayarlar → Güvenlik bölümünde bir Let's Encrypt e-postası varsa sertifika otomatik alınır.",
         ],
-        tip: '“bekliyor”, panelin alan adının size ait olduğunun kanıtını beklediği ve onu henüz yönlendirmediği anlamına gelir. Gösterilen TXT kaydını ekleyin, sonra “Yönet” altında “Doğrula” düğmesine basın.',
+        tip: '“bekliyor”, panelin alan adının size ait olduğunun kanıtını beklediği ve onu henüz yönlendirmediği anlamına gelir. Gösterilen TXT kaydını ekleyin, sonra aynı yerdeki “Doğrula” düğmesine basın.',
       },
     ],
     related: [
@@ -153,7 +153,7 @@ export const NETWORK_TOPICS_TR: Record<string, HelpTopic> = {
   networks: {
     title: 'Ağlar',
     summary:
-      'Bu sunucudaki Docker ağları ve her birindeki konteynerler. “yönetilen” yazan ağlar panele aittir. Yalnızca operatörler görebilir. Kompakt düzende bu sayfayı Gelişmiş görünümde Topoloji → Docker ağları düğmesinden açarsınız.',
+      'Bu sunucudaki Docker ağları ve her birindeki konteynerler. Panelin servisler ve veritabanları için açtığı ağlar ayrı durur (Klasik düzende “yönetilen” yazar). Yalnızca operatörler görebilir. Kompakt düzende bu sayfayı Gelişmiş görünümde Topoloji → Docker ağları düğmesinden açarsınız.',
     sections: [
       {
         heading: 'Panel ağları nasıl kullanır?',
@@ -161,7 +161,7 @@ export const NETWORK_TOPICS_TR: Record<string, HelpTopic> = {
           'Her Docker servisinin kendi ağı vardır; ona bağlı veritabanları da bu ağdadır. Traefik, ziyaretçileri ulaştırmak için bu ağa katılır.',
           'Bu yüzden iki servis varsayılan olarak birbirine bu yolla ulaşamaz. Ulaşmaları gerekiyorsa ikisini aynı projeye koyun, projeyi düzenleyin ve “Özel ağ” seçeneğini açın; her servis sonraki dağıtımında bu ağa katılır.',
           '“Yeni ağ” ve “Bağla”, panelin dışında kendi çalıştırdığınız konteynerler içindir.',
-          '“yönetilen” yazan bir ağı silemez, panelin çalıştırdığı konteynerleri bağlayıp ayıramazsınız. Artık hiçbir şeyin kullanmadığı yönetilen bir ağı kaldırmayı Doktor önerir.',
+          'Panelin açtığı bir ağı silemez, panelin çalıştırdığı konteynerleri bağlayıp ayıramazsınız. Artık hiçbir şeyin kullanmadığı yönetilen bir ağı kaldırmayı Doktor önerir.',
         ],
         tip: 'Sunucuda olabildiğince az port açın: bir Docker ağının içindeki trafik port açmayı gerektirmez.',
       },

@@ -196,7 +196,7 @@ test('N10 accessible names: every control on the task pages and in their dialogs
 
   await nav.open('Data', 'Backups');
   await look('/backups');
-  await lookInside('restore confirmation', () => page.getByTitle('Restore', { exact: true }).first().click());
+  await lookInside('restore confirmation', () => page.getByRole('main').getByRole('button', { name: 'Restore', exact: true }).first().click());
 
   await nav.open('System', 'Users');
   await look('/users');

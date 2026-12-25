@@ -16,6 +16,8 @@ import {
 } from '../components/ui.js';
 import { useToast } from '../components/Toast.js';
 import { type Translate, msg, useT } from '../lib/i18n.js';
+import { usePanelLayout } from '../lib/layout.js';
+import { Lamp, PlainRow, RowList } from '../components/RowList.js';
 
 const STATUS_BADGE: Record<QueueItem['status'], { label: string; tone: 'amber' | 'sky' | 'indigo' }> = {
   queued: { label: msg('Queued'), tone: 'amber' },
@@ -121,6 +123,7 @@ function ApprovalsCard() {
 
 export function Deploys() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
 
@@ -186,6 +189,56 @@ export function Deploys() {
   const items = ranked;
   const counts = data?.byStatus ?? { queued: 0, building: 0, deploying: 0 };
   const total = data?.count ?? 0;
+
+  if (isCompact) {
+    const waits = (item: QueueItem) => item.status === 'queued' || item.status === 'awaiting_ci';
+    const groups: Array<[string, typeof items]> = [
+      [t('Running now'), items.filter((item) => !waits(item))],
+      [t('Waiting'), items.filter(waits)],
+    ];
+    return (
+      <div className="space-y-10">
+        <PageHeader title={t('Queue')} subtitle={t('What is running right now, and what is queued behind it.')} />
+        <ApprovalsCard />
+        {queue.isLoading ? <Skeleton className="h-32" /> : queue.isError && !data ? (
+          <ErrorCard title={t('Could not load the deploy queue')} error={queue.error} onRetry={() => void queue.refetch()} />
+        ) : total === 0 ? (
+          <EmptyState icon={<Rocket size={26} />} title={t('Nothing in flight')} hint={t('A deploy shows up here from the moment it starts until it is live.')} />
+        ) : groups.map(([title, group]) => group.length > 0 && (
+          <section key={title}>
+            <h2 className="mb-3 font-display text-xl font-semibold">{title}</h2>
+            <RowList label={title}>
+              {group.map((item) => {
+                const known = STATUS_BADGE[item.status];
+                return (
+                  <PlainRow
+                    key={item.id}
+                    mark={<Lamp state={waits(item) ? 'off' : 'busy'} />}
+                    name={<Link to={`/services/${item.serviceId}?tab=deploys`} className="underline-offset-4 hover:underline">{item.serviceName}</Link>}
+                    about={(
+                      <>
+                        <span className="font-medium text-ink">{known ? t(known.label) : item.status}</span>
+                        {/* Its place counts only among the deploys of the same service: others do not hold it up. */}
+                        {item.position !== null && item.position + item.aheadInService > 1 && <span>{t('{n} of {total} for this service', { n: item.position, total: item.position + item.aheadInService })}</span>}
+                        <span>{item.startedAt ? t('started {age}', { age: relativeAge(item.startedAt, t) }) : t('enqueued {age}', { age: relativeAge(item.createdAt, t) })}</span>
+                        {item.message && <span className="min-w-0 truncate">{item.message === 'Manual deploy' ? t('Manual deploy') : item.message.split('\n')[0]}</span>}
+                        {commitLabel(item) !== '—' && <span className="font-mono text-xs">{commitLabel(item)}</span>}
+                      </>
+                    )}
+                    action={(
+                      <Button variant="secondary" onClick={() => cancel.mutate(item)} disabled={cancel.isPending} aria-label={t('Cancel the deploy of {name}', { name: item.serviceName })} title={t('Stops a build right away, and a deploy at its next step. The version that is running keeps serving.')}>
+                        {t('Cancel')}
+                      </Button>
+                    )}
+                  />
+                );
+              })}
+            </RowList>
+          </section>
+        ))}
+      </div>
+    );
+  }
 
   return (
     <>

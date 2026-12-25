@@ -4,6 +4,7 @@ import { ExternalLink, GitBranch, KeyRound, Plus, RefreshCw, Trash2, Webhook } f
 import type { GithubApp, GithubAppInstallation, Source } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { fill, msg, useT } from '../../lib/i18n.js';
+import { usePanelLayout } from '../../lib/layout.js';
 import { useToast } from '../../components/Toast.js';
 import { Badge, Button, Card, ConfirmDialog, Field, Input, Switch, Textarea, cn } from '../../components/ui.js';
 import { RunnersSection } from './RunnersSection.js';
@@ -46,6 +47,7 @@ const INSTALLATION_STATE_LABEL = { removed: msg('removed'), suspended: msg('susp
 
 export function GithubAppsPanel() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const [panel, setPanel] = useState<'none' | 'create' | 'manual'>('none');
@@ -59,17 +61,17 @@ export function GithubAppsPanel() {
     <section className="mt-8" aria-label="GitHub Apps">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-            <GitBranch size={15} /> {t('GitHub Apps')}
+          <h2 className={isCompact ? 'font-display text-xl font-semibold' : 'flex items-center gap-2 text-sm font-semibold text-slate-200'}>
+            {!isCompact && <GitBranch size={15} />} {t('GitHub Apps')}
           </h2>
-          <p className="mt-0.5 max-w-2xl text-[11px] leading-relaxed text-slate-500">
+          <p className={isCompact ? 'mt-1 max-w-[65ch] text-sm text-dim' : 'mt-0.5 max-w-2xl text-[11px] leading-relaxed text-slate-500'}>
             {t(
               'Recommended over personal access tokens: short-lived, repository-scoped clone tokens, one webhook for every linked service, commit statuses and PR comments. Each installation becomes a source you can pick in the Deploy Wizard.',
             )}
           </p>
         </div>
         <div className="flex gap-2">
-          <Button size="sm" onClick={() => toggle('create')}>
+          <Button size="sm" variant={isCompact ? 'secondary' : 'primary'} onClick={() => toggle('create')}>
             <Plus size={14} /> {t('Create GitHub App')}
           </Button>
           <Button size="sm" variant="secondary" onClick={() => toggle('manual')}>
@@ -97,7 +99,7 @@ export function GithubAppsPanel() {
             <AppCard key={app.id} app={app} sources={sources.data ?? []} />
           ))}
         </div>
-      ) : apps.isSuccess ? (
+      ) : apps.isSuccess && !isCompact ? (
         <Card className="p-4 text-xs text-slate-500">{t('No GitHub App registered yet.')}</Card>
       ) : null}
     </section>

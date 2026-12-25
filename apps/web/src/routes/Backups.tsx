@@ -1,11 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Download, HardDrive, RotateCcw, Trash2 } from 'lucide-react';
+import { Link, useNavigate } from 'react-router';
+import { Database, Download, HardDrive, Pause, Play, PlugZap, RotateCcw, Trash2 } from 'lucide-react';
 import { api, authedFetch } from '../lib/api.js';
+import { useAuth } from '../lib/auth.js';
 import { useToast } from '../components/Toast.js';
 import { Button, Card, ConfirmDialog, EmptyState, ErrorCard, Field, Input, PageHeader, Skeleton, StatusBadge, cn } from '../components/ui.js';
 import { downloadBlob, formatBytes, formatDateTime } from '../lib/format.js';
 import { useT } from '../lib/i18n.js';
+import { usePanelLayout } from '../lib/layout.js';
+import { ActionMenu, SECOND_ACTION } from '../components/PageActions.js';
+import { Lamp, PlainRow, RowList } from '../components/RowList.js';
 
 type PendingAction =
   | { kind: 'restore'; databaseId: number; id: number; name: string }
@@ -14,6 +19,9 @@ type PendingAction =
 
 export function Backups() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
+  const navigate = useNavigate();
+  const { user } = useAuth();
   const qc = useQueryClient();
   const { toast } = useToast();
   const [pending, setPending] = useState<PendingAction | null>(null);
@@ -55,6 +63,91 @@ export function Backups() {
       toast(t('Download failed'), 'error');
     }
   };
+
+  const rest = (
+    <>
+      <ConfirmDialog
+        open={pending != null}
+        title={
+          pending?.kind === 'restore' ? t('Restore backup')
+          : pending?.kind === 'delete' ? t('Delete backup')
+          : t('Remove destination')
+        }
+        message={
+          pending?.kind === 'restore'
+            ? t('Restore {name} from this backup? Current data will be overwritten.', { name: pending.name || t('the database') })
+            : pending?.kind === 'delete'
+              ? t('Delete this backup? The snapshot file is removed permanently.')
+              : t('Remove "{name}" as an off-site destination? Existing remote copies stay in the bucket.', { name: pending?.name ?? '' })
+        }
+        confirmLabel={pending?.kind === 'restore' ? t('Restore') : t('Delete')}
+        onConfirm={() => {
+          // The dialog only renders its confirm button while `pending` is set.
+          const p = pending!;
+          if (p.kind === 'restore') restore.mutate({ databaseId: p.databaseId, id: p.id });
+          else if (p.kind === 'delete') remove.mutate(p.id);
+          else destRemove.mutate(p.id);
+        }}
+        onClose={() => setPending(null)}
+      />
+      {/* The server answers only an operator here; anyone else got an error card. */}
+      {!(user && !user.isOperator) && <DestinationsCard onRemove={(id, name) => setPending({ kind: 'remove-destination', id, name })} />}
+    </>
+  );
+
+  if (isCompact) {
+    return (
+      <div>
+        <PageHeader title={t('Backups')} subtitle={t('Copies of your databases and volumes. A database is backed up once a day and keeps its latest 7, unless you change its schedule.')} />
+        {list.isLoading ? <Skeleton className="h-32 w-full" /> : list.isError ? (
+          <ErrorCard title={t("Couldn't load backups")} error={list.error} onRetry={() => list.refetch()} />
+        ) : !list.data?.length ? (
+          <EmptyState icon={<HardDrive size={26} />} title={t('No backups yet')} hint={t('A database gets its first one within a day. To have one now, open it and press Backup now.')} action={<Link to="/databases" className={SECOND_ACTION}>{t('Open databases')}</Link>} />
+        ) : (
+          <RowList label={t('Backups')}>
+            {list.data.map((b) => {
+              const volume = b.scope === 'volumes';
+              const name = volume ? (b.label ?? t('Volume snapshot')) : (b.databaseName ?? t('A deleted database'));
+              return (
+                <PlainRow
+                  key={b.id}
+                  mark={volume ? <HardDrive size={18} className="text-dim" aria-hidden="true" /> : <Database size={18} className="text-dim" aria-hidden="true" />}
+                  name={<span className="break-words">{name}</span>}
+                  about={(
+                    <>
+                      {/* A finished backup is the normal case: only the others say how they stand. */}
+                      {b.status !== 'completed' && <StatusBadge status={b.status} />}
+                      <span>{formatDateTime(b.createdAt)}</span>
+                      <span className="tabular-nums">{formatBytes(b.sizeBytes)}</span>
+                      {b.volumeName && <span className="break-all">{b.volumeName}</span>}
+                    </>
+                  )}
+                  action={(
+                    <div className="flex items-center gap-1">
+                      {/* What people come here for. Only a database that still exists has something to restore into. */}
+                      {b.databaseId && <Button variant="secondary" onClick={() => setPending({ kind: 'restore', databaseId: b.databaseId!, id: b.id, name: b.databaseName ?? '' })}>{t('Restore')}</Button>}
+                      <ActionMenu
+                        quiet
+                        label={t('Actions for {name}', { name })}
+                        groups={[
+                          [
+                            { icon: RotateCcw, label: t('Restore on the Volumes page'), run: volume ? () => navigate('/volumes') : undefined },
+                            { icon: Download, label: t('Download'), run: () => void download(b.id) },
+                          ],
+                          [{ icon: Trash2, label: t('Delete'), run: () => setPending({ kind: 'delete', id: b.id }), danger: true }],
+                        ]}
+                      />
+                    </div>
+                  )}
+                />
+              );
+            })}
+          </RowList>
+        )}
+        {rest}
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -133,32 +226,7 @@ export function Backups() {
         </Card>
       )}
 
-      <ConfirmDialog
-        open={pending != null}
-        title={
-          pending?.kind === 'restore' ? t('Restore backup')
-          : pending?.kind === 'delete' ? t('Delete backup')
-          : t('Remove destination')
-        }
-        message={
-          pending?.kind === 'restore'
-            ? t('Restore {name} from this backup? Current data will be overwritten.', { name: pending.name || t('the database') })
-            : pending?.kind === 'delete'
-              ? t('Delete this backup? The snapshot file is removed permanently.')
-              : t('Remove "{name}" as an off-site destination? Existing remote copies stay in the bucket.', { name: pending?.name ?? '' })
-        }
-        confirmLabel={pending?.kind === 'restore' ? t('Restore') : t('Delete')}
-        onConfirm={() => {
-          // The dialog only renders its confirm button while `pending` is set.
-          const p = pending!;
-          if (p.kind === 'restore') restore.mutate({ databaseId: p.databaseId, id: p.id });
-          else if (p.kind === 'delete') remove.mutate(p.id);
-          else destRemove.mutate(p.id);
-        }}
-        onClose={() => setPending(null)}
-      />
-
-      <DestinationsCard onRemove={(id, name) => setPending({ kind: 'remove-destination', id, name })} />
+      {rest}
     </div>
   );
 }
@@ -166,6 +234,7 @@ export function Backups() {
 // ── S3-compatible backup destinations (admin) ─────────────────────────────
 function DestinationsCard({ onRemove }: { onRemove: (id: number, name: string) => void }) {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const [form, setForm] = useState({ name: '', endpoint: '', region: '', bucket: '', prefix: '', accessKeyId: '', secretAccessKey: '' });
@@ -196,6 +265,76 @@ function DestinationsCard({ onRemove }: { onRemove: (id: number, name: string) =
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
   const canCreate = form.name && form.endpoint && form.bucket && form.accessKeyId && form.secretAccessKey;
 
+  const addForm = (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (canCreate) create.mutate();
+      }}
+      className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2"
+    >
+      <Field label={t('Name')}><Input value={form.name} onChange={set('name')} placeholder="minio-offsite" className="h-9" /></Field>
+      <Field label={t('Endpoint URL')}><Input value={form.endpoint} onChange={set('endpoint')} placeholder="https://s3.example.com" className="h-9 font-mono text-xs" /></Field>
+      <Field label={t('Region')}><Input value={form.region} onChange={set('region')} placeholder="us-east-1" className="h-9" /></Field>
+      <Field label={t('Bucket')}><Input value={form.bucket} onChange={set('bucket')} placeholder="ninedeploy-backups" className="h-9 font-mono text-xs" /></Field>
+      <Field label={t('Prefix')}><Input value={form.prefix} onChange={set('prefix')} placeholder="ninedeploy" className="h-9 font-mono text-xs" /></Field>
+      <Field label={t('Access key ID')}><Input value={form.accessKeyId} onChange={set('accessKeyId')} className="h-9 font-mono text-xs" /></Field>
+      <Field label={t('Secret access key')}><Input type="password" value={form.secretAccessKey} onChange={set('secretAccessKey')} className="h-9 font-mono text-xs" /></Field>
+      <div className="flex items-end">
+        <Button type="submit" size="sm" disabled={!canCreate || create.isPending}>
+          {create.isPending ? t('Saving…') : t('Save destination')}
+        </Button>
+      </div>
+    </form>
+  );
+
+  if (isCompact) {
+    return (
+      <section className="mt-12">
+        <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+          <div className="max-w-[65ch]">
+            <h2 className="font-display text-xl font-semibold">{t('A copy somewhere else')}</h2>
+            <p className="mt-1 text-sm text-dim">{t('Lose this server and its backups go with it. Add an S3-compatible storage, and each finished backup is sent there too, encrypted.')}</p>
+          </div>
+          <Button variant="secondary" onClick={() => setShowForm((v) => !v)}>{showForm ? t('Close') : t('Add storage')}</Button>
+        </div>
+        {showForm && <div className="rounded-2xl border border-line bg-surface p-5">{addForm}</div>}
+        {list.isLoading ? <Skeleton className="h-12 w-full" /> : list.isError ? (
+          <ErrorCard title={t("Couldn't load destinations")} error={list.error} onRetry={() => list.refetch()} />
+        ) : !!list.data?.length && (
+          <RowList label={t('A copy somewhere else')}>
+            {list.data.map((d) => (
+              <PlainRow
+                key={d.id}
+                mark={<Lamp state={d.active ? 'live' : 'off'} />}
+                name={<span className="break-words">{d.name}</span>}
+                about={(
+                  <>
+                    <span>{d.active ? t('Receives every backup') : t('Paused')}</span>
+                    <span className="break-all">{d.endpoint}/{d.bucket}/{d.prefix}</span>
+                  </>
+                )}
+                action={(
+                  <ActionMenu
+                    quiet
+                    label={t('Actions for {name}', { name: d.name })}
+                    groups={[
+                      [
+                        { icon: PlugZap, label: t('Test connection'), run: () => test.mutate(d.id) },
+                        { icon: d.active ? Pause : Play, label: d.active ? t('Pause') : t('Resume'), run: () => toggle.mutate({ id: d.id, active: d.active }) },
+                      ],
+                      [{ icon: Trash2, label: t('Remove destination'), run: () => onRemove(d.id, d.name), danger: true }],
+                    ]}
+                  />
+                )}
+              />
+            ))}
+          </RowList>
+        )}
+      </section>
+    );
+  }
+
   return (
     <Card className="mt-5">
       <div className="p-5">
@@ -209,28 +348,7 @@ function DestinationsCard({ onRemove }: { onRemove: (id: number, name: string) =
           {t('Completed backups are also uploaded (still encrypted) to the active destination. Restore works from the remote copy when the local file is gone.')}
         </p>
 
-        {showForm && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (canCreate) create.mutate();
-            }}
-            className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2"
-          >
-            <Field label={t('Name')}><Input value={form.name} onChange={set('name')} placeholder="minio-offsite" className="h-9" /></Field>
-            <Field label={t('Endpoint URL')}><Input value={form.endpoint} onChange={set('endpoint')} placeholder="https://s3.example.com" className="h-9 font-mono text-xs" /></Field>
-            <Field label={t('Region')}><Input value={form.region} onChange={set('region')} placeholder="us-east-1" className="h-9" /></Field>
-            <Field label={t('Bucket')}><Input value={form.bucket} onChange={set('bucket')} placeholder="ninedeploy-backups" className="h-9 font-mono text-xs" /></Field>
-            <Field label={t('Prefix')}><Input value={form.prefix} onChange={set('prefix')} placeholder="ninedeploy" className="h-9 font-mono text-xs" /></Field>
-            <Field label={t('Access key ID')}><Input value={form.accessKeyId} onChange={set('accessKeyId')} className="h-9 font-mono text-xs" /></Field>
-            <Field label={t('Secret access key')}><Input type="password" value={form.secretAccessKey} onChange={set('secretAccessKey')} className="h-9 font-mono text-xs" /></Field>
-            <div className="flex items-end">
-              <Button type="submit" size="sm" disabled={!canCreate || create.isPending}>
-                {create.isPending ? t('Saving…') : t('Save destination')}
-              </Button>
-            </div>
-          </form>
-        )}
+        {showForm && addForm}
 
         <div className="space-y-1.5">
           {list.isLoading ? (
