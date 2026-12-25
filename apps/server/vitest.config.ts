@@ -10,6 +10,8 @@ export default defineConfig({
   test: {
     environment: 'node',
     env: { NINEDEPLOY_DATA_DIR: testDataDir, NINEDEPLOY_DB_PATH: path.join(testDataDir, 'test.db') },
+    // Keeps opened databases referenced: on Windows libsql can crash when one is garbage-collected.
+    setupFiles: ['test/holdDatabases.setup.ts'],
     fileParallelism: false,
     // Server tests boot a real Fastify kernel, apply Drizzle
     // migrations against an in-memory SQLite (PGlite) and wire
