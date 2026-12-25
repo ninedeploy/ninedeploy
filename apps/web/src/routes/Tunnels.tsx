@@ -7,6 +7,8 @@ import { Button, Card, ConfirmDialog, EmptyState, ErrorCard, Field, Input, PageH
 import { fill, useT } from '../lib/i18n.js';
 import { usePanelLayout } from '../lib/layout.js';
 import { CardFold } from '../components/CardFold.js';
+import { ActionMenu, PRIMARY_ACTION, SECOND_ACTION } from '../components/PageActions.js';
+import { Lamp, PlainRow, RowList } from '../components/RowList.js';
 
 const TRAEFIK_ORIGIN = 'http://ninedeploy-traefik:80';
 
@@ -162,17 +164,16 @@ export function Tunnels() {
     onError: () => toast(t('Could not delete the tunnel'), 'error'),
   });
 
-  const add = <Button onClick={() => setOpen((v) => !v)}><Plus size={16} /> {t('New tunnel')}</Button>;
   return (
     <div>
       <PageHeader
         icon={<Cloud size={18} />}
         title={t('Tunnels')}
-        subtitle={t('Cloudflare Tunnels — expose services without opening any ports.')}
-        actions={isCompact ? add : undefined}
+        subtitle={isCompact ? t('Bring visitors in through Cloudflare, with no port open on this server.') : t('Cloudflare Tunnels — expose services without opening any ports.')}
+        actions={isCompact && <button type="button" onClick={() => setOpen((v) => !v)} className={open ? SECOND_ACTION : PRIMARY_ACTION}>{open ? t('Close') : <><Plus size={18} aria-hidden="true" /> {t('New tunnel')}</>}</button>}
       />
 
-      {!isCompact && <><CloudflareSetupGuide onCopy={copyValue} /><div className="mb-5 flex justify-end">{add}</div></>}
+      {!isCompact && <><CloudflareSetupGuide onCopy={copyValue} /><div className="mb-5 flex justify-end"><Button onClick={() => setOpen((v) => !v)}><Plus size={16} /> {t('New tunnel')}</Button></div></>}
 
       {open && (
         <Card className="mb-5 p-5 nd-fade">
@@ -193,7 +194,21 @@ export function Tunnels() {
         <Card className="p-5"><Skeleton className="h-10 w-full" /></Card>
       ) : list.isError ? (
         <ErrorCard title={t("Couldn't load tunnels")} error={list.error} onRetry={() => list.refetch()} />
-      ) : !list.data || list.data.length === 0 ? (
+      ) : isCompact ? (list.data?.length ? (
+        <RowList label={t('Tunnels')}>
+          {list.data.map((tun) => (
+            <PlainRow
+              key={tun.id}
+              mark={<Lamp state={tun.status === 'running' ? 'live' : tun.status === 'error' ? 'bad' : 'off'} />}
+              name={<span className="break-words">{tun.name}</span>}
+              about={<><StatusBadge status={tun.status} /><span className="break-all">{tun.containerName}</span></>}
+              action={<ActionMenu quiet label={t('Actions for {name}', { name: tun.name })} groups={[[{ icon: Trash2, label: t('Delete tunnel'), run: () => setPendingDelete({ id: tun.id, name: tun.name }), danger: true }]]} />}
+            />
+          ))}
+        </RowList>
+      ) : (
+        <EmptyState icon={<Cloud size={26} />} title={t('No tunnels')} hint={t('Useful when this server is behind a home router or a strict firewall.')} />
+      )) : !list.data || list.data.length === 0 ? (
         <Card><EmptyState icon={<Cloud size={26} />} title={t('No tunnels')} hint={t('Add a Cloudflare Tunnel token to expose services securely.')} /></Card>
       ) : (
         <Card className="overflow-hidden">

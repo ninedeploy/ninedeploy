@@ -183,7 +183,7 @@ export const SYSTEM_TOPICS_TR: Record<string, HelpTopic> = {
         steps: [
           "En kolayı: “Sunucu ekle” düğmesine basın ve “SSH ile Sıfır Dokunuşlu Ekleme” seçeneğini seçin. Adresi ve SSH giriş bilgilerini yazıp “Otomatik Eklemeyi Başlat” düğmesine basın. Docker'ı ve ajanı panel kurar.",
           "SSH kullanmadan: bir kayıt token'ı oluşturun, otomatik katılım komutunu diğer sunucuda çalıştırın (Kompakt düzende ikisi de Sunucu eklemenin diğer yolları altındadır) ve sunucu burada görününce “Onayla ve Bağla” düğmesine basın.",
-          'Sunucu “Bağlı Düğümler” altında görünür ve dağıtım yaparken onu seçebilirsiniz.',
+          'Sunucu listede görünür ve dağıtım yaparken onu seçebilirsiniz.',
         ],
       },
       {
@@ -191,10 +191,10 @@ export const SYSTEM_TOPICS_TR: Record<string, HelpTopic> = {
         bullets: [
           'Ajan trafiği varsayılan olarak mühürlü, yani şifreli ve kimliği doğrulanmış olarak taşınır. Eski bir ajan için bir operatör özellikle izin vermedikçe şifresiz trafik reddedilir. Yine de düğümleri yerel ağ ya da VPN üzerinden bağlamayı tercih edin.',
           'Ajan, panelle aynı programdır ama ayrı güncellenir. Güncel tutun: bazı özellikler yeni bir ajan ister.',
-          'Terminal sütunu her ajanın neye izin verdiğini gösterir: konteyner kabukları ve düğüm sahibi NINEDEPLOY_AGENT_HOST_TERMINAL=off ayarlamadıysa sunucu kabuğu. “terminal yok” yazıyorsa ajan genellikle v0.15.0 sürümünden eskidir: güncelleyin.',
+          'Bir ajan konteyner kabuklarını, düğüm sahibi NINEDEPLOY_AGENT_HOST_TERMINAL=off ayarlamadıysa sunucu kabuğunu da sunar. Ajan terminal için fazla eskiyse (v0.15.0 öncesi) liste bunu söyler: güncelleyin.',
           "Bu sayfadan Hetzner Cloud, DigitalOcean ya da Vultr'da yeni bir sunucu da oluşturabilirsiniz.",
         ],
-        tip: 'Bağlantıyı kontrol etmek için sunucunun satırındaki “test et” düğmesine basın. Başarısız olursa önce panel ile ajan arasındaki güvenlik duvarına bakın.',
+        tip: 'Bağlantıyı sunucunun satır menüsündeki “Bağlantıyı test et” ile kontrol edin (Klasik düzende “test et”). Başarısız olursa önce panel ile ajan arasındaki güvenlik duvarına bakın.',
       },
     ],
     related: [

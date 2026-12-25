@@ -183,7 +183,7 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
         steps: [
           'Easiest: press Add server and choose SSH Zero-Touch Onboarding. Enter the address and the SSH login, then press Start Automated Onboarding. The panel installs Docker and the agent for you.',
           'Without SSH: generate an enrolment token, run the auto-join command on the other server (in Compact both are under Other ways to add a server), then press Approve & Connect when it shows up here.',
-          'The server appears under Connected Nodes, and you can choose it when you deploy.',
+          'The server appears in the list, and you can choose it when you deploy.',
         ],
       },
       {
@@ -191,10 +191,10 @@ export const SYSTEM_TOPICS: Record<string, HelpTopic> = {
         bullets: [
           'Agent traffic travels in sealed (authenticated-encrypted) envelopes by default; plaintext is refused unless an operator explicitly opts in for an old agent. Still prefer a LAN or VPN for node agents.',
           'The agent is the same program as the panel but updates separately. Keep it up to date: some features need a recent agent.',
-          'The Terminal column shows what each agent offers: shells into containers, and host shells unless the node owner set NINEDEPLOY_AGENT_HOST_TERMINAL=off. “no terminal” usually means the agent is older than v0.15.0: update it.',
+          'An agent offers shells into containers, and host shells unless the node owner set NINEDEPLOY_AGENT_HOST_TERMINAL=off. The list says when an agent is too old for terminals (older than v0.15.0): update it.',
           'You can also create a server at Hetzner Cloud, DigitalOcean or Vultr from this page.',
         ],
-        tip: "Press test on the server's row to check the connection. If it fails, look first at the firewall between the panel and the agent.",
+        tip: "Test connectivity in the menu of its row (Classic layout: test) checks the connection. If it fails, look first at the firewall between the panel and the agent.",
       },
     ],
     related: [

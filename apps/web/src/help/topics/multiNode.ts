@@ -9,7 +9,7 @@ export const MULTI_NODE_TOPICS: Record<string, HelpTopic> = {
   'servers.multi-node': {
     title: 'Nodes: agent, build server, Swarm',
     summary:
-      'Each node row on the Servers page shows what its agent can do, whether it builds images for other services, whether it is in the swarm, and how many managed databases it hosts.',
+      'Each node on the Servers page shows, under Details in the Compact layout, what its agent can do, whether it builds images for other services, whether it is in the swarm, and how many managed databases it hosts.',
     sections: [
       {
         heading: 'Agent and features',

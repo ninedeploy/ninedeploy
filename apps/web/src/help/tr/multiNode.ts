@@ -4,7 +4,7 @@ export const MULTI_NODE_TOPICS_TR: Record<string, HelpTopic> = {
   'servers.multi-node': {
     title: 'Düğümler: ajan, derleme sunucusu, Swarm',
     summary:
-      "Sunucular sayfasındaki her düğüm satırında ajanın neler yapabildiği, başka servisler için imaj derleyip derlemediği, swarm'da olup olmadığı ve kaç yönetilen veritabanı barındırdığı yazar.",
+      "Sunucular sayfasındaki her düğümde (Kompakt düzende “Ayrıntılar” altında) ajanın neler yapabildiği, başka servisler için imaj derleyip derlemediği, swarm'da olup olmadığı ve kaç yönetilen veritabanı barındırdığı yazar.",
     sections: [
       {
         heading: 'Ajan ve özellikleri',

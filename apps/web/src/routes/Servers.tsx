@@ -17,7 +17,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import type { NodeTerminalCapability, ServerBootstrapResult, ServerSshTestResult } from '@ninedeploy/sdk';
 import { api } from '../lib/api.js';
 import { useToast } from '../components/Toast.js';
@@ -35,6 +35,8 @@ import { errorCode, errorMessage } from '../lib/multiNode.js';
 import { fill, useT } from '../lib/i18n.js';
 import { usePanelLayout } from '../lib/layout.js';
 import { CardFold } from '../components/CardFold.js';
+import { ActionMenu, PRIMARY_ACTION, SECOND_ACTION } from '../components/PageActions.js';
+import { Lamp, PlainRow, RowList } from '../components/RowList.js';
 
 /**
  * 0.15: what a node's agent offers terminals (`GET /v1/servers` → `terminal`).
@@ -68,6 +70,9 @@ export function TerminalCapabilityBadges({ cap }: { cap: NodeTerminalCapability 
 export function Servers() {
   const t = useT();
   const { isCompact } = usePanelLayout();
+  const navigate = useNavigate();
+  // Compact: the node whose agent, builds and Swarm are open under its row.
+  const [detailsOf, setDetailsOf] = useState<number | null>(null);
   const qc = useQueryClient();
   const { user } = useAuth();
   const isOperator = user?.isOperator === true;
@@ -366,8 +371,13 @@ export function Servers() {
     <div className="space-y-6">
       <PageHeader
         icon={<ServerIcon size={18} />}
-        title={t('Servers & Cluster')}
-        subtitle={t('Remote nodes with SSH auto-onboarding. Services, builds, volumes and databases can run on a node; each feature needs a recent enough node agent.')}
+        title={isCompact ? t('Servers') : t('Servers & Cluster')}
+        subtitle={isCompact ? t('Where your services and databases run. Add a server when this one is not enough.') : t('Remote nodes with SSH auto-onboarding. Services, builds, volumes and databases can run on a node; each feature needs a recent enough node agent.')}
+        actions={isCompact && (
+          <button type="button" onClick={() => setOpen((v) => !v)} className={open ? SECOND_ACTION : PRIMARY_ACTION}>
+            {open ? t('Hide form') : <><Plus size={18} aria-hidden="true" /> {t('Add server')}</>}
+          </button>
+        )}
       />
 
       {/* Cluster Capacity Overview */}
@@ -801,7 +811,7 @@ export function Servers() {
       )}
 
       {/* Connected Servers List Table */}
-      <div className="flex items-center justify-between">
+      {!isCompact && <div className="flex items-center justify-between">
         <h2 className="text-sm font-semibold text-slate-200">{t('Connected Nodes ({n})', { n: registeredServers.length })}</h2>
         <div className="flex items-center gap-2">
           {hostShellsOn && (
@@ -813,7 +823,7 @@ export function Servers() {
             <Plus size={14} /> {open ? t('Hide form') : t('Add server')}
           </Button>
         </div>
-      </div>
+      </div>}
 
       {hostShell && (
         <TerminalPanel
@@ -828,6 +838,68 @@ export function Servers() {
         <Card className="p-5"><Skeleton className="h-10 w-full" /></Card>
       ) : list.isError ? (
         <ErrorCard title={t("Couldn't load servers")} error={list.error} onRetry={() => list.refetch()} />
+      ) : isCompact ? (
+        <RowList label={t('Servers')}>
+          {/* The one the panel is on: with it the list is never empty. */}
+          <PlainRow
+            mark={<Lamp state="live" />}
+            name={t('This server')}
+            about={<span>{t('The panel runs here, and so does all that has no other server.')}</span>}
+            action={(
+              <ActionMenu
+                quiet
+                label={t('Actions for {name}', { name: t('This server') })}
+                groups={[[
+                  { icon: Terminal, label: t('Panel host shell'), run: hostShellsOn ? () => setHostShell({ serverId: null, name: t('panel host') }) : undefined },
+                  { icon: Activity, label: t('View live metrics'), run: () => navigate('/monitoring') },
+                ]]}
+              />
+            )}
+          />
+          {registeredServers.map((s) => (
+            <PlainRow
+              key={s.id}
+              mark={<Lamp state={s.status === 'online' ? 'live' : s.status === 'error' ? 'bad' : 'off'} />}
+              name={<span className="break-words">{s.name}</span>}
+              about={(
+                <>
+                  <span className={s.status === 'online' ? undefined : 'font-medium text-ink'}>{s.status === 'online' ? t('Connected') : t('Not reachable')}</span>
+                  {s.lastSeenAt && <span>{t('Seen {when}', { when: formatRelative(s.lastSeenAt) })}</span>}
+                  <span className="break-all">{s.host}:{s.port}</span>
+                  {s.status === 'online' && s.terminal && !s.terminal.container && <span title={s.terminal.reason ?? undefined}>{t('Its agent is too old for terminals')}</span>}
+                </>
+              )}
+              action={(
+                <div className="flex items-center gap-1">
+                  {hasNodeDetails(s) && (
+                    <Button variant="ghost" aria-expanded={detailsOf === s.id} aria-label={t('Details of {name}', { name: s.name })} onClick={() => setDetailsOf((id) => (id === s.id ? null : s.id))}>
+                      {t('Details')}
+                    </Button>
+                  )}
+                  <ActionMenu
+                    quiet
+                    label={t('Actions for {name}', { name: s.name })}
+                    groups={[
+                      [
+                        { icon: RefreshCw, label: t('Test connectivity'), run: () => test.mutate(s.id) },
+                        { icon: Terminal, label: t('Open a root shell'), run: hostShellsOn && s.terminal?.host ? () => setHostShell({ serverId: s.id, name: s.name }) : undefined },
+                        { icon: Activity, label: t('View live metrics'), run: () => navigate('/monitoring') },
+                        { icon: FileText, label: t('View bootstrap logs'), run: () => setActiveLogServer({ id: s.id, name: s.name }) },
+                      ],
+                      [{ icon: Trash2, label: isSwarmMember(s) ? t('In the swarm: make it leave first') : t('Remove server'), run: () => setPendingDelete({ id: s.id, name: s.name }), disabled: isSwarmMember(s), danger: true }],
+                    ]}
+                  />
+                </div>
+              )}
+            >
+              {hasNodeDetails(s) && detailsOf === s.id && (
+                <div className="@container ml-6 mt-3">
+                  <ServerNodePanel server={s} managerAddr={swarm.data?.managerAddr} swarmWarnings={swarm.data?.nodes.find((n) => n.serverId === s.id)?.warnings} />
+                </div>
+              )}
+            </PlainRow>
+          ))}
+        </RowList>
       ) : registeredServers.length === 0 ? (
         <Card><EmptyState icon={<HardDrive size={26} />} title={t('No remote servers')} hint={t('Everything deploys on this host. Use SSH Onboarding or run the auto-join command on a node.')} /></Card>
       ) : (
