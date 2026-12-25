@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, type Column, eq, getTableName, type SQL, sql } from 'drizzle-orm';
 import {
   backupDestinations,
   backups,
@@ -27,6 +27,7 @@ import {
   type PrimaryRuntimeSnapshot,
 } from '@ninedeploy/db';
 import { activeKeyVersion, reencrypt } from './crypto.js';
+import { conflict } from './errors.js';
 
 /**
  * Single registry of every encrypted column in the schema. `rotateSecrets`
@@ -209,7 +210,8 @@ const ENCRYPTED_COLUMNS = [
  * count so the caller can say so.
  *
  * Re-running is safe (idempotent — `reencrypt` is a no-op for values already on
- * the active version).
+ * the active version). So is running it while the panel serves: a row is only
+ * written while it still holds what was read (see `moveRow`).
  */
 export interface RotationResult {
   /** Encrypted column values moved onto the active key. */
@@ -274,35 +276,89 @@ export const SETTINGS_ENCRYPTED_PREFIXES = [
   'node_wake_key_', // R2 lib/nodeWakeKey.ts (the node proxy's wake credential)
 ] as const;
 
+/** How often a row that keeps changing is read again before the rotation gives up. */
+const MAX_TRIES = 5;
+
+/** What the database holds in a column, as text: no JSON is decoded, so it can be compared as it is. */
+const stored = (column: Column): SQL<string | null> => sql<string | null>`${column}`;
+const unchanged = (column: Column, value: string | null | undefined): SQL => sql`${column} IS ${value ?? null}`;
+
+const wrote = (result: unknown): boolean => ((result as { rowsAffected?: number }).rowsAffected ?? 0) > 0;
+
+/**
+ * Move one row onto the active key, and say whether it was moved.
+ *
+ * The panel goes on serving during a rotation, so a secret can be replaced
+ * between the read and the write; writing back what was read would undo that.
+ * `write` is therefore conditional on the values read, and answers false when
+ * they are no longer there (null: nothing to move). The row is then read again,
+ * not skipped: another of its columns may still be on the retired key.
+ */
+async function moveRow<Row>(
+  table: string,
+  first: Row,
+  read: () => PromiseLike<Row[]>,
+  write: (row: Row) => Promise<boolean | null>,
+): Promise<boolean> {
+  let row: Row | undefined = first;
+  for (let tries = 0; tries < MAX_TRIES; tries++) {
+    if (row === undefined) return false; // deleted meanwhile
+    const done = await write(row);
+    if (done !== false) return done === true;
+    row = (await read())[0];
+  }
+  throw conflict(`A row of ${table} kept changing while its secrets were re-encrypted. Run the rotation again.`);
+}
+
 async function rotateKeyedStoreSecrets(db: DB): Promise<number> {
   let count = 0;
 
-  const settingRows = await db.select({ key: settings.key, v: settings.value }).from(settings);
+  const readSettings = () => db.select({ key: settings.key, v: settings.value, was: stored(settings.value) }).from(settings);
+  const settingRows = await readSettings();
   for (const row of settingRows) {
     if (
       !(SETTINGS_ENCRYPTED_KEYS as readonly string[]).includes(row.key) &&
       !SETTINGS_ENCRYPTED_PREFIXES.some((p) => row.key.startsWith(p))
     )
       continue;
-    if (typeof row.v !== 'string' || row.v === '') continue;
-    await db
-      .update(settings)
-      .set({ value: reencrypt(row.v), updatedAt: new Date() })
-      .where(eq(settings.key, row.key));
-    count++;
+    const moved = await moveRow(
+      'settings',
+      row,
+      () => readSettings().where(eq(settings.key, row.key)),
+      async ({ v, was }) => {
+        if (typeof v !== 'string' || v === '') return null;
+        return wrote(
+          await db
+            .update(settings)
+            .set({ value: reencrypt(v), updatedAt: new Date() })
+            .where(and(eq(settings.key, row.key), unchanged(settings.value, was))),
+        );
+      },
+    );
+    if (moved) count++;
   }
 
-  const configRows = await db
-    .select({ key: configEntries.key, v: configEntries.value, s: configEntries.isSecret })
-    .from(configEntries);
+  const readConfig = () =>
+    db
+      .select({ key: configEntries.key, v: configEntries.value, s: configEntries.isSecret, was: stored(configEntries.value) })
+      .from(configEntries);
+  const configRows = await readConfig();
   for (const row of configRows) {
-    if (row.s !== true) continue;
-    if (typeof row.v !== 'string' || row.v === '') continue;
-    await db
-      .update(configEntries)
-      .set({ value: reencrypt(row.v), updatedAt: new Date() })
-      .where(eq(configEntries.key, row.key));
-    count++;
+    const moved = await moveRow(
+      'config_entries',
+      row,
+      () => readConfig().where(eq(configEntries.key, row.key)),
+      async ({ v, s, was }) => {
+        if (s !== true || typeof v !== 'string' || v === '') return null;
+        return wrote(
+          await db
+            .update(configEntries)
+            .set({ value: reencrypt(v), updatedAt: new Date() })
+            .where(and(eq(configEntries.key, row.key), unchanged(configEntries.value, was))),
+        );
+      },
+    );
+    if (moved) count++;
   }
 
   return count;
@@ -312,22 +368,43 @@ export async function rotateSecrets(db: DB): Promise<number> {
   let count = 0;
 
   for (const entry of ENCRYPTED_COLUMNS) {
-    const rows = (await db.select(entry.select).from(entry.table)) as Array<Record<string, string | number | null>>;
+    // Next to every encrypted column its stored text, which the write is conditional on.
+    const { id: _id, ...encrypted } = entry.select as Record<string, Column>;
+    const columns = Object.entries(encrypted);
+    const was = Object.fromEntries(columns.map(([name, column]) => [`was_${name}`, stored(column)]));
+    const read = () => db.select({ ...entry.select, ...was }).from(entry.table);
+    type Row = Record<string, string | number | null>;
+
+    const rows = (await read()) as Row[];
     for (const row of rows) {
       const id = row['id'];
       if (typeof id !== 'number') continue;
-      const patch = entry.pick(row as never);
-      // r466: a tolerant entry (the ssoProviders pre-r435 plaintext survivor)
-      // yields an EMPTY patch — no update, no count. Counting it would report
-      // a rotation that never happened.
-      if (Object.keys(patch).length === 0) continue;
-      await db
-        .update(entry.table)
-        // @ts-expect-error — drizzle's update types are not tuple-shaped for a
-        // generic pick; the registry itself is the schema-drift guard.
-        .set(patch)
-        .where(eq(entry.table.id, id));
-      count++;
+      const moved = await moveRow(
+        getTableName(entry.table),
+        row,
+        () => read().where(eq(entry.table.id, id)) as unknown as PromiseLike<Row[]>,
+        async (current) => {
+          const patch = entry.pick(current as never);
+          // r466: a tolerant entry (the ssoProviders pre-r435 plaintext survivor)
+          // yields an EMPTY patch — no update, no count. Counting it would report
+          // a rotation that never happened.
+          if (Object.keys(patch).length === 0) return null;
+          return wrote(
+            await db
+              .update(entry.table)
+              // @ts-expect-error — drizzle's update types are not tuple-shaped for a
+              // generic pick; the registry itself is the schema-drift guard.
+              .set(patch)
+              .where(
+                and(
+                  eq(entry.table.id, id),
+                  ...columns.map(([name, column]) => unchanged(column, current[`was_${name}`] as string | null)),
+                ),
+              ),
+          );
+        },
+      );
+      if (moved) count++;
     }
   }
 

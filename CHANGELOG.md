@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Moving secrets to a new master key while the panel is in use could bring an old one back: a password, token or authenticator app changed at that very moment got its previous value again. The new value stays now. If a row keeps changing, the rotation stops with 409 and asks you to run it again.
 - A running deploy no longer says "Waiting for its turn" for a moment between two of its steps.
 - **Save settings** on a service, pressed at the very moment the form appeared, sent nothing and showed a technical error.
 - A switch that is off can be seen in the light theme, and the one for pull request previews shows the keyboard focus.

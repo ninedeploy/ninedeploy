@@ -36,7 +36,7 @@ function makeDb(rowsByTable: Map<unknown, Array<Record<string, unknown>>>, updat
   return {
     select: vi.fn(() => ({ from: vi.fn(async (table: unknown) => rowsByTable.get(table) ?? []) })),
     update: vi.fn((table: unknown) => ({
-      set: (values: Record<string, unknown>) => ({ where: vi.fn(async () => { updates.push({ table, values }); return undefined; }) }),
+      set: (values: Record<string, unknown>) => ({ where: vi.fn(async () => { updates.push({ table, values }); return { rowsAffected: 1 }; }) }),
     })),
   };
 }
