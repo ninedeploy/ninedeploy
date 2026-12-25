@@ -1317,7 +1317,8 @@ describe('Settings', () => {
     renderWithProviders(<Settings />);
     fireEvent.click(await screen.findByRole('button', { name: 'Replace the authenticator app' }));
     fireEvent.change(await screen.findByPlaceholderText('Password'), { target: { value: PW } });
-    fireEvent.click(screen.getByRole('button', { name: 'Lost your authenticator? Use a recovery code' }));
+    // The passkey card below asks for a code of its own.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Lost your authenticator? Use a recovery code' })[0]!);
     expect(screen.getByText('It is used up here, even if you do not finish.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Recovery code'), { target: { value: ' k7m2-9q4x-p0ab-3hrt ' } });
@@ -1419,6 +1420,45 @@ describe('Settings', () => {
     renderWithProviders(<Settings />);
     fireEvent.click(await screen.findByRole('button', { name: /Add passkey/ }));
     expect(await screen.findByText('Waiting for authenticator…')).toBeInTheDocument();
+  });
+
+  it('goes back to the start when the new app was confirmed too late', async () => {
+    mockOf(api.auth.twoFactor.setup).mockResolvedValue({ secret: 'S', otpauthUri: 'otpauth://totp/x' } as never);
+    mockOf(api.auth.twoFactor.enable).mockRejectedValueOnce(Object.assign(new Error('late'), { code: 'two_factor_setup_expired' }) as never);
+    renderWithProviders(<Settings />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up 2FA' }));
+    fireEvent.change(await screen.findByPlaceholderText('Password'), { target: { value: PW } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.change(await screen.findByPlaceholderText('123456'), { target: { value: '123456' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enable 2FA' }));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenLastCalledWith('This took longer than 15 minutes. Start again.', 'error'));
+    expect(await screen.findByRole('button', { name: 'Set up 2FA' })).toBeInTheDocument();
+  });
+
+  it('asks for a code too while 2FA is on, once per try', async () => {
+    mockOf(api.auth.twoFactor.recoveryCodes.status).mockResolvedValue({ totpEnabled: true, remaining: 7 } as never);
+    mockOf(api.auth.passkeys.registerOptions).mockResolvedValue({ options: '{}' } as never);
+    webauthnMock.startRegistration.mockRejectedValueOnce(new Error('cancelled'));
+    renderWithProviders(<Settings />);
+    const field = await screen.findByLabelText('Two-factor code');
+    const add = screen.getByRole('button', { name: /Add passkey/ });
+    expect(add).toBeDisabled();
+    await userEvent.type(screen.getByPlaceholderText("Confirm it's you"), PW);
+    fireEvent.change(field, { target: { value: '123456' } });
+    fireEvent.click(add);
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenLastCalledWith('Passkey setup failed: cancelled', 'error'));
+    expect(api.auth.passkeys.registerOptions).toHaveBeenLastCalledWith({ password: PW, code: '123456' });
+    const refuse = async (code: string, text: string) => {
+      fireEvent.change(field, { target: { value: '654321' } });
+      mockOf(api.auth.passkeys.registerOptions).mockRejectedValueOnce(Object.assign(new Error('no'), { code }) as never);
+      fireEvent.click(add);
+      await waitFor(() => expect(toastSpy.toast).toHaveBeenLastCalledWith(text, 'error'));
+      await waitFor(() => expect(add).toBeEnabled());
+    };
+    // The code is spent, so the field is empty for the next one.
+    expect(field).toHaveValue('');
+    await refuse('totp_invalid', 'That code is wrong or was already used. Wait for the next one.');
+    await refuse('second_factor_locked', 'Too many wrong codes. Try again in 15 minutes.');
   });
 
   it('reports passkey setup failures with and without a message', async () => {

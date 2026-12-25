@@ -14,6 +14,8 @@ vi.mock('../src/lib/notifier.js', () => ({ sendSystemEmail: vi.fn(async () => fa
 const { authRoutes } = await import('../src/modules/auth.js');
 const { decrypt, hashPassword } = await import('../src/lib/crypto.js');
 const { totpAt } = await import('../src/lib/totp.js');
+const { openPendingTotp } = await import('../src/lib/totpReplay.js');
+const { recordFailure, _resetLoginLockoutForTests } = await import('../src/lib/loginLockout.js');
 const { asUser, buildTestApp } = await import('./helpers.js');
 
 const PASSWORD = ['correct', '-horse-', 'battery'].join('');
@@ -45,6 +47,7 @@ const setup = async () => {
 let old: { secret: string; recovery: string[] } | null = null;
 beforeEach(async () => {
   old = null;
+  _resetLoginLockoutForTests();
   now = Date.UTC(2026, 11, 25, 12, 0, 0);
   vi.useFakeTimers({ toFake: ['Date'], now });
   ({ db, client } = createDb({ url: ':memory:' }));
@@ -113,6 +116,125 @@ describe('starting a replacement', () => {
   });
 });
 
+describe('turning 2FA on', () => {
+  beforeEach(async () => { await post('/2fa/disable', { password: PASSWORD, code: code(old!.secret) }); old = null; later(); });
+
+  it.each([
+    ['a setup', () => start()],
+    ['a turn-off without a valid code', () => post('/2fa/disable', { password: PASSWORD, code: '000000' })],
+  ])('%s that read "off" before does not turn it off again', async (_name, request) => {
+    const first = await setup();
+    const find = db.query.users.findFirst.bind(db.query.users);
+    let release = () => {};
+    const held = new Promise<void>((r) => { release = r; });
+    // The late request has read the account; it goes on once 2FA is on.
+    const spy = vi.spyOn(db.query.users, 'findFirst').mockImplementationOnce(((q: never) => find(q).then(async (u) => { await held; return u; })) as never);
+    const late = request();
+    await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+    const on = await enable(code(first.secret));
+    expect(on.statusCode).toBe(200);
+    release();
+    expect((await late).statusCode).toBe(409);
+    expect((await row()).totpEnabled).toBe(true);
+    expect((await login({ recoveryCode: on.json().recoveryCodes[0] })).statusCode).toBe(200);
+  });
+
+  it('is refused when a new setup replaced the secret after its code was accepted', async () => {
+    const first = await setup();
+    const update = db.update.bind(db);
+    let second = '';
+    // The other setup lands right after the write that spends the code.
+    vi.spyOn(db, 'update').mockImplementationOnce(((table: typeof users) => ({
+      set: (values: never) => ({ where: (cond: never) => ({ returning: async (cols: never) => {
+        const spent = await update(table).set(values).where(cond).returning(cols);
+        second = (await start()).json().secret;
+        return spent;
+      } }) }),
+    })) as never);
+    expect((await enable(code(first.secret))).statusCode).toBe(409);
+    expect((await row()).totpEnabled).toBe(false);
+    later();
+    expect((await enable(code(second))).statusCode).toBe(200);
+  });
+
+  it('ends a passkey registration that was started without a code', async () => {
+    const first = await setup();
+    expect((await post('/passkey/register/options', { password: PASSWORD })).statusCode).toBe(200);
+    expect((await enable(code(first.secret))).statusCode).toBe(200);
+    const done = await post('/passkey/register/verify', { name: 'k', response: { id: 'x' }, password: PASSWORD });
+    expect(done.json().error.message).toContain('No pending registration');
+  });
+});
+
+describe('adding a passkey while 2FA is on', () => {
+  const add = (proof: object) => post('/passkey/register/options', { password: PASSWORD, ...proof });
+
+  it('needs a code of the app or a recovery code besides the password, and spends it', async () => {
+    expect((await add({})).json().error.code).toBe('totp_required');
+    const proof = { code: code(old!.secret) };
+    expect((await add({ ...proof, password: 'wrong' })).statusCode).toBe(403);
+    expect((await add(proof)).json().options).toContain('challenge');
+    expect((await add(proof)).json().error.code).toBe('totp_invalid');
+    const recovery = { recoveryCode: old!.recovery[0] };
+    expect((await add(recovery)).statusCode).toBe(200);
+    expect((await add(recovery)).json().error.code).toBe('recovery_code_invalid');
+    await vi.waitFor(async () => {
+      const used = (await db.select().from(auditLog)).filter((a) => a.action === 'auth.recovery_code_used');
+      expect(JSON.stringify(used.map((a) => a.meta))).toContain('passkey');
+    });
+  });
+});
+
+describe('guessing codes from a signed-in session', () => {
+  /** Wrong codes for `secret`; those of the steps next to this one count as right and are left out. */
+  const wrongCodes = (secret: string, n: number) => {
+    const near = [-1, 0, 1].map((d) => totpAt(secret, now + d * STEP));
+    return Array.from({ length: n + 3 }, (_, i) => String((Number(code(secret)) + i) % 1_000_000).padStart(6, '0')).filter((c) => !near.includes(c)).slice(0, n);
+  };
+
+  it.each(['/2fa/setup', '/passkey/register/options', '/2fa/recovery-codes', '/2fa/disable'])('%s refuses the source after five wrong codes, a right one too', async (url) => {
+    const right = code(old!.secret);
+    for (const guess of wrongCodes(old!.secret, 5)) expect((await post(url, { password: PASSWORD, code: guess })).json().error.code).toBe('totp_invalid');
+    const locked = await post(url, { password: PASSWORD, code: right });
+    expect([locked.statusCode, locked.json().error.code]).toEqual([429, 'second_factor_locked']);
+    expect((await row()).totpEnabled).toBe(true);
+    await vi.waitFor(async () => expect((await db.select().from(auditLog)).filter((a) => a.action === 'auth.lockout')).toHaveLength(1));
+    now += 15 * 60_000 + STEP;
+    vi.setSystemTime(now);
+    expect((await post(url, { password: PASSWORD, code: code(old!.secret) })).statusCode).toBe(200);
+  });
+
+  it('confirming the new app counts too, on the same count', async () => {
+    const next = await setup();
+    for (const guess of wrongCodes(next.secret, 5)) expect((await enable(guess)).statusCode).toBe(400);
+    expect((await enable(code(next.secret))).statusCode).toBe(429);
+    expect((await start({ code: code(old!.secret) })).statusCode).toBe(429);
+  });
+
+  it('enable tells nothing about the app in use, and leaves its recovery codes alone', async () => {
+    for (const guess of [code(old!.secret), ...wrongCodes(old!.secret, 1)]) {
+      const res = await enable(guess);
+      expect([res.statusCode, res.json().error.code]).toEqual([400, 'two_factor_setup_expired']);
+    }
+    expect((await login({ recoveryCode: old!.recovery[0] })).statusCode).toBe(200);
+  });
+
+  it('wrong passwords of a stranger do not keep the signed-in owner out', async () => {
+    for (let ip = 1; ip <= 5; ip++) for (let i = 0; i < 5; i++) recordFailure(email, `203.0.113.${ip}`);
+    expect((await login({ totpCode: code(old!.secret) })).statusCode).toBe(401);
+    expect((await start({ code: code(old!.secret) })).statusCode).toBe(200);
+  });
+
+  it('a right code clears the count', async () => {
+    const [last, ...first] = wrongCodes(old!.secret, 5);
+    for (const guess of first) await start({ code: guess });
+    expect((await start({ code: code(old!.secret) })).statusCode).toBe(200);
+    expect((await start({ code: last })).statusCode).toBe(400);
+    later();
+    expect((await start({ code: code(old!.secret) })).statusCode).toBe(200);
+  });
+});
+
 describe('while the new app waits to be confirmed', () => {
   it('2FA stays on: the app in use and its recovery codes still sign in, the new app does not', async () => {
     const next = await setup();
@@ -129,7 +251,15 @@ describe('while the new app waits to be confirmed', () => {
     expect((await enable(code(old!.secret))).statusCode).toBe(400);
     const user = await row();
     expect(decrypt(user.totpSecretEncrypted!)).toBe(old!.secret);
-    expect(decrypt(user.totpPendingSecretEncrypted!)).toBe(next.secret);
+    expect(openPendingTotp(user.totpPendingSecretEncrypted!)).toBe(next.secret);
+  });
+
+  it('has to be confirmed within 15 minutes', async () => {
+    const next = await setup();
+    now += 15 * 60_000;
+    vi.setSystemTime(now);
+    expect((await enable(code(next.secret))).json().error.code).toBe('two_factor_setup_expired');
+    expect(decrypt((await row()).totpSecretEncrypted!)).toBe(old!.secret);
   });
 
   it('a second setup ends the first one', async () => {

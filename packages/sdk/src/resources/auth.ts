@@ -114,9 +114,10 @@ export interface AuthApi {
        * Start a registration ceremony (returns JSON options for the browser
        * API). Since 0.10.36 (r502) registration needs step-up proof: the
        * current password, or a sign-in from the last 10 minutes (else 403
-       * `reauth_required`).
+       * `reauth_required`). With 2FA on it also needs `code` or `recoveryCode`
+       * (else 400 `totp_required`); either is spent by the call.
        */
-      registerOptions: (input?: { password?: string }) => Promise<{ options: string }>;
+      registerOptions: (input?: { password?: string; code?: string; recoveryCode?: string }) => Promise<{ options: string }>;
       /** Complete registration: verify the browser response, store the credential. */
       registerVerify: (input: { name: string; response: unknown; password?: string }) => Promise<PasskeyCredential>;
       list: () => Promise<PasskeyCredential[]>;
@@ -318,7 +319,7 @@ export function authApi(t: Transport): AuthApi {
       },
       passkeys: {
         registerOptions: (input) =>
-          send<{ options: string }>('POST', '/v1/auth/passkey/register/options', input?.password ? { password: input.password } : undefined),
+          send<{ options: string }>('POST', '/v1/auth/passkey/register/options', input && Object.values(input).some(Boolean) ? input : undefined),
         registerVerify: (input) =>
           send<PasskeyCredential>('POST', '/v1/auth/passkey/register/verify', {
             name: input.name,

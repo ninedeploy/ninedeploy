@@ -19,7 +19,7 @@ export const SETTINGS_TAB_TOPICS: Record<string, HelpTopic> = {
         bullets: [
           'Password change — it signs out every other session of your account and deletes your API tokens, so scripts that use one need a new one. Passkeys stay valid, so remove any you do not recognise.',
           'Single sign-on — link your account to an identity provider your instance offers.',
-          'Passkeys — sign in with biometrics or a security key, without a password. They work only on the address you registered them on. Register more than one so a lost device does not lock you out.',
+          'Passkeys — sign in with biometrics or a security key, without a password. They work only on the address you registered them on. Register more than one so a lost device does not lock you out. With two-factor on, adding one also asks for a code.',
           'Two-factor authentication, with recovery codes to keep outside the panel.',
           'Active sessions — see every device signed in as you and revoke any of them.',
         ],

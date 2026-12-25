@@ -34,18 +34,6 @@ export const twoFactorCode = z.object({ code: z.string().regex(/^\d{6}$/) });
 export type TwoFactorCode = z.infer<typeof twoFactorCode>;
 
 /**
- * Starting the replacement of the authenticator app while 2FA is on: the
- * password, and a code of the app in use or an unused recovery code. The
- * server answers 400 `totp_required` when both are missing.
- */
-export const twoFactorSetup = z.object({
-  password: z.string().min(1),
-  code: z.string().regex(/^\d{6}$/).optional(),
-  recoveryCode: z.string().min(1).max(64).optional(),
-});
-export type TwoFactorSetup = z.infer<typeof twoFactorSetup>;
-
-/**
  * Step-up proof for credential-planting actions (r502): the current password.
  * Optional on the wire — an account without a usable password (SSO-only) may
  * instead prove a FRESH sign-in (session younger than 10 minutes); the server
@@ -53,6 +41,20 @@ export type TwoFactorSetup = z.infer<typeof twoFactorSetup>;
  */
 export const stepUp = z.object({ password: z.string().min(1).max(1024).optional() });
 export type StepUp = z.infer<typeof stepUp>;
+
+/**
+ * Step-up for a new way to sign in. While 2FA is on, the server also needs a
+ * code of the app in use or an unused recovery code (else 400 `totp_required`).
+ */
+export const stepUpWithCode = stepUp.extend({
+  code: z.string().regex(/^\d{6}$/).optional(),
+  recoveryCode: z.string().min(1).max(64).optional(),
+});
+export type StepUpWithCode = z.infer<typeof stepUpWithCode>;
+
+/** Starting the replacement of the authenticator app while 2FA is on: the password is required too. */
+export const twoFactorSetup = stepUpWithCode.extend({ password: z.string().min(1) });
+export type TwoFactorSetup = z.infer<typeof twoFactorSetup>;
 
 /** Turning 2FA on: the code from the authenticator + the step-up proof (r502). */
 export const twoFactorEnable = twoFactorCode.extend({ password: z.string().min(1).max(1024).optional() });

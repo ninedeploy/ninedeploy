@@ -91,6 +91,11 @@ export async function beginRegistration(
   return JSON.stringify(options);
 }
 
+/** End a registration that is under way: its options can no longer be answered. */
+export function dropRegistration(userId: number): void {
+  challenges.delete(`reg:${userId}`);
+}
+
 export async function finishRegistration(
   user: { id: number; email: string; name: string | null },
   existing: Pick<WebauthnCredential, 'credentialId'>[],

@@ -19,7 +19,7 @@ export const SETTINGS_TAB_TOPICS_TR: Record<string, HelpTopic> = {
         bullets: [
           'Parola değiştirme — hesabınızın diğer tüm oturumlarını kapatır ve API token\'larınızı siler; token kullanan betiklere yenisini vermeniz gerekir. Geçiş anahtarları geçerli kalır; tanımadığınız varsa kaldırın.',
           'Tek oturum açma — hesabınızı, panelinizin sunduğu bir kimlik sağlayıcısına bağlayın.',
-          'Geçiş anahtarları — parmak izi, yüz tanıma veya bir güvenlik anahtarıyla parolasız giriş yapın. Yalnızca kaydettiğiniz adreste çalışırlar. Birden fazla ekleyin; böylece bir cihazı kaybederseniz dışarıda kalmazsınız.',
+          'Geçiş anahtarları — parmak izi, yüz tanıma veya bir güvenlik anahtarıyla parolasız giriş yapın. Yalnızca kaydettiğiniz adreste çalışırlar. Birden fazla ekleyin; böylece bir cihazı kaybederseniz dışarıda kalmazsınız. İki adımlı doğrulama açıksa eklerken bir kod da istenir.',
           'İki adımlı doğrulama ve panelin dışında saklamanız gereken kurtarma kodları.',
           'Etkin oturumlar — hesabınızla giriş yapılmış tüm cihazları görün, istediğinizi iptal edin.',
         ],

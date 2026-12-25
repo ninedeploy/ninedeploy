@@ -312,6 +312,30 @@ describe('auth session routes', () => {
   // in that even survives a password change). Registration now needs the
   // current password or a sign-in from the last 10 minutes.
   describe('r502: step-up for passkey registration', () => {
+    it('hands no options out without a code while 2FA is on, and a ceremony that cannot start spends none', async () => {
+      const { encrypt } = await import('../../src/lib/crypto.js');
+      const { generateSecret, totpAt } = await import('../../src/lib/totp.js');
+      const secret = generateSecret();
+      const db = createFakeDb({
+        findFirst: { users: userRow({ totpEnabled: true, totpSecretEncrypted: encrypt(secret) }) },
+        update: { users: [userRow()] },
+      });
+      const spends = vi.spyOn(db, 'update');
+      const a = await app(db);
+      const options = (payload: object) => a.inject({ method: 'POST', url: '/passkey/register/options', headers: stepUpHeaders(), payload });
+      const none = await options({});
+      expect([none.statusCode, none.json().error.code, none.json().options]).toEqual([400, 'totp_required', undefined]);
+      const good = totpAt(secret, Date.now());
+      webauthnMocks.beginRegistration.mockRejectedValueOnce(new Error('no usable hostname'));
+      expect((await options({ code: good })).statusCode).toBe(500);
+      expect(spends).not.toHaveBeenCalled();
+      const wrong = await options({ code: String((Number(good) + 1) % 1_000_000).padStart(6, '0') });
+      expect(wrong.json().error.code).toBe('totp_invalid');
+      const ok = await options({ code: good });
+      expect(ok.statusCode, ok.body).toBe(200);
+      expect(ok.json().options).toBe('{"challenge":"r"}');
+    });
+
     it('refuses options and verify from a bare, non-fresh session', async () => {
       sessionsMocks.findLiveSession.mockResolvedValue(
         sessionRow({ userId: 1, createdAt: new Date(Date.now() - 60 * 60 * 1000) }) as never,

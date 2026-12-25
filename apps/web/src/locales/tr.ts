@@ -7150,6 +7150,8 @@ export const TR: Readonly<Record<string, string>> = {
   'Code from the app you use now': 'Şu an kullandığınız uygulamadaki kod',
   'It is used up here, even if you do not finish.': 'Tamamlamasanız bile bu kod burada harcanır.',
   'That code is wrong or was already used. Wait for the next one.': 'Kod yanlış ya da daha önce kullanılmış. Uygulamadaki bir sonraki kodu bekleyin.',
+  'This took longer than 15 minutes. Start again.': 'Bu işlem 15 dakikadan uzun sürdü. Yeniden başlayın.',
+  'Too many wrong codes. Try again in 15 minutes.': 'Çok fazla yanlış kod girildi. 15 dakika sonra yeniden deneyin.',
   'That recovery code is wrong or was already used.': 'Kurtarma kodu yanlış ya da daha önce kullanılmış.',
   'Part of NineDeploy': 'NineDeploy\'un parçaları',
   '{n} built-in parts, always on': '{n} yerleşik parça, her zaman açık',

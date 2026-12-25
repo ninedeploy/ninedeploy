@@ -20,12 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Starting a new authenticator app turned two-factor sign-in off and deleted the recovery codes at once, so a replacement that was not finished left the account with its password only. The app in use and its recovery codes now stay valid until a code of the new app is confirmed; then they stop, and new recovery codes are shown. `POST /v1/auth/2fa/setup` answers `replacing: true` in that case.
 - Replacing the authenticator app also needs a code from the app in use, or a recovery code. The password alone was enough before, although turning two-factor off already asked for a code. A script that calls `POST /v1/auth/2fa/setup` for an account with two-factor on must send `code` or `recoveryCode` too; without one it gets 400 `totp_required`. If you have no recovery codes left, create a new set in **Settings → Account** while you still have the app.
+- Adding a passkey to an account with two-factor on needs a code from the authenticator app or a recovery code too. A passkey signs in without a code, so the password alone was a way around two-factor. `POST /v1/auth/passkey/register/options` takes `code` or `recoveryCode`, and answers 400 `totp_required` without one.
+- Five wrong codes while turning two-factor off, replacing the app, creating recovery codes or adding a passkey refuse that address there for 15 minutes (429 `second_factor_locked`). Before, only the rate limit slowed down guessing.
+- `POST /v1/auth/2fa/enable` accepted a code of the app in use while two-factor was already on, and answered with new recovery codes, so it was one more place to guess codes. With two-factor on it now only confirms a new app, within 15 minutes of starting the replacement (else 400 `two_factor_setup_expired`).
 - The Classic layout covers the password in a database's connection address too, in the list and on its page; **Show password** uncovers it, and the copy button still copies the whole address.
 
 ### Fixed
 
 - **Save settings** on a service, pressed at the very moment the form appeared, sent nothing and showed a technical error.
 - A switch that is off can be seen in the light theme, and the one for pull request previews shows the keyboard focus.
+- Two windows that set two-factor up, or turned it off, at the same moment could leave it off, or on with an app nobody had confirmed. The late request is refused now (409).
 
 ### Changed
 

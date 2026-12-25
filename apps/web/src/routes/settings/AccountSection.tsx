@@ -7,6 +7,7 @@ import { QrCode as QrCodeImage } from '../../components/QrCode.js';
 import { Button, Card, CardBody, Skeleton } from '../../components/ui.js';
 import { downloadBlob, formatDateTime, useCopy } from '../../lib/format.js';
 import { fill, useT } from '../../lib/i18n.js';
+import { lockedText, SecondProofField, useSecondProof } from './SecondProof.js';
 
 /** Account: self-service password change + two-factor authentication. */
 export function AccountSection() {
@@ -183,11 +184,15 @@ export function PasskeyCard() {
   const queryClient = useQueryClient();
 
   const passkeys = useQuery({ queryKey: ['passkeys'], queryFn: () => api.auth.passkeys.list() });
+  const twoFactorOn = useQuery({ queryKey: ['2fa-recovery'], queryFn: () => api.auth.twoFactor.recoveryCodes.status(), retry: false }).data?.totpEnabled;
+  // A passkey signs in without a code, so with 2FA on adding one needs a code too.
+  const proof = useSecondProof(twoFactorOn);
 
   const register = useMutation({
     mutationFn: async () => {
       const { startRegistration } = await import('@simplewebauthn/browser');
-      const { options } = await api.auth.passkeys.registerOptions(stepPassword ? { password: stepPassword } : undefined);
+      const { options } = await api.auth.passkeys.registerOptions({ ...(stepPassword ? { password: stepPassword } : {}), ...proof.body() });
+      proof.setValue(''); // spent: a cancelled prompt needs a new one
       const attestation = await startRegistration(JSON.parse(options) as Parameters<typeof startRegistration>[0]);
       const label = name || 'Passkey';
       return api.auth.passkeys.registerVerify(
@@ -197,12 +202,17 @@ export function PasskeyCard() {
     onSuccess: () => {
       setName('');
       setStepPassword('');
+      proof.clear();
+      void queryClient.invalidateQueries({ queryKey: ['2fa-recovery'] });
       void queryClient.invalidateQueries({ queryKey: ['passkeys'] });
       // G1.4: a passkey satisfies a workspace's 2FA requirement.
       void queryClient.invalidateQueries({ queryKey: ['2fa-requirement'] });
       toast(t('Passkey added'), 'success');
     },
-    onError: (err) => toast(err instanceof Error && err.message ? t('Passkey setup failed: {error}', { error: err.message }) : t('Passkey setup failed or cancelled'), 'error'),
+    onError: (err) => {
+      if (proof.refused(err)) return;
+      toast(err instanceof Error && err.message ? t('Passkey setup failed: {error}', { error: err.message }) : t('Passkey setup failed or cancelled'), 'error');
+    },
   });
 
   const remove = useMutation({
@@ -244,7 +254,12 @@ export function PasskeyCard() {
               className="w-full rounded-lg border border-slate-700 bg-slate-900/60 px-3 py-2 text-sm outline-none focus:border-indigo-500"
             />
           </label>
-          <Button size="sm" onClick={() => register.mutate()} disabled={register.isPending}>
+          {proof.needed && (
+            <div className="w-full">
+              <SecondProofField proof={proof} label={t('Two-factor code')} />
+            </div>
+          )}
+          <Button size="sm" onClick={() => register.mutate()} disabled={register.isPending || !proof.ready}>
             {register.isPending ? t('Waiting for authenticator…') : t('Add passkey')}
           </Button>
         </div>
@@ -362,27 +377,14 @@ export function TwoFactorCard() {
   // The same read as the recovery codes'. While it is unknown (an older panel) both ways stay open.
   const isOn = useQuery({ queryKey: ['2fa-recovery'], queryFn: () => api.auth.twoFactor.recoveryCodes.status(), retry: false }).data?.totpEnabled;
 
-  // Replacing the app needs a code of the one in use, or a recovery code. While
-  // it is unknown whether 2FA is on, the server's answer brings the field up.
-  const [proofAsked, setProofAsked] = useState(false);
-  const needsProof = isOn === true || proofAsked;
-  const [useRecovery, setUseRecovery] = useState(false);
-  const [proof, setProof] = useState('');
-  const proofReady = !needsProof || (useRecovery ? proof.trim() !== '' : proof.length === 6);
-  const clearProof = () => {
-    setProof('');
-    setUseRecovery(false);
-    setProofAsked(false);
-  };
+  // Replacing the app needs a code of the one in use, or a recovery code.
+  const proof = useSecondProof(isOn);
   const doSetup = useMutation({
     mutationFn: () =>
-      api.auth.twoFactor.setup({
-        password: setupPassword,
-        ...(needsProof ? (useRecovery ? { recoveryCode: proof.trim() } : { code: proof }) : {}),
-      }),
+      api.auth.twoFactor.setup({ password: setupPassword, ...proof.body() }),
     onSuccess: (res) => {
       setSetup(res);
-      clearProof();
+      proof.clear();
       setCode('');
       setStepPassword(setupPassword);
       setSetupPassword('');
@@ -393,11 +395,7 @@ export function TwoFactorCard() {
       void qc.invalidateQueries({ queryKey: ['2fa-requirement'] });
     },
     onError: (err) => {
-      const errCode = (err as { code?: string } | null)?.code;
-      if (errCode === 'totp_required') setProofAsked(true);
-      else if (errCode === 'totp_invalid') toast(t('That code is wrong or was already used. Wait for the next one.'), 'error');
-      else if (errCode === 'recovery_code_invalid') toast(t('That recovery code is wrong or was already used.'), 'error');
-      else toast(showSetupPassword ? t('Could not start 2FA setup — check your password') : t('Could not start 2FA setup'), 'error');
+      if (!proof.refused(err)) toast(showSetupPassword ? t('Could not start 2FA setup — check your password') : t('Could not start 2FA setup'), 'error');
     },
   });
   const enable = useMutation({
@@ -415,8 +413,12 @@ export function TwoFactorCard() {
       const errCode = (err as { code?: string } | null)?.code;
       if (errCode === 'invalid_password' || errCode === 'reauth_required') {
         toast(err instanceof Error && err.message ? err.message : t('Confirm your password and try again'), 'error');
+      } else if (errCode === 'two_factor_setup_expired') {
+        setSetup(null);
+        setStepPassword('');
+        toast(t('This took longer than 15 minutes. Start again.'), 'error');
       } else {
-        toast(t('Invalid or expired code'), 'error');
+        toast(lockedText(err, t) ?? t('Invalid or expired code'), 'error');
       }
     },
   });
@@ -430,7 +432,7 @@ export function TwoFactorCard() {
       toast(t('Two-factor authentication disabled — you were signed out everywhere'), 'info');
       setTimeout(() => window.location.assign('/login'), 1500);
     },
-    onError: () => toast(t('Could not disable 2FA — check your password and code'), 'error'),
+    onError: (err) => toast(lockedText(err, t) ?? t('Could not disable 2FA — check your password and code'), 'error'),
   });
 
   const { copy: copyText } = useCopy();
@@ -476,7 +478,7 @@ export function TwoFactorCard() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (setupPassword && proofReady) doSetup.mutate();
+              if (setupPassword && proof.ready) doSetup.mutate();
             }}
             className="grid max-w-md gap-3 rounded-lg border border-slate-700 bg-white/[0.02] p-4"
           >
@@ -491,37 +493,9 @@ export function TwoFactorCard() {
                 className="w-full rounded-lg border border-slate-700 bg-slate-900/60 px-3 py-2 text-sm outline-none focus:border-indigo-500"
               />
             </label>
-            {needsProof && (
-              <div>
-                <label>
-                  <span className="mb-1 block text-xs text-slate-400">{useRecovery ? t('Recovery code') : t('Code from the app you use now')}</span>
-                  <input
-                    key={useRecovery ? 'recovery' : 'code'}
-                    value={proof}
-                    onChange={(e) => setProof(useRecovery ? e.target.value : e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    inputMode={useRecovery ? 'text' : 'numeric'}
-                    maxLength={useRecovery ? 40 : undefined}
-                    placeholder={useRecovery ? 'xxxx-xxxx-xxxx-xxxx' : '123456'}
-                    autoComplete={useRecovery ? 'off' : 'one-time-code'}
-                    spellCheck={false}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-900/60 px-3 py-2 font-mono text-sm outline-none focus:border-indigo-500"
-                  />
-                </label>
-                {useRecovery && <p className="mt-1 text-xs text-slate-500">{t('It is used up here, even if you do not finish.')}</p>}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUseRecovery((v) => !v);
-                    setProof('');
-                  }}
-                  className="mt-1.5 text-left text-xs text-slate-400 hover:text-slate-200 hover:underline"
-                >
-                  {useRecovery ? t('Use the code from your authenticator app') : t('Lost your authenticator? Use a recovery code')}
-                </button>
-              </div>
-            )}
+            <SecondProofField proof={proof} label={t('Code from the app you use now')} />
             <div className="flex items-center gap-2">
-              <Button type="submit" size="sm" disabled={!setupPassword || !proofReady || doSetup.isPending}>
+              <Button type="submit" size="sm" disabled={!setupPassword || !proof.ready || doSetup.isPending}>
                 {doSetup.isPending ? t('Generating…') : t('Continue')}
               </Button>
               <button
@@ -529,7 +503,7 @@ export function TwoFactorCard() {
                 onClick={() => {
                   setShowSetupPassword(false);
                   setSetupPassword('');
-                  clearProof();
+                  proof.clear();
                 }}
                 className="text-xs text-slate-400 hover:underline"
               >
@@ -677,7 +651,7 @@ function RecoveryCodesStatus({ onIssued }: { onIssued: (codes: string[]) => void
       onIssued(res.recoveryCodes);
       void qc.invalidateQueries({ queryKey: ['2fa-recovery'] });
     },
-    onError: (err: Error) => toast(err.message || t('Could not create new recovery codes'), 'error'),
+    onError: (err: Error) => toast(lockedText(err, t) || err.message || t('Could not create new recovery codes'), 'error'),
   });
 
   if (!status.data?.totpEnabled) return null;

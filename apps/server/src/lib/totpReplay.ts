@@ -1,6 +1,6 @@
 import { and, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import { users, type DB } from '@ninedeploy/db';
-import { decrypt } from './crypto.js';
+import { decrypt, encrypt } from './crypto.js';
 import { verifyTotpStep } from './totp.js';
 
 /**
@@ -45,6 +45,18 @@ export async function consumeTotpCode(
   return claimed.length > 0;
 }
 
+/** A replacement that is not confirmed within this time has to be started again. */
+export const PENDING_TOTP_TTL_MS = 15 * 60 * 1000;
+
+/** The stored form of a new app's secret until it is confirmed: when it was made, and the secret. */
+export const sealPendingTotp = (secret: string, timestampMs = Date.now()): string => encrypt(`${timestampMs}:${secret}`);
+
+/** The secret that waits to be confirmed, or null when it is too old. */
+export function openPendingTotp(sealed: string, timestampMs = Date.now()): string | null {
+  const [, madeAt, secret] = /^(\d+):(.+)$/.exec(decrypt(sealed)) ?? [];
+  return secret && timestampMs - Number(madeAt) <= PENDING_TOTP_TTL_MS ? secret : null;
+}
+
 /**
  * Put a confirmed new authenticator app in the place of the old one.
  *
@@ -63,11 +75,13 @@ export async function confirmPendingTotp(
 ): Promise<boolean> {
   const pending = user.totpPendingSecretEncrypted;
   if (!pending) return false;
-  const step = verifyTotpStep(decrypt(pending), code, timestampMs);
+  const secret = openPendingTotp(pending, timestampMs);
+  if (!secret) return false;
+  const step = verifyTotpStep(secret, code, timestampMs);
   if (step === null) return false;
   const swapped = await db
     .update(users)
-    .set({ totpSecretEncrypted: pending, totpPendingSecretEncrypted: null, totpLastStep: step })
+    .set({ totpSecretEncrypted: encrypt(secret), totpPendingSecretEncrypted: null, totpLastStep: step })
     .where(and(eq(users.id, user.id), eq(users.totpEnabled, true), eq(users.totpPendingSecretEncrypted, pending)))
     .returning({ id: users.id });
   return swapped.length > 0;

@@ -661,6 +661,8 @@ describe('createClient', () => {
       // r502: optional step-up password.
       await client.auth.passkeys.registerOptions({ password: 'pw' });
       expect(JSON.parse(last(calls).init.body ?? '{}')).toEqual({ password: 'pw' });
+      await client.auth.passkeys.registerOptions({ code: '123456' });
+      expect(JSON.parse(last(calls).init.body ?? '{}')).toEqual({ code: '123456' });
       await client.auth.passkeys.loginOptions();
       expect(last(calls)).toMatchObject({ url: '/v1/auth/passkey/login/options', init: { method: 'POST' } });
     });
