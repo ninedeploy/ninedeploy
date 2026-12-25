@@ -120,18 +120,22 @@ describe('two-factor recovery codes', () => {
     await app.close();
   });
 
-  it('turning 2FA off, or enrolling again, deletes the set; without 2FA there is nothing to regenerate', async () => {
+  it('a new app replaces the set once it is confirmed, and turning 2FA off deletes it; without 2FA there is nothing to regenerate', async () => {
     const { app, stored, remaining } = await enrolled();
-    // Re-enrolment (setup with 2FA on) flips 2FA off and drops the old set.
+    const before = (await stored()).map((r) => r.codeHash);
+    // Not yet: the app in use and its codes work until the new one is confirmed.
     expect((await app.inject({ method: 'POST', url: '/2fa/setup', headers: asUser(), payload: { password: PASSWORD } })).statusCode).toBe(200);
+    expect((await stored()).map((r) => r.codeHash)).toEqual(before);
+    expect(await remaining()).toEqual({ totpEnabled: true, remaining: 10 });
+
+    expect((await app.inject({ method: 'POST', url: '/2fa/enable', headers: asUser(), payload: { code: '123456', password: PASSWORD } })).statusCode).toBe(200);
+    const after = (await stored()).map((r) => r.codeHash);
+    expect(after).toHaveLength(10);
+    expect(after.some((h) => before.includes(h))).toBe(false);
+    expect((await app.inject({ method: 'POST', url: '/2fa/disable', headers: asUser(), payload: { code: '123456', password: PASSWORD } })).statusCode).toBe(200);
     expect(await stored()).toEqual([]);
     expect(await remaining()).toEqual({ totpEnabled: false, remaining: 0 });
     expect((await app.inject({ method: 'POST', url: '/2fa/recovery-codes', headers: asUser(), payload: { code: '123456', password: PASSWORD } })).statusCode).toBe(400);
-
-    expect((await app.inject({ method: 'POST', url: '/2fa/enable', headers: asUser(), payload: { code: '123456', password: PASSWORD } })).statusCode).toBe(200);
-    expect(await stored()).toHaveLength(10);
-    expect((await app.inject({ method: 'POST', url: '/2fa/disable', headers: asUser(), payload: { code: '123456', password: PASSWORD } })).statusCode).toBe(200);
-    expect(await stored()).toEqual([]);
     await app.close();
   });
 

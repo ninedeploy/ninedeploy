@@ -73,7 +73,7 @@ describe('rotateSecrets', () => {
       [notificationChannels, [{ id: 5, v: 'nc-enc', c: 'nc-cfg-enc' }]],
       // sources: one null credential column to exercise the nullable path
       [sources, [{ id: 6, t: 'src-tok', k: null }]],
-      [users, [{ id: 7, v: 'totp-enc' }]],
+      [users, [{ id: 7, v: 'totp-enc', pending: 'totp-new' }]],
       [oidcProviders, [{ id: 8, v: 'oidc-enc' }]],
       [backupDestinations, [{ id: 9, v: 'bkd-enc' }]],
       [servers, [{ id: 10, v: 'srv-enc' }]],
@@ -107,7 +107,7 @@ describe('rotateSecrets', () => {
     expect(srcUpdate?.values).toEqual({ tokenEncrypted: 're:src-tok', deployKeyEncrypted: null });
     // Nullable columns on users/logDrains also stay null.
     const userUpdate = updates.find((u) => u.table === users);
-    expect(userUpdate?.values).toEqual({ totpSecretEncrypted: 're:totp-enc' });
+    expect(userUpdate?.values).toEqual({ totpSecretEncrypted: 're:totp-enc', totpPendingSecretEncrypted: 're:totp-new' });
     const drainUpdate = updates.find((u) => u.table === logDrains);
     expect(drainUpdate?.values).toEqual({ apiKeyEncrypted: 're:drain-enc' });
 
@@ -129,7 +129,7 @@ describe('rotateSecrets', () => {
   it('keeps nullable encrypted columns null without calling reencrypt', async () => {
     const updates: Array<{ table: unknown; values: Record<string, unknown> }> = [];
     const rows = new Map<unknown, Array<Record<string, unknown>>>([
-      [users, [{ id: 7, v: null }]],
+      [users, [{ id: 7, v: null, pending: null }]],
       [sources, [{ id: 6, t: null, k: null }]],
     ]);
     const db = makeDb(rows, updates);
@@ -138,7 +138,7 @@ describe('rotateSecrets', () => {
 
     expect(count).toBe(2);
     expect(cryptoMock.reencrypt).not.toHaveBeenCalled();
-    expect(updates.find((u) => u.table === users)?.values).toEqual({ totpSecretEncrypted: null });
+    expect(updates.find((u) => u.table === users)?.values).toEqual({ totpSecretEncrypted: null, totpPendingSecretEncrypted: null });
     expect(updates.find((u) => u.table === sources)?.values).toEqual({ tokenEncrypted: null, deployKeyEncrypted: null });
   });
 

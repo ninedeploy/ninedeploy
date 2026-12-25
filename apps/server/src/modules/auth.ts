@@ -16,7 +16,7 @@ import { renderTemplate } from '../lib/emailTemplates.js';
 import { getSettingJson, setSettingJson, setSettingString } from '../lib/settings.js';
 import { STUDIO_EPOCH_KEY } from './studioProxy.js';
 import { generateSecret, otpauthUri } from '../lib/totp.js';
-import { consumeTotpCode } from '../lib/totpReplay.js';
+import { confirmPendingTotp, consumeTotpCode } from '../lib/totpReplay.js';
 import { clearRecoveryCodes, consumeRecoveryCode, issueRecoveryCodes, remainingRecoveryCodes } from '../lib/recoveryCodes.js';
 import { audit } from '../lib/audit.js';
 import { assertStepUp } from '../lib/stepUp.js';
@@ -576,8 +576,8 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
   app.post('/2fa/setup', { onRequest: [app.authenticate, app.requireInteractive], config: { rateLimit: AUTH_LIMIT } }, async (req) => {
     const user = await app.db.query.users.findFirst({ where: eq(users.id, req.user!.id) });
     if (!user) throw unauthorized();
-    // Regenerating the secret also flips totpEnabled off — when 2FA is active
-    // this must not be reachable with a bare token: require the password.
+    // With 2FA on, this starts the replacement of the authenticator app: never
+    // reachable with a bare token, it requires the password.
     if (user.totpEnabled) {
       const input = twoFactorSetup.parse(req.body ?? {});
       if (!(await verifyPassword(user.passwordHash, input.password))) throw unauthorized('Invalid password');
@@ -585,14 +585,20 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       await assertStepUp(app.db, req, user, stepUp.parse(req.body ?? {}).password);
     }
     const secret = generateSecret();
-    await app.db
-      .update(users)
-      .set({ totpSecretEncrypted: encrypt(secret), totpEnabled: false })
-      .where(eq(users.id, user.id));
-    // The old set belonged to the old enrolment; enabling issues a new one.
-    await clearRecoveryCodes(app.db, user.id);
-    void audit(app.db, user.id, 'auth.2fa_setup', user.email);
-    return { secret, otpauthUri: otpauthUri(secret, user.email) };
+    if (user.totpEnabled) {
+      // The app in use and its recovery codes stay valid until a code of the
+      // new one is confirmed. Setup used to turn 2FA off here at once, and an
+      // abandoned replacement left the account without a second factor.
+      await app.db.update(users).set({ totpPendingSecretEncrypted: encrypt(secret) }).where(eq(users.id, user.id));
+    } else {
+      await app.db
+        .update(users)
+        .set({ totpSecretEncrypted: encrypt(secret), totpEnabled: false, totpPendingSecretEncrypted: null })
+        .where(eq(users.id, user.id));
+      await clearRecoveryCodes(app.db, user.id);
+    }
+    void audit(app.db, user.id, 'auth.2fa_setup', user.email, user.totpEnabled ? { replacing: true } : undefined);
+    return { secret, otpauthUri: otpauthUri(secret, user.email), replacing: user.totpEnabled };
   });
 
   app.post('/2fa/enable', { onRequest: [app.authenticate, app.requireInteractive], config: { rateLimit: AUTH_LIMIT } }, async (req) => {
@@ -600,11 +606,16 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     const user = await app.db.query.users.findFirst({ where: eq(users.id, req.user!.id) });
     if (!user?.totpSecretEncrypted) throw badRequest('Start 2FA setup first');
     await assertStepUp(app.db, req, user, input.password);
-    if (!(await consumeTotpCode(app.db, user, input.code))) throw badRequest('Invalid two-factor code');
-    await app.db.update(users).set({ totpEnabled: true }).where(eq(users.id, user.id));
+    const replaced = user.totpEnabled && !!user.totpPendingSecretEncrypted;
+    if (replaced) {
+      if (!(await confirmPendingTotp(app.db, user, input.code))) throw badRequest('Invalid two-factor code');
+    } else {
+      if (!(await consumeTotpCode(app.db, user, input.code))) throw badRequest('Invalid two-factor code');
+      await app.db.update(users).set({ totpEnabled: true }).where(eq(users.id, user.id));
+    }
     // 0.16.3: shown once, here; only their hashes are kept.
     const recoveryCodes = await issueRecoveryCodes(app.db, user.id);
-    void audit(app.db, user.id, 'auth.2fa_enabled', user.email);
+    void audit(app.db, user.id, 'auth.2fa_enabled', user.email, replaced ? { replaced: true } : undefined);
     return { ok: true, totpEnabled: true, recoveryCodes };
   });
 
@@ -641,7 +652,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     // Bump tokenVersion: every outstanding session is re-issued without 2FA claims pending.
     await app.db
       .update(users)
-      .set({ totpEnabled: false, totpSecretEncrypted: null, tokenVersion: sql`${users.tokenVersion} + 1` })
+      .set({ totpEnabled: false, totpSecretEncrypted: null, totpPendingSecretEncrypted: null, tokenVersion: sql`${users.tokenVersion} + 1` })
       .where(eq(users.id, user.id));
     await revokeAllSessions(app.db, user.id);
     await clearRecoveryCodes(app.db, user.id);

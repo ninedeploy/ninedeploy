@@ -1279,13 +1279,23 @@ describe('Settings', () => {
     renderWithProviders(<Settings />);
     const replace = await screen.findByRole('button', { name: 'Replace the authenticator app' });
     expect(screen.getByRole('button', { name: 'Disable 2FA' })).toBeInTheDocument();
-    // The server turns the old enrolment off as soon as a new one starts: said before and during.
+    // The old app works until the new one is confirmed: said before and during.
+    const start = async (answer: object) => {
+      mockOf(api.auth.twoFactor.setup).mockResolvedValueOnce({ secret: 'NEWSECRET', otpauthUri: 'otpauth://totp/x?secret=NEWSECRET', ...answer } as never);
+      fireEvent.click(await screen.findByRole('button', { name: 'Replace the authenticator app' }));
+      expect(screen.getByText(/keep working until you confirm a code from the new app/)).toBeInTheDocument();
+      fireEvent.change(await screen.findByPlaceholderText('Password'), { target: { value: PW } });
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    };
+    expect(replace).toBeEnabled();
+    mockOf(api.auth.twoFactor.recoveryCodes.status).mockResolvedValue({ totpEnabled: true, remaining: 7 } as never);
+    await start({ replacing: true });
+    expect(await screen.findByText('Your old app still works. It stops once you confirm a code from the new one.')).toBeInTheDocument();
+    expect(screen.queryByText(/Two-factor sign-in is off now/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel setup' }));
+    // A panel that does not know the replacement has turned 2FA off by now.
     mockOf(api.auth.twoFactor.recoveryCodes.status).mockResolvedValue({ totpEnabled: false, remaining: 0 } as never);
-    mockOf(api.auth.twoFactor.setup).mockResolvedValueOnce({ secret: 'NEWSECRET', otpauthUri: 'otpauth://totp/x?secret=NEWSECRET' } as never);
-    fireEvent.click(replace);
-    expect(screen.getByRole('alert')).toHaveTextContent('two-factor sign-in is off until you confirm a code');
-    fireEvent.change(await screen.findByPlaceholderText('Password'), { target: { value: PW } });
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await start({});
     expect(await screen.findByText('Two-factor sign-in is off now. Finish this step to turn it on again.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel setup' }));
     expect(await screen.findByRole('button', { name: 'Set up 2FA' })).toBeInTheDocument();

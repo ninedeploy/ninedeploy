@@ -44,3 +44,31 @@ export async function consumeTotpCode(
 
   return claimed.length > 0;
 }
+
+/**
+ * Put a confirmed new authenticator app in the place of the old one.
+ *
+ * Only a code of the PENDING secret counts, never one of the app in use: that
+ * would install a secret nobody has shown to hold, and lock the owner out. The
+ * UPDATE is conditional on the pending value that was read, so of two confirms
+ * one wins, and a setup started meanwhile ends this one. Steps are counted per
+ * secret, so the old app's last step does not hold; the confirming code is
+ * spent with the swap and cannot sign in afterwards.
+ */
+export async function confirmPendingTotp(
+  db: DB,
+  user: { id: number; totpPendingSecretEncrypted: string | null },
+  code: string,
+  timestampMs = Date.now(),
+): Promise<boolean> {
+  const pending = user.totpPendingSecretEncrypted;
+  if (!pending) return false;
+  const step = verifyTotpStep(decrypt(pending), code, timestampMs);
+  if (step === null) return false;
+  const swapped = await db
+    .update(users)
+    .set({ totpSecretEncrypted: pending, totpPendingSecretEncrypted: null, totpLastStep: step })
+    .where(and(eq(users.id, user.id), eq(users.totpEnabled, true), eq(users.totpPendingSecretEncrypted, pending)))
+    .returning({ id: users.id });
+  return swapped.length > 0;
+}

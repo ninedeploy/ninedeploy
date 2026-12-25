@@ -82,7 +82,11 @@ export interface AuthApi {
        * (r502) the server wants step-up proof: the current password, or a
        * sign-in from the last 10 minutes (else 403 `reauth_required`).
        */
-      setup: (input?: { password: string }) => Promise<{ secret: string; otpauthUri: string }>;
+      /**
+       * `replacing`: 2FA was on and stays on with the app in use until a code of the new one is confirmed.
+       * An older panel leaves it out, and has turned 2FA off.
+       */
+      setup: (input?: { password: string }) => Promise<{ secret: string; otpauthUri: string; replacing?: boolean }>;
       /**
        * Turn 2FA on. `password` is the r502 step-up proof (see `setup`).
        * 0.16.3: the answer carries the ten single-use recovery codes, shown only here.
@@ -292,7 +296,7 @@ export function authApi(t: Transport): AuthApi {
       forgotPassword: (email) => send<{ ok: boolean }>('POST', '/v1/auth/forgot-password', { email }),
       resetPasswordWithToken: (input) => send<{ ok: boolean }>('POST', '/v1/auth/reset-password', input),
       twoFactor: {
-        setup: (input?: { password: string }) => send<{ secret: string; otpauthUri: string }>('POST', '/v1/auth/2fa/setup', input ?? {}),
+        setup: (input?: { password: string }) => send<{ secret: string; otpauthUri: string; replacing?: boolean }>('POST', '/v1/auth/2fa/setup', input ?? {}),
         enable: (code, password) =>
           send<{ ok: boolean; totpEnabled: boolean; recoveryCodes?: string[] }>('POST', '/v1/auth/2fa/enable', password ? { code, password } : { code }),
         disable: (input) => send<{ ok: boolean; totpEnabled: boolean }>('POST', '/v1/auth/2fa/disable', input),

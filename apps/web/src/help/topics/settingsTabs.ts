@@ -33,6 +33,7 @@ export const SETTINGS_TAB_TOPICS: Record<string, HelpTopic> = {
           'Save the recovery codes somewhere safe. They are shown only once, and each works once in place of a code.',
           'From then on, sign-in asks for a code after the password.',
         ],
+        tip: 'New phone? Press Replace the authenticator app. The old app keeps working until you confirm a code from the new one.',
       },
     ],
     related: [

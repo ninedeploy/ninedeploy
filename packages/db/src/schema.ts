@@ -89,6 +89,9 @@ export const users = sqliteTable('users', {
   // TOTP (2FA): secret encrypted at rest; null = never set up.
   totpSecretEncrypted: text('totp_secret_encrypted'),
   totpEnabled: integer('totp_enabled', { mode: 'boolean' }).notNull().default(false),
+  // A new authenticator app that is not confirmed yet, while 2FA stays on with
+  // the one above. Encrypted at rest; null = no replacement under way.
+  totpPendingSecretEncrypted: text('totp_pending_secret_encrypted'),
   // Highest TOTP step already accepted for this user. A code is single-use:
   // replaying one inside the +/-1-step (90 s) drift window is refused because
   // its step is no longer strictly greater than this. Null = none used yet.

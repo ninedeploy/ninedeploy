@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- Replacing the authenticator app no longer turns two-factor sign-in off: the old app works until you confirm the new one.
+
+**Action needed:** No.
+
+### Security
+
+- Starting a new authenticator app turned two-factor sign-in off and deleted the recovery codes at once, so a replacement that was not finished left the account with its password only. The app in use and its recovery codes now stay valid until a code of the new app is confirmed; then they stop, and new recovery codes are shown. `POST /v1/auth/2fa/setup` answers `replacing: true` in that case.
+
 ## [0.24.4] - 2026-12-24
 
 **Highlights**

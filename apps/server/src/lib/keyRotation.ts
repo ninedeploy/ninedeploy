@@ -148,8 +148,11 @@ const ENCRYPTED_COLUMNS = [
   },
   {
     table: users,
-    select: { id: users.id, v: users.totpSecretEncrypted },
-    pick: (r: { id: number; v: string | null }) => ({ totpSecretEncrypted: r.v === null ? null : reencrypt(r.v) }),
+    select: { id: users.id, v: users.totpSecretEncrypted, pending: users.totpPendingSecretEncrypted },
+    pick: (r: { id: number; v: string | null; pending: string | null }) => ({
+      totpSecretEncrypted: r.v === null ? null : reencrypt(r.v),
+      totpPendingSecretEncrypted: r.pending === null ? null : reencrypt(r.pending),
+    }),
   },
   {
     table: oidcProviders,

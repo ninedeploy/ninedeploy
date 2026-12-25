@@ -1,0 +1,1 @@
+ALTER TABLE `users` ADD `totp_pending_secret_encrypted` text;

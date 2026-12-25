@@ -345,7 +345,7 @@ function SessionsCard() {
 export function TwoFactorCard() {
   const t = useT();
   const { toast } = useToast();
-  const [setup, setSetup] = useState<{ secret: string; otpauthUri: string } | null>(null);
+  const [setup, setSetup] = useState<{ secret: string; otpauthUri: string; replacing?: boolean } | null>(null);
   const [code, setCode] = useState('');
   const [setupPassword, setSetupPassword] = useState('');
   // r502: the password confirmed at setup is also the step-up proof enable
@@ -358,7 +358,7 @@ export function TwoFactorCard() {
   // 0.16.3: recovery codes are shown once — right after enabling or regenerating.
   const [shownCodes, setShownCodes] = useState<string[] | null>(null);
   const qc = useQueryClient();
-  const [replacing, setReplacing] = useState(false);
+  const [turnedOff, setTurnedOff] = useState(false);
   // The same read as the recovery codes'. While it is unknown (an older panel) both ways stay open.
   const isOn = useQuery({ queryKey: ['2fa-recovery'], queryFn: () => api.auth.twoFactor.recoveryCodes.status(), retry: false }).data?.totpEnabled;
 
@@ -372,8 +372,8 @@ export function TwoFactorCard() {
       setStepPassword(setupPassword);
       setSetupPassword('');
       setShowSetupPassword(false);
-      // The server has just turned an earlier enrolment off, with its recovery codes.
-      setReplacing(isOn === true);
+      // A panel older than 0.24.5 turns the earlier enrolment off here, with its recovery codes.
+      setTurnedOff(isOn === true && res.replacing !== true);
       void qc.invalidateQueries({ queryKey: ['2fa-recovery'] });
       void qc.invalidateQueries({ queryKey: ['2fa-requirement'] });
     },
@@ -447,8 +447,8 @@ export function TwoFactorCard() {
         )}
 
         {showSetupPassword && !setup && isOn && (
-          <p role="alert" className="mb-3 max-w-md text-xs text-amber-300">
-            {t('When you continue, two-factor sign-in is off until you confirm a code from the new app. The old app and your recovery codes stop working at once.')}
+          <p className="mb-3 max-w-md text-xs text-slate-400">
+            {t('The app you use now and your recovery codes keep working until you confirm a code from the new app. Then you get new recovery codes.')}
           </p>
         )}
         {showSetupPassword && !setup && (
@@ -481,7 +481,10 @@ export function TwoFactorCard() {
 
         {setup && (
           <div className="max-w-md space-y-4 rounded-2xl border border-amber-500/30 bg-amber-500/[0.04] p-5">
-            {replacing && (
+            {setup.replacing && (
+              <p className="text-xs text-slate-400">{t('Your old app still works. It stops once you confirm a code from the new one.')}</p>
+            )}
+            {turnedOff && (
               <p role="alert" className="text-xs font-medium text-amber-300">{t('Two-factor sign-in is off now. Finish this step to turn it on again.')}</p>
             )}
             <div>

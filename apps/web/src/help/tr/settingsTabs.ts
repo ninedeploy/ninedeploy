@@ -33,6 +33,7 @@ export const SETTINGS_TAB_TOPICS_TR: Record<string, HelpTopic> = {
           'Kurtarma kodlarını güvenli bir yerde saklayın. Yalnızca bir kez gösterilirler ve her biri doğrulama kodu yerine bir kez kullanılabilir.',
           'Bundan sonra girişte paroladan sonra bir kod da istenir.',
         ],
+        tip: 'Telefonunuzu mu değiştirdiniz? Doğrulama uygulamasını değiştir düğmesine basın. Yenisinden bir kod onaylayana kadar eski uygulama çalışmaya devam eder.',
       },
     ],
     related: [

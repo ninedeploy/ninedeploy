@@ -96,7 +96,7 @@ describe('auth two-factor routes', () => {
     await app.register(authRoutes);
     const res = await app.inject({ method: 'POST', url: '/2fa/setup', headers: asUser(), payload: { password: GOOD } });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ secret: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', otpauthUri: 'otpauth://totp/x' });
+    expect(res.json()).toEqual({ secret: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', otpauthUri: 'otpauth://totp/x', replacing: false });
     expect(cryptoMocks.encrypt).toHaveBeenCalledWith('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ');
   });
 
@@ -106,7 +106,7 @@ describe('auth two-factor routes', () => {
     });
     await app.register(authRoutes);
     // No password → rejected; a bare stolen token must not be able to
-    // regenerate the secret (which also flips 2FA off).
+    // start the replacement of the authenticator app.
     const bare = await app.inject({ method: 'POST', url: '/2fa/setup', headers: asUser() });
     expect(bare.statusCode).toBe(400);
     // Wrong password → 401.
@@ -116,7 +116,7 @@ describe('auth two-factor routes', () => {
     // Correct password → a fresh pending secret.
     const ok = await app.inject({ method: 'POST', url: '/2fa/setup', headers: asUser(), payload: { password: GOOD } });
     expect(ok.statusCode).toBe(200);
-    expect(ok.json()).toHaveProperty('secret');
+    expect(ok.json()).toMatchObject({ secret: expect.any(String), replacing: true });
   });
 
   it('enable verifies the code and flips the flag', async () => {
