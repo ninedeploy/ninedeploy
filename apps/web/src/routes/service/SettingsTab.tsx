@@ -3,12 +3,13 @@ import { Cpu, GitPullRequest, Layers, Server, Settings, Tag } from 'lucide-react
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { usePanelLayout } from '../../lib/layout.js';
 import { SettingsFold, useFeaturesOn, type FoldKey } from './SettingsFold.js';
+import { CardGroup, FormPart } from './SettingsParts.js';
 import { dockerBuildTarget, formatDockerLabels, parseDockerLabels } from '@ninedeploy/schemas';
 import type { Service, ServiceDetail } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { useAuth } from '../../lib/auth.js';
 import { parseLimit, toInt, truncated } from '../../lib/format.js';
-import { fill, useT } from '../../lib/i18n.js';
+import { fill, msg, useT } from '../../lib/i18n.js';
 import { useToast } from '../../components/Toast.js';
 import { Button, Card, CardBody, cn, ErrorCard, Field, Input, Select, Skeleton, Switch, Textarea } from '../../components/ui.js';
 import { ServiceTagsCard } from './ServiceTagsCard.js';
@@ -36,8 +37,19 @@ import { PrimaryRecoveryCard } from './PrimaryRecoveryCard.js';
 import { SwarmRecoveryCard } from './SwarmRecoveryCard.js';
 import { FanoutRecoveryCard } from './FanoutRecoveryCard.js';
 
+/** Compact: what comes before the groups, and the groups. Every card is in one of them (compactServiceSettings.test.tsx). */
+const FIRST = new Set(['capability-limits', 'pending', 'primary-recovery', 'swarm-recovery', 'fanout-recovery', 'settings']);
+const GROUPS: Array<{ title: string; keys: string[] }> = [
+  { title: msg('When it deploys'), keys: ['github', 'git-poll', 'deploy-hook', 'registry-hook', 'commit-status', 'previews', 'canary'] },
+  { title: msg('Size and scaling'), keys: ['limits', 'sizing', 'scaling', 'autoscale', 'sleep', 'restart-limit'] },
+  { title: msg('Where it runs'), keys: ['target', 'move', 'build-placement', 'orchestrator', 'inline-dockerfile', 'container-options'] },
+  { title: msg('Who can reach it'), keys: ['forward-auth', 'maintenance', 'status-badge'] },
+  { title: msg('Where it belongs'), keys: ['tags'] },
+];
+
 /** Service fields, build configuration, lifecycle hooks, PR previews, and resource limits. */
 export function SettingsTab({ serviceId, svc }: { serviceId: number; svc: ServiceDetail }) {
+  const t = useT();
   const { isCompact } = usePanelLayout();
   const on = useFeaturesOn(svc);
   // One ordered list for both layouts. A `fold` key marks a card the compact
@@ -93,11 +105,18 @@ export function SettingsTab({ serviceId, svc }: { serviceId: number; svc: Servic
   const folded = (c: (typeof cards)[number]) => isCompact && c.fold !== undefined && !on.has(c.fold);
   return (
     <div className="mt-5 space-y-5">
-      {cards.filter((c) => !folded(c)).map((c) => <Fragment key={c.key}>{c.node}</Fragment>)}
+      {(isCompact ? cards.filter((c) => FIRST.has(c.key)) : cards).map((c) => <Fragment key={c.key}>{c.node}</Fragment>)}
       {isCompact && (
-        <SettingsFold>
-          {cards.filter(folded).map((c) => <Fragment key={c.key}>{c.node}</Fragment>)}
-        </SettingsFold>
+        <>
+          {GROUPS.map((g) => (
+            <CardGroup key={g.title} title={t(g.title)}>
+              {cards.filter((c) => g.keys.includes(c.key) && !folded(c)).map((c) => <Fragment key={c.key}>{c.node}</Fragment>)}
+            </CardGroup>
+          ))}
+          <SettingsFold>
+            {cards.filter(folded).map((c) => <Fragment key={c.key}>{c.node}</Fragment>)}
+          </SettingsFold>
+        </>
       )}
     </div>
   );
@@ -184,6 +203,7 @@ export function TagsCard({ serviceId }: { serviceId: number; svc: Service }) {
 // ── Settings (service fields + build config + lifecycle hooks) ─────────────
 function SettingsCard({ serviceId }: { serviceId: number }) {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const { user } = useAuth();
@@ -343,6 +363,20 @@ function SettingsCard({ serviceId }: { serviceId: number }) {
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
   const buildTargetInvalid = form.buildTarget.trim() !== '' && !dockerBuildTarget.safeParse(form.buildTarget.trim()).success;
   const labelProblems = parseDockerLabels(form.dockerLabels).invalid;
+  const badBuildArgs = parseBuildArgNames(form.buildArgs).invalid.length > 0;
+  const hooksSet = [form.preDeployCmd, form.postDeployCmd, form.preStopCmd].filter((c) => c.trim()).length;
+  const labelsField = svc.type === 'docker' && svc.dockerLabels !== undefined && (
+            <Field
+              label={t('Docker labels')}
+              hint={
+                labelProblems.length > 0
+                  ? t('Not a label: {labels} (key=value; ninedeploy.*, com.docker.* and traefik.* are reserved)', { labels: labelProblems.join(', ') })
+                  : t('key=value per line, for tools on the host that read container labels. Routing is not affected. Applies on the next deploy.')
+              }
+            >
+              <Textarea value={form.dockerLabels} onChange={set('dockerLabels')} rows={3} placeholder="com.example.team=payments" spellCheck={false} className="font-mono text-xs" />
+            </Field>
+          );
 
   return (
     <Card>
@@ -357,6 +391,7 @@ function SettingsCard({ serviceId }: { serviceId: number }) {
           }}
           className="grid grid-cols-1 gap-4 md:grid-cols-2"
         >
+          <FormPart compact={isCompact} title={t('Source')}>
           <Field label={t('Name')}><Input value={form.name} onChange={set('name')} className="h-9" /></Field>
           <Field label={t('Branch')}><Input value={form.branch} onChange={set('branch')} className="h-9" /></Field>
           <Field label={t('Repo URL')}><Input value={form.repoUrl} onChange={set('repoUrl')} placeholder="https://github.com/…" className="h-9 font-mono text-xs" /></Field>
@@ -428,6 +463,8 @@ function SettingsCard({ serviceId }: { serviceId: number }) {
               />
             </div>
           )}
+          </FormPart>
+          <FormPart compact={isCompact} title={t('Port and health')}>
           <Field label={t('Container port (Traefik target)')}><Input value={form.port} onChange={set('port')} inputMode="numeric" autoComplete="off" placeholder="3000" className="h-9 font-mono text-xs" /></Field>
           <Field label={t('Health path')}><Input value={form.healthPath} onChange={set('healthPath')} placeholder="/" className="h-9 font-mono text-xs" /></Field>
           {svc.healthTimeoutSeconds !== undefined && (
@@ -460,18 +497,7 @@ function SettingsCard({ serviceId }: { serviceId: number }) {
               {t('On a node, the default check verifies container and Docker health only; it does not test HTTP. Select HTTP readiness to wait for the application response.')}
             </p>
           )}
-          {svc.type === 'docker' && svc.dockerLabels !== undefined && (
-            <Field
-              label={t('Docker labels')}
-              hint={
-                labelProblems.length > 0
-                  ? t('Not a label: {labels} (key=value; ninedeploy.*, com.docker.* and traefik.* are reserved)', { labels: labelProblems.join(', ') })
-                  : t('key=value per line, for tools on the host that read container labels. Routing is not affected. Applies on the next deploy.')
-              }
-            >
-              <Textarea value={form.dockerLabels} onChange={set('dockerLabels')} rows={3} placeholder="com.example.team=payments" spellCheck={false} className="font-mono text-xs" />
-            </Field>
-          )}
+          {!isCompact && labelsField}
           {svc.type === 'docker' && form.healthCheck === 'command' && (
             <Field
               label={t('Healthcheck command')}
@@ -485,10 +511,19 @@ function SettingsCard({ serviceId }: { serviceId: number }) {
             </Field>
           )}
           <Field label={t('Volume mount')}><Input value={form.volumeMount} onChange={set('volumeMount')} placeholder="/app/data" className="h-9 font-mono text-xs" /></Field>
+          </FormPart>
 
-          <div className="col-span-full mt-2 border-t border-white/5 pt-4 text-xs font-medium uppercase tracking-wide text-slate-500">
-            {t('Build configuration')}
-          </div>
+          <FormPart
+            compact={isCompact}
+            title={t('Build configuration')}
+            summary={[form.buildPack, form.installCmd, form.buildCmd, form.startCmd, form.dockerfilePath].filter((v) => v.trim()).join(', ')}
+            blocked={buildTargetInvalid || badBuildArgs}
+          >
+          {!isCompact && (
+            <div className="col-span-full mt-2 border-t border-white/5 pt-4 text-xs font-medium uppercase tracking-wide text-slate-500">
+              {t('Build configuration')}
+            </div>
+          )}
           <Field label={t('Build pack')}>
             <Select value={form.buildPack} onChange={set('buildPack')} className="h-9">
               <option value="auto">auto</option>
@@ -533,14 +568,22 @@ function SettingsCard({ serviceId }: { serviceId: number }) {
             </Field>
           )}
 
+          </FormPart>
+
           {/* Lifecycle hooks execute binaries on the HOST (engine/pipeline.ts),
               so the API restricts them to admins. Showing them to a member
               would only produce a 403 on save. */}
           {isAdmin && (
-            <>
-              <div className="col-span-full mt-2 border-t border-white/5 pt-4 text-xs font-medium uppercase tracking-wide text-slate-500 flex items-center gap-1.5">
-                <Layers size={13} className="text-indigo-400" /> {t('CI/CD Lifecycle Hooks')}
-              </div>
+            <FormPart
+              compact={isCompact}
+              title={t('Commands around a deploy')}
+              summary={hooksSet === 0 ? t('None') : t('{count} set', { count: hooksSet })}
+            >
+              {!isCompact && (
+                <div className="col-span-full mt-2 border-t border-white/5 pt-4 text-xs font-medium uppercase tracking-wide text-slate-500 flex items-center gap-1.5">
+                  <Layers size={13} className="text-indigo-400" /> {t('CI/CD Lifecycle Hooks')}
+                </div>
+              )}
               <div className="col-span-full rounded-lg border border-white/[0.05] bg-white/[0.02] p-3 text-[11px] leading-relaxed text-slate-500 space-y-1">
                 <p>
                   {fill(t('{order} pre-deploy runs right after the code checkout (before build) · post-deploy runs once the healthcheck passes and the new container is live · pre-stop during old-container shutdown.'), {
@@ -581,8 +624,10 @@ function SettingsCard({ serviceId }: { serviceId: number }) {
               <Field label={t('Pre-stop command')}>
                 <Input value={form.preStopCmd} onChange={set('preStopCmd')} placeholder="npm run cleanup" className="h-9 font-mono text-xs" />
               </Field>
-            </>
+            </FormPart>
           )}
+          <FormPart compact={isCompact} title={t('Restarts and labels')} summary={form.restartPolicy} blocked={labelProblems.length > 0}>
+          {isCompact && labelsField}
           <Field label={t('Restart policy')}>
             <Select value={form.restartPolicy} onChange={set('restartPolicy')} className="h-9">
               <option value="unless-stopped">unless-stopped</option>
@@ -595,9 +640,10 @@ function SettingsCard({ serviceId }: { serviceId: number }) {
           <Field label={t('Stop grace (seconds)')}>
             <Input value={form.stopGraceSeconds} onChange={set('stopGraceSeconds')} inputMode="numeric" placeholder="5" className="h-9 font-mono text-xs" />
           </Field>
+          </FormPart>
 
           <div className="col-span-full">
-            <Button type="submit" size="sm" disabled={save.isPending || parseBuildArgNames(form.buildArgs).invalid.length > 0 || buildTargetInvalid || labelProblems.length > 0 || (form.healthCheck === 'command' && !form.healthCommand.trim())}>
+            <Button type="submit" size="sm" disabled={save.isPending || badBuildArgs || buildTargetInvalid || labelProblems.length > 0 || (form.healthCheck === 'command' && !form.healthCommand.trim())}>
               {save.isPending ? t('Saving…') : t('Save settings')}
             </Button>
             <span className="ml-3 text-xs text-slate-500">{t('Build + runtime changes apply on the next deploy.')}</span>
@@ -650,17 +696,7 @@ function PreviewEnvironmentsCard({ svc }: { svc: Service }) {
           <div className="flex items-center gap-2 text-sm font-medium text-slate-300">
             <GitPullRequest size={16} className="text-indigo-400" /> {t('Ephemeral PR / MR Preview Deployments')}
           </div>
-          <label className="relative inline-flex cursor-pointer items-center">
-            {/* N10: the heading is this control's name; it sits outside the <label>. */}
-            <input
-              type="checkbox"
-              checked={enabled}
-              onChange={(e) => setEnabled(e.target.checked)}
-              aria-label={t('Ephemeral PR / MR Preview Deployments')}
-              className="peer sr-only"
-            />
-            <div className="peer h-5 w-9 rounded-full bg-slate-700 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-all after:content-[''] peer-checked:bg-indigo-600 peer-checked:after:translate-x-full peer-focus:outline-none" />
-          </label>
+          <Switch checked={enabled} onChange={setEnabled} label={t('Ephemeral PR / MR Preview Deployments')} />
         </div>
 
         <p className="text-xs text-slate-400 leading-relaxed">

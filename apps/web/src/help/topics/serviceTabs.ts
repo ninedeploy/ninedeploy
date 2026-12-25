@@ -419,7 +419,7 @@ export const SERVICE_TAB_TOPICS: Record<string, HelpTopic> = {
   'service.settings': {
     title: 'Service · Settings',
     summary:
-      'The service-level configuration: name, source, tags, build pack and commands, port and health check, restart policy, CPU/memory limits, scaling and more. The Compact layout folds rarely used cards under More settings.',
+      'The service-level configuration: name, source, tags, build pack and commands, port and health check, restart policy, CPU/memory limits, scaling and more. The Compact layout groups them, closes the parts of the form you rarely change with a line that says what is set, and folds rarely used cards under More settings.',
     sections: [
       {
         heading: 'Key options',

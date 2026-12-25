@@ -7150,4 +7150,13 @@ export const TR: Readonly<Record<string, string>> = {
   'Part of NineDeploy': 'NineDeploy\'un parçaları',
   '{n} built-in parts, always on': '{n} yerleşik parça, her zaman açık',
   'Show settings of': 'Gösterilecek ayarlar',
+  'When it deploys': 'Ne zaman dağıtılır',
+  'Size and scaling': 'Boyut ve ölçekleme',
+  'Where it runs': 'Nerede çalışır',
+  'Who can reach it': 'Kim erişebilir',
+  'Where it belongs': 'Nereye ait',
+  'Port and health': 'Port ve sağlık',
+  'Commands around a deploy': 'Dağıtım öncesi ve sonrası komutlar',
+  'Restarts and labels': 'Yeniden başlatma ve etiketler',
+  '{count} set': '{count} tanesi ayarlı',
 };

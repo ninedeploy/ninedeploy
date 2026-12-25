@@ -1,0 +1,59 @@
+import { ChevronDown } from 'lucide-react';
+import { type ReactNode, useId, useState } from 'react';
+import { cn } from '../../components/ui.js';
+
+const GRID = 'grid grid-cols-1 gap-4 md:grid-cols-2';
+
+/**
+ * A part of the service form in the Compact layout; Classic shows the fields as
+ * one list. A part with a `summary` starts closed and says what is set inside,
+ * so nothing a deploy uses is out of sight. `blocked` holds it open: a field that
+ * keeps Save off must be on the screen. The fields stay mounted while closed.
+ */
+export function FormPart({ compact, title, summary, blocked = false, children }: {
+  compact: boolean; title: string; summary?: string; blocked?: boolean; children: ReactNode;
+}) {
+  const [opened, setOpened] = useState(false);
+  const id = useId();
+  if (!compact) return <>{children}</>;
+  if (summary === undefined) {
+    return (
+      <section aria-labelledby={id} className="col-span-full border-line not-first:border-t not-first:pt-5">
+        <h3 id={id} className="mb-3 font-display text-base font-semibold text-ink">{title}</h3>
+        <div className={GRID}>{children}</div>
+      </section>
+    );
+  }
+  const open = opened || blocked;
+  return (
+    <section className="col-span-full border-t border-line pt-3">
+      <h3>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpened(!open)}
+          className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-raised"
+        >
+          <span className="flex min-w-0 flex-col sm:flex-row sm:items-baseline sm:gap-3">
+            <span className="shrink-0 font-display text-base font-semibold text-ink">{title}</span>
+            {!open && <span className="min-w-0 truncate text-sm font-normal text-dim">{summary}</span>}
+          </span>
+          <ChevronDown size={16} className={cn('ml-auto shrink-0 text-dim transition-transform', open && 'rotate-180')} />
+        </button>
+      </h3>
+      <div id={id} hidden={!open} className={cn(GRID, 'mt-3')}>{children}</div>
+    </section>
+  );
+}
+
+/** Cards about one thing, under its name. Gone when none of them has anything to show. */
+export function CardGroup({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="has-[>div:empty]:hidden">
+      <h2 id={id} className="mb-3 mt-8 font-display text-xl font-semibold text-ink">{title}</h2>
+      <div className="space-y-5">{children}</div>
+    </section>
+  );
+}

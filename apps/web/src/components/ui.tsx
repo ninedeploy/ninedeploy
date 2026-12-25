@@ -813,7 +813,7 @@ export function Switch({ checked, onChange, disabled, label }: { checked: boolea
         'inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-950',
         'disabled:opacity-50 disabled:pointer-events-none',
-        checked ? 'bg-indigo-500' : 'bg-white/15',
+        checked ? 'bg-indigo-500' : 'nd-switch-off bg-white/15',
       )}
     >
       <span className={cn('h-5 w-5 rounded-full bg-white shadow transition-transform', checked && 'translate-x-5')} />

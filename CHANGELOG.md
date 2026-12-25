@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Highlights**
 
 - Replacing the authenticator app no longer turns two-factor sign-in off: the old app works until you confirm the new one.
+- A service's Settings are in groups in the Compact layout, and the parts you rarely change are closed, each with a line that says what is set.
 
 **Action needed:** No.
 
@@ -23,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Save settings** on a service, pressed at the very moment the form appeared, sent nothing and showed a technical error.
+- A switch that is off can be seen in the light theme, and the one for pull request previews shows the keyboard focus.
+
+### Changed
+
+- Compact layout: the service form shows the source, port and health first; build, deploy commands and restarts open on a click, and open by themselves when a value in them keeps **Save settings** off. The cards below stand under "When it deploys", "Size and scaling", "Where it runs", "Who can reach it" and "Where it belongs". Classic is unchanged.
 
 ## [0.24.4] - 2026-12-24
 

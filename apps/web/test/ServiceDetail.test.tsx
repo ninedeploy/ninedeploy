@@ -2264,7 +2264,7 @@ describe('ServiceDetail', () => {
   describe('N10: controls a screen reader can name', () => {
     it('names the PR preview switch after what it turns on', async () => {
       renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1?tab=settings' });
-      expect(await screen.findByRole('checkbox', { name: 'Ephemeral PR / MR Preview Deployments' })).toBeInTheDocument();
+      expect(await screen.findByRole('switch', { name: 'Ephemeral PR / MR Preview Deployments' })).toBeInTheDocument();
     });
 
     // N10: on a phone the tab strip scrolls sideways, and the page brings the

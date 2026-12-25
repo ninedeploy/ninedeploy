@@ -467,6 +467,8 @@ html[data-theme='light'] body .bg-slate-950\/85 { background-color: #f4f7fa; }
 html[data-theme='light'] body .bg-slate-950\/90 { background-color: #f2f5f9; }
 html[data-theme='light'] body .bg-slate-950\/95 { background-color: #eff3f7; }
 html[data-theme='light'] body :is(.bg-white\/15, .bg-white\/20) { background-color: #f1f5f9; }
+/* An off switch must be seen on white: 3:1 against the card. */
+html[data-theme='light'] body .nd-switch-off.bg-white\/15 { background-color: #7b8aa0; }
 html[data-theme='light'] body :is(.hover\:bg-white\/15:hover, .hover\:bg-white\/20:hover) { background-color: #eef2f7; }
 html[data-theme='light'] body .divide-white\/5 > :not([hidden]) ~ :not([hidden]) { border-color: #e2e8f0; }
 

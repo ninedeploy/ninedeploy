@@ -66,8 +66,8 @@ test('N08 PR preview: a signed Git event serves its branch, a broken build shows
 
   await page.goto(`/services/${parent.id}?tab=settings`);
   // N10: the switch is named after what it turns on (it used to have no name at all).
-  const toggle = page.getByRole('checkbox', { name: 'Ephemeral PR / MR Preview Deployments' });
-  await toggle.locator('..').click();
+  const toggle = page.getByRole('switch', { name: 'Ephemeral PR / MR Preview Deployments' });
+  await toggle.click();
   await expect(toggle).toBeChecked();
   await page.getByRole('button', { name: 'Save PR preview settings' }).click();
   await expect(page.getByText('PR Preview settings saved', { exact: true })).toBeVisible();
