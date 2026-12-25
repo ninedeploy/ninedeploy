@@ -19,7 +19,7 @@ import { generateSecret, otpauthUri } from '../lib/totp.js';
 import { confirmPendingTotp, consumeTotpCode, openPendingTotp, sealPendingTotp } from '../lib/totpReplay.js';
 import { clearRecoveryCodes, consumeRecoveryCode, issueRecoveryCodes, remainingRecoveryCodes } from '../lib/recoveryCodes.js';
 import { audit } from '../lib/audit.js';
-import { spendSecondProof, tryCode, turnOffSecondFactor } from '../lib/secondFactor.js';
+import { assertCallerPresent, PROOF_LIMIT, spendSecondProof, tryCode, turnOffSecondFactor } from '../lib/secondFactor.js';
 import { assertStepUp } from '../lib/stepUp.js';
 import { assertSetupToken, clearSetupTokenFile, requiredSetupToken } from '../lib/setupToken.js';
 import { seedFreshInstallAutoUrl } from '../lib/autoUrl.js';
@@ -916,10 +916,12 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     return Promise.all(rows.map(async (p) => serializeOidc(p, await loadAllowedDomains(app.db, p.id))));
   });
 
-  app.post('/oidc/providers', { onRequest: [app.authenticate, app.requireAdmin] }, async (req) => {
+  app.post('/oidc/providers', { onRequest: [app.authenticate, app.requireAdmin], config: { rateLimit: PROOF_LIMIT } }, async (req) => {
     const input = oidcProviderCreate.parse(req.body);
     const existing = await app.db.query.oidcProviders.findFirst({ where: eq(oidcProviders.slug, input.slug) });
     if (existing) throw conflict(`Provider with slug "${input.slug}" already exists`);
+    // Whoever runs the provider says who signs in through it.
+    await assertCallerPresent(app.db, req, input, { oidcProvider: input.slug });
 
     const clientSecretEncrypted = encrypt(input.clientSecret);
     const [created] = await app.db
@@ -943,7 +945,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     return serializeOidc(created!, domains);
   });
 
-  app.patch('/oidc/providers/:id', { onRequest: [app.authenticate, app.requireAdmin] }, async (req) => {
+  app.patch('/oidc/providers/:id', { onRequest: [app.authenticate, app.requireAdmin], config: { rateLimit: PROOF_LIMIT } }, async (req) => {
     const id = parseId((req.params as { id: string }).id);
     const input = oidcProviderUpdate.parse(req.body);
 
@@ -954,6 +956,8 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     // retain links merely because the provider row and subject string match.
     if ((input.issuerUrl !== undefined && (input.issuerUrl ?? null) !== existing.issuerUrl) ||
         (input.clientId !== undefined && input.clientId !== existing.clientId)) {
+      // Another provider from here on, so it needs what adding one needs.
+      await assertCallerPresent(app.db, req, input, { oidcProvider: existing.slug });
       await app.db.delete(oauthIdentities).where(eq(oauthIdentities.providerId, id));
     }
     const [updated] = await app.db
@@ -1053,7 +1057,12 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       authUrl = `${oidcConfig.authorization_endpoint}?${params.toString()}`;
     }
 
-    if (linking) void audit(app.db, req.user!.id, 'auth.sso_link_started', provider.name);
+    if (linking) {
+      // A linked identity signs this account in from then on, as a passkey does.
+      // Last, so that a link that cannot start spends no code.
+      await assertCallerPresent(app.db, req, stepUpWithCode.parse(req.body ?? {}), { ssoLink: slug });
+      void audit(app.db, req.user!.id, 'auth.sso_link_started', provider.name);
+    }
     if (linking || json === 'true' || json === '1') {
       return { authUrl };
     }

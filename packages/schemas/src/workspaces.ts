@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { stepUpWithCode } from './auth.js';
 import { slug } from './common.js';
 
 export const workspaceRoleEnum = z.enum(['owner', 'admin', 'member', 'viewer']);
@@ -271,6 +272,8 @@ export const oidcProviderCreate = z.object({
   defaultRole: z.enum(['admin', 'member']).default('member'),
   /** r507: empty (the default) = any verified email the IdP vouches for. */
   allowedDomains: oidcAllowedDomains.optional(),
+  /** The caller's own proof: whoever runs the provider says who signs in through it. */
+  ...stepUpWithCode.shape,
 });
 export type OidcProviderCreate = z.infer<typeof oidcProviderCreate>;
 /**
@@ -292,6 +295,8 @@ export const oidcProviderUpdate = z
     /** @deprecated F1014: ignored for OIDC sign-ins; see oidcProviderCreate.defaultRole. */
     defaultRole: z.enum(['admin', 'member']).optional(),
     allowedDomains: oidcAllowedDomains.optional(),
+    /** The caller's own proof, needed when `issuerUrl` or `clientId` changes. */
+    ...stepUpWithCode.shape,
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'nothing to update' });
 export type OidcProviderUpdate = z.infer<typeof oidcProviderUpdate>;

@@ -3,6 +3,7 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { generateServiceProviderMetadata } from '@node-saml/node-saml';
 import { ssoProviders, users } from '@ninedeploy/db';
+import { stepUpWithCode } from '@ninedeploy/schemas';
 import { config } from '../config.js';
 import { audit } from '../lib/audit.js';
 import { findUserByEmail, normalizeEmail, SSO_TOTP_REFUSAL } from '../lib/authHelpers.js';
@@ -21,6 +22,7 @@ import {
   type ResolvedSamlProvider,
 } from '../lib/samlLogin.js';
 import { verifyJwt } from '../lib/jwt.js';
+import { assertCallerPresent, PROOF_LIMIT } from '../lib/secondFactor.js';
 import { findLiveSession, issueSessionTokens } from '../lib/sessions.js';
 
 /**
@@ -103,7 +105,7 @@ export const samlLoginRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // Link the IdP identity to the signed-in account (Settings → Account), as OIDC links do.
-  app.post('/:id/link', { onRequest: [app.authenticate, app.requireInteractive] }, async (req) => {
+  app.post('/:id/link', { onRequest: [app.authenticate, app.requireInteractive], config: { rateLimit: PROOF_LIMIT } }, async (req) => {
     const { id, cfg } = await load((req.params as { id: string }).id);
     const token = req.headers.authorization?.slice('Bearer '.length).trim() ?? '';
     const payload = await verifyJwt(token).catch(() => null);
@@ -112,7 +114,11 @@ export const samlLoginRoutes: FastifyPluginAsync = async (app) => {
       throw fail(401, 'unauthorized', 'A live interactive session is required to link this provider');
     }
     const relayState = generateOAuthState(`saml:${id}`, '/settings', { userId: req.user!.id, sessionJti: session.jti, tokenVersion: payload.ver, providerFingerprint: samlProviderFingerprint(cfg) });
-    return { authUrl: await samlFor(id, cfg, await sp(id)).getAuthorizeUrlAsync(relayState, undefined, {}) };
+    const authUrl = await samlFor(id, cfg, await sp(id)).getAuthorizeUrlAsync(relayState, undefined, {});
+    // A linked identity signs this account in from then on, as a passkey does.
+    // Last, so that a link that cannot start spends no code.
+    await assertCallerPresent(app.db, req, stepUpWithCode.parse(req.body ?? {}), { ssoLink: id });
+    return { authUrl };
   });
 
   app.post('/:id/acs', async (req: FastifyRequest, reply: FastifyReply) => {

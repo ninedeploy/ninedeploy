@@ -5,6 +5,7 @@ import type {
   ConfigItem,
   ConfigListResponse,
   SetConfigInput,
+  StepUpWithCode,
   SecretProviderKind,
   SecretProviderTestRequest,
   SecretProviderTestResult,
@@ -238,8 +239,10 @@ export interface SettingsApi {
      * `z.string().optional()`, so the `null` the type used to allow was a 400.
      */
     listChannels: () => Promise<Array<{ id: number; name: string; type: string; eventFilter: string; active: boolean; configJson: string | null; hasConfig: boolean; createdAt: string }>>;
-    createChannel: (input: { name: string; type: string; target: string; eventFilter?: string; configJson?: string }) => Promise<{ id: number; name: string; type: string }>;
-    updateChannel: (id: number, input: { name?: string; target?: string; eventFilter?: string; active?: boolean; configJson?: string }) => Promise<{ id: number; active: boolean }>;
+    /** An `email` or `resend` channel carries password reset links: it needs the caller's own proof, in `input`. */
+    createChannel: (input: { name: string; type: string; target: string; eventFilter?: string; configJson?: string } & StepUpWithCode) => Promise<{ id: number; name: string; type: string }>;
+    /** Another `target` for an `email` or `resend` channel needs the proof too. */
+    updateChannel: (id: number, input: { name?: string; target?: string; eventFilter?: string; active?: boolean; configJson?: string } & StepUpWithCode) => Promise<{ id: number; active: boolean }>;
     removeChannel: (id: number) => Promise<void>;
     testChannel: (id: number) => Promise<{ ok: boolean }>;
     log: () => Promise<Array<{ id: number; channelId: number | null; event: string; entity: string | null; status: string; error: string | null; ts: string }>>;

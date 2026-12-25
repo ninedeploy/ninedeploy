@@ -8,6 +8,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { inflateRawSync } from 'node:zlib';
+import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { signSamlPost } from '@node-saml/node-saml/lib/saml-post-signing.js';
 import { ssoProviders, users, type DB } from '@ninedeploy/db';
@@ -160,7 +161,11 @@ describe('SAML sign-in', () => {
 
   it('refuses an email outside the domains, an unknown account, a 2FA account and a foreign RelayState', async () => {
     const a = await app();
+    // Bob linked the identity before he turned 2FA on; with it on, linking needs a code.
+    const bobHas2fa = (on: boolean) => db.update(users).set({ totpEnabled: on }).where(eq(users.id, 2));
+    await bobHas2fa(false);
     await link(a, 2, 'bob@corp.example');
+    await bobHas2fa(true);
     let s = await start(a);
     expect((await post(a, response({ inResponseTo: s.id, email: 'eve@evil.example' }), s.relayState)).statusCode).toBe(403);
     s = await start(a);

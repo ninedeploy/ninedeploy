@@ -6,6 +6,23 @@ import { decrypt, encrypt } from '../lib/crypto.js';
 import { channelConfigOf, dispatchChannel } from '../lib/notifier.js';
 import { badRequest, notFound, parseId } from '../lib/errors.js';
 import { audit } from '../lib/audit.js';
+import { assertCallerPresent, PROOF_LIMIT } from '../lib/secondFactor.js';
+
+/**
+ * The channel types `sendSystemEmail` sends password reset links through.
+ * Whoever sets where they deliver reads those links, and so can sign in as
+ * anyone who has no 2FA: setting it needs the caller's proof.
+ */
+const CARRIES_RESET_LINKS = new Set(['email', 'resend']);
+
+/** Whether the channel already delivers there. One that cannot be decrypted delivers nowhere. */
+function deliversTo(ch: typeof notificationChannels.$inferSelect, target: string): boolean {
+  try {
+    return decrypt(ch.targetEncrypted) === target;
+  } catch {
+    return false;
+  }
+}
 
 function serialize(ch: typeof notificationChannels.$inferSelect) {
   // r473: the blob is stored as an envelope (webhook HMAC secrets and FCM
@@ -56,8 +73,9 @@ export const notificationRoutes: FastifyPluginAsync = async (app) => {
     return rows.map(serialize);
   });
 
-  app.post('/channels', async (req) => {
+  app.post('/channels', { config: { rateLimit: PROOF_LIMIT } }, async (req) => {
     const input = notificationChannelCreate.parse(req.body);
+    if (CARRIES_RESET_LINKS.has(input.type)) await assertCallerPresent(app.db, req, input, { channel: input.name });
 
     const [ch] = await app.db
       .insert(notificationChannels)
@@ -76,9 +94,16 @@ export const notificationRoutes: FastifyPluginAsync = async (app) => {
     return serialize(ch!);
   });
 
-  app.patch('/channels/:id', async (req) => {
+  app.patch('/channels/:id', { config: { rateLimit: PROOF_LIMIT } }, async (req) => {
     const id = parseId((req.params as { id: string }).id);
     const input = notificationChannelPatch.parse(req.body ?? {});
+    if (input.target !== undefined) {
+      const existing = await app.db.query.notificationChannels.findFirst({ where: eq(notificationChannels.id, id) });
+      if (!existing) throw notFound('Channel not found');
+      if (CARRIES_RESET_LINKS.has(existing.type) && !deliversTo(existing, input.target)) {
+        await assertCallerPresent(app.db, req, input, { channel: existing.name });
+      }
+    }
     // Apply every field the schema accepts — name and target were previously
     // accepted but silently dropped. The target is stored encrypted, exactly
     // like at creation.

@@ -1946,6 +1946,10 @@ describe('createClient', () => {
         url: '/panel/v1/auth/oidc/company%2Fteam/link',
         init: { method: 'POST', credentials: 'include', headers: { Authorization: ['Bearer', 'session-token'].join(' ') } },
       });
+      await client.auth.oidc.link('company', { password: 'p', code: '123456' });
+      expect(JSON.parse(last(calls).init.body ?? '{}')).toEqual({ password: 'p', code: '123456' });
+      await client.auth.saml.link(2, { password: 'p' });
+      expect(JSON.parse(last(calls).init.body ?? '{}')).toEqual({ password: 'p' });
     });
 
     it('exercises publicProviders, listProviders, createProvider, updateProvider, deleteProvider, and callback', async () => {

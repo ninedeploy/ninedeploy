@@ -813,7 +813,7 @@ describe('Settings', () => {
       mockOf(api.auth.oidc.link).mockResolvedValue({ authUrl: 'https://identity.example.test/authorize' });
       renderWithProviders(<Settings />);
       await userEvent.setup().click(await screen.findByRole('button', { name: 'Link Company SSO' }));
-      await waitFor(() => expect(api.auth.oidc.link).toHaveBeenCalledWith('company'));
+      await waitFor(() => expect(api.auth.oidc.link).toHaveBeenCalledWith('company', {}));
       await waitFor(() => expect(assign).toHaveBeenCalledWith('https://identity.example.test/authorize'));
     } finally {
       Object.defineProperty(window, 'location', { value: original, writable: true, configurable: true });

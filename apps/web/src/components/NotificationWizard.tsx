@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useToast } from './Toast.js';
+import { isCancelled, useProof } from '../routes/settings/useProof.js';
 import { Button, Input, Modal, Textarea, cn } from './ui.js';
 import { type Translate, fill, msg, translate, useT } from '../lib/i18n.js';
 
@@ -84,6 +85,12 @@ export function NotificationWizard({ onClose }: { onClose: () => void }) {
   // so finishing never creates a SECOND channel.
   const [createdId, setCreatedId] = useState<number | null>(null);
 
+  const proof = useProof({
+    title: t('Send mail through this address?'),
+    warning: t('Password reset links go through this channel. Whoever controls it can read them.'),
+    confirmLabel: t('Continue'),
+  });
+
   const payload = () => ({
     name: name || `${type} channel`,
     type: type!,
@@ -100,7 +107,7 @@ export function NotificationWizard({ onClose }: { onClose: () => void }) {
       // which always sets createdId — so it is guaranteed non-null here.
       const { type: _type, ...patchable } = payload();
       void _type;
-      await api.notifications.updateChannel(createdId!, patchable);
+      await proof.ask((p) => api.notifications.updateChannel(createdId!, { ...patchable, ...p }));
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['notif-channels'] });
@@ -131,14 +138,14 @@ export function NotificationWizard({ onClose }: { onClose: () => void }) {
       void _type;
       const ch = createdId != null
         ? { id: createdId }
-        : await api.notifications.createChannel(payload());
-      if (createdId != null) await api.notifications.updateChannel(createdId, patchable);
+        : await proof.ask((p) => api.notifications.createChannel({ ...payload(), ...p }));
+      if (createdId != null) await proof.ask((p) => api.notifications.updateChannel(createdId, { ...patchable, ...p }));
       setCreatedId(ch.id);
       await api.notifications.testChannel(ch.id);
       setTested('ok');
       qc.invalidateQueries({ queryKey: ['notif-channels'] });
-    } catch {
-      setTested('fail');
+    } catch (err) {
+      setTested(isCancelled(err) ? null : 'fail');
     } finally {
       setTesting(false);
     }
@@ -156,7 +163,9 @@ export function NotificationWizard({ onClose }: { onClose: () => void }) {
   const selectedType = TYPES.find((ty) => ty.id === type);
 
   return (
+    <>
     <Modal
+      open={!proof.open}
       title={<span className="flex items-center gap-2"><Bell size={18} className="text-indigo-400" /> {t('New Notification')}</span>}
       onClose={onClose}
       wide
@@ -466,6 +475,8 @@ export function NotificationWizard({ onClose }: { onClose: () => void }) {
         )}
       </form>
     </Modal>
+    {proof.dialog}
+    </>
   );
 }
 

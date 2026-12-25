@@ -1,6 +1,7 @@
 import type { NineDeployClient } from '../client.js';
 import { c, error, fmtTime, header, info, spinner, success, table } from '../lib/format.js';
-import { prompt, promptHidden } from '../prompts.js';
+import { withProof } from '../lib/proof.js';
+import { prompt } from '../prompts.js';
 
 /** F537: canonical decimal ids only — the server's `parseId` rule (r260).
  *  Bare `Number()` turned `0x10`/`1e1`/`0b11` into 16/10/3 and `""` into 0,
@@ -540,27 +541,6 @@ export async function usersList(client: NineDeployClient): Promise<void> {
       ['id', 'email', 'name', 'role', 'workspaces'],
     );
   });
-}
-
-/**
- * Run a call that may need your own password, and with two-factor on a code:
- * each is asked for only when the server says so, and never taken from argv.
- */
-async function withProof<T>(call: (proof?: { password: string; code?: string; recoveryCode?: string }) => Promise<T>): Promise<T> {
-  const refusal = (err: unknown) => (err as { code?: string } | null)?.code;
-  try {
-    return await call();
-  } catch (err) {
-    if (refusal(err) !== 'reauth_required') throw err;
-  }
-  const password = await promptHidden('Your own password');
-  try {
-    return await call({ password });
-  } catch (err) {
-    if (refusal(err) !== 'totp_required') throw err;
-  }
-  const code = (await prompt('Two-factor code (or a recovery code)')).trim();
-  return call({ password, ...(/^\d{6}$/.test(code) ? { code } : { recoveryCode: code }) });
 }
 
 /** `ninedeploy reset-link <id|email>` — mint a one-time reset link. */

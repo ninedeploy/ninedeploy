@@ -5,8 +5,10 @@
  * canonical write path; the panel is the read + login surface.
  */
 import { readFileSync } from 'node:fs';
+import type { StepUpWithCode } from '@ninedeploy/schemas';
 import type { NineDeployClient } from '../client.js';
 import { error, header, info, success } from '../lib/format.js';
+import { withProof } from '../lib/proof.js';
 
 export interface SsoProviderListItem {
   id: number;
@@ -49,8 +51,9 @@ export async function ssoAdd(
   type: 'oidc' | 'saml',
   name: string,
   config: Record<string, unknown>,
+  proof?: StepUpWithCode,
 ): Promise<{ ok: boolean; id?: number; error?: string }> {
-  return await client.sso.addProvider({ type, name, config });
+  return await client.sso.addProvider({ type, name, config, ...proof });
 }
 
 /** What the server needs of a SAML provider: the IdP's metadata XML and the email domains it signs in. Null after printing what is missing. */
@@ -80,7 +83,7 @@ export async function ssoAddAction(
   }
   let result: Awaited<ReturnType<typeof ssoAdd>>;
   try {
-    result = await ssoAdd(client, type, name, config);
+    result = await withProof((proof) => ssoAdd(client, type, name, config, proof));
   } catch (err) {
     error(err instanceof Error ? err.message : String(err));
     process.exitCode = 1;

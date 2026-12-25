@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { stepUpWithCode } from './auth.js';
 import { gitBranch, providerBaseUrl } from './common.js';
 import { registryHost, tokenHost } from './service.js';
 
@@ -136,6 +137,8 @@ export const notificationChannelCreate = z.object({
   // channel types ignore it. Capped at 4KB so a misbehaving
   // client can't bloat the row.
   configJson: z.string().max(4096).optional(),
+  /** The caller's own proof, needed for `email` and `resend`: password reset links go through them. */
+  ...stepUpWithCode.shape,
 });
 export type NotificationChannelCreate = z.infer<typeof notificationChannelCreate>;
 
@@ -178,6 +181,8 @@ export const notificationChannelPatch = z.object({
   active: z.boolean().optional(),
   // Empty string clears the channel's provider-specific config.
   configJson: z.string().max(4096).optional(),
+  /** The caller's own proof, needed when the `target` of an `email` or `resend` channel changes. */
+  ...stepUpWithCode.shape,
 });
 export type NotificationChannelPatch = z.infer<typeof notificationChannelPatch>;
 

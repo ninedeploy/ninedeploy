@@ -19,6 +19,7 @@ import {
 import type { OidcProviderCreateInput, OidcProviderEntry } from '@ninedeploy/sdk';
 import { ScimTokensCard } from './ScimTokensCard.js';
 import { SamlProvidersCard } from './SamlProvidersCard.js';
+import { useProof } from './useProof.js';
 import { msg, useT } from '../../lib/i18n.js';
 
 /** r507: the comma/space-separated domain field → the list the API stores. */
@@ -73,8 +74,13 @@ export function SsoSection() {
     queryFn: () => api.auth.oidc.list(),
   });
 
+  const proof = useProof({
+    title: t('Trust this sign-in provider?'),
+    warning: t('Whoever runs the provider decides who can sign in through it.'),
+    confirmLabel: t('Save'),
+  });
   const createMutation = useMutation({
-    mutationFn: (input: OidcProviderCreateInput) => api.auth.oidc.create(input),
+    mutationFn: (input: OidcProviderCreateInput) => proof.ask((p) => api.auth.oidc.create({ ...input, ...p })),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['oidc-providers'] });
       queryClient.invalidateQueries({ queryKey: ['public-oidc-providers'] });
@@ -85,7 +91,7 @@ export function SsoSection() {
 
   const updateMutation = useMutation({
     mutationFn: ({ id, data }: { id: number; data: Partial<OidcProviderCreateInput> }) =>
-      api.auth.oidc.update(id, data),
+      proof.ask((p) => api.auth.oidc.update(id, { ...data, ...p })),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['oidc-providers'] });
       queryClient.invalidateQueries({ queryKey: ['public-oidc-providers'] });
@@ -315,6 +321,7 @@ export function SsoSection() {
       {/* Add / Edit Dialog */}
       {(createOpen || editProvider) && (
         <Modal
+          open={!proof.open}
           onClose={() => {
             setCreateOpen(false);
             setEditProvider(null);
@@ -441,6 +448,7 @@ export function SsoSection() {
           </form>
         </Modal>
       )}
+      {proof.dialog}
       <ConfirmDialog
         open={pendingDelete != null}
         title={t('Delete SSO provider')}

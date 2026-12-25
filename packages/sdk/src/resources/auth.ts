@@ -135,12 +135,18 @@ export interface AuthApi {
     /** G3.6: SAML providers for the sign-in page; start each `authUrl` like an OIDC one. */
     saml: {
       publicProviders: () => Promise<Array<{ id: number; name: string; authUrl: string }>>;
-      /** Link a SAML identity to the signed-in account: open the answer's `authUrl`. */
-      link: (id: number) => Promise<{ authUrl: string }>;
+      /** Link a SAML identity to the signed-in account: open the answer's `authUrl`. Needs the account's own proof, as `oidc.link` does. */
+      link: (id: number, proof?: StepUpWithCode) => Promise<{ authUrl: string }>;
     };
     oidc: {
       publicProviders: () => Promise<OidcPublicProvider[]>;
-      link: (slug: string) => Promise<{ authUrl: string }>;
+      /**
+       * Link an identity to the signed-in account: open the answer's `authUrl`.
+       * It signs the account in from then on, so it needs the account's own
+       * `proof`: the password, and with two-factor on `code` or `recoveryCode`
+       * (403 `reauth_required`, 400 `totp_required`).
+       */
+      link: (slug: string, proof?: StepUpWithCode) => Promise<{ authUrl: string }>;
       listProviders: () => Promise<OidcProviderEntry[]>;
       list: () => Promise<OidcProviderEntry[]>;
       createProvider: (input: OidcProviderCreateInput) => Promise<OidcProviderEntry>;
@@ -270,12 +276,12 @@ export interface AuthApi {
     listProviders: () => Promise<{
       providers: Array<{ id: number; type: 'oidc' | 'saml'; name: string; createdAt: string }>;
     }>;
-    /** Add a provider (OIDC issuer URL or SAML metadata URL lives in `config`). */
+    /** Add a provider (OIDC issuer URL or SAML metadata URL lives in `config`). Needs the caller's own proof, in `input`. */
     addProvider: (input: {
       type: 'oidc' | 'saml';
       name: string;
       config: Record<string, unknown>;
-    }) => Promise<{ ok: boolean; id?: number; name?: string; type?: 'oidc' | 'saml'; error?: string }>;
+    } & StepUpWithCode) => Promise<{ ok: boolean; id?: number; name?: string; type?: 'oidc' | 'saml'; error?: string }>;
     /** Remove a provider by id. */
     removeProvider: (id: number) => Promise<{ ok: boolean }>;
   };
@@ -356,11 +362,11 @@ export function authApi(t: Transport): AuthApi {
       },
       saml: {
         publicProviders: () => get<Array<{ id: number; name: string; authUrl: string }>>('/v1/auth/saml/providers/public'),
-        link: (id) => send<{ authUrl: string }>('POST', `/v1/auth/saml/${id}/link`, {}),
+        link: (id, proof) => send<{ authUrl: string }>('POST', `/v1/auth/saml/${id}/link`, proof ?? {}),
       },
       oidc: {
         publicProviders: () => get<OidcPublicProvider[]>('/v1/auth/oidc/providers/public'),
-        link: (slug) => request<{ authUrl: string }>(`/v1/auth/oidc/${encodeURIComponent(slug)}/link`, { method: 'POST', credentials: 'include' }),
+        link: (slug, proof) => request<{ authUrl: string }>(`/v1/auth/oidc/${encodeURIComponent(slug)}/link`, { method: 'POST', credentials: 'include', ...(proof && { body: proof }) }),
         listProviders: () => get<OidcProviderEntry[]>('/v1/auth/oidc/providers'),
         list: () => get<OidcProviderEntry[]>('/v1/auth/oidc/providers'),
         createProvider: (input) => send<OidcProviderEntry>('POST', '/v1/auth/oidc/providers', input),

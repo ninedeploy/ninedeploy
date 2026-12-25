@@ -50,6 +50,29 @@ describe('NotificationWizard', () => {
     expect(screen.getByRole('button', { name: /continue/i })).toBeEnabled();
   });
 
+  it('keeps what was entered while the password for a mail channel is asked, also on Escape', async () => {
+    const user = userEvent.setup();
+    const create = apiMock.api.notifications.createChannel;
+    create.mockReset().mockRejectedValue(Object.assign(new Error('Confirm'), { code: 'reauth_required' }));
+    const { onClose } = renderWizard();
+    await user.click(screen.getByText('Email (Resend)'));
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    for (const field of screen.getAllByRole('textbox')) fireEvent.change(field, { target: { value: 'a@example.com' } });
+    for (const field of document.querySelectorAll('input[type="password"]')) fireEvent.change(field, { target: { value: 're_key' } });
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    await user.click(screen.getByRole('button', { name: /send test/i }));
+    await user.type(await screen.findByLabelText('Your password'), 'mine');
+    await user.keyboard('{Escape}');
+    expect(onClose).not.toHaveBeenCalled();
+    create.mockReset().mockRejectedValueOnce(Object.assign(new Error('Confirm'), { code: 'reauth_required' })).mockResolvedValueOnce({ id: 1 });
+    await user.click(await screen.findByRole('button', { name: /send test/i }));
+    await user.type(await screen.findByLabelText('Your password'), 'mine');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(apiMock.api.notifications.testChannel).toHaveBeenCalledWith(1));
+    expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'resend', password: 'mine' }));
+  });
+
   // G1.5: FCM channels were CLI-only.
   it('creates an FCM channel with its device token and service account JSON', async () => {
     const user = userEvent.setup();

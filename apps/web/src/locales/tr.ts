@@ -5034,6 +5034,13 @@ export const TR: Readonly<Record<string, string>> = {
     'Traefik yeni port listesiyle yeniden oluşturulur: her alan adında yaklaşık bir saniye bağlantılar reddedilir.',
   'Turn on': 'Aç',
   'Turn off': 'Kapat',
+  'Nothing was changed.': 'Hiçbir şey değişmedi.',
+  'Link this sign-in to your account?': 'Bu giriş yöntemi hesabınıza bağlansın mı?',
+  'Whoever can sign in to that identity can then sign in to this account.': 'O kimlikle giriş yapabilen herkes bu hesaba da girebilir.',
+  'Trust this sign-in provider?': 'Bu giriş sağlayıcısına güvenilsin mi?',
+  'Whoever runs the provider decides who can sign in through it.': 'Onunla kimin giriş yapabileceğine sağlayıcıyı yöneten kişi karar verir.',
+  'Send mail through this address?': 'E-postalar bu adres üzerinden gönderilsin mi?',
+  'Password reset links go through this channel. Whoever controls it can read them.': 'Parola sıfırlama bağlantıları bu kanaldan geçer. Kanalı denetleyen kişi onları okuyabilir.',
   'Traffic analytics settings saved': 'Trafik analitiği ayarları kaydedildi',
   'The proxy restarted before the panel could answer; re-reading the settings.':
     'Proxy, panel yanıt veremeden yeniden başladı; ayarlar yeniden okunuyor.',

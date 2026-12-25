@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { ssoProviders, type DB } from '@ninedeploy/db';
+import { stepUpWithCode } from '@ninedeploy/schemas';
 import { deleteOwnedSettings } from '../lib/ownedSettings.js';
 import {
   discover as oidcDiscover,
@@ -23,6 +24,7 @@ import { issueSessionTokens } from '../lib/sessions.js';
 import { resolveSamlConfig } from '../lib/samlLogin.js';
 import { findUserByEmail, SSO_TOTP_REFUSAL } from '../lib/authHelpers.js';
 import { audit } from '../lib/audit.js';
+import { assertCallerPresent, PROOF_LIMIT } from '../lib/secondFactor.js';
 import { decrypt, encrypt } from '../lib/crypto.js';
 
 import {
@@ -153,7 +155,7 @@ export const ssoRoutes: FastifyPluginAsync = async (app) => {
   // POST /providers — create
   app.post<{ Body: { type: 'oidc' | 'saml'; name: string; config: Record<string, unknown> } }>(
     '/providers',
-    { preHandler: [app.requireAdmin] },
+    { preHandler: [app.requireAdmin], config: { rateLimit: PROOF_LIMIT } },
     async (req) => {
       const { type, name, config } = req.body ?? ({} as Record<string, unknown>);
       if (type !== 'oidc' && type !== 'saml') {
@@ -174,6 +176,11 @@ export const ssoRoutes: FastifyPluginAsync = async (app) => {
       if (!config || typeof config !== 'object') {
         return { ok: false, error: '`config` is required (object)' };
       }
+      if (await db.query.ssoProviders.findFirst({ where: eq(ssoProviders.name, name), columns: { id: true } })) {
+        return { ok: false, error: `An SSO provider named "${name}" already exists` };
+      }
+      // Whoever runs the provider says who signs in through it. Last, so that a refusal spends no code.
+      await assertCallerPresent(db, req, stepUpWithCode.parse(req.body), { ssoProvider: name });
       try {
         // r435: the config blob carries the OIDC clientSecret — store it
         // under the master key, not cleartext. Rows written before this

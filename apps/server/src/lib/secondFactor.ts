@@ -2,7 +2,7 @@ import { and, eq, type SQL, sql } from 'drizzle-orm';
 import { type DB, type User, users } from '@ninedeploy/db';
 import type { StepUpWithCode } from '@ninedeploy/schemas';
 import { audit } from './audit.js';
-import { badRequest, HttpError } from './errors.js';
+import { badRequest, HttpError, unauthorized } from './errors.js';
 import { isLocked, recordFailure, recordSuccess } from './loginLockout.js';
 import { clearRecoveryCodes, consumeRecoveryCode, remainingRecoveryCodes } from './recoveryCodes.js';
 import { revokeAllSessions } from './sessions.js';
@@ -46,6 +46,25 @@ export async function spendSecondProof(db: DB, user: User, ip: string, input: { 
 export async function assertPresent(db: DB, req: { headers: { authorization?: string }; ip: string }, user: User, input: StepUpWithCode, meta?: Record<string, unknown>): Promise<void> {
   await assertStepUp(db, req, user, input.password);
   if (user.totpEnabled) await spendSecondProof(db, user, req.ip, input, meta);
+}
+
+/** For the routes that check the caller's proof: guessing a password or a code is slowed as at sign-in. */
+export const PROOF_LIMIT = { max: 20, timeWindow: '1 minute' };
+
+/**
+ * `assertPresent` for the account that makes the request. For what outlives a
+ * session or leads to a new one: a way to sign in, or where the mail with the
+ * password reset links goes. A stolen session alone must not be enough.
+ */
+export async function assertCallerPresent(
+  db: DB,
+  req: { headers: { authorization?: string }; ip: string; user: { id: number } | null },
+  input: StepUpWithCode,
+  meta?: Record<string, unknown>,
+): Promise<void> {
+  const caller = req.user && (await db.query.users.findFirst({ where: eq(users.id, req.user.id) }));
+  if (!caller) throw unauthorized();
+  await assertPresent(db, req, caller, input, meta);
 }
 
 /**

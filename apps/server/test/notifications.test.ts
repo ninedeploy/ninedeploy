@@ -3,6 +3,12 @@ import { decrypt, encrypt } from '../src/lib/crypto.js';
 import { notificationRoutes } from '../src/modules/notifications.js';
 import { asUser, buildTestApp, captureAudits, channelRow, createFakeDb, notifLogRow } from './helpers.js';
 
+// The caller's proof is taken as given here; signInPathsNeedProof.test.ts checks it with real tokens.
+vi.mock('../src/lib/secondFactor.js', async (original) => ({
+  ...(await original<typeof import('../src/lib/secondFactor.js')>()),
+  assertCallerPresent: async () => undefined,
+}));
+
 describe('notification routes', () => {
   // These tests stub global fetch — no real outbound traffic happens. The
   // egress guard cannot know that and DNS-resolves the fixture hostnames
@@ -99,6 +105,7 @@ describe('notification routes', () => {
     let setPatch: Record<string, unknown> | null = null;
     const app = await buildTestApp({
       db: createFakeDb({
+        findFirst: { notificationChannels: channelRow({ id: 5 }) },
         update: {
           notification_channels: (patch: unknown) => {
             const p = patch as Record<string, unknown>;

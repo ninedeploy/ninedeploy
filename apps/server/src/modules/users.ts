@@ -1,7 +1,7 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { audit } from '../lib/audit.js';
 import { type DB, users, workspaceMembers, workspaces } from '@ninedeploy/db';
-import { assertPresent, turnOffSecondFactor } from '../lib/secondFactor.js';
+import { assertPresent, PROOF_LIMIT, turnOffSecondFactor } from '../lib/secondFactor.js';
 import { revokeAllSessions, revokeApiTokens } from '../lib/sessions.js';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { operatorGrant, passwordReset, stepUpWithCode, userCreate } from '@ninedeploy/schemas';
@@ -76,9 +76,6 @@ interface UserListEntry {
   totpEnabled: boolean;
   createdAt: string;
 }
-
-/** The password and codes of the acting operator are checked here, so guessing them is slowed as at sign-in. */
-const PROOF_LIMIT = { max: 20, timeWindow: '1 minute' };
 
 /** User management (operator only). Mounted under /users. */
 export const userRoutes: FastifyPluginAsync = async (app) => {

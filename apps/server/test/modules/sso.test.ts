@@ -5,6 +5,12 @@ import { bustOidcDiscoveryCache } from '../../src/lib/oidc.js';
 import { SAML_UNAVAILABLE, ssoRoutes } from '../../src/modules/sso.js';
 import { buildTestApp, asUser } from '../helpers.js';
 
+// The caller's proof is taken as given here; signInPathsNeedProof.test.ts checks it with real tokens.
+vi.mock('../../src/lib/secondFactor.js', async (original) => ({
+  ...(await original<typeof import('../../src/lib/secondFactor.js')>()),
+  assertCallerPresent: async () => undefined,
+}));
+
 let fetchMock: ReturnType<typeof vi.fn>;
 const origFetch = globalThis.fetch;
 

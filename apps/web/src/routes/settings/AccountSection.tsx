@@ -8,6 +8,7 @@ import { Button, Card, CardBody, Skeleton } from '../../components/ui.js';
 import { downloadBlob, formatDateTime, useCopy } from '../../lib/format.js';
 import { fill, useT } from '../../lib/i18n.js';
 import { lockedText, SecondProofField, useSecondProof } from './SecondProof.js';
+import { useProof } from './useProof.js';
 
 /** Account: self-service password change + two-factor authentication. */
 export function AccountSection() {
@@ -130,15 +131,20 @@ function SsoLinkCard() {
     queryKey: ['public-oidc-providers'],
     queryFn: () => api.auth.oidc.publicProviders(),
   });
+  const proof = useProof({
+    title: t('Link this sign-in to your account?'),
+    warning: t('Whoever can sign in to that identity can then sign in to this account.'),
+    confirmLabel: t('Continue'),
+  });
   const link = useMutation({
-    mutationFn: (slug: string) => api.auth.oidc.link(slug),
+    mutationFn: (slug: string) => proof.ask((p) => api.auth.oidc.link(slug, p)),
     onSuccess: ({ authUrl }) => window.location.assign(authUrl),
     onError: (error) => toast(error instanceof Error ? error.message : t('Could not link SSO account'), 'error'),
   });
   // G3.6: SAML identities link the same way.
   const samlProviders = useQuery({ queryKey: ['public-saml-providers'], queryFn: () => api.auth.saml.publicProviders(), retry: false });
   const linkSaml = useMutation({
-    mutationFn: (id: number) => api.auth.saml.link(id),
+    mutationFn: (id: number) => proof.ask((p) => api.auth.saml.link(id, p)),
     onSuccess: ({ authUrl }) => window.location.assign(authUrl),
     onError: (error) => toast(error instanceof Error ? error.message : t('Could not link SSO account'), 'error'),
   });
@@ -168,6 +174,7 @@ function SsoLinkCard() {
             ))}
           </div>
         )}
+        {proof.dialog}
       </CardBody>
     </Card>
   );

@@ -239,6 +239,7 @@ export const automationSpecs: RouteSpecMap = {
     tag: 'notifications',
     floor: 'operator',
     body: notificationChannelCreate,
+    description: "Password reset links go through `email` and `resend` channels, so creating one needs the caller's own proof: `password` (or a sign-in from the last 10 minutes, else 403 `reauth_required`), and with two-factor on `code` or `recoveryCode` (400 `totp_required`). Other types do not.",
     validation: 'zod',
   },
   'PATCH /v1/notifications/channels/:id': {
@@ -246,6 +247,7 @@ export const automationSpecs: RouteSpecMap = {
     tag: 'notifications',
     floor: 'operator',
     body: notificationChannelPatch,
+    description: "Another `target` for an `email` or `resend` channel needs the caller's own proof, as creating one does. Other changes do not.",
     validation: 'zod',
   },
   'DELETE /v1/notifications/channels/:id': {

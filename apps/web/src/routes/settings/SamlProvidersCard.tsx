@@ -5,6 +5,7 @@ import { api } from '../../lib/api.js';
 import { apiUrl } from '../../lib/apiUrl.js';
 import { useToast } from '../../components/Toast.js';
 import { useT } from '../../lib/i18n.js';
+import { useProof } from './useProof.js';
 import { Button, Card, ConfirmDialog, Field, Input, Textarea } from '../../components/ui.js';
 
 /**
@@ -22,13 +23,19 @@ export function SamlProvidersCard() {
   const [metadata, setMetadata] = useState('');
   const [domains, setDomains] = useState('');
   const [pendingDelete, setPendingDelete] = useState<{ id: number; name: string } | null>(null);
+  const proof = useProof({
+    title: t('Trust this sign-in provider?'),
+    warning: t('Whoever runs the provider decides who can sign in through it.'),
+    confirmLabel: t('Save'),
+  });
   const add = useMutation({
     mutationFn: () =>
-      api.sso.addProvider({
+      proof.ask((p) => api.sso.addProvider({
+        ...p,
         type: 'saml',
         name: name.trim(),
         config: { idpMetadataXml: metadata, emailDomains: domains.split(/[\s,]+/).map((d) => d.trim().toLowerCase()).filter(Boolean) },
-      }),
+      })),
     onSuccess: (res) => {
       if (!res.ok) {
         toast(res.error ?? t('Could not add the SAML provider'), 'error');
@@ -91,6 +98,7 @@ export function SamlProvidersCard() {
       <Button size="sm" onClick={() => add.mutate()} disabled={add.isPending || !name.trim() || !metadata.trim() || !domains.trim()}>
         {t('Add SAML provider')}
       </Button>
+      {proof.dialog}
       <ConfirmDialog
         open={pendingDelete != null}
         title={t('Delete SSO provider')}
