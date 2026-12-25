@@ -267,8 +267,9 @@ function SettingsCard({ serviceId }: { serviceId: number }) {
   }, [svc, form]);
 
   const save = useMutation({
-    mutationFn: () => {
-      const f = form!;
+    // The values come with the call: read from this closure, a save sent the
+    // moment the form appears still saw the render before it, with no form.
+    mutationFn: (f: NonNullable<typeof form>) => {
       // Omit empty service fields the schema cannot take blank (repo URL,
       // port, health path).
       const orUndef = <T,>(v: T) => (v === '' ? undefined : v);
@@ -352,7 +353,7 @@ function SettingsCard({ serviceId }: { serviceId: number }) {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            save.mutate();
+            save.mutate(form);
           }}
           className="grid grid-cols-1 gap-4 md:grid-cols-2"
         >

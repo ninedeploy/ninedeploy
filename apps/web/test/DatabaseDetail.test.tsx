@@ -130,7 +130,7 @@ describe('DatabaseDetail', () => {
 
     expect(await screen.findByText('prod-postgres')).toBeInTheDocument();
     expect(screen.getByText('PostgreSQL v16 · nd-db-prod-postgres:5432')).toBeInTheDocument();
-    expect(screen.getByText('postgres://nine:s3cr3t@nd-db-prod-postgres:5432/app')).toBeInTheDocument();
+    expect(screen.getByText('postgres://nine:••••••••@nd-db-prod-postgres:5432/app')).toBeInTheDocument();
     expect(screen.getAllByText('api-service').length).toBeGreaterThanOrEqual(1);
 
     // Copy URI
@@ -141,6 +141,7 @@ describe('DatabaseDetail', () => {
     // Toggle password reveal
     const showPwBtn = screen.getByTitle('Show password');
     fireEvent.click(showPwBtn);
+    expect(screen.getByText('postgres://nine:s3cr3t@nd-db-prod-postgres:5432/app')).toBeInTheDocument();
     expect(await screen.findByText(DB_PASS)).toBeInTheDocument();
 
     const hidePwBtn = screen.getByTitle('Hide password');

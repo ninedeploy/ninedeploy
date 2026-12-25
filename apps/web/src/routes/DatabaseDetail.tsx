@@ -69,6 +69,7 @@ import { TerminalPanel } from '../components/terminal/TerminalPanel.js';
 import { useAuth } from '../lib/auth.js';
 import { ENGINE_LABEL } from '../lib/engines.js';
 import { databaseAddress } from '../lib/databaseAddress.js';
+import { coverPassword } from '../lib/coverPassword.js';
 import { fill, msg, useT } from '../lib/i18n.js';
 
 /** Engines with an interactive client (`mode: 'client'`); the others get a shell only. */
@@ -423,21 +424,30 @@ function OverviewPanel({ db, studio }: { db: IDatabaseDetail; studio: ReactNode 
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">{t('Connection Details')}</h2>
             {db.connectionString && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => void copy(db.connectionString!)}
-                className="text-xs"
-              >
-                {copied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
-                {copied ? t('Copied') : t('Copy URI')}
-              </Button>
+              <div className="flex items-center gap-2">
+                {/* The password row below has the same switch; it is absent when the credentials cannot be read. */}
+                {!creds && !credsQuery.isPending && (
+                  <Button variant="ghost" size="sm" onClick={() => setShowPassword((v) => !v)} className="text-xs">
+                    {showPassword ? t('Hide password') : t('Show password')}
+                  </Button>
+                )}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void copy(db.connectionString!)}
+                  className="text-xs"
+                >
+                  {copied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                  {copied ? t('Copied') : t('Copy URI')}
+                </Button>
+              </div>
             )}
           </div>
 
           {db.connectionString ? (
-            <div className="rounded-xl border border-white/[0.08] bg-black/40 p-3 font-mono text-xs text-indigo-300 break-all select-all">
-              {db.connectionString}
+            <div className="rounded-xl border border-white/[0.08] bg-black/40 p-3 font-mono text-xs text-indigo-300 break-all">
+              {/* Selected whole only while it is whole: a covered address pasted somewhere would not connect. */}
+              <span className={showPassword ? 'select-all' : undefined}>{showPassword ? db.connectionString : coverPassword(db.connectionString)}</span>
             </div>
           ) : (
             <div className="rounded-xl border border-dashed border-white/10 p-4 text-center text-xs text-slate-500">

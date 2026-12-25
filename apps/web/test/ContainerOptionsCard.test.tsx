@@ -203,6 +203,29 @@ describe('Healthcheck mode field (0.16.1)', () => {
     expect((await lastPatch()).healthCheck).toBe('running');
   }, TIMEOUT);
 
+  it('a save sent the moment the form appears carries its values', async () => {
+    let sent = 0;
+    const onForm = new MutationObserver(() => {
+      const form = screen.queryByRole('button', { name: 'Save settings' })?.closest('form');
+      if (!form || sent) return;
+      sent += 1;
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    // Outside act, as in a browser: effects run after the form is on the screen.
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const before = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      onForm.observe(document.body, { childList: true, subtree: true });
+      renderTab(serviceWith({ healthCheck: 'http' }));
+      expect(await lastPatch()).toMatchObject({ name: 'ollama', port: 11434 });
+      expect(sent).toBe(1);
+    } finally {
+      onForm.disconnect();
+      env.IS_REACT_ACT_ENVIRONMENT = before;
+    }
+  }, TIMEOUT);
+
   it('is not offered on a panel that does not report it', async () => {
     renderTab(serviceWith({}));
     await screen.findByText('Service settings');

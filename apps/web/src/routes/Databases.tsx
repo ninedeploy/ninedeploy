@@ -13,6 +13,7 @@ import { NodeDatabaseBadge } from '../components/NodeDatabaseBadge.js';
 import { ActionMenu } from '../components/PageActions.js';
 import { Row, RowList } from '../components/RowList.js';
 import { ENGINE_LABEL } from '../lib/engines.js';
+import { coverPassword } from '../lib/coverPassword.js';
 import { useT } from '../lib/i18n.js';
 import { usePanelLayout } from '../lib/layout.js';
 import { lamp } from '../scene/lamp.js';
@@ -176,7 +177,7 @@ export function Databases() {
                     title={t('Copy connection string')}
                   >
                     <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-emerald-300/90">
-                      {d.connectionString}
+                      {coverPassword(d.connectionString)}
                     </code>
                     {copied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} className="shrink-0 text-slate-500" />}
                   </button>

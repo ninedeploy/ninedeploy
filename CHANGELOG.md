@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Starting a new authenticator app turned two-factor sign-in off and deleted the recovery codes at once, so a replacement that was not finished left the account with its password only. The app in use and its recovery codes now stay valid until a code of the new app is confirmed; then they stop, and new recovery codes are shown. `POST /v1/auth/2fa/setup` answers `replacing: true` in that case.
+- The Classic layout covers the password in a database's connection address too, in the list and on its page; **Show password** uncovers it, and the copy button still copies the whole address.
+
+### Fixed
+
+- **Save settings** on a service, pressed at the very moment the form appeared, sent nothing and showed a technical error.
 
 ## [0.24.4] - 2026-12-24
 

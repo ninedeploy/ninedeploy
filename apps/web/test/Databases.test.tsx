@@ -74,7 +74,8 @@ describe('Databases', () => {
     expect(screen.getByText('running')).toBeInTheDocument();
     expect(screen.getByText('stopped')).toBeInTheDocument();
     // connection string button for running db
-    expect(screen.getByText('postgres://user:pass@localhost:5432/main')).toBeInTheDocument();
+    // Covered on the screen; the copy below still has it whole.
+    expect(screen.getByText('postgres://user:••••••••@localhost:5432/main')).toBeInTheDocument();
     // 'Not running' for the stopped one
     expect(screen.getByText('Not running')).toBeInTheDocument();
     // StorageGauge rendered for running db (Volume label)
