@@ -2,7 +2,7 @@ import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { deploysOf, rows, sessionToken, tabStrip } from './support';
+import { deploysOf, rows, sessionToken } from './support';
 
 /**
  * A5: the README's short recording of a deployment, made from this harness like the
@@ -76,55 +76,36 @@ test(RECORDING, async ({ page }) => {
   mark('dashboard');
   await beat(page, 1500);
 
-  // The path a person takes: the top bar's New resource, then the picker's Docker image.
+  // The path a person takes: New resource, then the one box that takes a repository or an image.
   await page.locator('header').first().getByRole('button', { name: 'New resource' }).click();
+  const box = page.getByRole('textbox', { name: 'What do you want to deploy?' });
+  await expect(box).toBeVisible();
+  mark('new');
   await beat(page, 900);
-  await page.getByRole('region', { name: 'Applications' }).getByRole('button', { name: 'Docker image' }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toBeVisible();
-  mark('wizard');
+  await box.pressSequentially('nginx:1.27-alpine', { delay: 70 });
+  const form = page.getByRole('form', { name: 'Deploy settings' });
+  await expect(form).toBeVisible();
   await beat(page, 900);
-
-  await dialog.getByPlaceholder('my-app').pressSequentially('blog', { delay: 90 });
-  await beat(page, 400);
-  await dialog.getByPlaceholder('n8nio/n8n').pressSequentially('nginx:1.27-alpine', { delay: 45 });
-  await beat(page, 900);
-  await dialog.getByRole('button', { name: /Continue/ }).click();
-  await beat(page, 700);
-  // The port comes with a default (3000): replace it, then type as a person would.
-  const port = dialog.getByPlaceholder('3000', { exact: true });
-  await port.fill('');
-  await port.pressSequentially('80', { delay: 120 });
-  await beat(page, 900);
-  // Environment, resources, then the review step's Deploy.
-  const deploy = dialog.getByRole('button', { name: /^Deploy$/ });
-  for (let i = 0; i < 5 && !(await deploy.isVisible()); i++) {
-    await dialog.getByRole('button', { name: /Continue/ }).click();
-    await beat(page, 700);
-  }
-  await beat(page, 900);
-  await deploy.click();
+  const name = form.getByRole('textbox', { name: 'Name', exact: true });
+  await name.fill('');
+  await name.pressSequentially('blog', { delay: 110 });
+  await beat(page, 1200);
+  await form.locator('button[type=submit]').click();
   mark('deploy');
 
-  // The wizard hands over to the new service; its deployment's log streams on the Deploys tab.
-  await page.waitForURL(/\/services\/\d+/, { timeout: 60_000 });
-  const id = Number(/\/services\/(\d+)/.exec(page.url())![1]);
-  await tabStrip(page).getByRole('tab', { name: 'Deploys', exact: true }).click();
-  await expect(page.getByText('Deployment output', { exact: true })).toBeVisible();
-  mark('log');
-  let last: { id: number; status: string } | undefined;
-  await expect
-    .poll(async () => {
-      last = (await deploysOf(page, id))[0];
-      return last?.status;
-    }, { timeout: 240_000, intervals: [1_000] })
-    .toMatch(/^(running|failed|cancelled)$/);
+  // The same page turns into the deploy: its steps, then the app's address.
+  await page.waitForURL(/[?&]deployment=\d+/, { timeout: 60_000 });
+  const id = Number(new URL(page.url()).searchParams.get('service'));
+  mark('steps');
+  await expect(page.getByRole('heading', { name: /^blog (is live|did not start)$/ })).toBeVisible({ timeout: 240_000 });
+  const last = (await deploysOf(page, id))[0];
   expect(last?.status, `deploy #${last?.id}`).toBe('running');
   mark('running');
-  await beat(page, 1500);
+  await beat(page, 3000);
 
   // The service, running.
-  await tabStrip(page).getByRole('tab', { name: 'Overview', exact: true }).click();
+  await page.getByRole('link', { name: 'Go to the service' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'blog' })).toBeVisible();
   await beat(page, 3500);
   mark('end');
 

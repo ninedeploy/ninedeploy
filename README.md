@@ -21,9 +21,9 @@ terminal CLI, a typed SDK, or an AI agent over MCP.
 
 </div>
 
-![A service deployed with NineDeploy: a new resource, the Docker image wizard, the deployment's log while it runs, and the service running](./docs/images/hero.gif)
+![A service deployed with NineDeploy: an image name typed into one box, the deployment step by step as a container is lowered into place, and the service running](./docs/images/hero.gif)
 
-![The NineDeploy dashboard: setup checklist, system status and host resources](./docs/images/dashboard.jpg)
+![The NineDeploy dashboard: the state in one line, a box to deploy from, and the running services as containers in a 3D yard](./docs/images/dashboard.jpg)
 
 ---
 
@@ -49,8 +49,8 @@ Docker Swarm for stateless services.
 
 | | |
 |---|---|
-| ![Services list with three running services](./docs/images/services.jpg) | ![A service's overview: status, telemetry and runtime](./docs/images/service.jpg) |
-| **Services**, with live CPU and memory | **A service**: status, telemetry, runtime details |
+| ![Services list with three running services](./docs/images/services.jpg) | ![A service's overview: its address, the last deploy, CPU and memory](./docs/images/service.jpg) |
+| **Services**, with live CPU and memory | **A service**: its address, last deploy, CPU and memory |
 | ![A zero-downtime deployment with its stages and log](./docs/images/deploys.jpg) | ![Settings, Security: API tokens, remote MCP and the panel IP allow-list](./docs/images/security.jpg) |
 | **A deploy**: every stage, then the log | **Security**: scoped API tokens, remote MCP, panel IP allow-list |
 | ![The Hub: hundreds of one-click app templates](./docs/images/hub.jpg) | ![The dashboard on a phone](./docs/images/dashboard-phone.jpg) |
