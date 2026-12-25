@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A running deploy no longer says "Waiting for its turn" for a moment between two of its steps.
 - **Save settings** on a service, pressed at the very moment the form appeared, sent nothing and showed a technical error.
 - A switch that is off can be seen in the light theme, and the one for pull request previews shows the keyboard focus.
 - Two windows that set two-factor up, or turned it off, at the same moment could leave it off, or on with an app nobody had confirmed. The late request is refused now (409).
@@ -34,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Compact layout: the service form shows the source, port and health first; build, deploy commands and restarts open on a click, and open by themselves when a value in them keeps **Save settings** off. The cards below stand under "When it deploys", "Size and scaling", "Where it runs", "Who can reach it" and "Where it belongs". Classic is unchanged.
+- Compact layout: **Users** is a list with one menu per person and **Add user** beside the title. It says who is in no workspace yet, and so can do nothing until you invite them. Classic is unchanged.
+- Compact layout: **About** starts with the release you run and whether a newer one is out. Its changes come next, three at first; the installer command and the tech stack open on a click. Classic is unchanged.
+- The card for pull request previews shows its **Save** button only when there is something to save, not while previews are off.
 
 ## [0.24.4] - 2026-12-24
 

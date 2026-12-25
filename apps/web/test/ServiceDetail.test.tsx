@@ -1348,6 +1348,26 @@ describe('ServiceDetail', () => {
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('PR Preview settings saved', 'success'));
   });
 
+  it('has nothing to save for PR previews while they are off, and saves turning them off', async () => {
+    const user = userEvent.setup();
+    mockOf(api.services.get).mockResolvedValue({ ...service, previewDeploymentsEnabled: false } as never);
+    const { unmount } = renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1' });
+    await openTab('Settings');
+    const toggle = await screen.findByRole('switch', { name: 'Ephemeral PR / MR Preview Deployments' });
+    expect(screen.queryByRole('button', { name: /Save PR preview settings/ })).toBeNull();
+    await user.click(toggle);
+    expect(screen.getByRole('button', { name: /Save PR preview settings/ })).toBeInTheDocument();
+    unmount();
+
+    mockOf(api.services.get).mockResolvedValue({ ...service, previewDeploymentsEnabled: true } as never);
+    mockOf(api.services.update).mockResolvedValue(service as never);
+    renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1' });
+    await openTab('Settings');
+    await user.click(await screen.findByRole('switch', { name: 'Ephemeral PR / MR Preview Deployments' }));
+    await user.click(screen.getByRole('button', { name: /Save PR preview settings/ }));
+    await waitFor(() => expect(api.services.update).toHaveBeenCalledWith(1, expect.objectContaining({ previewDeploymentsEnabled: false })));
+  });
+
   it('0.16.14: switches builds of fork pull requests, saying what a fork preview is denied', async () => {
     const user = userEvent.setup();
     mockOf(api.services.get).mockResolvedValue({ ...service, previewDeploymentsEnabled: true, previewForks: false } as never);

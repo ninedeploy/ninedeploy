@@ -296,6 +296,12 @@ describe('NewStart', () => {
       expect(await screen.findByRole('link', { name: /Open shop.example.com/ })).toHaveAttribute('href', 'https://shop.example.com/app');
     });
 
+    it('keeps the step that finished named until the next one starts', async () => {
+      logs.lines = '##[stage:PREPARE:success]\n##[stage:BUILD:success]\n##[stage:BOOT:success]\n##[stage:HEALTHCHECK:success]';
+      show(at);
+      expect(await screen.findByRole('heading', { level: 1, name: 'Checking that it answers' })).toBeInTheDocument();
+    });
+
     it('without an address it offers a domain', async () => {
       mockOf(api.deploys.list).mockResolvedValue([{ id: 70, status: 'running' }]);
       show(at);

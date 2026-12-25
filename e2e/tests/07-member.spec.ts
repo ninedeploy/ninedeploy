@@ -14,9 +14,9 @@ test('a workspace member signs in and deploys an app with member permissions', a
 
   // Users: the owner creates the account (open registration stays off).
   await page.goto('/users');
-  await page.getByRole('button', { name: /New user/ }).click();
-  await page.getByLabel('New user email').fill(email);
-  await page.getByLabel('New user password').fill(MEMBER_PASSWORD);
+  await page.getByRole('button', { name: /New user|Add user/ }).click();
+  await page.getByLabel(/^(New user email|Email)$/).fill(email);
+  await page.getByLabel(/^(New user password|Password)$/).fill(MEMBER_PASSWORD);
   await page.getByRole('button', { name: /Create user/ }).click();
   await expect(page.getByText(email).first()).toBeVisible();
 

@@ -56,7 +56,8 @@ export function LaunchView({ serviceId, deploymentId, name, onRetry, onLive }: {
   }, [status, qc]);
 
   const done = stages.filter((s) => s.status === 'success').length;
-  const running = stages.find((s) => s.status === 'running');
+  // Between two steps none is running: the finished one stays named, not the queue the deploy left long ago.
+  const step = stages.find((s) => s.status === 'running') ?? stages.findLast((s) => s.status === 'success');
   const broken = stages.find((s) => s.status === 'failed');
   const state: YardState = live ? 'live' : failed ? 'bad' : lost || replaced ? 'off' : 'busy';
   const items = useMemo<YardItem[]>(
@@ -75,7 +76,7 @@ export function LaunchView({ serviceId, deploymentId, name, onRetry, onLive }: {
         ? t('Waiting for a workspace admin to approve')
         : status === 'awaiting_ci'
           ? t('Waiting for CI')
-          : running ? t(DOING[running.id]) : t('Waiting for its turn');
+          : step ? t(DOING[step.id]) : t('Waiting for its turn');
   const tail = lines.replace(/^##\[stage:.*$/gm, '').trimEnd().split('\n').filter(Boolean).slice(-200);
 
   return (

@@ -4,9 +4,12 @@ import { useState } from 'react';
 import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
 import { useToast } from '../components/Toast.js';
-import { Card, ConfirmDialog, EmptyState, ErrorCard, PageHeader, Skeleton, cn } from '../components/ui.js';
+import { PRIMARY_ACTION } from '../components/PageActions.js';
+import { Button, Card, ConfirmDialog, EmptyState, ErrorCard, Field, Input, PageHeader, Skeleton, cn } from '../components/ui.js';
 import { formatDateTime, useCopy } from '../lib/format.js';
 import { fill, useT } from '../lib/i18n.js';
+import { usePanelLayout } from '../lib/layout.js';
+import { PeopleList } from './users/PeopleList.js';
 
 /**
  * People view (post team-overhaul).
@@ -18,6 +21,7 @@ import { fill, useT } from '../lib/i18n.js';
  */
 export function Users() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { user: me } = useAuth();
   const { toast } = useToast();
@@ -134,6 +138,99 @@ export function Users() {
     return <PageHeader icon={<UsersIcon size={18} />} title={t('Users')} subtitle={t('Instance user management — operators only.')} />;
   }
 
+  const linkCard = revealedLink && (
+    <Card className="mb-4 border-amber-500/30">
+      <div className="p-4">
+        <p className="text-xs font-medium text-amber-200">
+          {t('Copy this one-time link now — it is shown only once and expires {date}.', { date: formatDateTime(revealedLink.expiresAt) })}
+        </p>
+        <div className="mt-2 flex items-center gap-2">
+          <code className="min-w-0 flex-1 truncate rounded bg-black/40 px-2 py-1.5 font-mono text-[11px] text-amber-100">
+            {revealedLink.url}
+          </code>
+          <button type="button" onClick={() => copyLink(revealedLink.url)} className="shrink-0 text-xs font-medium text-amber-200 hover:text-amber-100">
+            {t('Copy')}
+          </button>
+          <button type="button" onClick={() => setRevealedLink(null)} className="shrink-0 text-xs text-amber-200/70 hover:underline">
+            {t('Done')}
+          </button>
+        </div>
+      </div>
+    </Card>
+  );
+  const dialogs = (
+    <>
+      <ConfirmDialog
+        open={pendingDelete != null}
+        title={t('Delete user')}
+        message={`${t('Delete {email}? Their sessions, API tokens and workspace memberships are removed.', { email: pendingDelete?.email ?? '' })}${
+          // r540: owned workspaces are handed to you, not deleted with the user.
+          pendingDelete?.ownedWorkspaces?.length
+            ? ` ${t('Ownership of {names} transfers to you.', { names: pendingDelete.ownedWorkspaces.map((w) => w.name).join(', ') })}`
+            : ''
+        } ${t('Services and databases they own inside a workspace go to its owner.')}`}
+        confirmLabel={t('Delete')}
+        onConfirm={() => pendingDelete && remove.mutate(pendingDelete.id)}
+        onClose={() => setPendingDelete(null)}
+      />
+
+      <ConfirmDialog
+        open={pendingOperator != null}
+        title={pendingOperator?.grant ? t('Grant instance-operator?') : t('Revoke instance-operator?')}
+        message={
+          pendingOperator?.grant
+            ? t('{name} gains FULL control of this server: host-privileged deploys (PM2, compose, lifecycle hooks), the exec terminal, volumes and the Docker socket — on every workspace and service.', { name: pendingOperator.name })
+            : t('{name} loses instance-operator access. Workspace-level roles are unaffected. Deploys that need host privilege will refuse for them afterwards.', { name: pendingOperator?.name ?? '' })
+        }
+        confirmLabel={pendingOperator?.grant ? t('Grant') : t('Revoke')}
+        onConfirm={() => pendingOperator && setOperator.mutate({ id: pendingOperator.id, isOperator: pendingOperator.grant })}
+        onClose={() => setPendingOperator(null)}
+      />
+    </>
+  );
+
+  if (isCompact) {
+    return (
+      <div>
+        <PageHeader
+          title={t('Users')}
+          subtitle={t('Everyone with an account on this panel. What they may do in a team is set in its workspace.')}
+          actions={!showAdd && <button type="button" onClick={() => setShowAdd(true)} className={PRIMARY_ACTION}><UserPlus size={18} aria-hidden="true" /> {t('Add user')}</button>}
+        />
+        {showAdd && (
+          <Card className="mb-8 p-6">
+            <form noValidate onSubmit={(e) => { e.preventDefault(); submitCreate(); }}>
+              <h2 className="mb-4 font-display text-xl font-semibold">{t('Add user')}</h2>
+              <div className="grid gap-4 sm:grid-cols-3">
+                <Field label={t('Email')}><Input type="email" autoFocus value={addEmail} onChange={(e) => setAddEmail(e.target.value)} /></Field>
+                <Field label={t('Name (optional)')}><Input value={addName} onChange={(e) => setAddName(e.target.value)} /></Field>
+                <Field label={t('Password')} hint={t('At least 8 characters')}><Input type="password" autoComplete="new-password" value={addPassword} onChange={(e) => setAddPassword(e.target.value)} /></Field>
+              </div>
+              <div className="mt-5 flex gap-2">
+                <Button type="submit" disabled={createUser.isPending}>{createUser.isPending ? t('Creating…') : t('Create user')}</Button>
+                <Button type="button" variant="ghost" onClick={() => setShowAdd(false)}>{t('Cancel')}</Button>
+              </div>
+            </form>
+          </Card>
+        )}
+        {linkCard}
+        {list.isLoading ? <Skeleton className="h-40 w-full" /> : list.isError ? (
+          <ErrorCard title={t("Couldn't load users")} error={list.error} onRetry={() => list.refetch()} />
+        ) : (
+          <PeopleList
+            people={list.data ?? []}
+            meId={me.id}
+            reset={{ id: resetFor, value: resetPw, busy: resetPassword.isPending, open: (id) => { setResetFor(id); setResetPw(''); }, change: setResetPw, submit: submitReset }}
+            onOperator={(u) => setPendingOperator({ id: u.id, name: u.name || u.email, grant: !u.isOperator })}
+            onLink={(u) => resetLink.mutate(u.id)}
+            onDelete={(u) => setPendingDelete({ id: u.id, email: u.email, ownedWorkspaces: u.ownedWorkspaces })}
+          />
+        )}
+        {dialogs}
+      </div>
+    );
+  }
+
   return (
     <div>
       <PageHeader
@@ -142,26 +239,7 @@ export function Users() {
         subtitle={t('Manage operators and team members. Roles live in workspaces, not here.')}
       />
 
-      {revealedLink && (
-        <Card className="mb-4 border-amber-500/30">
-          <div className="p-4">
-            <p className="text-xs font-medium text-amber-200">
-              {t('Copy this one-time link now — it is shown only once and expires {date}.', { date: formatDateTime(revealedLink.expiresAt) })}
-            </p>
-            <div className="mt-2 flex items-center gap-2">
-              <code className="min-w-0 flex-1 truncate rounded bg-black/40 px-2 py-1.5 font-mono text-[11px] text-amber-100">
-                {revealedLink.url}
-              </code>
-              <button type="button" onClick={() => copyLink(revealedLink.url)} className="shrink-0 text-xs font-medium text-amber-200 hover:text-amber-100">
-                {t('Copy')}
-              </button>
-              <button type="button" onClick={() => setRevealedLink(null)} className="shrink-0 text-xs text-amber-200/70 hover:underline">
-                {t('Done')}
-              </button>
-            </div>
-          </div>
-        </Card>
-      )}
+      {linkCard}
 
       {/* Add-user form (operator) */}
       <Card className="mb-4">
@@ -342,32 +420,7 @@ export function Users() {
         })}
       </p>
 
-      <ConfirmDialog
-        open={pendingDelete != null}
-        title={t('Delete user')}
-        message={`${t('Delete {email}? Their sessions, API tokens and workspace memberships are removed.', { email: pendingDelete?.email ?? '' })}${
-          // r540: owned workspaces are handed to you, not deleted with the user.
-          pendingDelete?.ownedWorkspaces?.length
-            ? ` ${t('Ownership of {names} transfers to you.', { names: pendingDelete.ownedWorkspaces.map((w) => w.name).join(', ') })}`
-            : ''
-        } ${t('Services and databases they own inside a workspace go to its owner.')}`}
-        confirmLabel={t('Delete')}
-        onConfirm={() => pendingDelete && remove.mutate(pendingDelete.id)}
-        onClose={() => setPendingDelete(null)}
-      />
-
-      <ConfirmDialog
-        open={pendingOperator != null}
-        title={pendingOperator?.grant ? t('Grant instance-operator?') : t('Revoke instance-operator?')}
-        message={
-          pendingOperator?.grant
-            ? t('{name} gains FULL control of this server: host-privileged deploys (PM2, compose, lifecycle hooks), the exec terminal, volumes and the Docker socket — on every workspace and service.', { name: pendingOperator.name })
-            : t('{name} loses instance-operator access. Workspace-level roles are unaffected. Deploys that need host privilege will refuse for them afterwards.', { name: pendingOperator?.name ?? '' })
-        }
-        confirmLabel={pendingOperator?.grant ? t('Grant') : t('Revoke')}
-        onConfirm={() => pendingOperator && setOperator.mutate({ id: pendingOperator.id, isOperator: pendingOperator.grant })}
-        onClose={() => setPendingOperator(null)}
-      />
+      {dialogs}
     </div>
   );
 }

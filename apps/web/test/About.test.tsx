@@ -65,6 +65,7 @@ describe('About', () => {
     // target from a previous test forces phase 'updating', which disables
     // the update button and breaks the dialog tests below.
     window.localStorage.clear();
+    window.localStorage.setItem('ninedeploy_layout', 'classic');
   });
 
   it('shows skeleton while loading', () => {

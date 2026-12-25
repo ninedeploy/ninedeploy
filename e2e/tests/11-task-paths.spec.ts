@@ -157,7 +157,7 @@ test('N10 task paths: six operator tasks through the sidebar and the service tab
   // 7. Team access: System → Users creates the account; Organize → Workspaces gives it a seat.
   await dashboard();
   clicks.inviteUser = await nav.open('System', 'Users');
-  await expect(page.getByRole('button', { name: /New user/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /New user|Add user/ })).toBeVisible();
   await dashboard();
   clicks.grantSeat = await nav.open('Organize', 'Workspaces');
   await expect(page.getByRole('button', { name: /Invite Member/ })).toBeVisible();

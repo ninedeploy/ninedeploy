@@ -756,11 +756,14 @@ function PreviewEnvironmentsCard({ svc }: { svc: Service }) {
           </div>
         )}
 
-        <div className="pt-2">
-          <Button size="sm" onClick={() => save.mutate()} disabled={save.isPending}>
-            {save.isPending ? t('Saving…') : t('Save PR preview settings')}
-          </Button>
-        </div>
+        {/* Off and saved as off: there is nothing to save. */}
+        {(enabled || svc.previewDeploymentsEnabled || save.isPending) && (
+          <div className="pt-2">
+            <Button size="sm" onClick={() => save.mutate()} disabled={save.isPending}>
+              {save.isPending ? t('Saving…') : t('Save PR preview settings')}
+            </Button>
+          </div>
+        )}
       </CardBody>
     </Card>
   );

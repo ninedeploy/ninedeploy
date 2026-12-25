@@ -7,9 +7,12 @@ import { Button, ConfirmDialog, Card, CardBody, Skeleton } from '../components/u
 import { fill, useT } from '../lib/i18n.js';
 import { formatDateTime } from '../lib/format.js';
 import { inlineMarkup } from '../lib/inlineMarkup.js';
+import { usePanelLayout } from '../lib/layout.js';
+import { AboutCompact } from './about/AboutCompact.js';
 
 export function About() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const about = useQuery({ queryKey: ['about'], queryFn: () => api.about.get(), staleTime: 60000 });
   const queryClient = useQueryClient();
   const update = useQuery({ queryKey: ['update-check'], queryFn: () => api.system.updateCheck(), staleTime: 60000 });
@@ -43,6 +46,48 @@ export function About() {
   if (!data) return null;
   const latest = data.changelog[0];
   if (!latest) return null;
+
+  const command = (
+      <pre className="mt-2 overflow-auto rounded-lg bg-black/30 p-3 font-mono text-xs text-slate-300 ring-1 ring-inset ring-white/5">
+{`curl -fsSL https://raw.githubusercontent.com/NineDeploy/NineDeploy/main/install.sh | bash
+# or, on an existing install:
+./install.sh --version v0.24.4   # pin   |   --channel main   # edge`}
+      </pre>
+  );
+  // Same confirmation as the layout banner's update button
+  const confirm = upd.supported && (
+    <ConfirmDialog
+      open={confirmOpen}
+      title={t('Update NineDeploy to {version}', { version: update.data?.latest ?? '' })}
+      confirmLabel={t('Update and Restart')}
+      onClose={() => setConfirmOpen(false)}
+      onConfirm={() => {
+        if (update.data?.latest) upd.startUpdating(update.data.latest);
+      }}
+      message={
+        <div className="space-y-2">
+          <p>
+            {fill(
+              t('This runs the official installer against this installation: snapshot the database, fetch {version}, clear build output, rebuild everything, run database migrations and restart the panel service.'),
+              { version: <span className="font-mono font-medium">{update.data?.latest}</span> },
+            )}
+          </p>
+          <p className="text-slate-400">
+            {t('The panel goes down mid-way and comes back on the new release — plan for roughly 5–15 minutes of downtime, longer on slow mirrors. Deployed services keep running throughout.')}
+          </p>
+        </div>
+      }
+    />
+  );
+
+  if (isCompact) {
+    return (
+      <>
+        <AboutCompact data={data} check={update.data} checking={update.isLoading} rechecking={rechecking} recheck={() => void recheck()} upd={upd} askUpdate={() => setConfirmOpen(true)} command={command} />
+        {confirm}
+      </>
+    );
+  }
 
   return (
     <div className="max-w-3xl">
@@ -213,11 +258,7 @@ export function About() {
             </div>
           )}
           <p className="text-xs text-slate-500">{t('To upgrade, re-run the installer (defaults to the latest release tag):')}</p>
-          <pre className="mt-2 overflow-auto rounded-lg bg-black/30 p-3 font-mono text-xs text-slate-300 ring-1 ring-inset ring-white/5">
-{`curl -fsSL https://raw.githubusercontent.com/NineDeploy/NineDeploy/main/install.sh | bash
-# or, on an existing install:
-./install.sh --version v0.24.4   # pin   |   --channel main   # edge`}
-          </pre>
+          {command}
         </CardBody>
       </Card>
 
@@ -226,31 +267,7 @@ export function About() {
         {fill(t('Built with {heart} using TypeScript, React, Fastify & Docker'), { heart: <Heart size={11} className="text-rose-500" /> })}
       </div>
 
-      {/* Same confirmation as the layout banner's update button */}
-      {upd.supported && (
-        <ConfirmDialog
-          open={confirmOpen}
-          title={t('Update NineDeploy to {version}', { version: update.data?.latest ?? '' })}
-          confirmLabel={t('Update and Restart')}
-          onClose={() => setConfirmOpen(false)}
-          onConfirm={() => {
-            if (update.data?.latest) upd.startUpdating(update.data.latest);
-          }}
-          message={
-            <div className="space-y-2">
-              <p>
-                {fill(
-                  t('This runs the official installer against this installation: snapshot the database, fetch {version}, clear build output, rebuild everything, run database migrations and restart the panel service.'),
-                  { version: <span className="font-mono font-medium">{update.data?.latest}</span> },
-                )}
-              </p>
-              <p className="text-slate-400">
-                {t('The panel goes down mid-way and comes back on the new release — plan for roughly 5–15 minutes of downtime, longer on slow mirrors. Deployed services keep running throughout.')}
-              </p>
-            </div>
-          }
-        />
-      )}
+      {confirm}
     </div>
   );
 }
