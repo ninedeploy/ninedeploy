@@ -6,6 +6,10 @@ import { downloadBlob, formatDateTime } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
 import { Button, Card, CardBody, Skeleton } from '../../components/ui.js';
 import { useT } from '../../lib/i18n.js';
+import { auditProblem, auditWords } from '../../lib/auditWords.js';
+import { usePanelLayout } from '../../lib/layout.js';
+import { useAgo } from '../../lib/useAgo.js';
+import { Lamp } from '../../components/RowList.js';
 
 type ActivityRow = { id: number; userId: number | null; action: string; entity: string | null; ts: string };
 
@@ -13,6 +17,8 @@ type ActivityRow = { id: number; userId: number | null; action: string; entity: 
 export function ActivityTab({ serviceId, name }: { serviceId: number; name: string }) {
   const t = useT();
   const { toast } = useToast();
+  const { isCompact } = usePanelLayout();
+  const ago = useAgo();
   // r344: /v1/activity is operator-only (audit rows carry no tenant id). A
   // member's request 403'd and the tab claimed "No recorded activity" —
   // don't ask, and say why instead.
@@ -58,6 +64,16 @@ export function ActivityTab({ serviceId, name }: { serviceId: number; name: stri
           <p className="py-2 text-xs text-rose-400">{t('Could not load the audit trail.')}</p>
         ) : !activity.data || activity.data.length === 0 ? (
           <p className="py-2 text-xs text-slate-600">{t('No recorded activity for this service yet.')}</p>
+        ) : isCompact ? (
+          <ul aria-label={t('Activity')} className="divide-y divide-line">
+            {activity.data.map((r) => (
+              <li key={r.id} className="flex items-center gap-3 py-2.5 text-sm">
+                <Lamp state={auditProblem(r.action) ? 'bad' : r.action === 'deploy.success' ? 'live' : 'off'} />
+                <span className="min-w-0 flex-1 truncate" title={r.action}>{t(auditWords(r.action))}</span>
+                <time dateTime={r.ts} title={formatDateTime(r.ts)} className="shrink-0 text-dim">{ago(r.ts)}</time>
+              </li>
+            ))}
+          </ul>
         ) : (
           <ul className="space-y-1">
             {activity.data.map((r) => (

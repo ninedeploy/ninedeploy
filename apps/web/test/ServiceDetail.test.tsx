@@ -2452,6 +2452,15 @@ describe('ServiceDetail', () => {
       expect(screen.getByRole('link', { name: link })).toHaveAttribute('href', '/services/1?tab=deploys');
     });
 
+    it('leaves Framework out for a ready-made image, also by its address', async () => {
+      localStorage.setItem(LAYOUT_STORAGE_KEY, 'compact');
+      mockOf(api.services.get).mockResolvedValue({ ...service, repoUrl: null, image: 'nginx' } as never);
+      renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1?tab=framework' });
+      expect(await screen.findByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+      fireEvent.click(screen.getByRole('button', { name: 'More' }));
+      expect(tabNames()).not.toContain('Framework');
+    });
+
     it('N10: the Logs tab shows the runtime log without asking, once, and can hide it', async () => {
       localStorage.setItem(LAYOUT_STORAGE_KEY, 'compact');
       mockOf(api.services.logs).mockResolvedValue({ lines: 'line one\nline two' } as never);

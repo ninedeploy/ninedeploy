@@ -62,6 +62,13 @@ describe('ContainerFileBrowser', () => {
     expect(screen.getByText('archive.tar.gz')).toBeInTheDocument();
   });
 
+  it('says that an image without a shell cannot be browsed, not that something broke', async () => {
+    mockOf(api.containers.listFiles).mockRejectedValue(Object.assign(new Error('no shell'), { code: 'container_no_shell' }));
+    renderWithProviders(<ContainerFileBrowser container="nd-svc-api-1" />);
+    expect(await screen.findByText('This image has no shell', undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.queryByText('Could not load container files')).toBeNull();
+  });
+
   it('filters files by search query', async () => {
     const user = userEvent.setup();
     renderWithProviders(<ContainerFileBrowser container="nd-svc-api-1" />);

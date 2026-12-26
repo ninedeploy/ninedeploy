@@ -82,3 +82,22 @@ export function pointOn(path: readonly YardSpot[], t: number): YardSpot & { alon
   }
   return { ...path[0]!, alongX: false };
 }
+
+/** Room a name takes from top to top, with a hair of space. */
+const NAME_ROW = 26;
+
+/** Heights at which no name covers another: the one in front stays, the one behind moves up. */
+export function spreadNames(names: readonly { key: string; x: number; y: number; width: number }[]): Map<string, number> {
+  const settled: { x: number; y: number; width: number }[] = [];
+  const heights = new Map<string, number>();
+  for (const name of [...names].sort((a, b) => b.y - a.y)) {
+    let y = name.y;
+    // Settled names go from the front to the back, but one that moved up can pass the next.
+    for (const other of [...settled].sort((a, b) => b.y - a.y)) {
+      if (Math.abs(other.x - name.x) < (other.width + name.width) / 2 + 4 && Math.abs(other.y - y) < NAME_ROW) y = other.y - NAME_ROW;
+    }
+    settled.push({ x: name.x, y, width: name.width });
+    heights.set(name.key, y);
+  }
+  return heights;
+}

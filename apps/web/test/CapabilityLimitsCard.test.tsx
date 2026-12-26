@@ -44,7 +44,7 @@ describe('CapabilityLimitsCard', () => {
       },
     } as never);
     renderWithProviders(<CapabilityLimitsCard serviceId={5} />);
-    await userEvent.click(await screen.findByText('1 features are limited or unavailable for this service'));
+    await userEvent.click(await screen.findByText('1 feature is limited or unavailable for this service'));
     expect(screen.getByText('Coming')).toBeInTheDocument();
     expect(screen.getByText('A future runtime capability is under acceptance')).toBeInTheDocument();
   });

@@ -40,7 +40,7 @@ export function CapabilityLimitsCard({ serviceId }: { serviceId: number }) {
         <details>
           <summary className="flex cursor-pointer items-center gap-2 text-sm text-slate-300">
             <Info size={14} className="text-slate-500" />
-            {t('{n} features are limited or unavailable for this service', { n: rows.length })}
+            {rows.length > 1 ? t('{n} features are limited or unavailable for this service', { n: rows.length }) : t('{n} feature is limited or unavailable for this service', { n: 1 })}
           </summary>
           <ul className="mt-3 space-y-2">
             {rows.map(([id, c]) => {

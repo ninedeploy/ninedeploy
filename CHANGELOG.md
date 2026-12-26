@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- Clicks on the dashboard answer at once on a computer without a graphics card too, and the names in the 3D picture no longer cover each other.
+- The Logs tab of a service says in words what happened to it and how long ago.
+- The file browser says when an image has no shell, in place of an internal error.
+
+**Action needed:** No.
+
+### Changed
+
+- The activity of a service in the Compact layout says what happened in words, with how long ago. It listed codes like `deploy.success` before.
+- The Compact layout leaves the **Framework** tab out for a service that runs a ready-made image: there is no repository to read.
+
+### Fixed
+
+- Leaving the dashboard, or a service's or database's overview, no longer waits for the 3D picture to be prepared. On a computer without a graphics card the page did not answer clicks meanwhile.
+- Names in the 3D picture no longer cover each other.
+- **File Browser** says that an image has no shell, in place of "Internal server error".
+
 ## [0.24.6] - 2026-12-26
 
 **Highlights**

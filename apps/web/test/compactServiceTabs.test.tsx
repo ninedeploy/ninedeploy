@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { Deployment } from '@ninedeploy/sdk';
+import { ActivityTab } from '../src/routes/service/ActivityTab.js';
 import { ArchitectureTab } from '../src/routes/service/ArchitectureTab.js';
 import { CiTab } from '../src/routes/service/CiTab.js';
 import { DeploysTab } from '../src/routes/service/DeploysTab.js';
@@ -278,5 +279,18 @@ describe('Manifest and architecture', () => {
     expect(screen.queryByText('0')).toBeNull();
     expect(screen.queryByText(/web-30/)).toBeNull();
     expect(screen.getByText('web-3').closest('.font-mono')!.textContent).not.toMatch(/web-30/);
+  });
+});
+
+describe('Activity', () => {
+  it('says what happened in words, with the exact action and time on hover', async () => {
+    const entry = (id: number, action: string) => ({ id, userId: 1, action, entity: 'web', meta: null, ts: '2026-01-01T00:00:00Z' });
+    mockOf(api.activity.list).mockResolvedValue({ entries: [entry(1, 'deploy.success'), entry(2, 'alert.oom'), entry(3, 'something.new')], nextCursor: null } as never);
+    renderWithProviders(<ActivityTab serviceId={1} name="web" />);
+    const rows = within(await screen.findByRole('list', { name: 'Activity' })).getAllByRole('listitem');
+    expect(within(rows[0]!).getByText('Deploy finished')).toHaveAttribute('title', 'deploy.success');
+    expect(within(rows[1]!).getByText('Out of memory')).toBeInTheDocument();
+    expect(rows[1]!.querySelector('.bg-bad')).not.toBeNull();
+    expect(within(rows[2]!).getByText('something.new')).toBeInTheDocument();
   });
 });

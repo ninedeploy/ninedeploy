@@ -67,7 +67,13 @@ export async function listContainerDir(container: string, path: string, execute:
     'sh',
     '-c',
     `cd ${shellQuote(target)} && printf 'ND_FILES_V1\\0' && find . -mindepth 1 -maxdepth 1 -exec sh -c ${shellQuote(statEntries)} sh {} + && printf 'ND_FILES_END\\0'`,
-  ]);
+  ]).catch((err: unknown) => {
+    // Docker's own answer when the image has no `sh` (scratch and distroless images).
+    if (err instanceof Error && /\bexited 12[67]\b/.test(err.message)) {
+      throw new HttpError(409, 'container_no_shell', 'This container\'s image has no shell, so its files cannot be listed.');
+    }
+    throw err;
+  });
 
   const records = out.split('\0');
   if (records.shift() !== 'ND_FILES_V1' || records.pop() !== '' || records.pop() !== 'ND_FILES_END' || records.length % 2) throw new Error('Container directory listing is unconfirmed');

@@ -21,7 +21,7 @@ import { api } from '../lib/api.js';
 import { decodeTextFile, formatBytes } from '../lib/format.js';
 import { useT } from '../lib/i18n.js';
 import { useToast } from './Toast.js';
-import { Button, Card, ErrorCard, Input, Skeleton, cn } from './ui.js';
+import { Button, Card, EmptyState, ErrorCard, Input, Skeleton, cn } from './ui.js';
 import { getFileCategory, type FileCategory } from './VolumeBrowser.js';
 
 function downloadBase64(filename: string, base64: string, category: FileCategory) {
@@ -346,6 +346,12 @@ function ContainerFileBrowserState({
               <Skeleton key={i} className="h-9 w-full" />
             ))}
           </div>
+        ) : dir.isError && (dir.error as { code?: string }).code === 'container_no_shell' ? (
+          <EmptyState
+            icon={<Box size={28} />}
+            title={t('This image has no shell')}
+            hint={t('The panel reads files through the shell inside the container, and this image was built without one. The app itself runs as usual.')}
+          />
         ) : dir.isError ? (
           <ErrorCard title={t('Could not load container files')} error={dir.error} onRetry={() => void dir.refetch()} />
         ) : entries.length === 0 ? (

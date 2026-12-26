@@ -256,7 +256,10 @@ export function ServiceDetail() {
   // has: a git-repo compose service keeps its file in the repository, where
   // the next checkout would overwrite anything typed here. Hidden — and not
   // reachable by `?tab=compose` either — for every other service.
-  const visibleTabs = SERVICE_TABS.filter((tabDef) => tabDef.id !== 'compose' || !!svc?.composeContent);
+  // Framework reads the repository, so compact leaves it out for a ready-made image.
+  const visibleTabs = SERVICE_TABS.filter((tabDef) => (
+    tabDef.id === 'compose' ? !!svc?.composeContent : tabDef.id !== 'framework' || !isCompact || !svc || !!svc.repoUrl
+  ));
   const tab: TabId = visibleTabs.some((tabDef) => tabDef.id === tabParam) ? (tabParam as TabId) : 'overview';
   // A3/N10: compact's Logs tab owns the runtime log while it is open.
   const logsOnTab = isCompact && tab === 'activity';

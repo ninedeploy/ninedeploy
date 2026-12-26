@@ -228,7 +228,7 @@ test('N10 Turkish: the tabs, More and the sidebar read in Turkish, with the comp
     const more = main.getByRole('button', { name: 'Diğer', exact: true });
     await expect(more).toHaveAttribute('aria-expanded', 'false');
     await more.click();
-    await expect(tabs).toHaveText(['Genel bakış', 'Dağıtımlar', 'Ortam', 'Alan adları', 'Loglar', 'Ayarlar', 'Birimler ve depolama', 'Terminal ve Exec', 'Dosya tarayıcı', 'Manifest ve Traefik', 'CI', 'Framework', 'Mimari', 'Tehlikeli bölge']);
+    await expect(tabs).toHaveText(['Genel bakış', 'Dağıtımlar', 'Ortam', 'Alan adları', 'Loglar', 'Ayarlar', 'Birimler ve depolama', 'Terminal ve Exec', 'Dosya tarayıcı', 'Manifest ve Traefik', 'CI', 'Mimari', 'Tehlikeli bölge']);
     await page.goto(`/services/${service.id}?tab=settings`);
     await expect(main.getByRole('button', { name: /Diğer ayarlar/ })).toHaveAttribute('aria-expanded', 'false');
   } else {

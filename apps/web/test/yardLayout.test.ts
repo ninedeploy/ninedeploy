@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { levelsFor, pathOf, planYard, pointOn, type YardNode } from '../src/scene/yardLayout.js';
+import { levelsFor, pathOf, planYard, pointOn, spreadNames, type YardNode } from '../src/scene/yardLayout.js';
 
 const nodes = (services: number, databases = 0): YardNode[] => [
   ...Array.from({ length: services }, (_, i): YardNode => ({ key: `s${i}`, kind: 'service', state: 'live', levels: 1 })),
@@ -34,5 +34,21 @@ describe('the yard plan', () => {
     expect(pathOf({ x: 1, z: 3 }, { x: 1, z: 0 })).toHaveLength(2);
     expect(pointOn([{ x: 2, z: 2 }], 0.5)).toEqual({ x: 2, z: 2, alongX: false });
     expect(pointOn([{ x: 2, z: 2 }, { x: 2, z: 2 }], 0.5)).toMatchObject({ x: 2, z: 2 });
+  });
+});
+
+describe('the names above the yard', () => {
+  const name = (key: string, x: number, y: number, width = 80) => ({ key, x, y, width });
+
+  it('leaves names alone that do not touch', () => {
+    expect([...spreadNames([name('a', 0, 100), name('b', 200, 100), name('c', 0, 40)])]).toEqual(expect.arrayContaining([['a', 100], ['b', 100], ['c', 40]]));
+  });
+
+  it('moves the name behind up, over every name it would cover', () => {
+    const names = [name('back', 10, 98), name('front', 0, 100), name('third', 20, 90), name('far', 30, 60)];
+    const heights = spreadNames(names);
+    expect(heights.get('front')).toBe(100);
+    const rows = [...heights.values()].sort((a, b) => b - a);
+    for (let i = 1; i < rows.length; i++) expect(rows[i - 1]! - rows[i]!).toBeGreaterThanOrEqual(26);
   });
 });

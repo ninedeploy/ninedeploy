@@ -84,6 +84,13 @@ describe('containerFiles operations (docker exec)', () => {
     ]);
   });
 
+  it.each([126, 127])('says that the image has no shell when docker answers %i, and passes other failures on', async code => {
+    execMocks.capture.mockRejectedValueOnce(new Error(`\`docker exec web-1 sh\` exited ${code}: exec: "sh": executable file not found`));
+    await expect(listContainerDir('nd-svc-web-1', '/')).rejects.toMatchObject({ statusCode: 409, code: 'container_no_shell' });
+    execMocks.capture.mockRejectedValueOnce(new Error('`docker exec web-1 sh` exited 1: No such container'));
+    await expect(listContainerDir('nd-svc-web-1', '/')).rejects.toThrow(/No such container/);
+  });
+
   it.each(['', 'ND_FILES_V1\0', 'ND_FILES_V1\0regular file||||\0./badsize\0ND_FILES_END\0', 'ND_FILES_V1\0ND_FILES_ERROR\0ND_FILES_END\0'])('refuses incomplete directory metadata instead of fabricating an empty result: %j', async raw => {
     execMocks.capture.mockResolvedValueOnce(raw);
     await expect(listContainerDir('nd-svc-web-1', '/')).rejects.toThrow(/unconfirmed/);

@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { useMediaQuery } from '../lib/useMediaQuery.js';
 import { useTheme } from '../lib/theme.js';
 import type { Yard, YardColors } from '../scene/yard.js';
-import type { YardLink, YardNode } from '../scene/yardLayout.js';
+import { spreadNames, type YardLink, type YardNode } from '../scene/yardLayout.js';
 import { cn } from './ui.js';
 
 export interface YardItem extends YardNode {
@@ -70,10 +70,13 @@ export function YardScene({ items, links, label, className, fallback = null, sho
         canvas,
         colors: readColors(document.documentElement.dataset['theme'] ?? 'dark'),
         still,
+        // The first call comes with the first picture: the names have their places from then on.
         onPlace: (places) => {
+          setReady(true);
+          const heights = spreadNames([...places].map(([key, { x, y }]) => ({ key, x, y, width: tags.current.get(key)?.offsetWidth ?? 0 })));
           for (const [key, place] of places) {
             const tag = tags.current.get(key);
-            if (tag) tag.style.transform = `translate(${place.x.toFixed(1)}px, ${place.y.toFixed(1)}px) translate(-50%, -100%)`;
+            if (tag) tag.style.transform = `translate(${place.x.toFixed(1)}px, ${heights.get(key)!.toFixed(1)}px) translate(-50%, -100%)`;
           }
         },
       });
@@ -81,7 +84,6 @@ export function YardScene({ items, links, label, className, fallback = null, sho
       yard.update(latest.current.items, latest.current.links);
       observer = new ResizeObserver(() => yard.resize());
       observer.observe(canvas);
-      setReady(true);
     }).catch(() => { if (!gone) setFailed(true); });
     return () => {
       gone = true;

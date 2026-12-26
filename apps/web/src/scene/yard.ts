@@ -75,6 +75,8 @@ export function createYard({ canvas, colors: initial, still, onPlace }: YardOpti
   const fallsBehind = watchPace();
   renderer.setPixelRatio(software ? 1 : Math.min(2, window.devicePixelRatio || 1));
   renderer.shadowMap.enabled = true;
+  // Reading the compiler's log makes the whole page wait for the compiler.
+  renderer.debug.checkShaderErrors = import.meta.env.DEV;
   renderer.toneMapping = ACESFilmicToneMapping;
 
   const scene = new Scene();
@@ -347,6 +349,8 @@ export function createYard({ canvas, colors: initial, still, onPlace }: YardOpti
   let awakeUntil = performance.now() + REST_AFTER_MS;
   let onScreen = true;
   let gone = false;
+  let prepared = false;
+  let preparing = 0;
   const draw = (now: number) => {
     const settled = !pose(now);
     lean = calm ? leanGoal : { x: lean.x + (leanGoal.x - lean.x) * 0.08, y: lean.y + (leanGoal.y - lean.y) * 0.08 };
@@ -375,9 +379,23 @@ export function createYard({ canvas, colors: initial, still, onPlace }: YardOpti
     else ticked = 0;
   };
   const wake = () => {
-    if (gone) return;
+    if (gone || !prepared) return;
     awakeUntil = performance.now() + REST_AFTER_MS;
     if (!frame) frame = requestAnimationFrame(tick);
+  };
+  /**
+   * Has the materials compiled beside the page, then draws. A draw that comes
+   * first would hold every click until the compiler is done: on a busy computer
+   * without a graphics card that can be long.
+   */
+  const prepare = () => {
+    const turn = ++preparing;
+    prepared = false;
+    void renderer.compileAsync(scene, camera).then(() => {
+      if (gone || turn !== preparing) return;
+      prepared = true;
+      wake();
+    });
   };
   const onVisible = () => { if (!document.hidden) wake(); };
   document.addEventListener('visibilitychange', onVisible);
@@ -404,6 +422,7 @@ export function createYard({ canvas, colors: initial, still, onPlace }: YardOpti
       if (nextShape !== shape) {
         shape = nextShape;
         build();
+        prepare();
       }
       for (const key of lifts.keys()) if (!nodes.some((n) => n.key === key)) lifts.delete(key);
       // The page hands over fresh numbers every few seconds. Only a difference one can see ends the rest.

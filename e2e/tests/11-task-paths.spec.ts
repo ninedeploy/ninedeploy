@@ -178,7 +178,7 @@ test('N10 task paths: six operator tasks through the sidebar and the service tab
   const sidebarGroups = facts.sidebar as { groups: Record<string, string[]> };
   if (layout === 'compact') {
     expect(facts.primaryTabs).toEqual(['Overview', 'Deploys', 'Environment', 'Domains', 'Logs', 'Settings']);
-    expect(facts.tabsUnderMore).toEqual(['Volumes & Storage', 'Terminal & Exec', 'File Browser', 'Manifest & Traefik', 'CI', 'Framework', 'Architecture', 'Danger Zone']);
+    expect(facts.tabsUnderMore).toEqual(['Volumes & Storage', 'Terminal & Exec', 'File Browser', 'Manifest & Traefik', 'CI', 'Architecture', 'Danger Zone']);
     expect(facts.foldedSettings, 'cards folded under More settings').toBeGreaterThan(0);
     expect(sidebarGroups.groups.Deploy).toEqual(['Manifest Creator', 'Queue']);
     expect(sidebarGroups.groups.Deploy).not.toContain('Hub');
@@ -216,7 +216,8 @@ test('N10 direct links and the layout choice: a service tab deep link lands on a
     await tab.click();
     keys.set(new URL(page.url()).searchParams.get('tab') ?? 'overview', label);
   }
-  expect(keys.size, 'the tabs this layout has').toBe(14);
+  // Compact leaves Framework out for a ready-made image.
+  expect(keys.size, 'the tabs this layout has').toBe(layout === 'compact' ? 13 : 14);
 
   // A deep link to a tab selects a tab a person can see: a primary one, the
   // one compact shows under More first and the one it shows last, and the
