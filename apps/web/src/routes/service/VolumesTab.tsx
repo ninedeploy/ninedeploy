@@ -6,9 +6,12 @@ import type { Service, ServiceVolumeAttachment as SdkServiceVolumeAttachment } f
 import { api } from '../../lib/api.js';
 import { useAuth } from '../../lib/auth.js';
 import { useToast } from '../../components/Toast.js';
-import { Button, Card, cn, useEscapeToClose } from '../../components/ui.js';
+import { SECOND_ACTION } from '../../components/PageActions.js';
+import { PlainRow, RowList } from '../../components/RowList.js';
+import { Button, Card, cn, EmptyState, ErrorCard, Skeleton, useEscapeToClose } from '../../components/ui.js';
 import { formatBytes } from '../../lib/format.js';
 import { fill, useT } from '../../lib/i18n.js';
+import { usePanelLayout } from '../../lib/layout.js';
 import { VolumeBrowser } from '../../components/VolumeBrowser.js';
 import { VolumeBackupsPanel } from '../../components/VolumeBackupsPanel.js';
 import { FileMountsCard } from './FileMountsCard.js';
@@ -25,6 +28,7 @@ type ServiceVolumeAttachment = SdkServiceVolumeAttachment & {
 
 export function VolumesTab({ serviceId, svc }: { serviceId: number; svc: Service }) {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const { user } = useAuth();
   const { hash } = useLocation();
   const isOperator = user?.isOperator === true;
@@ -64,7 +68,9 @@ export function VolumesTab({ serviceId, svc }: { serviceId: number; svc: Service
   // matching inventory owner.id === serviceId. Falls back to the implicit
   // `nd-svc-<slug>-data` name when the inventory list is still loading or the
   // volume has not yet been provisioned.
-  const serviceVolume = allVols.find((v) => v.owner?.kind === 'service' && v.owner.id === serviceId);
+  // An attached volume has the same owner: taken for the primary one, it was counted twice.
+  const attachedNames = new Set(svcVolumeAttachments.map((a) => a.volumeName));
+  const serviceVolume = allVols.find((v) => v.owner?.kind === 'service' && v.owner.id === serviceId && !attachedNames.has(v.name));
 
   const attachedDbIds = new Set(attachedDbs.map((a) => a.databaseId));
   const databaseVolumes = allVols.filter((v) => v.owner?.kind === 'database' && v.owner.id && attachedDbIds.has(v.owner.id));
@@ -79,6 +85,104 @@ export function VolumesTab({ serviceId, svc }: { serviceId: number; svc: Service
 
   const hasPrimary = Boolean(svc.volumeMount);
   const hasAttachments = svcVolumeAttachments.length > 0;
+
+  const primaryName = serviceVolume?.name ?? `nd-svc-${svc.slug}-data`;
+  const canImport = isOperator && hasPrimary && svc.type === 'docker' && svc.serverId == null && svc.orchestrator !== 'swarm';
+
+  if (isCompact) {
+    // Files and backups of a volume are for operators; the server refuses everyone else.
+    const browse = (name: string) => isOperator && (
+      <Button size="sm" variant="secondary" onClick={() => setBrowsingVolume(name)} aria-label={t('Browse files of {name}', { name })}>
+        <FolderOpen size={15} /> <span className="max-sm:hidden">{t('Browse Files')}</span>
+      </Button>
+    );
+    const attachButton = (
+      <button type="button" onClick={() => setAttaching(true)} data-testid="attach-volume-button" className={SECOND_ACTION}>
+        <Plus size={16} /> {t('Attach Volume')}
+      </button>
+    );
+    const keepsFiles = hasPrimary || hasAttachments;
+    return (
+      <div className="mt-5 space-y-10">
+        {serviceVolumeAttachments.isLoading ? <Skeleton className="h-24 w-full" />
+          : serviceVolumeAttachments.isError ? <ErrorCard title={t("Couldn't load the volumes")} error={serviceVolumeAttachments.error} onRetry={() => void serviceVolumeAttachments.refetch()} />
+          : !keepsFiles && databaseVolumes.length === 0 ? (
+            <EmptyState
+              icon={<HardDrive size={24} />}
+              title={t('This service keeps no files')}
+              hint={t('What it writes is gone after the next deploy. Attach a volume to the folder that must stay, for example /data.')}
+              action={attachButton}
+            />
+          ) : (
+            <section aria-labelledby="service-volumes">
+              <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h2 id="service-volumes" className="font-display text-xl font-semibold">{t('Volumes')}</h2>
+                  {/* A member sees the sizes of the attached ones only, so no total is claimed. */}
+                  {isOperator && volumes.isSuccess && <p className="text-dim">{t('{size} in all', { size: formatBytes(totalBytes) })}</p>}
+                </div>
+                {attachButton}
+              </div>
+              <RowList label={t('Volumes')}>
+                {hasPrimary && (
+                  <PlainRow
+                    mark={<HardDrive size={18} className="text-dim" aria-hidden="true" />}
+                    name={<span className="break-all">{primaryName}</span>}
+                    about={<><span>{t('Mounted at {path}', { path: svc.volumeMount! })}</span>{serviceVolume && <span className="tabular-nums">{formatBytes(serviceVolume.sizeBytes)}</span>}</>}
+                    action={browse(primaryName)}
+                  >
+                    {hostsOneTimeConfig(svc, svc.volumeMount!) && <div className="mt-2 pl-8"><RepairConfigButton serviceId={serviceId} volumeName={primaryName} /></div>}
+                  </PlainRow>
+                )}
+                {svcVolumeAttachments.map((a) => (
+                  <PlainRow
+                    key={a.id}
+                    mark={<HardDrive size={18} className="text-dim" aria-hidden="true" />}
+                    name={<span className="break-all">{a.volumeName}</span>}
+                    about={(
+                      <>
+                        <span>{t('Mounted at {path}', { path: a.containerPath })}</span>
+                        <span className="tabular-nums">{formatBytes(a.sizeBytes)}</span>
+                        {a.readOnly && <span>{t('Read-only')}</span>}
+                        {a.sharedWith > 0 && <span>{a.sharedWith === 1 ? t('Shared with {n} other service', { n: a.sharedWith }) : t('Shared with {n} other services', { n: a.sharedWith })}</span>}
+                      </>
+                    )}
+                    action={browse(a.volumeName)}
+                  >
+                    <div className="mt-2 flex flex-wrap items-center gap-1 pl-6">
+                      {isOperator && <Button size="sm" variant="ghost" aria-expanded={expandedBackup === a.volumeName} onClick={() => toggleBackups(a.volumeName)} data-testid={`backups-toggle-${a.id}`} title={t('Show/hide volume backups')}>
+                        <Archive size={14} /> {t('Backups')}
+                      </Button>}
+                      {hostsOneTimeConfig(svc, a.containerPath) && <RepairConfigButton serviceId={serviceId} attachmentId={a.id} />}
+                      <DetachButton serviceId={serviceId} attachment={a} />
+                    </div>
+                    {expandedBackup === a.volumeName && <div className="mt-3 pl-8"><VolumeBackupsPanel volumeName={a.volumeName} /></div>}
+                  </PlainRow>
+                ))}
+                {databaseVolumes.map((v) => (
+                  <PlainRow
+                    key={v.name}
+                    mark={<Database size={18} className="text-dim" aria-hidden="true" />}
+                    name={<Link to={`/databases/${v.owner!.id}`} className="hover:text-accent-ink">{v.owner!.name}</Link>}
+                    about={<><span>{t('Attached Database')}</span><span className="break-all">{v.name}</span><span className="tabular-nums">{formatBytes(v.sizeBytes)}</span></>}
+                    action={browse(v.name)}
+                  />
+                ))}
+              </RowList>
+              <p className="mt-3 text-sm text-dim">
+                {fill(t('Removing the service or detaching a volume keeps the files. Clean up leftover volumes under {link}.'), {
+                  link: <Link to="/volumes" className="text-accent-ink hover:underline">{t('Volumes')}</Link>,
+                })}
+              </p>
+            </section>
+          )}
+        {canImport && <VolumeImportCard key={user!.id} svc={svc} userId={user!.id} focus={hash === `#${IMPORT_VOLUME_ANCHOR}`} />}
+        <FileMountsCard serviceId={serviceId} svc={svc} />
+        {browsingVolume && <VolumeBrowser volume={browsingVolume} serverId={svc.serverId ?? undefined} onClose={() => setBrowsingVolume(null)} />}
+        {attaching && <AttachVolumeModal serviceId={serviceId} existingPaths={getExistingPaths(svc, svcVolumeAttachments)} onClose={() => setAttaching(false)} />}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -206,8 +310,8 @@ export function VolumesTab({ serviceId, svc }: { serviceId: number; svc: Service
         )}
       </div>
 
-      {user?.isOperator && hasPrimary && svc.type === 'docker' && svc.serverId == null && svc.orchestrator !== 'swarm' && (
-        <VolumeImportCard key={user.id} svc={svc} userId={user.id} focus={hash === `#${IMPORT_VOLUME_ANCHOR}`} />
+      {canImport && (
+        <VolumeImportCard key={user!.id} svc={svc} userId={user!.id} focus={hash === `#${IMPORT_VOLUME_ANCHOR}`} />
       )}
 
       {/* Service-scoped volume attachments (multi-volume, per-service) */}

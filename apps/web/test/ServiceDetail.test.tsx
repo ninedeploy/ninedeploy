@@ -1875,9 +1875,9 @@ describe('ServiceDetail', () => {
 
     expect(await screen.findByText(/Full Application Architecture & System Topology/i)).toBeInTheDocument();
     expect(await screen.findByTestId('react-flow')).toBeInTheDocument();
-    expect(screen.getByText('Traefik Ingress')).toBeInTheDocument();
+    expect(screen.getByText('Traefik')).toBeInTheDocument();
     expect(screen.getByText('DATABASE_URL')).toBeInTheDocument();
-    expect(screen.getByText(/Dual-Vault Store/i)).toBeInTheDocument();
+    expect(screen.getByText('Environment variables')).toBeInTheDocument();
   });
 
   it('renders the Files tab with live container file browser and slug fallback', async () => {

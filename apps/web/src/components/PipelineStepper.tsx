@@ -3,6 +3,7 @@ import type React from 'react';
 import { useMemo } from 'react';
 import { cn } from './ui.js';
 import { msg, useT } from '../lib/i18n.js';
+import { usePanelLayout } from '../lib/layout.js';
 
 export type StageId = 'PREPARE' | 'BUILD' | 'BOOT' | 'HEALTHCHECK' | 'CANARY' | 'PROXY_SWAP' | 'CLEANUP' | 'COMPLETE';
 export type StageStatus = 'pending' | 'running' | 'success' | 'failed' | 'skipped';
@@ -27,6 +28,9 @@ const STAGE_DEFS: Array<Omit<PipelineStageInfo, 'status' | 'detail'>> = [
   { id: 'CLEANUP', label: msg('Cleanup'), description: msg('Gracefully stop the old container'), icon: Clock },
   { id: 'COMPLETE', label: msg('Live'), description: msg('Serve production traffic'), icon: Globe },
 ];
+
+/** A step's name and what it does, both still to be translated. */
+export const stageWords = (id: string) => STAGE_DEFS.find((def) => def.id === id);
 
 export function parsePipelineStages(rawLogs: string, deployStatus?: string): PipelineStageInfo[] {
   const isFinalSuccess = deployStatus === 'running';
@@ -111,6 +115,7 @@ export function PipelineStepper({
   onStageClick?: (stageId: StageId) => void;
 }) {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const stages = useMemo(() => parsePipelineStages(rawLogs, deployStatus), [rawLogs, deployStatus]);
   const isZeroDowntimeLive = deployStatus === 'running';
   const completedStages = stages.filter((stage) => stage.status === 'success').length;
@@ -119,15 +124,17 @@ export function PipelineStepper({
   // Theme surfaces (bg-slate-950/*), never a fixed hex: in light mode the
   // fixed navy left the heading dark on dark.
   return (
-    <section className="overflow-hidden rounded-xl border border-white/[0.08] bg-slate-950/60 shadow-lg shadow-black/10">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.06] px-4 py-3.5">
+    <section className={cn('overflow-hidden', !isCompact && 'rounded-xl border border-white/[0.08] bg-slate-950/60 shadow-lg shadow-black/10')}>
+      <div className={cn('flex flex-wrap items-start justify-between gap-3', !isCompact && 'border-b border-white/[0.06] px-4 py-3.5')}>
         <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-emerald-500/20 bg-emerald-500/10 text-emerald-400">
-            <ShieldCheck size={16} />
-          </div>
+          {!isCompact && (
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-emerald-500/20 bg-emerald-500/10 text-emerald-400">
+              <ShieldCheck size={16} />
+            </div>
+          )}
           <div>
-            <h4 className="text-sm font-semibold text-slate-200">{t('Zero-downtime deployment')}</h4>
-            <p className="mt-0.5 text-xs text-slate-500">
+            {!isCompact && <h4 className="text-sm font-semibold text-slate-200">{t('Zero-downtime deployment')}</h4>}
+            <p className={isCompact ? 'text-dim' : 'mt-0.5 text-xs text-slate-500'}>
               {isZeroDowntimeLive
                 ? t('All traffic is now served by the new release.')
                 : deployStatus === 'failed'
@@ -140,7 +147,8 @@ export function PipelineStepper({
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        {/* Compact: the list beside this says the state. */}
+        {!isCompact && <div className="flex items-center gap-2">
           <span className="text-[11px] tabular-nums text-slate-500">{t('{done}/{total} complete', { done: completedStages, total: stages.length })}</span>
           <span className={cn(
             'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-medium',
@@ -174,11 +182,11 @@ export function PipelineStepper({
                   ? t('Awaiting approval')
                   : t('Deploying')}
           </span>
-        </div>
+        </div>}
       </div>
 
       {failedStage && (
-        <div className="space-y-1 border-b border-rose-500/20 bg-rose-500/10 px-4 py-3 text-sm" role="status">
+        <div className={cn('space-y-1 bg-rose-500/10 px-4 py-3 text-sm', isCompact ? 'mt-4 rounded-xl' : 'border-b border-rose-500/20')} role="status">
           <p className="font-medium text-rose-300">{t('{stage} failed', { stage: t(failedStage.label) })}</p>
           {failedStage.detail && <p className="wrap-anywhere text-slate-200">{t(failedStage.detail)}</p>}
           {onStageClick && (
@@ -189,7 +197,7 @@ export function PipelineStepper({
         </div>
       )}
 
-      <div className="overflow-x-auto px-4 py-4">
+      <div className={cn('overflow-x-auto', isCompact ? 'pt-5' : 'px-4 py-4')}>
         <div className={cn('grid', stages.length > 7 ? 'min-w-[34rem] grid-cols-8' : 'min-w-[30rem] grid-cols-7')}>
           {stages.map((st, index) => {
           const Icon = st.icon;

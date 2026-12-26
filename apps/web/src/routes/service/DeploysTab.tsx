@@ -13,6 +13,8 @@ import { PrimaryRecoveryCard } from './PrimaryRecoveryCard.js';
 import { SwarmRecoveryCard } from './SwarmRecoveryCard.js';
 import { LogPanel } from './LogPanel.js';
 import { fill, useT } from '../../lib/i18n.js';
+import { usePanelLayout } from '../../lib/layout.js';
+import { type DeployActions, DeployList } from './DeployList.js';
 
 export const IN_FLIGHT = ['queued', 'building', 'deploying', 'awaiting_ci'];
 
@@ -53,6 +55,7 @@ export function DeploysTab({
   showRuntimeRecovery?: boolean;
 }) {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const activeDeployRow = deploys.find((d) => d.id === activeId) ?? null;
@@ -141,6 +144,16 @@ export function DeploysTab({
     onError: (err: unknown) => toast(err instanceof Error ? err.message : t('Remove failed'), 'error'),
   });
 
+  const actionsFor = (d: Deployment, i: number): DeployActions => {
+    const busy = IN_FLIGHT.includes(d.status) || d.status === WAITING;
+    return {
+      ...(busy ? { cancel: () => cancelDeploy.mutate(d.id) } : {}),
+      ...(i > 0 && !busy && d.status !== 'failed' && d.status !== 'cancelled' ? { rollback: () => setPendingRollback(d.id) } : {}),
+      ...(isRemovable(d.status) ? { remove: () => removeDeploy.mutate(d.id) } : {}),
+    };
+  };
+  const log = <LogPanel serviceId={serviceId} deploymentId={activeId} deployStatus={activeDeployRow?.status} />;
+
   return (
     <div className="mt-5 space-y-5">
       <ConfirmDialog
@@ -176,7 +189,21 @@ export function DeploysTab({
       {showRuntimeRecovery && <PrimaryRecoveryCard serviceId={serviceId} />}
       {showRuntimeRecovery && <SwarmRecoveryCard serviceId={serviceId} />}
       {showRuntimeRecovery && <FanoutRecoveryCard serviceId={serviceId} />}
-      <DeploymentsCard
+      {isCompact ? (
+        <div className="grid gap-x-8 gap-y-6 lg:grid-cols-[20rem_minmax(0,1fr)] lg:items-start">
+          <DeployList
+            deploys={deploys} activeId={activeId} loading={loading} clearable={clearable} positions={positionById}
+            onSelect={onSelect} onClearFailed={() => setConfirmClear(true)} actionsFor={actionsFor}
+          />
+          <section className="min-w-0" aria-labelledby="deploy-output">
+            <h2 id="deploy-output" className="font-display text-xl font-semibold">{t('Deployment output')}</h2>
+            <p className="mb-5 text-dim">
+              {activeDeployRow ? `${t('Deployment #{id}', { id: activeDeployRow.id })}${activeDeployRow.author ? `, ${activeDeployRow.author}` : ''}` : t('Select a deployment to inspect its output')}
+            </p>
+            {log}
+          </section>
+        </div>
+      ) : <DeploymentsCard
         deploys={deploys}
         activeId={activeId}
         onSelect={onSelect}
@@ -187,7 +214,7 @@ export function DeploysTab({
         clearable={clearable}
         loading={loading}
         positionById={positionById}
-      />
+      />}
 
       {activeDeployRow?.ciGate && (
         <Card><CardBody className="space-y-2">
@@ -211,7 +238,7 @@ export function DeploysTab({
 
       <ImageScanCard serviceId={serviceId} />
 
-      <Card>
+      {!isCompact && <Card>
         <CardBody className="flex h-full flex-col">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
@@ -233,13 +260,9 @@ export function DeploysTab({
               </span>
             )}
           </div>
-          <LogPanel
-            serviceId={serviceId}
-            deploymentId={activeId}
-            deployStatus={activeDeployRow?.status}
-          />
+          {log}
         </CardBody>
-      </Card>
+      </Card>}
 
       {activeId && !inFlight && <ConfigDiffCard serviceId={serviceId} deploymentId={activeId} />}
       {activeId && !inFlight && <ReleaseRecordCard serviceId={serviceId} deploymentId={activeId} />}

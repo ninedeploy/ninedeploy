@@ -178,7 +178,7 @@ export const SERVICE_TAB_TOPICS_TR: Record<string, HelpTopic> = {
       {
         heading: 'Geri alma',
         steps: [
-          'Listede eski bir sürümü bulup üzerine gelin; başarısız ve iptal edilmiş dağıtımlara dönülemez.',
+          'Listede eski bir sürümü bulun; başarısız ve iptal edilmiş dağıtımlara dönülemez. Klasik düzende simgeler, sürümün üzerine gelince görünür.',
           'Geri alma simgesine basın. Açılan pencere ne olacağını söyler: kayıtlı imaj varsa derlemeden yeniden çalıştırılır, yoksa eski commit bugünkü ayarlarla yeniden derlenir.',
           'Onaylayın; geri alma işlemi listeye yeni bir kayıt olarak eklenir. Birimlerdeki veriler geri alınmaz.',
         ],
@@ -186,7 +186,7 @@ export const SERVICE_TAB_TOPICS_TR: Record<string, HelpTopic> = {
       {
         heading: 'Süren bir dağıtımı iptal etme',
         steps: [
-          'Kuyrukta veya sürmekte olan dağıtımın üzerine gelip iptal (X) simgesine basın.',
+          'Kuyrukta veya sürmekte olan dağıtımın iptal (X) simgesine basın.',
           'Yeni konteyner atılır, önceki sürüm yayında kalmaya devam eder. Dağıtımın son anlarında yapılan iptal geç kalmış olabilir.',
         ],
       },
@@ -321,7 +321,7 @@ export const SERVICE_TAB_TOPICS_TR: Record<string, HelpTopic> = {
       {
         heading: 'Port ve sağlık kontrolü',
         body: [
-          'Konteynerin portu bu sekmededir; Traefik trafiği ona iletir. Sağlık kontrolü yolu servisin Ayarlar sekmesindedir ve bir sürümün trafik almaya hazır olup olmadığını belirler. Doğrudan Host Port Yayını, alan adı olmadan sunucunun kendisinde bir port açar.',
+          'Konteynerin portu bu sekmede, Portlar başlığının altındadır; Traefik trafiği ona iletir. Sağlık kontrolü yolu servisin Ayarlar sekmesindedir ve bir sürümün trafik almaya hazır olup olmadığını belirler. Doğrudan Host Port Yayını, alan adı olmadan sunucunun kendisinde bir port açar.',
         ],
         tip: 'DNS doğrulamasını bir kez ayarlayın (Ayarlar → Güvenlik); alan adınızın altındaki her ad için tek bir joker sertifika kullanılır. Önizleme ortamları ve çok sayıda alt alan adı için kullanışlıdır.',
       },

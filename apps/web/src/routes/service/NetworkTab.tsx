@@ -6,7 +6,10 @@ import { ComposeRouteRow } from './ComposeRoutesCard.js';
 import { PortMappingsCard } from './PortMappingsCard.js';
 import { RoutingCard } from './RoutingCard.js';
 import { api } from '../../lib/api.js';
+import { CardFold } from '../../components/CardFold.js';
+import { Lamp } from '../../components/RowList.js';
 import { fill, useT } from '../../lib/i18n.js';
+import { usePanelLayout } from '../../lib/layout.js';
 import { useToast } from '../../components/Toast.js';
 import { Button, Card, CardBody, ConfirmDialog, Input, Skeleton, cn } from '../../components/ui.js';
 
@@ -14,6 +17,28 @@ import type { CreatedDomain, DomainVerificationChallenge, Service } from '@nined
 
 /** Custom domains and direct host port publishing for a service. */
 export function NetworkTab({ serviceId, svc }: { serviceId: number; svc?: Service | null }) {
+  const t = useT();
+  const { isCompact } = usePanelLayout();
+  if (isCompact) {
+    // People come here for the domains. Ports a service really publishes stay in sight; the rest is one click away.
+    const direct = <DirectPortCard serviceId={serviceId} svc={svc} />;
+    const mappings = <PortMappingsCard serviceId={serviceId} svc={svc} />;
+    const directUsed = svc?.publishedPort != null;
+    const mappingsUsed = (svc?.portMappings?.length ?? 0) > 0;
+    return (
+      <div className="mt-5 max-w-4xl space-y-8">
+        <DomainsCard serviceId={serviceId} svc={svc} />
+        {directUsed && direct}
+        {mappingsUsed && mappings}
+        <RoutingCard serviceId={serviceId} />
+        <CardFold id="service-ports" title={t('Ports')} hint={t('The port the app listens on, and ports open on the server without a domain')}>
+          <ContainerPortCard serviceId={serviceId} svc={svc} />
+          {!directUsed && direct}
+          {!mappingsUsed && mappings}
+        </CardFold>
+      </div>
+    );
+  }
   return (
     <div className="mt-5 max-w-3xl space-y-5">
       <RoutingCard serviceId={serviceId} />
@@ -299,6 +324,7 @@ export type DomainChallenge = DomainVerificationChallenge;
 
 function DomainsCard({ serviceId, svc }: { serviceId: number; svc?: Service | null }) {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const [hostname, setHostname] = useState('');
@@ -340,13 +366,12 @@ function DomainsCard({ serviceId, svc }: { serviceId: number; svc?: Service | nu
     onError: (err: Error) => toast(err.message, 'error'),
   });
 
-  return (
-    <Card>
-      <CardBody>
+  const body = (
+    <>
         <div className="mb-3 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-medium text-slate-300">
+          {isCompact ? <h2 id="service-domains" className="font-display text-xl font-semibold">{t('Domains')}</h2> : <div className="flex items-center gap-2 text-sm font-medium text-slate-300">
             <Globe size={15} className="text-slate-500" /> {t('Domains')}
-          </div>
+          </div>}
           <Button
             type="button"
             size="sm"
@@ -382,7 +407,7 @@ function DomainsCard({ serviceId, svc }: { serviceId: number; svc?: Service | nu
             placeholder="app.example.com"
             aria-label={t('Domain')}
             title={t('You can paste a full URL; its path goes to the path field.')}
-            className="h-9 min-w-0 flex-1 basis-full sm:basis-0"
+            className={cn('min-w-0 flex-1 basis-full sm:basis-0', isCompact ? 'h-11' : 'h-9')}
           />
           <Input
             value={path}
@@ -391,9 +416,9 @@ function DomainsCard({ serviceId, svc }: { serviceId: number; svc?: Service | nu
             placeholder="/path"
             aria-label={t('Path')}
             title={t('Optional. Route only this path prefix to the service (e.g. /api); the request keeps its path.')}
-            className="h-9 w-28 shrink-0 font-mono text-xs"
+            className={cn('w-28 shrink-0', isCompact ? 'h-11 max-sm:flex-1' : 'h-9 font-mono text-xs')}
           />
-          <Button type="submit" size="sm" variant="secondary" disabled={!hostname.trim() || add.isPending}>
+          <Button type="submit" size={isCompact ? 'md' : 'sm'} variant={isCompact ? 'primary' : 'secondary'} className={isCompact ? 'h-11' : undefined} disabled={!hostname.trim() || add.isPending}>
             <Plus size={14} /> {t('Add')}
           </Button>
         </form>
@@ -403,11 +428,11 @@ function DomainsCard({ serviceId, svc }: { serviceId: number; svc?: Service | nu
             {t('Each domain routes to the main service unless you pick another one here. The service must be on the stack’s default network. The next deploy sets SERVICE_FQDN_<SERVICE> and SERVICE_URL_<SERVICE> for it.')}
           </p>
         )}
-        <div className="mt-3 space-y-2">
+        <div className={isCompact ? 'mt-5 divide-y divide-line border-y border-line' : 'mt-3 space-y-2'}>
           {domains.isLoading ? (
             <Skeleton className="h-8 w-full" />
           ) : !domains.data || domains.data.length === 0 ? (
-            <p className="py-2 text-xs text-slate-600">{t('No domains attached.')}</p>
+            <p className={isCompact ? 'py-4 text-dim' : 'py-2 text-xs text-slate-600'}>{t('No domains attached.')}</p>
           ) : (
             domains.data.map((d) => (
               <DomainItemRow
@@ -425,9 +450,9 @@ function DomainsCard({ serviceId, svc }: { serviceId: number; svc?: Service | nu
             ))
           )}
         </div>
-      </CardBody>
-    </Card>
+    </>
   );
+  return isCompact ? <section aria-labelledby="service-domains">{body}</section> : <Card><CardBody>{body}</CardBody></Card>;
 }
 
 export function DomainItemRow({
@@ -450,9 +475,16 @@ export function DomainItemRow({
   initialEditing?: boolean;
 }) {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const pending = d.status === 'pending';
+  // One size for everything that can be pressed in a row: small pills in classic, real buttons in compact.
+  const chip = isCompact
+    ? 'min-h-9 rounded-lg px-3 text-sm font-medium transition-colors ring-1 ring-inset'
+    : 'rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset transition';
+  const off = isCompact ? 'text-dim ring-line hover:bg-raised hover:text-ink' : 'bg-slate-500/15 text-slate-400 ring-slate-500/20 hover:bg-slate-500/25';
+  const icon = isCompact ? 'grid h-9 w-9 place-items-center rounded-lg text-dim transition-colors hover:bg-raised' : 'text-slate-600 transition';
 
   // A domain's hostname is its ownership claim, so the server has no rename:
   // a change adds the new host with this row's settings, and the old one goes
@@ -603,35 +635,36 @@ export function DomainItemRow({
   const hasActiveSecurity = !!(d.basicAuth || d.ipAllowlist || d.rateLimitAverage);
 
   return (
-    <div className="rounded-lg bg-white/[0.02] ring-1 ring-inset ring-white/5 overflow-hidden">
-      <div className="group flex items-center justify-between px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
+    <div className={isCompact ? undefined : 'rounded-lg bg-white/[0.02] ring-1 ring-inset ring-white/5 overflow-hidden'}>
+      <div className={cn('group flex items-center justify-between', isCompact ? 'flex-wrap gap-x-4 gap-y-2 py-3.5' : 'px-3 py-2')}>
+        <div className={cn('flex min-w-0 items-center', isCompact ? 'gap-3' : 'gap-2')}>
+          {isCompact && <Lamp state={pending ? 'busy' : 'live'} />}
           <a
             href={`${d.ssl ? 'https' : 'http'}://${d.hostname}${d.path}`}
             target="_blank"
             rel="noreferrer"
-            className="flex items-center gap-1.5 truncate font-mono text-xs text-slate-300 hover:text-indigo-300"
+            className={cn('flex items-center gap-1.5', isCompact ? 'min-w-0 break-all text-lg font-semibold hover:text-accent-ink' : 'truncate font-mono text-xs text-slate-300 hover:text-indigo-300')}
           >
             {d.hostname}
-            {d.path !== '/' && <span className="text-slate-500">{d.path}</span>}
-            <ExternalLink size={11} className="shrink-0 opacity-0 transition group-hover:opacity-100" />
+            {d.path !== '/' && <span className={isCompact ? 'text-dim' : 'text-slate-500'}>{d.path}</span>}
+            <ExternalLink size={isCompact ? 15 : 11} className={cn('shrink-0', isCompact ? 'text-dim' : 'opacity-0 transition group-hover:opacity-100')} />
           </a>
           {pending && (
             <span
-              className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300 ring-1 ring-inset ring-amber-500/20"
+              className={cn('rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-300 ring-1 ring-inset ring-amber-500/20', isCompact ? 'text-xs' : 'text-[10px]')}
               title={t('Ownership not proven yet — this domain is not routed')}
             >
               {t('pending')}
             </span>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className={cn('flex items-center', isCompact ? 'flex-wrap gap-1.5' : 'shrink-0 gap-2')}>
           {pending && (
             <button
               type="button"
               onClick={() => verify.mutate()}
               disabled={verify.isPending}
-              className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300 ring-1 ring-inset ring-amber-500/20 transition hover:bg-amber-500/25"
+              className={cn(chip, 'bg-amber-500/15 text-amber-300 ring-amber-500/20 hover:bg-amber-500/25')}
               title={t('Check the ownership TXT record and bring the domain live')}
             >
               {verify.isPending ? t('verifying…') : t('Verify')}
@@ -642,12 +675,12 @@ export function DomainItemRow({
             onClick={() => checkDns.mutate()}
             disabled={checkDns.isPending}
             className={cn(
-              'rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset transition',
+              chip,
               dnsResult?.status === 'ok'
                 ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/20'
                 : dnsResult?.status === 'mismatch'
                   ? 'bg-amber-500/15 text-amber-300 ring-amber-500/20'
-                  : 'bg-slate-500/15 text-slate-400 ring-slate-500/20 hover:bg-slate-500/25',
+                  : off,
             )}
             title={
               dnsResult
@@ -659,30 +692,31 @@ export function DomainItemRow({
                 : t('Check whether this hostname resolves to this server')
             }
           >
-            {checkDns.isPending ? t('checking…') : dnsResult ? `DNS: ${dnsResult.status}` : t('Check DNS')}
+            {checkDns.isPending ? t('checking…') : !dnsResult ? t('Check DNS') : !isCompact ? `DNS: ${dnsResult.status}`
+              : dnsResult.status === 'ok' ? t('DNS is right') : dnsResult.status === 'mismatch' ? t('DNS points elsewhere') : t('No DNS record')}
           </button>
           <button
             type="button"
             onClick={() => setExpanded(!expanded)}
             className={cn(
-              'rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset transition flex items-center gap-1',
+              chip, 'flex items-center gap-1',
               hasActiveSecurity
                 ? 'bg-amber-500/15 text-amber-300 ring-amber-500/20 hover:bg-amber-500/25'
-                : 'bg-slate-500/15 text-slate-400 ring-slate-500/20 hover:bg-slate-500/25',
+                : off,
             )}
             title={t('Configure Basic Auth, IP allowlist, rate limiting and redirects')}
           >
-            <Shield size={10} />
+            <Shield size={isCompact ? 14 : 10} />
             {t('Security')}
           </button>
           <button
             type="button"
             onClick={() => toggleSsl.mutate()}
             className={cn(
-              'rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset transition',
+              chip,
               d.ssl
                 ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/20 hover:bg-emerald-500/25'
-                : 'bg-slate-500/15 text-slate-400 ring-slate-500/20 hover:bg-slate-500/25',
+                : off,
             )}
             title={d.ssl ? t('HTTPS on — click to disable') : t('HTTPS off — click to issue a certificate')}
           >
@@ -692,10 +726,10 @@ export function DomainItemRow({
             type="button"
             onClick={() => toggleWww.mutate()}
             className={cn(
-              'rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset transition',
+              chip,
               d.redirectWww
                 ? 'bg-sky-500/15 text-sky-300 ring-sky-500/20 hover:bg-sky-500/25'
-                : 'bg-slate-500/15 text-slate-400 ring-slate-500/20 hover:bg-slate-500/25',
+                : off,
             )}
             title={d.redirectWww ? t('www→apex redirect on — click to disable') : t('Redirect www. to the apex host — click to enable')}
           >
@@ -704,20 +738,20 @@ export function DomainItemRow({
           <button
             type="button"
             onClick={() => setEditing(!editing)}
-            className="text-slate-600 transition hover:text-indigo-300"
+            className={cn(icon, isCompact ? 'hover:text-ink' : 'hover:text-indigo-300')}
             title={t('Change hostname or path')}
             aria-label={t('Edit {host}', { host: d.hostname })}
           >
-            <Pencil size={13} />
+            <Pencil size={isCompact ? 16 : 13} />
           </button>
           <button
             type="button"
             onClick={() => setConfirmRemove(true)}
-            className="text-slate-600 transition hover:text-rose-400"
+            className={cn(icon, isCompact ? 'hover:text-bad' : 'hover:text-rose-400')}
             title={t('Remove domain')}
             aria-label={t('Remove {host}', { host: d.hostname })}
           >
-            <Trash2 size={13} />
+            <Trash2 size={isCompact ? 16 : 13} />
           </button>
         </div>
       </div>
@@ -732,7 +766,7 @@ export function DomainItemRow({
             e.preventDefault();
             submitEdit();
           }}
-          className="flex flex-wrap items-center gap-2 border-t border-white/5 bg-slate-950/40 px-3 py-2 sm:flex-nowrap"
+          className={cn('flex flex-wrap items-center gap-2 sm:flex-nowrap', isCompact ? 'mb-4 rounded-xl bg-surface p-4' : 'border-t border-white/5 bg-slate-950/40 px-3 py-2')}
         >
           <Input
             value={editHost}
@@ -768,7 +802,7 @@ export function DomainItemRow({
       />
 
       {pending && challenge && (
-        <div className="border-t border-white/5 bg-amber-500/[0.04] px-3 py-2 text-[11px] text-slate-400">
+        <div className={isCompact ? 'mb-4 rounded-xl bg-surface px-4 py-3 text-sm text-dim' : 'border-t border-white/5 bg-amber-500/[0.04] px-3 py-2 text-[11px] text-slate-400'}>
           <p>{t('Prove you control this domain: publish this DNS record, then press Verify.')}</p>
           <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 font-mono">
             <dt className="text-slate-500">{challenge.recordType}</dt>
@@ -780,7 +814,7 @@ export function DomainItemRow({
       )}
 
       {expanded && (
-        <div className="border-t border-white/5 bg-slate-950/40 p-3 space-y-3">
+        <div className={cn('space-y-3', isCompact ? 'mb-4 rounded-xl bg-surface p-4' : 'border-t border-white/5 bg-slate-950/40 p-3')}>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
             <div>
               <label className="block text-slate-400 font-medium mb-1">{t('Basic Auth (user:pass or htpasswd)')}</label>

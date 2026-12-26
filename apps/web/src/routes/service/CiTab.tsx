@@ -6,7 +6,8 @@ import { api } from '../../lib/api.js';
 import { formatDateTime } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
 import { msg, useT } from '../../lib/i18n.js';
-import { Badge, Button, Card, CardBody, ConfirmDialog, ErrorCard, Field, Input, Skeleton, Switch, Textarea } from '../../components/ui.js';
+import { usePanelLayout } from '../../lib/layout.js';
+import { Badge, Button, Card, CardBody, ConfirmDialog, EmptyState, ErrorCard, Field, Input, Skeleton, Switch, Textarea } from '../../components/ui.js';
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 const LIVE: ReadonlyArray<CiJobView['status']> = ['awaiting_approval', 'queued', 'running'];
@@ -30,6 +31,31 @@ const words = (s: string) => s.split(/[\s,]+/).filter(Boolean);
  */
 export function CiTab({ serviceId, isPreview }: { serviceId: number; isPreview: boolean }) {
   const t = useT();
+  const { isCompact } = usePanelLayout();
+  const [setUp, setSetUp] = useState(false);
+  const pipeline = useQuery({ queryKey: ['ci-pipeline', serviceId], queryFn: () => api.ci.pipeline(serviceId), enabled: isCompact && !isPreview });
+  if (isCompact && !isPreview && pipeline.data) {
+    // Without a pipeline: what it would give, not a form of nine fields. With one, people come for its jobs.
+    if (!pipeline.data.pipeline && !setUp) {
+      return (
+        <div className="space-y-4">
+          <EmptyState
+            icon={<Workflow size={24} />}
+            title={t('No CI for this service yet')}
+            hint={t('Run your tests on every push, and deploy only what passed.')}
+            action={<Button onClick={() => setSetUp(true)}>{t('Set up CI')}</Button>}
+          />
+          <JobsCard serviceId={serviceId} canRun={false} hideEmpty />
+        </div>
+      );
+    }
+    return (
+      <div className="space-y-4">
+        {pipeline.data.pipeline && <JobsCard serviceId={serviceId} canRun />}
+        <PipelineCard serviceId={serviceId} />
+      </div>
+    );
+  }
   return (
     <div className="space-y-4">
       {isPreview ? (
@@ -168,7 +194,7 @@ function PipelineCard({ serviceId }: { serviceId: number }) {
   );
 }
 
-function JobsCard({ serviceId, canRun }: { serviceId: number; canRun: boolean }) {
+function JobsCard({ serviceId, canRun, hideEmpty = false }: { serviceId: number; canRun: boolean; /** Nothing at all while there is no job to show. */ hideEmpty?: boolean }) {
   const t = useT();
   const qc = useQueryClient();
   const { toast } = useToast();
@@ -187,6 +213,7 @@ function JobsCard({ serviceId, canRun }: { serviceId: number; canRun: boolean })
     },
     onError: (err) => toast(t('Could not start the job: {error}', { error: errorText(err) }), 'error'),
   });
+  if (hideEmpty && !jobs.data?.length) return null;
 
   return (
     <Card>

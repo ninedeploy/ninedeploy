@@ -32,6 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Turning the www redirect on while a domain is being verified can no longer route the matching name without proof that you control it.
 - A domain that is verified while another service tries to claim it stays with its service.
 
+### Changed
+
+- A service's **Deploys** tab in the Compact layout lists the releases on the left, each with its time, length and actions in sight, beside the output of the chosen one. The output has a heading for each step in place of the pipeline's markers, and long lines wrap.
+- A service's **Domains** tab starts with its domains. Ports that are not in use are folded at the end, and the DNS check answers in words.
+- A service's **Volumes** tab is one list: its own, attached and database volumes, each with its path and size. A service without files gets one sentence and one button.
+- A service's **CI** tab offers the setup in one step instead of an empty form, and shows the jobs above the settings once there is a pipeline. **Manifest & Traefik** and **Architecture** lost their nested cards and most of their jargon.
+
 ### Fixed
 
 - Rotating the master key left out the config files of services and uploaded source maps, so they could not be read once the old key was gone. Where it is gone already, the rotation names those files in the server log and goes on; save them again on the service.
@@ -48,6 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rejecting a server that someone else approves at the same moment no longer removes it.
 - Log destinations refuse a wrong number in the address instead of acting on another destination.
 - Saving an alert rule without a change no longer fails.
+- The Volumes tab of a service counted an attached volume twice in its total, and could show it as the service's own one.
+- The Architecture map of a service showed a stray `0` when no limit was set, and drew the image as if it went through the proxy.
 - Importing a service refuses a wrong port, volume path, health path or branch, and an environment variable listed twice, before it writes anything.
 - A tunnel whose container could not be found kept its place among the open tunnels until the panel restarted.
 - Turning panel backups off while their schedule was being read could leave them on.

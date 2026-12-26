@@ -175,6 +175,8 @@ function compactMenu(page: Page) {
     async open(groupLabel: string, itemLabel: string): Promise<number> {
       const opened = !PINNED.includes(itemLabel) && (await openGroup(groupLabel));
       await item(itemLabel).click();
+      // The page is there only now. It opens its own group, so a group opened before that would close again.
+      if ((page.viewportSize()?.width ?? 0) >= 1024) await expect(item(itemLabel)).toHaveAttribute('aria-current', 'page');
       return opened ? 2 : 1;
     },
   };

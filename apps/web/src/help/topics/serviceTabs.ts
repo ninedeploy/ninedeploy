@@ -178,7 +178,7 @@ export const SERVICE_TAB_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'Roll back',
         steps: [
-          'Find an earlier release in the list and point at it; failed and cancelled runs cannot be restored.',
+          'Find an earlier release in the list; failed and cancelled runs cannot be restored. In the Classic layout, point at it to see its icons.',
           'Press the Rollback icon. The dialog says what will happen: a recorded image runs again without a rebuild, otherwise the old commit is built again with today\'s settings.',
           'Confirm; the rollback appears as a new entry in the list. Data in volumes is not rolled back.',
         ],
@@ -186,7 +186,7 @@ export const SERVICE_TAB_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'Cancel an in-flight deploy',
         steps: [
-          'Point at the run while it is queued or in progress and press the cancel (X) icon.',
+          'Press the cancel (X) icon of the run while it is queued or in progress.',
           'The new container is discarded and the previous release goes on serving. A cancel in the last moments of a deploy can come too late.',
         ],
       },
@@ -321,7 +321,7 @@ export const SERVICE_TAB_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'Ports & health',
         body: [
-          'The container port is on this tab: Traefik forwards traffic to it. The Health path is in the service Settings tab and decides when a release is good enough to receive traffic. Direct Host Port Publishing opens a port on the server itself, without a domain.',
+          'The container port is on this tab, under Ports: Traefik forwards traffic to it. The Health path is in the service Settings tab and decides when a release is good enough to receive traffic. Direct Host Port Publishing opens a port on the server itself, without a domain.',
         ],
         tip: 'Set up the DNS challenge once (Settings → Security) to use one wildcard certificate for every name under your domain — useful for preview environments and many subdomains.',
       },

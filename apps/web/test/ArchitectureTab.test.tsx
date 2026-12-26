@@ -94,10 +94,10 @@ describe('ArchitectureTab', () => {
     renderWithProviders(<ArchitectureTab service={mockService} />);
 
     expect(await screen.findByText('app.example.com')).toBeInTheDocument();
-    expect(screen.getByText('HTTPS / TLS 1.3')).toBeInTheDocument();
+    expect(screen.getByText('HTTPS')).toBeInTheDocument();
     expect(screen.getByText('http.example.com')).toBeInTheDocument();
     expect(screen.getByText('HTTP / Dynamic Route')).toBeInTheDocument();
-    expect(screen.getByText('Traefik Ingress')).toBeInTheDocument();
+    expect(screen.getByText('Traefik')).toBeInTheDocument();
     expect(screen.getByText('2 route(s)')).toBeInTheDocument();
 
     expect(screen.getByText('Git Repository')).toBeInTheDocument();
@@ -150,7 +150,7 @@ describe('ArchitectureTab', () => {
     expect(screen.getByText('Container Registry')).toBeInTheDocument();
     expect(screen.getByText('ghcr.io/org/my-app:v1')).toBeInTheDocument();
     expect(screen.getByText(':—')).toBeInTheDocument();
-    expect(screen.queryByText('Traefik Ingress')).not.toBeInTheDocument();
+    expect(screen.queryByText('Traefik')).not.toBeInTheDocument();
     expect(screen.queryByText('/app/data')).not.toBeInTheDocument();
     expect(screen.queryByText('Health Probe')).not.toBeInTheDocument();
     expect(screen.getByText('0 keys (0 encrypted)')).toBeInTheDocument();

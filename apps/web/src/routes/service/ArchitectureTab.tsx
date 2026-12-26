@@ -35,9 +35,10 @@ import {
 import type { Service } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { useThemeMode } from '../../lib/theme.js';
-import { Button, Card, CardBody, StatusBadge } from '../../components/ui.js';
+import { Button, Card, CardBody, cn, StatusBadge } from '../../components/ui.js';
 import { useCopy } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
+import { usePanelLayout } from '../../lib/layout.js';
 
 type SourceNodeData = {
   repoUrl: string | null;
@@ -108,7 +109,7 @@ function SvcDomainNode(props: NodeProps) {
         <div className="min-w-0 flex-1">
           <p className="truncate font-mono text-xs font-semibold text-slate-200">{data.hostname}</p>
           <p className="text-[10px] text-slate-400">
-            {data.isDirect ? t('Direct TCP :{port}', { port: String(data.port) }) : data.ssl ? 'HTTPS / TLS 1.3' : t('HTTP / Dynamic Route')}
+            {data.isDirect ? t('Direct TCP :{port}', { port: String(data.port) }) : data.ssl ? 'HTTPS' : t('HTTP / Dynamic Route')}
           </p>
         </div>
       </div>
@@ -128,7 +129,7 @@ function SvcGatewayNode(props: NodeProps) {
           <ShieldCheck size={16} />
         </span>
         <div>
-          <p className="font-bold text-slate-100 text-xs">Traefik Ingress</p>
+          <p className="font-bold text-slate-100 text-xs">Traefik</p>
           <p className="text-[10px] text-slate-400">{t('Reverse Proxy')}</p>
         </div>
       </div>
@@ -201,7 +202,7 @@ function SvcMainNode(props: NodeProps) {
             <span className="truncate max-w-[130px]">{data.runtimeId}</span>
           </div>
         )}
-        {(data.cpuShares || data.memLimitMb) && (
+        {!!(data.cpuShares || data.memLimitMb) && (
           <div className="flex items-center justify-between text-[10px] text-slate-500 border-t border-white/5 pt-1">
             <span>{t('Limits')}</span>
             <span>
@@ -266,7 +267,7 @@ function SvcSecretsNode(props: NodeProps) {
       <div className="flex items-center gap-2.5">
         <Key size={15} className="text-purple-400" />
         <div>
-          <p className="text-[10px] font-semibold uppercase text-slate-400">{t('Dual-Vault Store')}</p>
+          <p className="text-[10px] font-semibold uppercase text-slate-400">{t('Environment variables')}</p>
           <p className="text-xs text-purple-300">{t('{count} keys ({secretCount} encrypted)', { count: data.count, secretCount: data.secretCount })}</p>
         </div>
       </div>
@@ -288,6 +289,7 @@ const nodeTypes = {
 export function ArchitectureTab({ service }: { service: Service }) {
   const t = useT();
   const colorMode = useThemeMode();
+  const { isCompact } = usePanelLayout();
   const { copied, copy } = useCopy();
   const [selectedNode, setSelectedNode] = useState<{ id: string; type?: string; data: any } | null>(null);
 
@@ -303,18 +305,17 @@ export function ArchitectureTab({ service }: { service: Service }) {
     const attList = attachments.data ?? [];
     const envList = env.data ?? [];
 
-    const SOURCE_X = 20;
     const DOMAIN_X = 260;
     const GATEWAY_X = 500;
     const SERVICE_X = 760;
     const DB_X = 1100;
     const CENTER_Y = 180;
 
-    // 1. Source Origin on Far Left
+    // 1. Source origin: before the service, above the way requests take when there are domains.
     nodes.push({
       id: 'source-origin',
       type: 'svcSource',
-      position: { x: SOURCE_X, y: CENTER_Y - 40 },
+      position: { x: GATEWAY_X - 20, y: domainList.length > 0 ? CENTER_Y - 170 : CENTER_Y - 40 },
       data: {
         repoUrl: service.repoUrl ?? null,
         branch: service.branch || 'main',
@@ -415,11 +416,11 @@ export function ArchitectureTab({ service }: { service: Service }) {
       },
     });
 
-    // 5. Connect Source Origin to Main Service if no domains exist or alongside
+    // 5. The image or repository feeds the service, not the proxy in front of it.
     edges.push({
       id: 'e-source-service',
       source: 'source-origin',
-      target: domainList.length > 0 ? 'gateway' : 'main-service',
+      target: 'main-service',
       style: { stroke: '#94a3b8', strokeWidth: 1.5, strokeDasharray: '3 3' },
     });
 
@@ -487,10 +488,9 @@ export function ArchitectureTab({ service }: { service: Service }) {
     return { nodes, edges };
   }, [domains.data, attachments.data, env.data, service, t]);
 
-  return (
-    <Card>
-      <CardBody className="p-0">
-        <div className="border-b border-white/5 p-4 flex items-center justify-between">
+  const body = (
+    <>
+        {isCompact ? <p className="mb-4 text-dim">{t('How requests reach this service, and what it uses. Click a box for more.')}</p> : <div className="border-b border-white/5 p-4 flex items-center justify-between">
           <div>
             <h3 className="font-semibold text-slate-100 flex items-center gap-2">
               <Network size={16} className="text-[var(--nd-accent)]" />
@@ -506,11 +506,13 @@ export function ArchitectureTab({ service }: { service: Service }) {
               {t('Interactive Canvas')}
             </span>
           </div>
-        </div>
+        </div>}
 
-        <div className="h-[560px] w-full bg-slate-950/60 overflow-hidden relative">
+        <div className={cn('w-full overflow-hidden relative', isCompact ? 'h-[36rem] rounded-xl border border-line' : 'h-[560px] bg-slate-950/60')}>
           <ReactFlowProvider>
+            {/* Fitted again once the domains and databases are in. */}
             <ReactFlow
+              key={nodes.length}
               nodes={nodes}
               edges={edges}
               nodeTypes={nodeTypes}
@@ -576,7 +578,7 @@ export function ArchitectureTab({ service }: { service: Service }) {
             </div>
           </div>
         )}
-      </CardBody>
-    </Card>
+    </>
   );
+  return isCompact ? <div className="mt-5">{body}</div> : <Card><CardBody className="p-0">{body}</CardBody></Card>;
 }

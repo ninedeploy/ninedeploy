@@ -1,11 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Check, Code2, Copy, ExternalLink, FileCode, RefreshCw, Shield, Terminal } from 'lucide-react';
 import { api } from '../../lib/api.js';
 import { copyText } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
+import { usePanelLayout } from '../../lib/layout.js';
 import type { Service } from '@ninedeploy/sdk';
-import { Button, Card, CardBody, ErrorCard, Skeleton } from '../../components/ui.js';
+import { Button, Card, CardBody, cn, ErrorCard, Skeleton, StatusBadge } from '../../components/ui.js';
+
+/** Where a file is shown: a card in classic, one plain frame in compact. */
+function Frame({ children }: { children: ReactNode }) {
+  const { isCompact } = usePanelLayout();
+  return isCompact
+    ? <div className="overflow-hidden rounded-xl border border-line">{children}</div>
+    : <Card><CardBody className="p-0 overflow-hidden">{children}</CardBody></Card>;
+}
 
 export function ManifestTab({
   service,
@@ -17,6 +26,7 @@ export function ManifestTab({
   serverId?: number | null;
 }) {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   // Both naming paths render across the service and database tests; the
   // instrumenter cannot see this chain.
   /* v8 ignore start */
@@ -80,27 +90,24 @@ export function ManifestTab({
     return <ErrorCard title={t('Could not load container metadata')} error={composeQuery.error ?? inspectQuery.error} onRetry={() => { void composeQuery.refetch(); void inspectQuery.refetch(); }} />;
   }
 
-  return (
-    <div className="space-y-6">
-      {/* Overview Status Bar */}
-      <Card>
-        <CardBody className="p-4">
+  const head = (
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
-              <div className="grid h-10 w-10 place-items-center rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+              {!isCompact && <div className="grid h-10 w-10 place-items-center rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
                 <FileCode size={20} />
-              </div>
+              </div>}
               <div>
                 <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-semibold text-slate-100">{containerName}</h3>
-                  {inspectData && (
+                  <h3 className={isCompact ? 'font-display text-xl font-semibold' : 'text-sm font-semibold text-slate-100'}>{containerName}</h3>
+                  {inspectData && isCompact && <StatusBadge status={inspectData.state.status} />}
+                  {inspectData && !isCompact && (
                     <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-400 border border-emerald-500/20">
                       {inspectData.state.status.toUpperCase()}
                     </span>
                   )}
                 </div>
-                <p className="text-xs text-slate-400">
-                  {t('Runtime manifest, Traefik dynamic router tags, and Docker inspect diagnostics.')}
+                <p className={isCompact ? 'text-dim' : 'text-xs text-slate-400'}>
+                  {isCompact ? t('What Docker really runs, read from the container. Nothing here can be changed.') : t('Runtime manifest, Traefik dynamic router tags, and Docker inspect diagnostics.')}
                 </p>
               </div>
             </div>
@@ -134,18 +141,24 @@ export function ManifestTab({
               )}
             </div>
           </div>
-        </CardBody>
-      </Card>
+  );
+  const pick = isCompact ? 'min-h-9 text-sm' : 'text-xs';
+  const quiet = isCompact ? 'text-dim hover:bg-raised hover:text-ink' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]';
+  const on = (classic: string) => (isCompact ? 'bg-raised text-ink' : classic);
+
+  return (
+    <div className={cn('space-y-6', isCompact && 'mt-5')}>
+      {isCompact ? head : <Card><CardBody className="p-4">{head}</CardBody></Card>}
 
       {/* Subtabs Selector */}
-      <div className="flex items-center gap-2 border-b border-white/[0.08] pb-2">
+      <div className={cn('flex items-center gap-2', isCompact ? 'flex-wrap' : 'border-b border-white/[0.08] pb-2')}>
         <button
           type="button"
           onClick={() => setActiveSubTab('compose')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${pick} font-medium transition ${
             activeSubTab === 'compose'
-              ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+              ? on('bg-indigo-500/20 text-indigo-300 border border-indigo-500/30')
+              : quiet
           }`}
         >
           <Code2 size={14} /> {t('Docker Compose Manifest')}
@@ -153,10 +166,10 @@ export function ManifestTab({
         <button
           type="button"
           onClick={() => setActiveSubTab('traefik')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${pick} font-medium transition ${
             activeSubTab === 'traefik'
-              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+              ? on('bg-amber-500/20 text-amber-300 border border-amber-500/30')
+              : quiet
           }`}
         >
           <Shield size={14} /> {t('Traefik Dynamic Tags ({n})', { n: Object.keys(traefikTags).length })}
@@ -164,10 +177,10 @@ export function ManifestTab({
         <button
           type="button"
           onClick={() => setActiveSubTab('inspect')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${pick} font-medium transition ${
             activeSubTab === 'inspect'
-              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+              ? on('bg-emerald-500/20 text-emerald-300 border border-emerald-500/30')
+              : quiet
           }`}
         >
           <Terminal size={14} /> {t('Docker Inspect Raw')}
@@ -176,8 +189,7 @@ export function ManifestTab({
 
       {/* 1. Docker Compose Manifest */}
       {activeSubTab === 'compose' && (
-        <Card>
-          <CardBody className="p-0 overflow-hidden">
+        <Frame>
             <div className="flex items-center justify-between border-b border-white/5 bg-white/[0.02] px-4 py-2.5">
               <span className="text-xs font-mono text-slate-400">docker-compose.runtime.yml</span>
               <Button variant="secondary" size="sm" onClick={handleCopyYaml} className="h-7 text-xs">
@@ -190,8 +202,7 @@ export function ManifestTab({
             <pre className="p-4 text-xs font-mono text-slate-300 overflow-x-auto leading-relaxed bg-black/40">
               {composeData?.yaml || t('# No runtime compose manifest available for container.')}
             </pre>
-          </CardBody>
-        </Card>
+        </Frame>
       )}
 
       {/* 2. Traefik Dynamic Tags */}
@@ -227,8 +238,7 @@ export function ManifestTab({
 
       {/* 3. Docker Inspect Raw */}
       {activeSubTab === 'inspect' && (
-        <Card>
-          <CardBody className="p-0 overflow-hidden">
+        <Frame>
             <div className="flex items-center justify-between border-b border-white/5 bg-white/[0.02] px-4 py-2.5">
               <span className="text-xs font-mono text-slate-400">docker-inspect.json</span>
               <Button variant="secondary" size="sm" onClick={handleCopyJson} className="h-7 text-xs">
@@ -241,8 +251,7 @@ export function ManifestTab({
               {inspectData?.raw ? JSON.stringify(inspectData.raw, null, 2) : t('// No inspect data returned.')}
               {/* v8 ignore stop */}
             </pre>
-          </CardBody>
-        </Card>
+        </Frame>
       )}
     </div>
   );
