@@ -2,8 +2,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Cpu, GitPullRequest, Layers, Server, Settings, Tag } from 'lucide-react';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { usePanelLayout } from '../../lib/layout.js';
-import { SettingsFold, useFeaturesOn, type FoldKey } from './SettingsFold.js';
+import { FEATURE_NAME, useFeaturesOn, type Feature } from './SettingsFold.js';
 import { CardGroup, FormPart } from './SettingsParts.js';
+import { useWatchedQuery } from '../../lib/watchQuery.js';
 import { dockerBuildTarget, formatDockerLabels, parseDockerLabels } from '@ninedeploy/schemas';
 import type { Service, ServiceDetail } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
@@ -38,13 +39,13 @@ import { SwarmRecoveryCard } from './SwarmRecoveryCard.js';
 import { FanoutRecoveryCard } from './FanoutRecoveryCard.js';
 
 /** Compact: what comes before the groups, and the groups. Every card is in one of them (compactServiceSettings.test.tsx). */
-const FIRST = new Set(['capability-limits', 'pending', 'primary-recovery', 'swarm-recovery', 'fanout-recovery', 'settings']);
-const GROUPS: Array<{ title: string; keys: string[] }> = [
-  { title: msg('When it deploys'), keys: ['github', 'git-poll', 'deploy-hook', 'registry-hook', 'commit-status', 'previews', 'canary'] },
-  { title: msg('Size and scaling'), keys: ['limits', 'sizing', 'scaling', 'autoscale', 'sleep', 'restart-limit'] },
-  { title: msg('Where it runs'), keys: ['target', 'move', 'build-placement', 'orchestrator', 'inline-dockerfile', 'container-options'] },
-  { title: msg('Who can reach it'), keys: ['forward-auth', 'maintenance', 'status-badge'] },
-  { title: msg('Where it belongs'), keys: ['tags'] },
+const FIRST = ['primary-recovery', 'swarm-recovery', 'fanout-recovery', 'settings', 'pending'];
+const GROUPS: Array<{ title: string; keys: string[]; features: Feature[]; about?: string }> = [
+  { title: msg('When it deploys'), keys: ['github', 'git-poll', 'deploy-hook', 'registry-hook', 'commit-status', 'previews', 'canary'], features: ['deployHook', 'registryHook', 'gitPoll', 'previews', 'canary', 'commitStatus'], about: msg('Git, hooks, pull request previews and canary releases') },
+  { title: msg('Size and scaling'), keys: ['limits', 'sizing', 'scaling', 'autoscale', 'sleep', 'restart-limit'], features: ['autoscale', 'sleep', 'restartLimit'] },
+  { title: msg('Where it runs'), keys: ['target', 'move', 'build-placement', 'orchestrator', 'inline-dockerfile', 'container-options'], features: ['orchestrator', 'buildPlacement', 'inlineDockerfile', 'containerOptions'] },
+  { title: msg('Who can reach it'), keys: ['forward-auth', 'maintenance', 'status-badge'], features: ['signIn', 'maintenance', 'statusBadge'], about: msg('Panel sign-in, maintenance page and status badge') },
+  { title: msg('Where it belongs'), keys: ['tags'], features: [], about: msg('Workspaces, projects and labels') },
 ];
 
 /** Service fields, build configuration, lifecycle hooks, PR previews, and resource limits. */
@@ -52,18 +53,18 @@ export function SettingsTab({ serviceId, svc }: { serviceId: number; svc: Servic
   const t = useT();
   const { isCompact } = usePanelLayout();
   const on = useFeaturesOn(svc);
-  // One ordered list for both layouts. A `fold` key marks a card the compact
-  // layout folds under "More settings" while its feature is off.
-  const cards: Array<{ key: string; fold?: FoldKey; node: ReactNode }> = [
+  const servers = useWatchedQuery<{ id: number; name: string }[]>(['servers']).data;
+  // One ordered list for both layouts; compact puts it into the groups above.
+  const cards: Array<{ key: string; node: ReactNode }> = [
     // G5.2: staged edits, reviewed and applied together.
     { key: 'pending', node: <PendingChangesTray serviceId={serviceId} /> },
     { key: 'settings', node: <SettingsCard serviceId={serviceId} /> },
     { key: 'github', node: <GithubCard svc={svc} /> },
     // X2: deploys by asking the Git server for the branch head, where no webhook can reach the panel.
-    { key: 'git-poll', fold: 'gitPoll', node: <GitPollCard svc={svc} /> },
+    { key: 'git-poll', node: <GitPollCard svc={svc} /> },
     { key: 'tags', node: <TagsCard serviceId={serviceId} svc={svc} /> },
     { key: 'previews', node: <PreviewEnvironmentsCard svc={svc} /> },
-    { key: 'target', fold: 'target', node: <TargetNodeCard svc={svc} /> },
+    { key: 'target', node: <TargetNodeCard svc={svc} /> },
     // G3.1: the same move, with the data volume.
     { key: 'move', node: <MoveWithDataCard svc={svc} /> },
     ...(svc.type === 'docker' ? [
@@ -72,54 +73,87 @@ export function SettingsTab({ serviceId, svc }: { serviceId: number; svc: Servic
       { key: 'fanout-recovery', node: <FanoutRecoveryCard serviceId={serviceId} /> },
     ] : []),
     // Multi-node: Build → placement and image transfers; Runtime → Swarm. Both hide on an older panel.
-    { key: 'build-placement', fold: 'buildPlacement', node: <BuildPlacementCard svc={svc} /> },
-    { key: 'orchestrator', fold: 'orchestrator', node: <OrchestratorCard svc={svc} /> },
+    { key: 'build-placement', node: <BuildPlacementCard svc={svc} /> },
+    { key: 'orchestrator', node: <OrchestratorCard svc={svc} /> },
     { key: 'limits', node: <LimitsCard svc={svc} /> },
     // G5.6: suggestions from the metric history, under the limits they are about.
     { key: 'sizing', node: <SizingCard serviceId={serviceId} /> },
     // G1.1: a Dockerfile pasted here instead of kept in the repository.
-    { key: 'inline-dockerfile', fold: 'inlineDockerfile', node: <InlineDockerfileCard svc={svc} /> },
-    { key: 'container-options', fold: 'containerOptions', node: <ContainerOptionsCard svc={svc} /> },
+    { key: 'inline-dockerfile', node: <InlineDockerfileCard svc={svc} /> },
+    { key: 'container-options', node: <ContainerOptionsCard svc={svc} /> },
     // 0.16.9: docker services on a panel that reports the field.
-    { key: 'canary', fold: 'canary', node: <CanaryCard svc={svc} /> },
-    { key: 'status-badge', fold: 'statusBadge', node: <StatusBadgeCard serviceId={serviceId} serviceName={svc.name} /> },
+    { key: 'canary', node: <CanaryCard svc={svc} /> },
+    { key: 'status-badge', node: <StatusBadgeCard serviceId={serviceId} serviceName={svc.name} /> },
     { key: 'deploy-hook', node: <DeployHookCard serviceId={serviceId} /> },
     // G1.7: redeploy when the registry says the image tag was pushed.
-    { key: 'registry-hook', fold: 'registryHook', node: <RegistryHookCard svc={svc} /> },
-    { key: 'commit-status', fold: 'commitStatus', node: <CommitStatusCard svc={svc} /> },
+    { key: 'registry-hook', node: <RegistryHookCard svc={svc} /> },
+    { key: 'commit-status', node: <CommitStatusCard svc={svc} /> },
     { key: 'scaling', node: <ScalingCard svc={svc} /> },
     // 0.16.10: next to Scaling, whose replicas it manages while on.
     { key: 'autoscale', node: <AutoscaleCard svc={svc} /> },
     // 0.16.11 scale to zero: docker services on a panel that reports the field.
     { key: 'sleep', node: <SleepCard svc={svc} /> },
     // G1.3: stop a crash-looping service (opt-in).
-    { key: 'restart-limit', fold: 'restartLimit', node: <RestartLimitCard svc={svc} /> },
+    { key: 'restart-limit', node: <RestartLimitCard svc={svc} /> },
     // G2.2: maintenance page and custom error pages.
-    { key: 'maintenance', fold: 'maintenance', node: <MaintenanceCard svc={svc} /> },
+    { key: 'maintenance', node: <MaintenanceCard svc={svc} /> },
     // G2.3: panel sign-in in front of the service's domains.
     { key: 'forward-auth', node: <ForwardAuthCard svc={svc} /> },
     // C1: what this service cannot fully use where it runs, and why.
     { key: 'capability-limits', node: <CapabilityLimitsCard serviceId={serviceId} /> },
     // G2.1: a compose stack picks each domain's service in Network → Domains.
   ];
-  const folded = (c: (typeof cards)[number]) => isCompact && c.fold !== undefined && !on.has(c.fold);
+  const pick = (keys: string[]) => keys.flatMap((key) => cards.filter((c) => c.key === key)).map((c) => <Fragment key={c.key}>{c.node}</Fragment>);
+  const summaryOf = (group: (typeof GROUPS)[number]): string => {
+    if (group.about) return t(group.about);
+    if (group.keys.includes('target')) {
+      if (on.has('orchestrator') || svc.serverId == null) return on.has('orchestrator') ? t('On the Swarm') : t('On the panel\'s own server');
+      return t('On {server}', { server: servers?.find((s) => s.id === svc.serverId)?.name ?? t('node #{id}', { id: svc.serverId }) });
+    }
+    return sizeInWords(svc, t);
+  };
   return (
     <div className="mt-5 space-y-5">
-      {(isCompact ? cards.filter((c) => FIRST.has(c.key)) : cards).map((c) => <Fragment key={c.key}>{c.node}</Fragment>)}
-      {isCompact && (
+      {isCompact ? (
         <>
-          {GROUPS.map((g) => (
-            <CardGroup key={g.title} title={t(g.title)}>
-              {cards.filter((c) => g.keys.includes(c.key) && !folded(c)).map((c) => <Fragment key={c.key}>{c.node}</Fragment>)}
-            </CardGroup>
-          ))}
-          <SettingsFold>
-            {cards.filter(folded).map((c) => <Fragment key={c.key}>{c.node}</Fragment>)}
-          </SettingsFold>
+          {pick(FIRST)}
+          <div className="!mt-8 border-t border-line">
+            {GROUPS.map((g) => (
+              <CardGroup key={g.title} title={t(g.title)} summary={summaryOf(g)} on={g.features.filter((x) => on.has(x)).map((x) => t(FEATURE_NAME[x]))}>
+                {pick(g.keys)}
+              </CardGroup>
+            ))}
+          </div>
+          {pick(['capability-limits'])}
         </>
-      )}
+      ) : cards.map((c) => <Fragment key={c.key}>{c.node}</Fragment>)}
     </div>
   );
+}
+
+/** The checks of the form's list, short enough for a closed part's line. */
+const HEALTH_WORDS: Record<string, string> = {
+  http: msg('Default check'),
+  'http-strict': msg('HTTP readiness'),
+  tcp: msg('TCP readiness'),
+  running: msg('Container running'),
+  command: msg('Command inside the container'),
+};
+
+/** "2 containers, 0.5 cores, 512 MiB at most each": what the size group holds. */
+function sizeInWords(svc: ServiceDetail, t: ReturnType<typeof useT>): string {
+  const auto = svc.autoscale;
+  const count = svc.replicas ?? 1;
+  const parts: string[] = [];
+  if (svc.type === 'docker') {
+    parts.push(auto ? t('{min} to {max} containers', { min: auto.minReplicas, max: auto.maxReplicas }) : count === 1 ? t('1 container') : t('{n} containers', { n: count }));
+  }
+  if (svc.type === 'compose') return t('Limits are in the stack\'s own file');
+  const limits = [
+    svc.cpuLimitMilli ? t('at most {n} CPU cores', { n: svc.cpuLimitMilli / 1000 }) : null,
+    svc.memLimitMb ? t('at most {n} MiB of memory', { n: svc.memLimitMb }) : null,
+  ].filter((x) => x !== null);
+  return [...parts, ...(limits.length > 0 ? limits : [t('no CPU or memory limit')])].join(', ');
 }
 
 /**
@@ -204,6 +238,7 @@ export function TagsCard({ serviceId }: { serviceId: number; svc: Service }) {
 function SettingsCard({ serviceId }: { serviceId: number }) {
   const t = useT();
   const { isCompact } = usePanelLayout();
+  const [otherSource, setOtherSource] = useState(false);
   const qc = useQueryClient();
   const { toast } = useToast();
   const { user } = useAuth();
@@ -378,6 +413,49 @@ function SettingsCard({ serviceId }: { serviceId: number }) {
             </Field>
           );
 
+  const timeoutField = svc.healthTimeoutSeconds !== undefined && (
+            <Field label={t('Healthcheck timeout (seconds)')} hint={t('How long a deploy waits for the new container to answer, 10–3600. Blank = 300.')}>
+              <Input value={form.healthTimeout} onChange={set('healthTimeout')} inputMode="numeric" placeholder="300" className="h-9 font-mono text-xs" />
+            </Field>
+          );
+  const checkField = svc.type === 'docker' && svc.healthCheck !== undefined && (
+            <Field
+              label={t('Healthcheck')}
+              hint={onSwarm
+                ? t('On Swarm: Container running waits for every task to run, with no port probe; a command runs as each task’s healthcheck. HTTP and TCP readiness are not available.')
+                : t('Container running: the deploy only waits for the container to stay up 10 s, for services with no HTTP or TCP port (UDP game servers, VoIP, workers).')}
+            >
+              <Select value={form.healthCheck} onChange={set('healthCheck')} className="h-9" aria-label={t('Healthcheck')}>
+                <option value="http">{t('Default healthcheck (legacy behaviour)')}</option>
+                {/* R2: the server refuses HTTP/TCP readiness for Swarm; a stored value stays visible. */}
+                {(!onSwarm || form.healthCheck === 'http-strict') && <option value="http-strict">{t('HTTP readiness (2xx / 3xx response)')}</option>}
+                {(!onSwarm || form.healthCheck === 'tcp') && <option value="tcp">{t('TCP readiness (port accepts connections)')}</option>}
+                <option value="running">{t('Container running (no port probe)')}</option>
+                {/* 0.16.3, nodes and Swarm 0.16.4; shown once the panel reports the field. */}
+                {svc.healthCommand !== undefined && (
+                  <option value="command">{t('Command inside the container')}</option>
+                )}
+              </Select>
+            </Field>
+          );
+  const commandField = svc.type === 'docker' && form.healthCheck === 'command' && (
+            <Field
+              label={t('Healthcheck command')}
+              hint={
+                svc.serverId != null
+                  ? t("Runs as the container's Docker healthcheck (sh -c, every 5 s); the deploy waits until it reports healthy. Needs node agent 0.16.4+ and a shell in the image.")
+                  : t('Run with sh -c inside the container until it exits 0, e.g. pg_isready -U app or curl -fsS localhost:3000/up. The image needs a shell.')
+              }
+            >
+              <Input value={form.healthCommand} onChange={set('healthCommand')} placeholder="curl -fsS localhost:3000/up" className="h-9 font-mono text-xs" maxLength={1000} />
+            </Field>
+          );
+  const volumeField = <Field label={t('Volume mount')}><Input value={form.volumeMount} onChange={set('volumeMount')} placeholder="/app/data" className="h-9 font-mono text-xs" /></Field>;
+  // Compact asks only about the source in use; the other one is a click away.
+  const showRepo = !isCompact || !!svc.repoUrl || otherSource;
+  const showImage = !isCompact || !!svc.image || otherSource;
+  const commandMissing = form.healthCheck === 'command' && !form.healthCommand.trim();
+
   return (
     <Card>
       <CardBody>
@@ -393,8 +471,8 @@ function SettingsCard({ serviceId }: { serviceId: number }) {
         >
           <FormPart compact={isCompact} title={t('Source')}>
           <Field label={t('Name')}><Input value={form.name} onChange={set('name')} className="h-9" /></Field>
-          <Field label={t('Branch')}><Input value={form.branch} onChange={set('branch')} className="h-9" /></Field>
-          <Field label={t('Repo URL')}><Input value={form.repoUrl} onChange={set('repoUrl')} placeholder="https://github.com/…" className="h-9 font-mono text-xs" /></Field>
+          {showRepo && <Field label={t('Branch')}><Input value={form.branch} onChange={set('branch')} className="h-9" /></Field>}
+          {showRepo && <Field label={t('Repo URL')}><Input value={form.repoUrl} onChange={set('repoUrl')} placeholder="https://github.com/…" className="h-9 font-mono text-xs" /></Field>}
           {/* 0.16.3: shown once the panel reports the field, for repository services. */}
           {svc.gitLfs !== undefined && !!(svc.repoUrl || form.repoUrl) && (
             <div className="flex items-center justify-between gap-3 rounded-lg bg-white/[0.02] px-3 py-2 ring-1 ring-inset ring-white/5 md:col-span-2">
@@ -407,19 +485,23 @@ function SettingsCard({ serviceId }: { serviceId: number }) {
               <Switch checked={form.gitLfs} onChange={(v) => setForm({ ...form, gitLfs: v })} label="Git LFS" />
             </div>
           )}
-          <Field label={t('Git credential (private repos)')} hint={t('Used for cloning, analysis and webhook deploys')}>
+          {(showRepo || showImage) && <Field
+            label={showRepo ? t('Git credential (private repos)') : t('Registry credential (private images)')}
+            hint={showRepo ? t('Used for cloning, analysis and webhook deploys') : t('Used to pull the image. Add one under Sources.')}
+          >
             {isAdmin ? (
               <Select value={form.sourceId} onChange={set('sourceId')} className="h-9">
                 <option value="">{t('Public / none')}</option>
-                {sources.data?.map((s) => (
+                {/* An image is pulled with a registry's credential only; what is set now stays in the list. */}
+                {sources.data?.filter((s) => showRepo || s.type === 'registry' || String(s.id) === form.sourceId).map((s) => (
                   <option key={s.id} value={String(s.id)}>{s.name} ({s.type})</option>
                 ))}
               </Select>
             ) : (
               <Input value={svc.sourceName ?? t('public / none')} disabled className="h-9" title={t('Credentials are managed by admins under System → Sources')} />
             )}
-          </Field>
-          {lanes.data && (
+          </Field>}
+          {lanes.data && (!isCompact || lanes.data.length > 0) && (
             <Field label={t('Deployment lane')} hint={t('Saved immediately · manage lanes from Services → Lanes')}>
               <Select
                 value={svc.environmentId != null ? String(svc.environmentId) : ''}
@@ -444,7 +526,12 @@ function SettingsCard({ serviceId }: { serviceId: number }) {
               </Select>
             </Field>
           )}
-          <Field label={t('Image (image deploys)')}><Input value={form.image} onChange={set('image')} placeholder="nginx:latest" className="h-9 font-mono text-xs" /></Field>
+          {showImage && <Field label={isCompact ? t('Image') : t('Image (image deploys)')}><Input value={form.image} onChange={set('image')} placeholder="nginx:latest" className="h-9 font-mono text-xs" /></Field>}
+          {!(showRepo && showImage) && !svc.composeContent && (
+            <button type="button" onClick={() => setOtherSource(true)} className="col-span-full justify-self-start text-sm text-dim hover:text-ink hover:underline">
+              {svc.image ? t('Build from a repository instead') : svc.repoUrl ? t('Run a ready-made image instead') : t('Deploy from a repository or an image')}
+            </button>
+          )}
           {svc.image && svc.type === 'docker' && (
             <div className="col-span-full flex items-center justify-between gap-3 rounded-lg border border-white/[0.05] bg-white/[0.02] px-3 py-2.5">
               <div>
@@ -467,51 +554,25 @@ function SettingsCard({ serviceId }: { serviceId: number }) {
           <FormPart compact={isCompact} title={t('Port and health')}>
           <Field label={t('Container port (Traefik target)')}><Input value={form.port} onChange={set('port')} inputMode="numeric" autoComplete="off" placeholder="3000" className="h-9 font-mono text-xs" /></Field>
           <Field label={t('Health path')}><Input value={form.healthPath} onChange={set('healthPath')} placeholder="/" className="h-9 font-mono text-xs" /></Field>
-          {svc.healthTimeoutSeconds !== undefined && (
-            <Field label={t('Healthcheck timeout (seconds)')} hint={t('How long a deploy waits for the new container to answer, 10–3600. Blank = 300.')}>
-              <Input value={form.healthTimeout} onChange={set('healthTimeout')} inputMode="numeric" placeholder="300" className="h-9 font-mono text-xs" />
-            </Field>
-          )}
-          {svc.type === 'docker' && svc.healthCheck !== undefined && (
-            <Field
-              label={t('Healthcheck')}
-              hint={onSwarm
-                ? t('On Swarm: Container running waits for every task to run, with no port probe; a command runs as each task’s healthcheck. HTTP and TCP readiness are not available.')
-                : t('Container running: the deploy only waits for the container to stay up 10 s, for services with no HTTP or TCP port (UDP game servers, VoIP, workers).')}
-            >
-              <Select value={form.healthCheck} onChange={set('healthCheck')} className="h-9" aria-label={t('Healthcheck')}>
-                <option value="http">{t('Default healthcheck (legacy behaviour)')}</option>
-                {/* R2: the server refuses HTTP/TCP readiness for Swarm; a stored value stays visible. */}
-                {(!onSwarm || form.healthCheck === 'http-strict') && <option value="http-strict">{t('HTTP readiness (2xx / 3xx response)')}</option>}
-                {(!onSwarm || form.healthCheck === 'tcp') && <option value="tcp">{t('TCP readiness (port accepts connections)')}</option>}
-                <option value="running">{t('Container running (no port probe)')}</option>
-                {/* 0.16.3, nodes and Swarm 0.16.4; shown once the panel reports the field. */}
-                {svc.healthCommand !== undefined && (
-                  <option value="command">{t('Command inside the container')}</option>
-                )}
-              </Select>
-            </Field>
-          )}
+          {!isCompact && <>{timeoutField}{checkField}</>}
           {svc.type === 'docker' && svc.orchestrator !== 'swarm' && svc.healthCheck !== undefined && svc.serverId != null && form.healthCheck === 'http' && (
             <p className="col-span-full text-xs text-amber-300" role="status">
               {t('On a node, the default check verifies container and Docker health only; it does not test HTTP. Select HTTP readiness to wait for the application response.')}
             </p>
           )}
-          {!isCompact && labelsField}
-          {svc.type === 'docker' && form.healthCheck === 'command' && (
-            <Field
-              label={t('Healthcheck command')}
-              hint={
-                svc.serverId != null
-                  ? t("Runs as the container's Docker healthcheck (sh -c, every 5 s); the deploy waits until it reports healthy. Needs node agent 0.16.4+ and a shell in the image.")
-                  : t('Run with sh -c inside the container until it exits 0, e.g. pg_isready -U app or curl -fsS localhost:3000/up. The image needs a shell.')
-              }
-            >
-              <Input value={form.healthCommand} onChange={set('healthCommand')} placeholder="curl -fsS localhost:3000/up" className="h-9 font-mono text-xs" maxLength={1000} />
-            </Field>
-          )}
-          <Field label={t('Volume mount')}><Input value={form.volumeMount} onChange={set('volumeMount')} placeholder="/app/data" className="h-9 font-mono text-xs" /></Field>
+          {!isCompact && <>{labelsField}{commandField}{volumeField}</>}
           </FormPart>
+
+          {isCompact && (timeoutField || checkField) && (
+            <FormPart
+              compact
+              title={t('Health check')}
+              summary={[HEALTH_WORDS[form.healthCheck] ? t(HEALTH_WORDS[form.healthCheck]!) : '', t('waits up to {n} seconds', { n: form.healthTimeout.trim() || 300 })].filter(Boolean).join(', ')}
+              blocked={commandMissing}
+            >
+              {checkField}{timeoutField}{commandField}
+            </FormPart>
+          )}
 
           <FormPart
             compact={isCompact}
@@ -626,8 +687,8 @@ function SettingsCard({ serviceId }: { serviceId: number }) {
               </Field>
             </FormPart>
           )}
-          <FormPart compact={isCompact} title={t('Restarts and labels')} summary={form.restartPolicy} blocked={labelProblems.length > 0}>
-          {isCompact && labelsField}
+          <FormPart compact={isCompact} title={t('Storage, restarts and labels')} summary={[form.volumeMount, form.restartPolicy].filter((v) => v.trim()).join(', ')} blocked={labelProblems.length > 0}>
+          {isCompact && <>{volumeField}{labelsField}</>}
           <Field label={t('Restart policy')}>
             <Select value={form.restartPolicy} onChange={set('restartPolicy')} className="h-9">
               <option value="unless-stopped">unless-stopped</option>
@@ -643,7 +704,7 @@ function SettingsCard({ serviceId }: { serviceId: number }) {
           </FormPart>
 
           <div className="col-span-full">
-            <Button type="submit" size="sm" disabled={save.isPending || badBuildArgs || buildTargetInvalid || labelProblems.length > 0 || (form.healthCheck === 'command' && !form.healthCommand.trim())}>
+            <Button type="submit" size="sm" disabled={save.isPending || badBuildArgs || buildTargetInvalid || labelProblems.length > 0 || commandMissing}>
               {save.isPending ? t('Saving…') : t('Save settings')}
             </Button>
             <span className="ml-3 text-xs text-slate-500">{t('Build + runtime changes apply on the next deploy.')}</span>

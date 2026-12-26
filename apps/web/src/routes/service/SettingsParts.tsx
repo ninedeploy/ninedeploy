@@ -1,6 +1,7 @@
 import { ChevronDown } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 import { cn } from '../../components/ui.js';
+import { useT } from '../../lib/i18n.js';
 
 const GRID = 'grid grid-cols-1 gap-4 md:grid-cols-2';
 
@@ -47,13 +48,36 @@ export function FormPart({ compact, title, summary, blocked = false, children }:
   );
 }
 
-/** Cards about one thing, under its name. Gone when none of them has anything to show. */
-export function CardGroup({ title, children }: { title: string; children: ReactNode }) {
+/**
+ * Cards about one thing behind one line: what is set in there, and the features
+ * that are on. The cards stay mounted while closed (SettingsFold.tsx says why).
+ * Gone when none of them has anything to show.
+ */
+export function CardGroup({ title, summary, on, children }: { title: string; summary: string; on: string[]; children: ReactNode }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
   const id = useId();
   return (
-    <section aria-labelledby={id} className="has-[>div:empty]:hidden">
-      <h2 id={id} className="mb-3 mt-8 font-display text-xl font-semibold text-ink">{title}</h2>
-      <div className="space-y-5">{children}</div>
+    <section className="border-b border-line has-[>div:empty]:hidden">
+      <h2>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen(!open)}
+          className="flex w-full items-center gap-4 px-2 py-4 text-left transition-colors hover:bg-surface"
+        >
+          <span className="min-w-0 flex-1 md:grid md:grid-cols-[13rem_minmax(0,1fr)] md:items-baseline md:gap-4">
+            <span className="block text-lg font-semibold leading-snug text-ink">{title}</span>
+            <span className="block text-sm font-normal text-dim">
+              {summary}
+              {on.length > 0 && <span className="block font-medium text-accent-ink">{t('On: {features}', { features: on.join(', ') })}</span>}
+            </span>
+          </span>
+          <ChevronDown size={18} className={cn('shrink-0 text-dim transition-transform', open && 'rotate-180')} />
+        </button>
+      </h2>
+      <div id={id} hidden={!open} className="space-y-5 pb-6 pt-1">{children}</div>
     </section>
   );
 }

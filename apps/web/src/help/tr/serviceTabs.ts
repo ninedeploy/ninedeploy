@@ -419,7 +419,7 @@ export const SERVICE_TAB_TOPICS_TR: Record<string, HelpTopic> = {
   'service.settings': {
     title: 'Servis · Ayarlar',
     summary:
-      'Servisin kendi ayarları: adı, kaynağı, etiketleri, derleme paketi ve komutları, portu ve sağlık kontrolü, yeniden başlatma politikası, CPU/bellek sınırları, ölçekleme ve daha fazlası. Kompakt düzen bunları gruplar, formun az değişen bölümlerini içinde ne ayarlı olduğunu yazan bir satırla kapalı tutar ve az kullanılan kartları Diğer ayarlar altında toplar.',
+      'Servisin kendi ayarları: adı, kaynağı, etiketleri, derleme paketi ve komutları, portu ve sağlık kontrolü, yeniden başlatma politikası, CPU/bellek sınırları, ölçekleme ve daha fazlası. Kompakt düzen önce kaynağı, portu ve sağlık yolunu gösterir. Kalan her şey kapalı gruplarda durur; her grubun satırı içinde ne ayarlı olduğunu ve hangi özelliklerin açık olduğunu söyler.',
     sections: [
       {
         heading: 'Başlıca seçenekler',

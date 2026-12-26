@@ -51,8 +51,8 @@ Read from a real panel for the operator in the default Simple view.
 | | Classic | Compact |
 | --- | --- | --- |
 | Service tabs up front | 14 | 6: Overview, Deploys, Environment, Domains, Logs, Settings |
-| Service tabs under **More** | none | 8: Volumes & Storage, Terminal & Exec, File Browser, Manifest & Traefik, CI, Framework, Architecture, Danger Zone |
-| Service settings cards folded under **More settings** while their feature is off | none | 9: target node, build placement, registry push, Swarm orchestrator, container options, canary releases, status badge, restart-loop limit, maintenance mode |
+| Service tabs under **More** | none | 8: Volumes & Storage, Terminal & Exec, File Browser, Manifest & Traefik, CI, Framework (only with a repository), Architecture, Danger Zone |
+| Service settings cards in closed groups | none | all but the form and what needs attention, in 5 groups. A closed group says what is set in it and names every feature that is on |
 | Sidebar links | 22 in 5 groups | 22 in 5 groups; **Hub** is **New** |
 | Tab stops across the service tabs | 14 | 6 |
 
@@ -63,7 +63,7 @@ A deep link to any of the 14 tabs lands on a selected, visible tab in both layou
 - **Keyboard.** Tab reaches the rail's group icons in 4 stops in both layouts (New resource, Deploy, Organize, Data) and the first link of an opened group 5 stops later; every stop is named. Enter opens a group and selects a tab, and selecting a tab leaves the focus on it. From the top of a service page it takes 35 Tab stops to reach the first service tab in classic and 34 in compact; crossing the service tabs then takes 14 and 6. In compact **More** opens from the keyboard and Tab carries on into the tabs it was hiding.
 - **Focus in dialogs.** The rollback confirmation, the restore confirmation and **Invite Member** took the focus, kept Tab inside and handed it back. The deploy wizard and the new-database wizard did neither: they were the two dialogs still on a hand-rolled focus effect. They now use the shared hook (see the fixes below).
 - **Names.** Four controls on the task pages had no name a screen reader could use: the environment card's add button (an icon), the value field of an existing variable (a placeholder that is empty for a plain variable), the PR-preview switch (its heading sits outside its `<label>`), and the deploy wizard's close button. Compact added none of its own; every page and dialog is clean in both layouts.
-- **Turkish.** The compact names are translated and read correctly: `Loglar`, `Alan adları`, `Diğer`, `Diğer ayarlar`, `Yeni`.
+- **Turkish.** The compact names are translated and read correctly: `Loglar`, `Alan adları`, `Diğer`, `Yeni`.
 
 ## Phone width
 

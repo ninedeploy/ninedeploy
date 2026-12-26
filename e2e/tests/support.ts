@@ -301,3 +301,11 @@ export async function unnamedControls(page: Page): Promise<Array<Omit<Control, '
     .filter((control) => control.rendered && !control.name)
     .map(({ name: _name, rendered: _rendered, ...rest }) => rest)`) as Promise<Array<Omit<Control, 'name'>>>;
 }
+
+/** Compact keeps the cards of a service's Settings in closed groups; Classic has no groups. */
+export async function openSettingsGroup(page: Page, name: string): Promise<void> {
+  const group = page.getByRole('main').getByRole('button', { name: new RegExp(`^${name}`) });
+  // Classic shows the cards themselves: whichever comes first says which layout this is.
+  await expect(group.or(page.getByRole('main').getByRole('switch', { name: 'Deploy hook' })).filter({ visible: true }).first()).toBeVisible();
+  if (await group.count() === 1 && await group.getAttribute('aria-expanded') === 'false') await group.click();
+}

@@ -230,7 +230,7 @@ test('N10 Turkish: the tabs, More and the sidebar read in Turkish, with the comp
     await more.click();
     await expect(tabs).toHaveText(['Genel bakış', 'Dağıtımlar', 'Ortam', 'Alan adları', 'Loglar', 'Ayarlar', 'Birimler ve depolama', 'Terminal ve Exec', 'Dosya tarayıcı', 'Manifest ve Traefik', 'CI', 'Mimari', 'Tehlikeli bölge']);
     await page.goto(`/services/${service.id}?tab=settings`);
-    await expect(main.getByRole('button', { name: /Diğer ayarlar/ })).toHaveAttribute('aria-expanded', 'false');
+    await expect(main.getByRole('button', { name: /^Ne zaman dağıtılır/ })).toHaveAttribute('aria-expanded', 'false');
   } else {
     await expect(tabs).toHaveText(['Genel bakış', 'Terminal ve Exec', 'Mimari', 'Manifest ve Traefik', 'Dağıtımlar', 'CI', 'Ortam', 'Ağ ve alan adları', 'Birimler ve depolama', 'Dosya tarayıcı', 'Framework', 'Ayarlar', 'Etkinlik logları', 'Tehlikeli bölge']);
     await expect(main.getByRole('button', { name: 'Diğer', exact: true })).toHaveCount(0);

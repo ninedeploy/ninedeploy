@@ -14,8 +14,8 @@ function on(svc: Partial<ServiceDetail>, cache: Array<[unknown[], unknown]> = []
   return { ...renderHook(() => useFeaturesOn({ ...base, ...svc } as ServiceDetail), { wrapper }), qc };
 }
 
-describe('A3 settings fold: which features count as on', () => {
-  it('folds everything for a plain service', () => {
+describe('Settings groups: which features count as on', () => {
+  it('has nothing on for a plain service', () => {
     expect([...on({}).result.current]).toEqual([]);
   });
 
@@ -45,8 +45,18 @@ describe('A3 settings fold: which features count as on', () => {
       [['git-poll', 7], { poll: { intervalSeconds: 300 } }],
       [['inline-dockerfile', 7], { content: 'FROM nginx' }],
       [['registry-hook', 7], { enabled: true }],
+      [['deploy-hook', 7], { enabled: true }],
+      [['badge', 7], { enabled: true }],
+      [['commit-status', 7], { enabled: false }],
     ]);
-    expect([...r.result.current].sort()).toEqual(['gitPoll', 'inlineDockerfile', 'maintenance', 'registryHook', 'restartLimit']);
+    expect([...r.result.current].sort()).toEqual(['deployHook', 'gitPoll', 'inlineDockerfile', 'maintenance', 'registryHook', 'restartLimit', 'statusBadge']);
+  });
+
+  it('says panel sign-in is on when one of the domains asks for it', async () => {
+    const r = on({ sleepAfterMinutes: 30, previewDeploymentsEnabled: true } as never, [[['domains', 7], [{ id: 1 }, { id: 2 }]], [['forward-auth', 1], { forwardAuth: null }]]);
+    expect([...r.result.current].sort()).toEqual(['previews', 'sleep']);
+    r.qc.setQueryData(['forward-auth', 2], { forwardAuth: { minRole: 'viewer' } });
+    await waitFor(() => expect(r.result.current.has('signIn')).toBe(true));
   });
 
   it('counts custom error pages as maintenance being on, and follows the cache as it changes', async () => {

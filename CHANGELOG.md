@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Highlights**
 
 - Clicks on the dashboard answer at once on a computer without a graphics card too, and the names in the 3D picture no longer cover each other.
-- The Logs tab of a service says in words what happened to it and how long ago.
+- A service's settings fit on one screen: five groups that say what is set in them and open on a click.
 - The file browser says when an image has no shell, in place of an internal error.
 
 **Action needed:** No.
@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The activity of a service in the Compact layout says what happened in words, with how long ago. It listed codes like `deploy.success` before.
+- A service's **Settings** in the Compact layout fit on one screen: the form asks only about the source in use, and the rest stands in five closed groups that say what is set and which features are on.
 - The Compact layout leaves the **Framework** tab out for a service that runs a ready-made image: there is no repository to read.
 
 ### Fixed

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, perLayout, test } from './fixtures';
-import { apiGet, watch } from './support';
+import { apiGet, openSettingsGroup, watch } from './support';
 
 type Deploy = { id: number; status: string };
 
@@ -49,6 +49,7 @@ test('approval: a deploy-hook deploy into a lane that requires approval waits, a
 
   // Settings → Deploy hook on; calling the URL queues a deploy that waits.
   await page.goto(`/services/${id}?tab=settings`);
+  await openSettingsGroup(page, 'When it deploys');
   await page.getByRole('switch', { name: 'Deploy hook' }).click();
   await expect(page.getByRole('button', { name: 'Copy curl command' })).toBeVisible();
   const hook = await apiGet<{ enabled: boolean; url: string | null }>(page, `/v1/services/${id}/deploy-hook`);

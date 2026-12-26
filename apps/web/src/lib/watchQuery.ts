@@ -18,3 +18,15 @@ export function useWatchedQuery<T>(queryKey: readonly unknown[]): { data: T | un
   );
   return { data: state?.data as T | undefined, isError: state?.status === 'error' };
 }
+
+/** Whether any of these cache entries holds data that passes `test`; like above, it never fetches. */
+export function useWatchedSome<T>(queryKeys: readonly (readonly unknown[])[], test: (data: T) => boolean): boolean {
+  const cache = useQueryClient().getQueryCache();
+  return useSyncExternalStore(
+    useCallback((changed: () => void) => cache.subscribe(notifyManager.batchCalls(changed)), [cache]),
+    () => queryKeys.some((key) => {
+      const data = cache.get(hashKey(key))?.state.data as T | undefined;
+      return data !== undefined && test(data);
+    }),
+  );
+}

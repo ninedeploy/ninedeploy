@@ -2477,37 +2477,34 @@ describe('ServiceDetail', () => {
       await log();
     });
 
-    it('folds rarely used settings that are off, keeps the deploy hook out, and opens the fold on request', async () => {
+    it('keeps the settings cards in closed groups and opens one on request', async () => {
       localStorage.setItem(LAYOUT_STORAGE_KEY, 'compact');
       mockOf(api.services.get).mockResolvedValue({ ...service, canary: null } as never);
       renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1?tab=settings' });
-      // Journey 06 switches the deploy hook on from here, so it must never fold.
-      expect(await screen.findByRole('switch', { name: 'Deploy hook' })).toBeInTheDocument();
-      const fold = screen.getByRole('button', { name: /More settings/ });
-      expect(fold).toHaveAttribute('aria-expanded', 'false');
+      const group = await screen.findByRole('button', { name: /^When it deploys/ });
+      expect(group).toHaveAttribute('aria-expanded', 'false');
       expect(screen.queryByRole('switch', { name: 'Canary releases' })).not.toBeInTheDocument();
-      fireEvent.click(fold);
+      fireEvent.click(group);
       expect(await screen.findByRole('switch', { name: 'Canary releases' })).toHaveAttribute('aria-checked', 'false');
+      expect(screen.getByRole('switch', { name: 'Deploy hook' })).toBeInTheDocument();
     });
 
-    it('never folds a setting that is on: a canary from the service, a registry webhook from its own query', async () => {
+    it('a closed group names what is on in it: a canary from the service, a registry webhook from its own query', async () => {
       localStorage.setItem(LAYOUT_STORAGE_KEY, 'compact');
       mockOf(api.services.registryHook.get).mockResolvedValue({ enabled: true, mine: true, url: 'https://panel.example/hook', createdAt: null, lastPushAt: null } as never);
       mockOf(api.services.get).mockResolvedValue({
         ...service, repoUrl: null, image: 'nginx:1.27', canary: { steps: [10, 50], stepSeconds: 120, maxErrorRate: 5, maxP95Ms: null, minRequests: 20 },
       } as never);
       renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1?tab=settings' });
-      expect(await screen.findByRole('switch', { name: 'Canary releases' })).toHaveAttribute('aria-checked', 'true');
-      // Mounted in the closed fold first, it moves out once its data says it is on.
-      expect(await screen.findByRole('switch', { name: 'Registry webhook' })).toHaveAttribute('aria-checked', 'true');
-      expect(screen.getByRole('button', { name: /More settings/ })).toHaveAttribute('aria-expanded', 'false');
+      expect(await screen.findByText(/^On: .*Registry webhook.*Canary releases/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^When it deploys/ })).toHaveAttribute('aria-expanded', 'false');
     });
 
     it('renders every Settings card in the classic layout with no fold', async () => {
       mockOf(api.services.get).mockResolvedValue({ ...service, canary: null } as never);
       renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1?tab=settings' });
       expect(await screen.findByRole('switch', { name: 'Canary releases' })).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /More settings/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^When it deploys/ })).not.toBeInTheDocument();
     });
 
     // N10: compact is the default; the suite pins classic in test/setup.ts.

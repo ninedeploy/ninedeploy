@@ -71,18 +71,12 @@ test('N10 task paths: six operator tasks through the sidebar and the service tab
     facts.tabsUnderMore = [];
   }
 
-  // Settings: the cards folded under "More settings" while their feature is off.
+  // Settings: how many groups of cards start closed.
   await tabStrip(page).getByRole('tab', { name: 'Settings', exact: true }).click();
   await expect(tabStrip(page).locator('[role="tab"][aria-selected="true"]')).toHaveText('Settings');
-  // The tab's content first: the deploy hook is in the open part in both layouts.
-  await expect(page.getByRole('switch', { name: 'Deploy hook' })).toBeVisible();
-  const fold = page.getByRole('main').getByRole('button', { name: /More settings/ });
-  if (await fold.count() === 1) {
-    await expect(fold).toHaveAttribute('aria-expanded', 'false');
-    facts.foldedSettings = await page.locator('#service-more-settings > *').count();
-  } else {
-    facts.foldedSettings = 0;
-  }
+  // The tab's content first: the form is open in both layouts.
+  await expect(page.getByRole('button', { name: 'Save settings' })).toBeVisible();
+  facts.closedSettings = await page.getByRole('main').getByRole('heading', { level: 2 }).getByRole('button', { expanded: false }).count();
   // Kept now, with the walks still to come: what the layout hides is a fact
   // even when a walk below fails.
   await record(testInfo, `n10-layout-${layout}`, { ...facts });
@@ -179,13 +173,13 @@ test('N10 task paths: six operator tasks through the sidebar and the service tab
   if (layout === 'compact') {
     expect(facts.primaryTabs).toEqual(['Overview', 'Deploys', 'Environment', 'Domains', 'Logs', 'Settings']);
     expect(facts.tabsUnderMore).toEqual(['Volumes & Storage', 'Terminal & Exec', 'File Browser', 'Manifest & Traefik', 'CI', 'Architecture', 'Danger Zone']);
-    expect(facts.foldedSettings, 'cards folded under More settings').toBeGreaterThan(0);
+    expect(facts.closedSettings, 'groups of settings that start closed').toBeGreaterThan(2);
     expect(sidebarGroups.groups.Deploy).toEqual(['Manifest Creator', 'Queue']);
     expect(sidebarGroups.groups.Deploy).not.toContain('Hub');
   } else {
     expect(facts.primaryTabs).toHaveLength(14);
     expect(facts.tabsUnderMore).toEqual([]);
-    expect(facts.foldedSettings).toBe(0);
+    expect(facts.closedSettings).toBe(0);
     expect(sidebarGroups.groups.Deploy).toContain('Hub');
   }
   w.assertClean();

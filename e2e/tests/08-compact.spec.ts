@@ -30,13 +30,13 @@ test('compact layout: six service tabs with More, runtime logs on the Logs tab, 
   await expect(main.getByRole('button', { name: 'More' })).toHaveAttribute('aria-expanded', 'true');
   await expect(main.getByRole('tab', { name: 'Terminal & Exec' })).toHaveAttribute('aria-selected', 'true');
 
-  // Settings: the deploy hook stays out; the rest opens from More settings.
+  // Settings: the form, then groups that open on request.
   await page.goto(`/services/${id}?tab=settings`);
+  const group = main.getByRole('button', { name: /^When it deploys/ });
+  await expect(group).toHaveAttribute('aria-expanded', 'false');
+  await group.click();
+  await expect(group).toHaveAttribute('aria-expanded', 'true');
   await expect(main.getByRole('switch', { name: 'Deploy hook' })).toBeVisible();
-  const fold = main.getByRole('button', { name: /More settings/ });
-  await expect(fold).toHaveAttribute('aria-expanded', 'false');
-  await fold.click();
-  await expect(fold).toHaveAttribute('aria-expanded', 'true');
 
   // The menu: one New button on the page, and the Hub is reached through it.
   await page.goto('/deploys');

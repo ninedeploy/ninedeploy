@@ -73,7 +73,7 @@ export function RestartLimitCard({ svc }: { svc: ServiceDetail }) {
             {q.data.trippedAt ? ` · ${t('last stopped by the limit {time}', { time: formatDateTime(q.data.trippedAt) })}` : ''}
           </p>
         )}
-        <Button size="sm" onClick={() => save.mutate()} disabled={!valid || save.isPending}>
+        <Button size="sm" onClick={() => save.mutate()} disabled={!valid || save.isPending || (!on && !q.data.limit)}>
           {t('Save')}
         </Button>
       </CardBody>

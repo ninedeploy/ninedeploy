@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { expect, perLayout, test } from './fixtures';
-import { apiGet, sessionToken, watch, type Deploy } from './support';
+import { apiGet, openSettingsGroup, sessionToken, watch, type Deploy } from './support';
 
 type Branch = { name: string; commit: string };
 type Service = { id: number; name: string; slug: string; runtimeId: string | null; previewDeploymentsEnabled: boolean; previewParentServiceId: number | null };
@@ -65,6 +65,7 @@ test('N08 PR preview: a signed Git event serves its branch, a broken build shows
   expect(liveParent.runtimeId).toBeTruthy();
 
   await page.goto(`/services/${parent.id}?tab=settings`);
+  await openSettingsGroup(page, 'When it deploys');
   // N10: the switch is named after what it turns on (it used to have no name at all).
   const toggle = page.getByRole('switch', { name: 'Ephemeral PR / MR Preview Deployments' });
   await toggle.click();

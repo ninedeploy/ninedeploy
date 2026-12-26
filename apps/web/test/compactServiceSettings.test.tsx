@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router';
 import { ToastProvider } from '../src/components/Toast.js';
 
 /** The service's Settings tab in the Compact layout: the form in parts, the cards in groups. */
@@ -36,7 +37,7 @@ async function show(svc = service()) {
   apiMock.api.services.get.mockResolvedValue(svc);
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <ToastProvider><SettingsTab serviceId={1} svc={svc as never} /></ToastProvider>
+      <MemoryRouter><ToastProvider><SettingsTab serviceId={1} svc={svc as never} /></ToastProvider></MemoryRouter>
     </QueryClientProvider>,
   );
   await screen.findByLabelText('Name');
@@ -59,7 +60,8 @@ describe('the form', () => {
     expect(screen.getByLabelText('Start command')).not.toBeVisible();
     expect(part(/^Build configuration/)).toHaveTextContent('dockerfile, npm start');
     expect(part(/^Commands around a deploy/)).toHaveTextContent('1 set');
-    expect(part(/^Restarts and labels/)).toHaveTextContent('always');
+    expect(part(/^Storage, restarts and labels/)).toHaveTextContent('always');
+    expect(part(/^Health check/)).toHaveTextContent('Default check, waits up to 300 seconds');
     fireEvent.click(part(/^Build configuration/));
     expect(screen.getByLabelText('Start command')).toBeVisible();
   });
@@ -83,12 +85,40 @@ describe('the form', () => {
     expect(screen.getByLabelText('Build stage')).toBeVisible();
   });
 
+  it('asks only about the source in use, with the other one a click away', async () => {
+    await show();
+    expect(screen.getByLabelText('Repo URL')).toBeVisible();
+    expect(screen.queryByLabelText('Image')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Run a ready-made image instead' }));
+    expect(screen.getByLabelText('Image')).toBeVisible();
+    cleanup();
+    await show({ ...service(), repoUrl: null, image: 'nginx' } as never);
+    expect(screen.queryByLabelText('Repo URL')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Branch')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Build from a repository instead' })).toBeVisible();
+  });
+
+  it('offers an image service the registry credentials, which a private image needs', async () => {
+    apiMock.api.sources.list.mockResolvedValue([{ id: 1, name: 'hub', type: 'github' }, { id: 2, name: 'ghcr', type: 'registry' }]);
+    await show({ ...service(), repoUrl: null, image: 'ghcr.io/x/shop' } as never);
+    const credential = await screen.findByLabelText('Registry credential (private images)');
+    await waitFor(() => expect(within(credential).getAllByRole('option').map((o) => o.textContent)).toEqual(['Public / none', 'ghcr (registry)']));
+    fireEvent.click(screen.getByRole('button', { name: 'Build from a repository instead' }));
+    expect(within(screen.getByLabelText('Git credential (private repos)')).getAllByRole('option')).toHaveLength(3);
+  });
+
+  it('a health command that is still missing keeps its part open', async () => {
+    await show({ ...service(), healthCheck: 'command', healthCommand: null } as never);
+    expect(part(/^Health check/)).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+  });
+
   it('Classic keeps one open list, without parts or groups', async () => {
     layout.isCompact = false;
     await show();
     expect(screen.getByLabelText('Start command')).toBeVisible();
     expect(screen.queryByRole('button', { name: /^Build configuration/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Size and scaling' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /^Size and scaling/ })).not.toBeInTheDocument();
   });
 });
 
@@ -102,7 +132,19 @@ describe('the cards', () => {
     layout.isCompact = true;
     await show();
     expect(titles()).toBe(classic);
-    const size = screen.getByRole('heading', { name: 'Size and scaling' }).closest('section')!;
+    const size = screen.getByRole('heading', { name: /^Size and scaling/ }).closest('section')!;
     expect(within(size).getAllByText(/limit/i).length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    [{}, '1 container, no CPU or memory limit', "On the panel's own server"],
+    [{ replicas: 3, cpuLimitMilli: 500, memLimitMb: 512 }, '3 containers, at most 0.5 CPU cores, at most 512 MiB of memory', "On the panel's own server"],
+    [{ autoscale: { minReplicas: 2, maxReplicas: 6 }, serverId: 4 }, '2 to 6 containers', 'On node #4'],
+    [{ type: 'compose', orchestrator: 'swarm' }, "Limits are in the stack's own file", 'On the Swarm'],
+    [{ type: 'pm2', memLimitMb: 256 }, 'at most 256 MiB of memory', "On the panel's own server"],
+  ])('a closed group says what is set in it: %o', async (over, size, where) => {
+    await show({ ...service(), ...over } as never);
+    expect(part(/^Size and scaling/)).toHaveTextContent(size);
+    expect(part(/^Where it runs/)).toHaveTextContent(where);
   });
 });
