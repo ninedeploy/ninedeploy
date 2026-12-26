@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Branch lists refuse a repository name that points outside the repository API, and the source test hides the token in every provider's error text.
 - A Git token for commit statuses goes over plain `http` only when private egress is allowed, and never when the source's own address is `https`.
 - The desktop app refuses links that carry a user name or password, and ignores a saved panel whose address was edited by hand.
+- Turning the www redirect on while a domain is being verified can no longer route the matching name without proof that you control it.
+- A domain that is verified while another service tries to claim it stays with its service.
 
 ### Fixed
 
@@ -41,6 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Volume backups that failed or are still running can no longer be restored or downloaded.
 - PgBouncer keeps its earlier port when it cannot start on the new one.
 - A database import that was cancelled while a part was uploading reports that, instead of success.
+- A volume import does the same.
+- Deleting a volume or a network with a wrong server number is refused. It acted on the panel's own server before.
+- Rejecting a server that someone else approves at the same moment no longer removes it.
+- Log destinations refuse a wrong number in the address instead of acting on another destination.
+- Saving an alert rule without a change no longer fails.
 - Importing a service refuses a wrong port, volume path, health path or branch, and an environment variable listed twice, before it writes anything.
 - A tunnel whose container could not be found kept its place among the open tunnels until the panel restarted.
 - Turning panel backups off while their schedule was being read could leave them on.

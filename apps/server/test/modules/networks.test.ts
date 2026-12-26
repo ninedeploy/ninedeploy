@@ -400,4 +400,31 @@ describe('networks module', () => {
       'docker', ['network', 'connect', 'mesh', 'user-nginx-1'], expect.anything(), expect.anything(),
     );
   });
+
+  it('F2299: rejects malformed serverId query params instead of falling through to the local host', async () => {
+    const a = await app();
+    await a.register(networkRoutes);
+    for (const bad of ['abc', '-5', '0', '1.5', '1e2']) {
+      execMocks.run.mockClear();
+      agentMocks.agentOp.mockClear();
+      inventoryMocks.listUserNetworks.mockClear();
+
+      const delRes = await a.inject({
+        method: 'DELETE',
+        url: `/net-a?serverId=${encodeURIComponent(bad)}`,
+        headers: { ...asUser(), 'x-role': 'admin' },
+      });
+      expect(delRes.statusCode, `DELETE serverId=${bad}`).toBe(400);
+      expect(execMocks.run).not.toHaveBeenCalled();
+      expect(agentMocks.agentOp).not.toHaveBeenCalled();
+
+      const getRes = await a.inject({
+        method: 'GET',
+        url: `/?serverId=${encodeURIComponent(bad)}`,
+        headers: { ...asUser(), 'x-role': 'admin' },
+      });
+      expect(getRes.statusCode, `GET serverId=${bad}`).toBe(400);
+      expect(inventoryMocks.listUserNetworks).not.toHaveBeenCalled();
+    }
+  });
 });

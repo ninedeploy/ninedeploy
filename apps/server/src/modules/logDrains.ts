@@ -93,7 +93,7 @@ export const logDrainRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
       .leftJoin(services, eq(logDrains.serviceId, services.id));
 
     const rows = serviceId !== undefined
-      ? await query.where(eq(logDrains.serviceId, parseInt(serviceId, 10)))
+      ? await query.where(eq(logDrains.serviceId, num(serviceId, 'Invalid serviceId')))
       : await query;
 
     return rows.map((r) => ({
@@ -115,7 +115,7 @@ export const logDrainRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
   // Get a single log drain by id
   app.get('/:id', async (req) => {
     const { id } = req.params as { id: string };
-    const numId = parseInt(id, 10);
+    const numId = num(id);
     const [row] = await app.db
       .select({
         id: logDrains.id,
@@ -205,7 +205,7 @@ export const logDrainRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
   // Update a log drain
   app.patch('/:id', async (req) => {
     const { id } = req.params as { id: string };
-    const numId = parseInt(id, 10);
+    const numId = num(id);
     const parsed = logDrainUpdate.safeParse(req.body);
     if (!parsed.success) {
       throw unprocessable(parsed.error.issues[0]!.message);
@@ -253,7 +253,7 @@ export const logDrainRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
   // Delete a log drain
   app.delete('/:id', async (req) => {
     const { id } = req.params as { id: string };
-    const numId = parseInt(id, 10);
+    const numId = num(id);
     const [existing] = await app.db.select().from(logDrains).where(eq(logDrains.id, numId));
     if (!existing) throw notFound('Log drain not found');
 
@@ -265,7 +265,7 @@ export const logDrainRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
   // Test connection to destination
   app.post('/:id/test', async (req) => {
     const { id } = req.params as { id: string };
-    const numId = parseInt(id, 10);
+    const numId = num(id);
     const [existing] = await app.db.select().from(logDrains).where(eq(logDrains.id, numId));
     if (!existing) throw notFound('Log drain not found');
 

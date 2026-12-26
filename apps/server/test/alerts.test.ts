@@ -1,4 +1,7 @@
-﻿import { describe, expect, it } from 'vitest';
+﻿import { fileURLToPath } from 'node:url';
+import { migrate } from 'drizzle-orm/libsql/migrator';
+import { describe, expect, it } from 'vitest';
+import { alertRules, alertState, createDb } from '@ninedeploy/db';
 import { alertRoutes } from '../src/modules/alerts.js';
 import { asUser, buildTestApp, createFakeDb, tableName } from './helpers.js';
 
@@ -338,7 +341,9 @@ describe('alert routes', () => {
   });
 
   it('patches a rule with an empty body', async () => {
-    const app = await buildTestApp({ db: createFakeDb({ update: { alert_rules: [ruleRow({ id: 5 })] } }) });
+    const app = await buildTestApp({
+      db: createFakeDb({ findFirst: { alertRules: ruleRow({ id: 5 }) }, update: { alert_rules: [ruleRow({ id: 5 })] } }),
+    });
     await app.register(alertRoutes);
     const res = await app.inject({ method: 'PATCH', url: '/5', headers: asUser() });
     expect(res.statusCode).toBe(200);
@@ -372,5 +377,28 @@ describe('alert routes', () => {
     await app.register(alertRoutes);
     const res = await app.inject({ method: 'GET', url: '/' });
     expect(res.statusCode).toBe(401);
+  });
+
+  it('F2302: PATCH /:id with an empty body returns 200 on real SQLite instead of No values to set', async () => {
+    const MIGRATIONS = fileURLToPath(new URL('../../../packages/db/src/migrations', import.meta.url));
+    const { db } = createDb({ url: ':memory:' });
+    await migrate(db, { migrationsFolder: MIGRATIONS });
+    const [rule] = await db
+      .insert(alertRules)
+      .values({ name: 'disk-high', serviceId: null, metric: 'disk', operator: '>', threshold: 80, durationWindows: 1, enabled: true })
+      .returning();
+    await db.insert(alertState).values({ ruleId: rule!.id, status: 'firing' });
+    const app = await buildTestApp({ db });
+    await app.register(alertRoutes);
+
+    const empty = await app.inject({ method: 'PATCH', url: `/${rule!.id}`, headers: asUser(), payload: {} });
+    expect(empty.statusCode).toBe(200);
+    expect(empty.json()).toMatchObject({ id: rule!.id, threshold: 80 });
+    // Nothing changed, so an alert that fires keeps firing.
+    expect((await db.select().from(alertState))[0]?.status).toBe('firing');
+
+    const missing = await app.inject({ method: 'PATCH', url: '/9999', headers: asUser(), payload: {} });
+    expect(missing.statusCode).toBe(404);
+    await app.close();
   });
 });

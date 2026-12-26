@@ -8,7 +8,7 @@ import { agentOp } from '../lib/agentClient.js';
 import { listUserNetworks, networkMembers } from '../lib/inventory.js';
 import { audit } from '../lib/audit.js';
 import { composeProject } from '../lib/composeVolumes.js';
-import { badRequest, conflict } from '../lib/errors.js';
+import { badRequest, conflict, parseId } from '../lib/errors.js';
 import {
   ManagedNamespaceError,
   isJoinableManagedNetwork,
@@ -19,6 +19,12 @@ import {
 const noop = (): void => undefined;
 
 const RE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+
+/** `?serverId=` names a node; absent means the panel host. Anything else is refused, never read as the panel host. */
+function hostId(query: unknown): number | null {
+  const raw = (query as { serverId?: string } | undefined)?.serverId;
+  return raw === undefined || raw === '' ? null : parseId(raw, 'serverId must be a positive integer');
+}
 
 /** Run an agent op, converting agent failures into a 400. */
 async function agentOr400<T>(p: Promise<T>): Promise<T> {
@@ -137,8 +143,8 @@ export const networkRoutes: FastifyPluginAsync = async (app) => {
   // L-12: network names plus their container members map out the whole
   // instance for any member. Create/attach/detach were already admin-only.
   app.get('/', { preHandler: [app.requireAdmin] }, async (req) => {
-    const serverId = Number((req.query as { serverId?: string }).serverId);
-    if (Number.isInteger(serverId) && serverId > 0) {
+    const serverId = hostId(req.query);
+    if (serverId !== null) {
       // Remote hosts: the agent's typed op table currently has no network-list
       // op — report empty rather than pretending. Create/attach/detach work.
       return { networks: [], remote: serverId };
@@ -180,8 +186,8 @@ export const networkRoutes: FastifyPluginAsync = async (app) => {
   app.delete('/:name', { preHandler: app.requireAdmin }, async (req) => {
     const name = String((req.params as { name: string }).name);
     if (!RE_NAME.test(name)) throw badRequest('Invalid network name');
-    const serverId = Number((req.query as { serverId?: string }).serverId);
-    if (Number.isInteger(serverId) && serverId > 0) {
+    const serverId = hostId(req.query);
+    if (serverId !== null) {
       // r471: collect the op's output lines — agentOp sinks them BEFORE it
       // throws, so a refused `network rm` still carries docker's own reason
       // ("has active endpoints"), which belongs in a 409 like the local

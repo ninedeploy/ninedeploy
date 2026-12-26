@@ -123,6 +123,12 @@ export const alertRoutes: FastifyPluginAsync = async (app) => {
     if (input.threshold !== undefined) patch.threshold = input.threshold;
     if (input.durationWindows !== undefined) patch.durationWindows = input.durationWindows;
     if (input.enabled !== undefined) patch.enabled = input.enabled;
+    if (Object.keys(patch).length === 0) {
+      // Nothing to change: an empty SET is an SQL error, and a firing alert must keep firing.
+      const unchanged = await app.db.query.alertRules.findFirst({ where: eq(alertRules.id, id) });
+      if (!unchanged) throw notFound('Alert rule not found');
+      return serialize(unchanged);
+    }
     const [rule] = await app.db.update(alertRules).set(patch).where(eq(alertRules.id, id)).returning();
     if (!rule) throw notFound('Alert rule not found');
     // Edits invalidate stale breach state so the rule re-evaluates from scratch.

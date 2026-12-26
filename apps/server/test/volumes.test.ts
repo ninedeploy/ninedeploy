@@ -586,4 +586,15 @@ describe('volume routes — node deletion (r466)', () => {
     expect(agentMocks.agentOp).not.toHaveBeenCalled();
     expect(dbEngineMocks.removeVolume).toHaveBeenCalled();
   });
+
+  it('refuses invalid serverId values with 400 instead of deleting the local volume (F2298)', async () => {
+    const app = await buildTestApp({ db: createFakeDb() });
+    await app.register(volumeRoutes);
+    for (const bad of ['abc', '-5', '0', '1.5']) {
+      const res = await app.inject({ method: 'DELETE', url: `/nd-svc-web-data?serverId=${bad}`, headers: asUser() });
+      expect(res.statusCode).toBe(400);
+    }
+    expect(dbEngineMocks.removeVolume).not.toHaveBeenCalled();
+    expect(agentMocks.agentOp).not.toHaveBeenCalled();
+  });
 });

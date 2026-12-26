@@ -217,7 +217,7 @@ export const volumeRoutes: FastifyPluginAsync = async (app) => {
       if (!name.startsWith('nd-svc-') && !name.startsWith('nd-db-')) {
         throw badRequest('not a managed volume');
       }
-      const serverId = Number((req.query as { serverId?: string }).serverId ?? 0) || null;
+      const serverId = volumeHostId(req.query);
       if (serverId !== null) {
         const sink = (line: string) => req.log.info(line);
         // r470: agentOp THROWS on non-zero exits by contract, so both calls

@@ -394,7 +394,15 @@ export const serverRoutes: FastifyPluginAsync = async (app) => {
       if (hosted.all.length > 0) {
         throw conflict(`Server "${row.name}" hosts ${hosted.all.length} service(s) — reassign them, then delete it instead`);
       }
-      await authed.db.delete(servers).where(eq(servers.id, id));
+      // Re-check status='pending' atomically inside DELETE so a concurrent
+      // approve() completing during hostedOn() cannot have its node discarded.
+      const [deleted] = await authed.db
+        .delete(servers)
+        .where(and(eq(servers.id, id), eq(servers.status, 'pending')))
+        .returning();
+      if (!deleted) {
+        throw conflict(`Server "${row.name}" is not pending approval — delete it instead`);
+      }
       void audit(authed.db, req.user!.id, 'server.reject', row.name);
       authed.kernel?.events.emit('server.rejected', {
         serverId: row.id,

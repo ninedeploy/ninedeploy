@@ -856,4 +856,42 @@ describe('server removal guards (F204/F205, real SQLite)', () => {
     expect((await db.query.services.findFirst({ where: eq(services.id, web.id) }))?.serverId).toBe(primary.id);
     await app.close();
   });
+
+  it('F2300: reject refuses to delete a server concurrently approved during the hostedOn check', async () => {
+    const pending = await node('pending');
+    const app = await realApp();
+
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const arrived = new Promise<void>((r) => {
+      entered = r;
+    });
+    const origFindMany = db.query.services.findMany.bind(db.query.services);
+    let gated = true;
+    const spy = vi.spyOn(db.query.services, 'findMany').mockImplementation((async (...args: unknown[]) => {
+      if (gated) {
+        gated = false;
+        entered();
+        await gate;
+      }
+      return origFindMany(...(args as Parameters<typeof origFindMany>));
+    }) as typeof db.query.services.findMany);
+
+    const rejectPromise = app.inject({ method: 'POST', url: `/servers/${pending.id}/reject`, headers: asUser() });
+    await arrived;
+    await db.update(servers).set({ status: 'online' }).where(eq(servers.id, pending.id));
+    release();
+
+    const res = await rejectPromise;
+    spy.mockRestore();
+
+    expect(res.statusCode).toBe(409);
+    const after = await db.query.servers.findFirst({ where: eq(servers.id, pending.id) });
+    expect(after?.status).toBe('online');
+    expect(auditMocks.audit).not.toHaveBeenCalled();
+    await app.close();
+  });
 });

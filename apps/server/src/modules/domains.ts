@@ -306,7 +306,17 @@ export const domainsRoutes: FastifyPluginAsync = async (app) => {
         if (companion) throw conflict(companion.error);
       }
       for (const row of unverified) {
-        await app.db.delete(domains).where(eq(domains.id, row.id));
+        const evicted = await app.db
+          .delete(domains)
+          .where(and(eq(domains.id, row.id), eq(domains.status, 'pending')))
+          .returning({ id: domains.id });
+        if (evicted.length === 0) {
+          // Verified while we looked up our own proof: it is routed now. Gone: nothing to evict.
+          if (await app.db.query.domains.findFirst({ where: eq(domains.id, row.id) })) {
+            throw conflict('That hostname is already routed by another service');
+          }
+          continue;
+        }
         await deleteOwnedSettings(app.db, 'domain', row.id).catch(() => undefined);
         void audit(app.db, user.id, 'domain.pending_evicted', row.hostname, {
           domainId: row.id,
@@ -414,11 +424,22 @@ export const domainsRoutes: FastifyPluginAsync = async (app) => {
     const [updated] = await app.db
       .update(domains)
       .set({ status: 'active', verifiedAt: new Date(), updatedAt: new Date() })
-      .where(and(eq(domains.id, domainId), eq(domains.serviceId, id), expectedSsl === undefined ? undefined : eq(domains.ssl, expectedSsl)))
+      .where(
+        and(
+          eq(domains.id, domainId),
+          eq(domains.serviceId, id),
+          eq(domains.redirectWww, d.redirectWww),
+          expectedSsl === undefined ? undefined : eq(domains.ssl, expectedSsl),
+        ),
+      )
       .returning();
     if (!updated) {
       if (expectedSsl !== undefined) throw routingChanged();
-      throw notFound('Domain not found');
+      const latest = await app.db.query.domains.findFirst({
+        where: and(eq(domains.id, domainId), eq(domains.serviceId, id)),
+      });
+      if (!latest) throw notFound('Domain not found');
+      throw conflict('Domain routing changed during verification. Review the route and verify again.');
     }
 
     // Now that the hostname is ours to route, the provider record can be made.
@@ -603,12 +624,20 @@ export const domainsRoutes: FastifyPluginAsync = async (app) => {
     // 0.16.1: validated by the schema (Go-RE2-compatible regex, one-line
     // target); none left is stored as null, the pre-0.16.1 row.
     if (input.redirects !== undefined) values.redirects = input.redirects && input.redirects.length > 0 ? input.redirects : null;
+    // The companion check above depends on the status: a domain verified in the
+    // meantime would route a companion nobody proved.
+    const enablesRedirect = input.redirectWww === true && !current.redirectWww;
     const [d] = await app.db
       .update(domains)
       .set(values)
-      .where(and(eq(domains.id, domainId), eq(domains.serviceId, id)))
+      .where(and(eq(domains.id, domainId), eq(domains.serviceId, id), enablesRedirect ? eq(domains.status, current.status) : undefined))
       .returning();
-    if (!d) throw notFound('Domain not found');
+    if (!d) {
+      if (enablesRedirect && (await app.db.query.domains.findFirst({ where: and(eq(domains.id, domainId), eq(domains.serviceId, id)) }))) {
+        throw conflict('The domain was verified in the meantime. Turn the www redirect on again.');
+      }
+      throw notFound('Domain not found');
+    }
     // A patch that leaves redirectWww ON adds the companion host to routing
     // and to ACME — it needs a DNS record like the stored hostname has one.
     // `ensureCompanionRecord` is idempotent (a zone record that already exists

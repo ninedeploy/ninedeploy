@@ -402,4 +402,20 @@ describe('log drains API', () => {
     const res = await app.inject({ method: 'GET', url: '/', headers: asUser({ isOperator: false }) });
     expect(res.statusCode).toBe(403);
   });
+
+  it('F2301: rejects malformed ids and serviceId instead of coercing with parseInt', async () => {
+    const db = createFakeDb({ select: { log_drains: [fakeDrain] } });
+    const del = vi.spyOn(db, 'delete');
+    const app = await buildTestApp({ db });
+    await app.register(logDrainRoutes);
+
+    for (const bad of ['abc', '1abc', '0', '-1']) {
+      expect((await app.inject({ method: 'GET', url: `/?serviceId=${encodeURIComponent(bad)}`, headers: asUser() })).statusCode, `GET ?serviceId=${bad}`).toBe(400);
+      expect((await app.inject({ method: 'GET', url: `/${encodeURIComponent(bad)}`, headers: asUser() })).statusCode, `GET /${bad}`).toBe(400);
+      expect((await app.inject({ method: 'PATCH', url: `/${encodeURIComponent(bad)}`, headers: asUser(), payload: { name: 'x' } })).statusCode, `PATCH /${bad}`).toBe(400);
+      expect((await app.inject({ method: 'DELETE', url: `/${encodeURIComponent(bad)}`, headers: asUser() })).statusCode, `DELETE /${bad}`).toBe(400);
+      expect((await app.inject({ method: 'POST', url: `/${encodeURIComponent(bad)}/test`, headers: asUser() })).statusCode, `POST /${bad}/test`).toBe(400);
+    }
+    expect(del).not.toHaveBeenCalled();
+  });
 });

@@ -179,7 +179,14 @@ export const volumeImportRoutes: FastifyPluginAsync<VolumeImportRouteOptions> = 
         .set({ receivedBytes, status: done ? 'pending' : 'uploading' })
         .where(and(eq(volumeImports.id, row.id), eq(volumeImports.status, 'uploading'), eq(volumeImports.receivedBytes, row.receivedBytes)))
         .returning();
-      if (!updated) return serializeVolumeImport((await app.db.query.volumeImports.findFirst({ where: eq(volumeImports.id, row.id) }))!);
+      if (!updated) {
+        const latest = await app.db.query.volumeImports.findFirst({ where: eq(volumeImports.id, row.id) });
+        if (!latest) throw notFound('Import not found');
+        if (latest.status !== 'uploading' && latest.status !== 'pending') {
+          throw conflict(`The import is ${latest.status}; chunks are accepted only while it is uploading`);
+        }
+        return serializeVolumeImport(latest);
+      }
       if (done) void audit(app.db, req.user!.id, 'volume.import.upload', svc.name, volumeImportAuditMeta(updated));
       return serializeVolumeImport(updated);
     });
