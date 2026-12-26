@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.24.6",
+    "date": "2026-12-26",
+    "title": "A service's and a database's tabs in the new design, and a master key change that covers everything",
+    "changes": [
+      "In the Compact layout a service's Deploys, Domains, Volumes, CI, Architecture and Manifest tabs and a database's Backups and Topology tabs have the new design. **Classic** under **Settings → Appearance** keeps the earlier ones.",
+      "Changing the master key now covers the config files of services and uploaded source maps too.",
+      "A first deploy that failed or was cancelled while the panel restarted no longer holds back every later deploy of that service.",
+      "Approving a deploy, a deploy hook, an invitation and an address protected by sign-in check who may do it at that very moment.",
+      "Turning the www redirect on while a domain is being verified can no longer route the matching name without proof that you control it.",
+      "Deleting a volume or a network with a wrong server number is refused. It acted on the panel's own server before.",
+      "A database's backups that could not be read say so, in place of \"No snapshots yet\".",
+      "Action needed: if you ever changed the master key and still keep the old one, run `ninedeploy system rotate-keys` once after the update, before you remove the old key."
+    ]
+  },
+  {
     "version": "0.24.5",
     "date": "2026-12-26",
     "title": "The lists in the new design, a way back in after a lost two-factor, and proof for what a stolen session could do",

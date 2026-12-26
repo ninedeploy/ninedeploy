@@ -9,10 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.6] - 2026-12-26
+
 **Highlights**
 
+- The tabs of a service and a database are in the new design: releases beside their output, domains and backups first, and what you do not use folded away.
 - Changing the master key now covers the config files of services and uploaded source maps too. They stayed on the old key before.
-- Approving a deploy, a deploy hook, an invitation and a protected address now check who may do it at that very moment, not a little earlier.
 - A first deploy that failed or was cancelled while the panel restarted no longer holds back every later deploy of that service.
 
 **Action needed:** Yes: if you ever changed the master key and still keep the old one, run `ninedeploy system rotate-keys` once after the update, before you remove the old key.
