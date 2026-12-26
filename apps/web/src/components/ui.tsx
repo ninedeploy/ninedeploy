@@ -407,6 +407,7 @@ const STATUS_LABELS: Record<string, string> = {
   passed: msg('passed'),
   unverifiable: msg('unverifiable'),
   completed: msg('completed'),
+  off: msg('off'),
 };
 
 /** States with work in flight: their dot pulses. */

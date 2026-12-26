@@ -25,8 +25,6 @@ import { WorkspaceSwitcher } from './WorkspaceSwitcher.js';
 /** The pages people come back to. They stay in sight; everything else is one group away. */
 const PINNED = ['/dashboard', '/services', '/databases', '/domains', '/topology'];
 
-const isActive = (item: NavItem, pathname: string) => (item.to === '/dashboard' ? pathname === '/' : matchItem(item, pathname));
-
 /**
  * The compact layout's frame: one menu, one New button, and the page. The
  * scope filters, the theme and the view mode are behind the two buttons that
@@ -156,7 +154,7 @@ function MenuContent() {
       <div className="flex h-14 shrink-0 items-center px-4"><Brand /></div>
       <div className="px-3 pb-3"><WorkspaceSwitcher wide /></div>
       <nav aria-label={t('Main menu')} className="flex-1 overflow-y-auto px-3 pb-4">
-        <ul>{pinned.map((item) => <MenuLink key={item.to} item={item} active={isActive(item, pathname)} />)}</ul>
+        <ul>{pinned.map((item) => <MenuLink key={item.to} item={item} active={matchItem(item, pathname)} />)}</ul>
         <div className="mt-5">
           {rest.map((group) => (
             <MenuGroup key={group.id} group={group} open={open === group.id} pathname={pathname} onToggle={() => setOpen((was) => (was === group.id ? null : group.id))} />
@@ -207,7 +205,7 @@ function MenuGroup({ group, open, pathname, onToggle }: { group: NavGroup; open:
       </button>
       <Fold open={open}>
         <ul id={listId} className="pb-1.5">
-          {group.items.map((item) => <MenuLink key={item.to} item={item} active={isActive(item, pathname)} inset />)}
+          {group.items.map((item) => <MenuLink key={item.to} item={item} active={matchItem(item, pathname)} inset />)}
         </ul>
       </Fold>
     </div>
@@ -288,7 +286,7 @@ function PhoneBar({ onMenu, onNew }: { onMenu: () => void; onNew: () => void }) 
     const it = item(to);
     if (!it) return <span />;
     const Icon = it.icon;
-    const active = isActive(it, pathname);
+    const active = matchItem(it, pathname);
     return <Link to={to} aria-current={active ? 'page' : undefined} className={cn(cell, active ? 'text-accent-ink' : 'text-faint')}><Icon size={20} /> {t(it.label)}</Link>;
   };
   return (

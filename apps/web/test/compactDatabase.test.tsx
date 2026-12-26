@@ -123,6 +123,83 @@ describe('a database in the compact layout', () => {
     expect(screen.getByText(/Connection URI is unavailable/)).toBeInTheDocument();
   });
 
+  it('lists the backups newest first, and offers only what a backup can do', async () => {
+    mockOf(api.backups.list).mockResolvedValue([
+      ...Array.from({ length: 7 }, (_, i) => backup(20 + i, 'completed', `2026-08-0${i + 1}T10:00:00.000Z`)),
+      backup(40, 'failed', '2026-08-20T10:00:00.000Z'), backup(41, 'pending', '2026-08-21T10:00:00.000Z'), backup(50, 'completed', '2026-08-22T10:00:00.000Z', 9),
+    ] as never);
+    mockOf(api.databases.drills).mockResolvedValue([{ id: 1, backupId: 26, status: 'passed', error: null, startedAt: 1, details: { verification: 'restore', restoreMs: 850 } }] as never);
+    mockOf(api.databases.drillBackup).mockResolvedValue({ status: 'passed' } as never);
+    open('?tab=backups');
+    const list = await screen.findByRole('list', { name: 'Database Snapshots' });
+    const rows = () => within(list).getAllByRole('listitem');
+    expect(rows()).toHaveLength(7);
+    expect(within(rows()[0]!).getByText('pending')).toBeInTheDocument();
+    expect(within(rows()[1]!).getByText('failed')).toBeInTheDocument();
+    // Nothing to restore, check or download there.
+    expect(within(rows()[0]!).queryByRole('button')).toBeNull();
+    expect(within(rows()[1]!).queryByRole('button')).toBeNull();
+    expect(await within(rows()[2]!).findByText('restored in 850 ms')).toBeInTheDocument();
+    expect(within(rows()[3]!).getByText('Not checked yet')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 9' }));
+    expect(rows()).toHaveLength(9);
+    fireEvent.click(screen.getByRole('button', { name: 'Show fewer' }));
+
+    fireEvent.click(within(rows()[2]!).getByRole('button', { name: /^Actions for/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check that the file is readable' }));
+    await waitFor(() => expect(api.databases.drillBackup).toHaveBeenCalledWith(1, { backupId: 26 }));
+    fireEvent.click(within(rows()[2]!).getByRole('button', { name: /^Actions for/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Verify restore' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('dialog')).getAllByRole('button', { name: /Cancel|Close/ })[0]!);
+
+    fireEvent.click(within(rows()[3]!).getByRole('button', { name: /^Restore the snapshot from/ }));
+    expect(api.backups.restore).not.toHaveBeenCalled();
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restore Snapshot' }));
+    await waitFor(() => expect(api.backups.restore).toHaveBeenCalledWith(1, 25));
+  });
+
+  it.each(['compact', 'classic'])('never calls backups it could not read none (%s)', async (layout) => {
+    localStorage.setItem('ninedeploy_layout', layout);
+    mockOf(api.backups.list).mockRejectedValue(new Error('boom'));
+    open('?tab=backups');
+    expect(await screen.findByText("Couldn't load the backups")).toBeInTheDocument();
+    expect(screen.queryByText('No snapshots yet')).toBeNull();
+    mockOf(api.backups.list).mockResolvedValue([]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Try again' })[0]!);
+    expect(await screen.findByText('No snapshots yet')).toBeInTheDocument();
+  });
+
+  it('says the schedule in one sentence and opens its form when asked', async () => {
+    const policy = { databaseId: 1, configured: true, enabled: true, cron: '0 3 * * *', retainCount: 7, retainRemoteCount: null, destinationId: null, localOnly: false, nextRunAt: '2026-08-19T03:00:00.000Z' };
+    mockOf(api.backups.getPolicy).mockResolvedValue(policy as never);
+    mockOf(api.backups.setPolicy).mockResolvedValue({ ...policy, enabled: false, nextRunAt: null } as never);
+    open('?tab=backups');
+    expect(await screen.findByTestId('backup-schedule-status')).toHaveTextContent(/the last 7 are kept\. Next run/);
+    fireEvent.click(screen.getByRole('button', { name: 'Change schedule' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('button', { name: /Save schedule/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Change schedule' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Scheduled backups' }));
+    fireEvent.click(screen.getByRole('button', { name: /Save schedule/ }));
+    expect(await screen.findByText('Off. Only you make backups, with Backup now.')).toBeInTheDocument();
+  });
+
+  it('says why there are no logs when they could not be read', async () => {
+    mockOf(api.databases.logs).mockRejectedValue(new Error('node is away'));
+    open('?tab=logs');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The logs could not be read: node is away');
+    expect(screen.queryByText('No logs captured yet.')).toBeNull();
+  });
+
+  it('warns about public access when it is being turned on, not while it is off', async () => {
+    open('?tab=settings');
+    const toggle = await screen.findByRole('switch', { name: /host port|Public access/i });
+    expect(screen.queryByRole('note')).toBeNull();
+    fireEvent.click(toggle);
+    expect(await screen.findByRole('note')).toHaveTextContent('root');
+  });
+
   it('puts the backups first and folds a feature only while it is off', async () => {
     const standby = vi.fn();
     Object.assign(api.databases, { standby: { status: standby } });

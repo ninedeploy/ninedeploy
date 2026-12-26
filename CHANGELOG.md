@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A service's **Domains** tab starts with its domains. Ports that are not in use are folded at the end, and the DNS check answers in words.
 - A service's **Volumes** tab is one list: its own, attached and database volumes, each with its path and size. A service without files gets one sentence and one button.
 - A service's **CI** tab offers the setup in one step instead of an empty form, and shows the jobs above the settings once there is a pipeline. **Manifest & Traefik** and **Architecture** lost their nested cards and most of their jargon.
+- A database's **Backups** tab lists its backups newest first, each with its age, size and last check, and says the schedule in one sentence. Its Topology lost the nested card, and the warning about public access shows when it is on or being turned on.
 
 ### Fixed
 
@@ -57,6 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Saving an alert rule without a change no longer fails.
 - The Volumes tab of a service counted an attached volume twice in its total, and could show it as the service's own one.
 - The Architecture map of a service showed a stray `0` when no limit was set, and drew the image as if it went through the proxy.
+- A database's backups that could not be read were shown as "No snapshots yet", and its logs as "No logs captured yet". Both now say what went wrong.
+- A backup that failed or is still running no longer offers Restore and Download on the database page.
+- The Classic menu marks Dashboard while it is open, and tells a screen reader which page that is.
 - Importing a service refuses a wrong port, volume path, health path or branch, and an environment variable listed twice, before it writes anything.
 - A tunnel whose container could not be found kept its place among the open tunnels until the panel restarted.
 - Turning panel backups off while their schedule was being read could leave them on.

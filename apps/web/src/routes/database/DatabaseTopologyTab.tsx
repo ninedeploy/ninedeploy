@@ -24,8 +24,9 @@ import {
 import type { DatabaseDetail as IDatabaseDetail } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { useThemeMode } from '../../lib/theme.js';
-import { Card, CardBody, StatusBadge } from '../../components/ui.js';
+import { Card, CardBody, cn, StatusBadge } from '../../components/ui.js';
 import { useT } from '../../lib/i18n.js';
+import { usePanelLayout } from '../../lib/layout.js';
 
 type ConsumerNodeData = { id: number; name: string; slug: string; type?: string };
 type MainDbNodeData = {
@@ -122,7 +123,7 @@ function DbBackupDestNode(props: NodeProps) {
           <Archive size={14} />
         </span>
         <div>
-          <p className="font-semibold text-slate-100 text-xs">{t('Backup Vault')}</p>
+          <p className="font-semibold text-slate-100 text-xs">{t('Backups')}</p>
           <p className="text-[10px] text-slate-400">{t('{count} snapshot(s) retained', { count: data.count })}</p>
         </div>
       </div>
@@ -140,6 +141,7 @@ const nodeTypes = {
 export function DatabaseTopologyTab({ db }: { db: IDatabaseDetail }) {
   const t = useT();
   const colorMode = useThemeMode();
+  const { isCompact } = usePanelLayout();
   const backups = useQuery({ queryKey: ['backups'], queryFn: () => api.backups.list() });
 
   const { nodes, edges } = useMemo(() => {
@@ -222,10 +224,9 @@ export function DatabaseTopologyTab({ db }: { db: IDatabaseDetail }) {
     return { nodes, edges };
   }, [db, backups.data]);
 
-  return (
-    <Card>
-      <CardBody className="p-0">
-        <div className="border-b border-white/5 p-4 flex items-center justify-between">
+  const body = (
+    <>
+        {isCompact ? <p className="mb-4 text-dim">{t('Which services use this database, and where its data and backups are.')}</p> : <div className="border-b border-white/5 p-4 flex items-center justify-between">
           <div>
             <h3 className="font-semibold text-slate-100 flex items-center gap-2">
               <Network size={16} className="text-emerald-400" />
@@ -238,9 +239,9 @@ export function DatabaseTopologyTab({ db }: { db: IDatabaseDetail }) {
           <span className="rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-mono text-emerald-300">
             {t('Interactive Schema')}
           </span>
-        </div>
+        </div>}
 
-        <div className="h-[480px] w-full bg-slate-950/60 overflow-hidden relative">
+        <div className={cn('w-full overflow-hidden relative', isCompact ? 'h-[32rem] rounded-xl border border-line' : 'h-[480px] bg-slate-950/60')}>
           <ReactFlowProvider>
             <ReactFlow
               nodes={nodes}
@@ -257,7 +258,7 @@ export function DatabaseTopologyTab({ db }: { db: IDatabaseDetail }) {
             </ReactFlow>
           </ReactFlowProvider>
         </div>
-      </CardBody>
-    </Card>
+    </>
   );
+  return isCompact ? <div className="mt-5">{body}</div> : <Card><CardBody className="p-0">{body}</CardBody></Card>;
 }

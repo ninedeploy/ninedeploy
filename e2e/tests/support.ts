@@ -135,6 +135,8 @@ export function sidebar(page: Page, layout: 'classic' | 'compact' = 'classic') {
       const wasShowing = await header(groupLabel).isVisible();
       await openGroup(groupLabel);
       await item(itemLabel).click();
+      // Until the page is there, the one before it is still on the screen and takes the Tab key.
+      if ((page.viewportSize()?.width ?? 0) >= 1024) await expect(item(itemLabel)).toHaveAttribute('aria-current', 'page');
       return wasShowing ? 1 : 2;
     },
   };

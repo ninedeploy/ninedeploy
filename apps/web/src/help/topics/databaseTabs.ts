@@ -44,7 +44,7 @@ export const DATABASE_TAB_TOPICS: Record<string, HelpTopic> = {
         heading: 'Using the diagram',
         bullets: [
           'Every attached service has a line to the database, so you can see which apps a stop or a restore will affect. Click a service to open it.',
-          'The storage box names the Docker volume that holds the data; Backup Vault shows how many backups there are.',
+          'The storage box names the Docker volume that holds the data; the Backups box shows how many backups there are.',
         ],
       },
     ],
@@ -114,14 +114,14 @@ export const DATABASE_TAB_TOPICS: Record<string, HelpTopic> = {
         steps: [
           'Pick a backup under Database Snapshots.',
           'Press Restore and confirm. The current data is replaced with the backup, and connected apps may be interrupted.',
-          'Or press the download button to keep a copy yourself. The downloaded file is not encrypted, so store it safely.',
+          'Or choose Download dump file in the backup\'s menu (in Classic, the download button) to keep a copy yourself. The downloaded file is not encrypted, so store it safely.',
         ],
       },
       {
         heading: 'Schedule & retention',
         bullets: [
           'Without a saved schedule the database is backed up daily and the newest 7 scheduled dumps are kept.',
-          'The Backup schedule card sets this database\'s own cron (daily, every 6 hours, weekly or custom, in server time), how many dumps to keep locally and off-site, and where the off-site copy goes — or turns scheduled backups off.',
+          'Change schedule, on the Backup schedule card, sets this database\'s own cron (daily, every 6 hours, weekly or custom, in server time), how many dumps to keep locally and off-site, and where the off-site copy goes — or turns scheduled backups off.',
           'Back up busy production databases more often, and keep enough dumps to reach a point before a problem you notice late.',
           'Retention never removes the newest good backup, and manual snapshots are never pruned by the schedule.',
         ],
@@ -130,7 +130,7 @@ export const DATABASE_TAB_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'More protection',
         bullets: [
-          'Check tests that a backup file is readable. Verify restore restores it into a separate, isolated container and runs a query you choose; the live database is not touched.',
+          'Both are in a backup\'s menu (buttons in Classic). The check tests that the file is readable. Verify restore restores it into a separate, isolated container and runs a query you choose; the live database is not touched.',
           'Point-in-time recovery (PostgreSQL) keeps every change, so you can recover to a chosen moment into a new database.',
           'Standby replica (PostgreSQL, Redis, Valkey) keeps a second copy that can take over.',
           'What you have not turned on is under More ways to protect it; Classic shows every card.',

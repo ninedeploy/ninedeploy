@@ -17,6 +17,7 @@ import { useToast } from '../../components/Toast.js';
 import { isNodeDatabase } from '../../components/NodeDatabaseBadge.js';
 import { Button, Card, CardBody, ConfirmDialog, Field, Input, Select, Skeleton, StatusBadge, Switch } from '../../components/ui.js';
 import { fill, msg, translate, useT, type Translate } from '../../lib/i18n.js';
+import { usePanelLayout } from '../../lib/layout.js';
 
 /** Engines whose wire protocol cannot carry TLS termination by the sidecar. */
 const NO_TERMINATE = new Set(['mysql', 'mariadb']);
@@ -121,6 +122,7 @@ function masked(creds: DatabaseCredentialsWithPublic | undefined): { shown: stri
  */
 export function PublicAccessCard({ db }: { db: DatabaseDetail }) {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const { user } = useAuth();
@@ -241,7 +243,8 @@ export function PublicAccessCard({ db }: { db: DatabaseDetail }) {
     <Card className="overflow-hidden">
       {title}
       <CardBody className="space-y-4">
-        <div className="flex gap-2 rounded-xl border border-amber-500/30 bg-amber-500/[0.06] p-3 text-xs text-amber-200" role="note">
+        {/* Compact warns when it is on or about to be, not while it is off. */}
+        {(!isCompact || form.enabled || current.enabled) && <div className="flex gap-2 rounded-xl border border-amber-500/30 bg-amber-500/[0.06] p-3 text-xs text-amber-200" role="note">
           <AlertTriangle size={14} className="shrink-0 mt-0.5" />
           <span>
             {fill(
@@ -249,7 +252,7 @@ export function PublicAccessCard({ db }: { db: DatabaseDetail }) {
               { root: <strong>root</strong> },
             )}
           </span>
-        </div>
+        </div>}
 
         {endpoint && (
           <div className="space-y-2 text-xs">

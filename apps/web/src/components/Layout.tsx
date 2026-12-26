@@ -224,6 +224,7 @@ function ClassicLayout() {
                 <Link
                   key={item.to}
                   to={item.to}
+                  aria-current={active ? 'page' : undefined}
                   className={cn(
                     'mb-0.5 flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition',
                     active ? 'bg-indigo-500/15 font-medium text-white' : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200',

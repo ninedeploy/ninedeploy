@@ -9,6 +9,7 @@ import { formatDateTime } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
 import { Button, Card, CardBody, Field, Input, Select, Skeleton, Switch } from '../../components/ui.js';
 import { msg, useT } from '../../lib/i18n.js';
+import { usePanelLayout } from '../../lib/layout.js';
 
 /** Schedule presets (server local time); anything else is "custom". */
 export const BACKUP_SCHEDULE_PRESETS = [
@@ -55,6 +56,8 @@ const inRange = (v: string) => /^\d+$/.test(v) && Number(v) >= RETAIN_MIN && Num
  */
 export function BackupScheduleCard({ dbId }: { dbId: number }) {
   const t = useT();
+  const { isCompact } = usePanelLayout();
+  const [changing, setChanging] = useState(false);
   const qc = useQueryClient();
   const { toast } = useToast();
   const { user } = useAuth();
@@ -91,6 +94,7 @@ export function BackupScheduleCard({ dbId }: { dbId: number }) {
     },
     onSuccess: (saved) => {
       qc.setQueryData(['backup-policy', dbId], saved);
+      setChanging(false);
       toast(t('Backup schedule saved'), 'success');
     },
     onError: (err) => toast(err instanceof Error ? err.message : t('Could not save the backup schedule'), 'error'),
@@ -116,6 +120,21 @@ export function BackupScheduleCard({ dbId }: { dbId: number }) {
   }
 
   const current = policy.data;
+  if (isCompact && !changing) {
+    const cron = current.cron ?? BACKUP_SCHEDULE_PRESETS[0].cron;
+    return (
+      <section aria-labelledby="backup-schedule" className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 id="backup-schedule" className="font-display text-xl font-semibold">{t('Backup schedule')}</h2>
+          <p className="text-dim first-letter:uppercase" data-testid="backup-schedule-status">
+            {!current.enabled ? t('Off. Only you make backups, with Backup now.') : t('{when}, the last {n} are kept.', { when: describeCron(cron, t) ?? cron, n: current.retainCount })}
+            {current.enabled && current.nextRunAt && ` ${t('Next run {time}', { time: formatDateTime(current.nextRunAt) })}`}
+          </p>
+        </div>
+        <Button variant="secondary" onClick={() => { setForm(formFrom(current)); setChanging(true); }}>{t('Change schedule')}</Button>
+      </section>
+    );
+  }
   const set = (patch: Partial<FormState>) => setForm({ ...form, ...patch });
   const cronExpr = form.preset === 'custom' ? form.customCron.trim() : (BACKUP_SCHEDULE_PRESETS.find((p) => p.id === form.preset)?.cron ?? '');
   const cronError = form.preset === 'custom' && cronExpr !== '' && !isValidCron(cronExpr) ? t('Expected 5 fields: minute hour day month weekday') : null;
@@ -208,7 +227,8 @@ export function BackupScheduleCard({ dbId }: { dbId: number }) {
           )}
         </div>
 
-        <div className="flex justify-end">
+        <div className="flex justify-end gap-2">
+          {isCompact && <Button size="sm" variant="ghost" onClick={() => setChanging(false)}>{t('Cancel')}</Button>}
           <Button size="sm" onClick={() => save.mutate(form)} disabled={invalid || save.isPending}>
             <Save size={12} /> {t('Save schedule')}
           </Button>

@@ -127,7 +127,9 @@ function matchLength(item: NavItem, pathname: string): number {
   return Math.max(0, ...[item.to, ...(item.also ?? [])].filter((p) => pathname.startsWith(p)).map((p) => p.length));
 }
 
+/** Whether the item is the page that is open. The dashboard's own address leads on to `/`. */
 export function matchItem(item: NavItem, pathname: string): boolean {
+  if (item.to === '/dashboard' && pathname === '/') return true;
   return matchLength(item, pathname) > 0;
 }
 

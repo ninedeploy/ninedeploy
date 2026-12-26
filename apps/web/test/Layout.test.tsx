@@ -206,6 +206,14 @@ describe('Layout', () => {
     const link = screen.getByRole('link', { name: /Databases/ });
     expect(link.className).toContain('bg-indigo-500/15');
     expect(screen.getByText('/')).toBeInTheDocument(); // breadcrumb separator
+    // The page is named for a screen reader too, and only that one.
+    expect(document.querySelectorAll('a[aria-current="page"]')).toHaveLength(1);
+  });
+
+  it('marks Dashboard on the front page, which its own address leads to', () => {
+    renderLayout('/');
+    if (!screen.queryByRole('link', { name: 'Dashboard' })) fireEvent.click(screen.getByRole('button', { name: 'Deploy' }));
+    expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('falls back to the second group ("Organize") with the panel open for unknown paths', () => {

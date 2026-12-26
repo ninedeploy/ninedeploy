@@ -44,7 +44,7 @@ export const DATABASE_TAB_TOPICS_TR: Record<string, HelpTopic> = {
         heading: 'Şemayı okumak',
         bullets: [
           'Bağlı her servisten veritabanına bir çizgi gider; böylece durdurma veya geri yüklemeden hangi uygulamaların etkileneceğini görürsünüz. Bir servisi açmak için üzerine tıklayın.',
-          'Depolama kutusunda verileri tutan Docker biriminin adı yazar; Yedek kasası kaç yedek olduğunu gösterir.',
+          'Depolama kutusunda verileri tutan Docker biriminin adı yazar; Yedekler kutusu kaç yedek olduğunu gösterir.',
         ],
       },
     ],
@@ -114,14 +114,14 @@ export const DATABASE_TAB_TOPICS_TR: Record<string, HelpTopic> = {
         steps: [
           'Veritabanı anlık görüntüleri altından bir yedek seçin.',
           'Geri yükle düğmesine basıp onaylayın. Mevcut verilerin yerine yedektekiler geçer; bağlı uygulamalarda kesinti olabilir.',
-          'Kendinizde bir kopya bulundurmak isterseniz indirme düğmesine basın. İndirilen dosya şifreli değildir, güvenli bir yerde saklayın.',
+          'Kendinizde bir kopya bulundurmak isterseniz yedeğin menüsünden Döküm dosyasını indir seçeneğine (Klasik düzende indirme düğmesine) basın. İndirilen dosya şifreli değildir, güvenli bir yerde saklayın.',
         ],
       },
       {
         heading: 'Zamanlama ve saklama',
         bullets: [
           'Kendi zamanlamanızı kaydetmediyseniz veritabanı her gün yedeklenir ve en yeni 7 zamanlanmış döküm saklanır.',
-          'Yedekleme zamanlaması kartında bu veritabanına özel cron ayarını (günlük, 6 saatte bir, haftalık veya özel; sunucu saatine göre), yerelde ve harici hedefte kaç döküm saklanacağını ve harici kopyanın nereye gideceğini belirlersiniz. Zamanlanmış yedekleri de buradan kapatabilirsiniz.',
+          'Yedekleme zamanlaması bölümündeki Zamanlamayı değiştir ile bu veritabanına özel cron ayarını (günlük, 6 saatte bir, haftalık veya özel; sunucu saatine göre), yerelde ve harici hedefte kaç döküm saklanacağını ve harici kopyanın nereye gideceğini belirlersiniz. Zamanlanmış yedekleri de buradan kapatabilirsiniz.',
           'Yoğun kullanılan üretim veritabanlarını daha sık yedekleyin. Geç fark ettiğiniz bir sorunda, sorundan önceki bir yedeğe ulaşabilecek kadar döküm saklayın.',
           'En yeni sağlam yedek hiçbir zaman otomatik silinmez. Elle aldığınız anlık görüntülere de zamanlama dokunmaz.',
         ],
@@ -130,7 +130,7 @@ export const DATABASE_TAB_TOPICS_TR: Record<string, HelpTopic> = {
       {
         heading: 'Ek koruma',
         bullets: [
-          'Kontrol et, yedek dosyasının okunabildiğini sınar. Geri yüklemeyi doğrula ise yedeği ayrı ve yalıtılmış bir konteynere yükleyip seçtiğiniz sorguyu çalıştırır; canlı veritabanına dokunulmaz.',
+          'İkisi de yedeğin menüsündedir (Klasik düzende düğmedir). Denetleme, dosyanın okunabildiğini sınar. Geri yüklemeyi doğrula ise yedeği ayrı ve yalıtılmış bir konteynere yükleyip seçtiğiniz sorguyu çalıştırır; canlı veritabanına dokunulmaz.',
           'Zamana göre kurtarma (PostgreSQL) her değişikliği saklar; böylece seçtiğiniz bir andaki verileri yeni bir veritabanına kurtarabilirsiniz.',
           'Yedek kopya (standby) (PostgreSQL, Redis, Valkey), gerektiğinde görevi devralabilecek ikinci bir kopya tutar.',
           'Açmadıklarınız Daha fazla koruma satırının altındadır; Klasik düzen bütün kartları gösterir.',

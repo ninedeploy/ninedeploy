@@ -43,6 +43,8 @@ import { PluginSlot } from '../components/PluginSlot.js';
 import { downloadBlob, formatBytes, formatDateTime, formatDuration, parseLimit, truncated, useCopy } from '../lib/format.js';
 import { ContainerFileBrowser } from '../components/ContainerFileBrowser.js';
 import { CardFold } from '../components/CardFold.js';
+import { ActionMenu } from '../components/PageActions.js';
+import { Lamp, PlainRow, RowList } from '../components/RowList.js';
 import { usePanelLayout } from '../lib/layout.js';
 import { DatabaseHeader } from './database/DatabaseHeader.js';
 import { DatabaseOverview } from './database/DatabaseOverview.js';
@@ -71,6 +73,7 @@ import { ENGINE_LABEL } from '../lib/engines.js';
 import { databaseAddress } from '../lib/databaseAddress.js';
 import { coverPassword } from '../lib/coverPassword.js';
 import { fill, msg, useT } from '../lib/i18n.js';
+import { useAgo } from '../lib/useAgo.js';
 
 /** Engines with an interactive client (`mode: 'client'`); the others get a shell only. */
 export const CLIENT_ENGINES = new Set(['postgres', 'mysql', 'mariadb', 'redis', 'valkey', 'keydb', 'dragonfly']);
@@ -656,7 +659,7 @@ function BackupsTab({ db, compact, importCard }: { db: IDatabaseDetail; compact:
     return <div className="space-y-4"><BackupScheduleCard dbId={db.id} />{cards.map((c) => c.card)}{importCard}{snapshots}</div>;
   }
   return (
-    <div className="space-y-5">
+    <div className="mt-5 space-y-8">
       {snapshots}
       <BackupScheduleCard dbId={db.id} />
       {cards.filter((c) => on.has(c.id)).map((c) => c.card)}
@@ -671,6 +674,9 @@ function BackupsTab({ db, compact, importCard }: { db: IDatabaseDetail; compact:
 // ── Backups Tab ──────────────────────────────────────────────────────────────
 function BackupsPanel({ dbId, dbName, engine }: { dbId: number; dbName: string; engine: string }) {
   const t = useT();
+  const ago = useAgo();
+  const { isCompact } = usePanelLayout();
+  const [all, setAll] = useState(false);
   const qc = useQueryClient();
   const { toast } = useToast();
   const [pendingRestore, setPendingRestore] = useState<{ id: number; createdAt: string } | null>(null);
@@ -737,6 +743,91 @@ function BackupsPanel({ dbId, dbName, engine }: { dbId: number; dbName: string; 
       toast(t('Download failed'), 'error');
     }
   };
+
+  const dialogs = (
+    <>
+      {verifyBackup !== null && (
+        <RestoreVerifyDialog dbId={dbId} backupId={verifyBackup} engine={engine} onClose={() => setVerifyBackup(null)} />
+      )}
+
+      {pendingRestore && (
+        <ConfirmDialog
+          open={true}
+          title={t('Restore Database Snapshot')}
+          message={t('Are you sure you want to restore the snapshot from {time}? The database will restart and current data will be replaced.', { time: formatDateTime(pendingRestore.createdAt) })}
+          confirmLabel={t('Restore Snapshot')}
+          onConfirm={() => restoreMutation.mutate(pendingRestore.id)}
+          onClose={() => setPendingRestore(null)}
+        />
+      )}
+    </>
+  );
+
+  // A list that could not be read is not an empty one: nobody may think there is no backup.
+  if (backupsQuery.isLoading) return <Skeleton className="h-32 w-full" />;
+  if (backupsQuery.isError) return <ErrorCard title={t("Couldn't load the backups")} error={backupsQuery.error} onRetry={() => void backupsQuery.refetch()} />;
+
+  if (isCompact) {
+    if (dbBackups.length === 0) {
+      return <EmptyState icon={<HardDrive size={24} />} title={t('No snapshots yet')} hint={t("Create a snapshot using the 'Backup now' button in the top right.")} />;
+    }
+    const newest = [...dbBackups].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return (
+      <section aria-labelledby="database-snapshots">
+        <h2 id="database-snapshots" className="mb-3 font-display text-xl font-semibold">{t('Database Snapshots')}</h2>
+        <RowList label={t('Database Snapshots')}>
+          {newest.slice(0, all ? undefined : 7).map((b) => {
+            const when = formatDateTime(b.createdAt);
+            const usable = b.status === 'completed';
+            const drill = latestDrill.get(b.id);
+            const tookToRestore = drill && restoreDuration(drill.details);
+            return (
+              <PlainRow
+                key={b.id}
+                mark={<Lamp state={usable ? 'live' : b.status === 'failed' ? 'bad' : 'busy'} />}
+                name={<time dateTime={new Date(b.createdAt).toISOString()}>{when}</time>}
+                about={(
+                  <>
+                    <span>{ago(b.createdAt)}</span>
+                    {usable ? <span className="tabular-nums">{formatBytes(b.sizeBytes)}</span> : <StatusBadge status={b.status} />}
+                    {usable && !drill && <span>{t('Not checked yet')}</span>}
+                    {drill && (
+                      <span className="inline-flex flex-wrap items-center gap-2" title={drill.error ?? undefined}>
+                        {t('Last check')} <StatusBadge status={drill.status} />
+                        {tookToRestore && <span>{t('restored in {duration}', { duration: tookToRestore })}</span>}
+                      </span>
+                    )}
+                  </>
+                )}
+                action={usable && (
+                  <div className="flex items-center gap-1">
+                    <Button variant="secondary" size="sm" onClick={() => setPendingRestore({ id: b.id, createdAt: b.createdAt })} aria-label={t('Restore the snapshot from {time}', { time: when })}>
+                      <RotateCcw size={14} /> <span className="max-sm:hidden">{t('Restore')}</span>
+                    </Button>
+                    <ActionMenu
+                      quiet
+                      label={t('Actions for {name}', { name: when })}
+                      groups={[[
+                        { icon: Download, label: t('Download dump file'), run: () => void downloadBackup(b.id) },
+                        { icon: ShieldCheck, label: t('Check that the file is readable'), run: () => drillMutation.mutate(b.id), disabled: drillMutation.isPending },
+                        { icon: Database, label: t('Verify restore'), run: RESTORE_VERIFY_ENGINES.has(engine) ? () => setVerifyBackup(b.id) : undefined, disabled: verificationRunning },
+                      ]]}
+                    />
+                  </div>
+                )}
+              />
+            );
+          })}
+        </RowList>
+        {newest.length > 7 && (
+          <button type="button" aria-expanded={all} onClick={() => setAll((v) => !v)} className="mt-2 min-h-9 px-2 text-sm font-medium text-accent-ink hover:underline">
+            {all ? t('Show fewer') : t('Show all {n}', { n: newest.length })}
+          </button>
+        )}
+        {dialogs}
+      </section>
+    );
+  }
 
   return (
     <Card className="overflow-hidden">
@@ -825,6 +916,7 @@ function BackupsPanel({ dbId, dbName, engine }: { dbId: number; dbName: string; 
                       variant="secondary"
                       size="sm"
                       onClick={() => setPendingRestore({ id: b.id, createdAt: b.createdAt })}
+                      disabled={b.status !== 'completed'}
                       className="text-xs"
                       title={t('Restore database snapshot')}
                     >
@@ -834,6 +926,7 @@ function BackupsPanel({ dbId, dbName, engine }: { dbId: number; dbName: string; 
                       variant="secondary"
                       size="sm"
                       onClick={() => void downloadBackup(b.id)}
+                      disabled={b.status !== 'completed'}
                       className="text-xs"
                       title={t('Download dump file')}
                     >
@@ -848,20 +941,7 @@ function BackupsPanel({ dbId, dbName, engine }: { dbId: number; dbName: string; 
         </div>
       )}
 
-      {verifyBackup !== null && (
-        <RestoreVerifyDialog dbId={dbId} backupId={verifyBackup} engine={engine} onClose={() => setVerifyBackup(null)} />
-      )}
-
-      {pendingRestore && (
-        <ConfirmDialog
-          open={true}
-          title={t('Restore Database Snapshot')}
-          message={t('Are you sure you want to restore the snapshot from {time}? The database will restart and current data will be replaced.', { time: formatDateTime(pendingRestore.createdAt) })}
-          confirmLabel={t('Restore Snapshot')}
-          onConfirm={() => restoreMutation.mutate(pendingRestore.id)}
-          onClose={() => setPendingRestore(null)}
-        />
-      )}
+      {dialogs}
     </Card>
   );
 }
@@ -927,6 +1007,8 @@ function LogsPanel({ dbId, isRunning }: { dbId: number; isRunning: boolean }) {
       <div className="p-4 bg-slate-950 font-mono text-xs text-slate-300 max-h-[500px] overflow-y-auto space-y-0.5">
         {!isRunning ? (
           <div className="py-8 text-center text-slate-500">{t('Database is stopped. Start database to stream logs.')}</div>
+        ) : logsQuery.isError && logs.length === 0 ? (
+          <div role="alert" className="py-8 text-center text-rose-300">{t('The logs could not be read: {error}', { error: logsQuery.error instanceof Error ? logsQuery.error.message : String(logsQuery.error) })}</div>
         ) : logs.length === 0 ? (
           <div className="py-8 text-center text-slate-500">{t('No logs captured yet.')}</div>
         ) : (
