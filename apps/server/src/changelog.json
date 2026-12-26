@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.24.7",
+    "date": "2026-12-26",
+    "title": "A service's settings on one screen, and a dashboard that answers clicks sooner",
+    "changes": [
+      "A service's **Settings** in the Compact layout fit on one screen: the form asks only about the source in use, and the rest stands in five closed groups that say what is set and which features are on. **Classic** under **Settings → Appearance** keeps the open list.",
+      "Leaving the dashboard, or the overview of a service or database, waits much less for the 3D picture on a computer without a graphics card, and the names in the picture no longer cover each other.",
+      "The activity of a service in the Compact layout says what happened in words, with how long ago.",
+      "**File Browser** says that an image has no shell, in place of \"Internal server error\".",
+      "The Compact layout leaves the **Framework** tab out for a service that runs a ready-made image."
+    ]
+  },
+  {
     "version": "0.24.6",
     "date": "2026-12-26",
     "title": "A service's and a database's tabs in the new design, and a master key change that covers everything",

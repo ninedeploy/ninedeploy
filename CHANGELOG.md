@@ -9,9 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.7] - 2026-12-26
+
 **Highlights**
 
-- Clicks on the dashboard answer at once on a computer without a graphics card too, and the names in the 3D picture no longer cover each other.
+- The dashboard answers clicks sooner on a computer without a graphics card, and the names in the 3D picture no longer cover each other.
 - A service's settings fit on one screen: five groups that say what is set in them and open on a click.
 - The file browser says when an image has no shell, in place of an internal error.
 
@@ -25,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Leaving the dashboard, or a service's or database's overview, no longer waits for the 3D picture to be prepared. On a computer without a graphics card the page did not answer clicks meanwhile.
+- Leaving the dashboard, or a service's or database's overview, waits much less for the 3D picture to be prepared. On a computer without a graphics card the page did not answer clicks meanwhile.
 - Names in the 3D picture no longer cover each other.
 - **File Browser** says that an image has no shell, in place of "Internal server error".
 
