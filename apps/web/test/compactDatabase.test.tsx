@@ -27,6 +27,7 @@ const db = {
 };
 const backup = (id: number, status: string, createdAt: string, databaseId = 1) => ({ id, databaseId, databaseName: 'orders', status, sizeBytes: 10, createdAt });
 const open = (search = '') => renderRoute(<DatabaseDetail />, { path: '/databases/:id', route: `/databases/1${search}` });
+const ACCESS_OFF = { supported: true, configured: false, enabled: false, port: null, tlsMode: 'none', tlsHostname: null, ipAllowlist: [], status: 'off', lastError: null, appliedAt: null, publicHost: null };
 const menu = () => fireEvent.click(screen.getByRole('button', { name: 'Database actions' }));
 
 describe('a database in the compact layout', () => {
@@ -37,6 +38,7 @@ describe('a database in the compact layout', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn().mockResolvedValue(undefined) }, configurable: true });
     mockOf(api.databases.get).mockResolvedValue(db as never);
     mockOf(api.databases.credentials).mockResolvedValue({ password: SECRET } as never);
+    mockOf(api.databases.publicAccess.get).mockResolvedValue(ACCESS_OFF as never);
     mockOf(api.backups.list).mockResolvedValue([backup(1, 'completed', '2026-08-17T14:00:00.000Z'), backup(2, 'failed', '2026-08-18T14:00:00.000Z', 9)] as never);
     mockOf(api.topology.get).mockResolvedValue({ services: [{ id: 10, status: 'running' }], databases: [], domains: [], attachments: [], volumes: [], networks: [], gateway: { running: true } } as never);
     mockOf(api.stats.snapshot).mockResolvedValue({ host: null, resource: { state: 'live', id: 1, serverId: null }, containers: [{ kind: 'database', refId: 1, cpuPct: 1.25, memMb: 45 }] } as never);
@@ -192,8 +194,38 @@ describe('a database in the compact layout', () => {
     expect(screen.queryByText('No logs captured yet.')).toBeNull();
   });
 
+  it('keeps the settings in closed groups that say what is set', async () => {
+    mockOf(api.databases.get).mockResolvedValue({ ...db, attachedServices: [], cpuLimitMilli: 1500, memLimitMb: 512 } as never);
+    open('?tab=settings');
+    const group = async (name: RegExp) => screen.findByRole('button', { name });
+    expect(await group(/^Size/)).toHaveTextContent('at most 1.5 CPU cores, at most 512 MiB of memory');
+    expect(await group(/^Who can reach it/)).toHaveTextContent('Only your services');
+    expect(await group(/^Version/)).toHaveTextContent('PostgreSQL 18');
+    const danger = await group(/^Delete/);
+    expect(danger).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: 'Delete database' })).toBeNull();
+    fireEvent.click(danger);
+    expect(screen.getByRole('button', { name: 'Delete database' })).toBeVisible();
+    fireEvent.click(await group(/^Size/));
+    expect(screen.getByText('Saving restarts the database for a moment.')).toBeVisible();
+  });
+
+  it('names public access that is on, and never says "only your services" when it could not be read', async () => {
+    mockOf(api.databases.publicAccess.get).mockRejectedValue(new Error('away'));
+    const first = open('?tab=settings');
+    const line = await screen.findByRole('button', { name: /^Who can reach it/ });
+    await waitFor(() => expect(api.databases.publicAccess.get).toHaveBeenCalled());
+    expect(line).toHaveTextContent('Tunnel, public access and connection pool');
+    expect(line).not.toHaveTextContent('Only your services');
+    first.unmount();
+    mockOf(api.databases.publicAccess.get).mockResolvedValue({ ...ACCESS_OFF, configured: true, enabled: true, port: 6000, ipAllowlist: ['203.0.113.4'], status: 'running' } as never);
+    open('?tab=settings');
+    expect(await screen.findByText('On: Public access')).toBeInTheDocument();
+  });
+
   it('warns about public access when it is being turned on, not while it is off', async () => {
     open('?tab=settings');
+    fireEvent.click(await screen.findByRole('button', { name: /^Who can reach it/ }));
     const toggle = await screen.findByRole('switch', { name: /host port|Public access/i });
     expect(screen.queryByRole('note')).toBeNull();
     fireEvent.click(toggle);

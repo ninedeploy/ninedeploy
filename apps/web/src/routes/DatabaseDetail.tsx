@@ -38,6 +38,7 @@ import {
   Skeleton,
   StatusBadge,
   Tabs,
+  cn,
 } from '../components/ui.js';
 import { PluginSlot } from '../components/PluginSlot.js';
 import { downloadBlob, formatBytes, formatDateTime, formatDuration, parseLimit, truncated, useCopy } from '../lib/format.js';
@@ -59,6 +60,8 @@ import { RemotePitrCard } from './database/RemotePitrCard.js';
 import { StandbyCard } from './database/StandbyCard.js';
 import { UpgradeCard } from './database/UpgradeCard.js';
 import { VersionCard } from './database/VersionCard.js';
+import { CardGroup, limitsInWords } from './service/SettingsParts.js';
+import { useWatchedQuery } from '../lib/watchQuery.js';
 import { ImportCard } from './database/ImportCard.js';
 import { IMPORT_DUMP_ANCHOR } from '../lib/importFile.js';
 import { RestoreVerifyDialog } from './database/RestoreVerifyDialog.js';
@@ -1026,6 +1029,10 @@ function LogsPanel({ dbId, isRunning }: { dbId: number; isRunning: boolean }) {
 // ── Settings Tab ─────────────────────────────────────────────────────────────
 function SettingsPanel({ db, onDeleted }: { db: IDatabaseDetail; onDeleted: () => void }) {
   const t = useT();
+  const { isCompact } = usePanelLayout();
+  const access = useWatchedQuery<{ enabled: boolean }>(['database-public-access', db.id]).data;
+  const pool = useWatchedQuery<{ enabled: boolean }>(['database-pgbouncer', db.id]).data;
+  const upgrades = useWatchedQuery<{ status: string }[]>(['database-upgrades', db.id]).data;
   const qc = useQueryClient();
   const { toast } = useToast();
   const [cpuShares, setCpuShares] = useState(db.cpuShares ? String(db.cpuShares) : '');
@@ -1062,9 +1069,7 @@ function SettingsPanel({ db, onDeleted }: { db: IDatabaseDetail; onDeleted: () =
     onError: (err) => toast(err instanceof Error ? err.message : t('Delete failed'), 'error'),
   });
 
-  return (
-    <div className="max-w-2xl space-y-6">
-      {/* Resource Limits */}
+  const limits = (
       <Card className="p-5 space-y-4">
         <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">{t('Resource Allocations')}</h2>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -1094,7 +1099,8 @@ function SettingsPanel({ db, onDeleted }: { db: IDatabaseDetail; onDeleted: () =
             />
           </Field>
         </div>
-        <div className="flex justify-end">
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          {db.status === 'running' && <p className="text-xs text-slate-400">{t('Saving restarts the database for a moment.')}</p>}
           <Button
             size="sm"
             onClick={() => {
@@ -1110,25 +1116,16 @@ function SettingsPanel({ db, onDeleted }: { db: IDatabaseDetail; onDeleted: () =
           </Button>
         </div>
       </Card>
-
+  );
+  const reach = (
+    <>
       {/* Multi-node: on a node, public access and PgBouncer run on that node (its agent); no tunnel hint. */}
-      {isNodeDatabase(db) ? (
-        <>
-          <PublicAccessCard db={db} />
-          {db.engine === 'postgres' && <PgbouncerCard db={db} />}
-        </>
-      ) : (
-        <>
-          <TunnelHintCard db={db} />
-          <PublicAccessCard db={db} />
-          {db.engine === 'postgres' && <PgbouncerCard db={db} />}
-        </>
-      )}
-
-      <VersionCard db={db} />
-      <UpgradeCard db={db} />
-
-      {/* Danger Zone */}
+      {!isNodeDatabase(db) && <TunnelHintCard db={db} />}
+      <PublicAccessCard db={db} />
+      {db.engine === 'postgres' && <PgbouncerCard db={db} />}
+    </>
+  );
+  const danger = (
       <Card className="p-5 border-rose-500/20 bg-rose-500/[0.02] space-y-4">
         <div>
           <h2 className="text-sm font-semibold text-rose-400 uppercase tracking-wider">{t('Danger Zone')}</h2>
@@ -1150,7 +1147,8 @@ function SettingsPanel({ db, onDeleted }: { db: IDatabaseDetail; onDeleted: () =
         )}
 
         <div className="flex items-center justify-between pt-2">
-          <label className="flex items-center gap-2 text-xs text-slate-400 cursor-pointer">
+          {/* Compact asks only when it matters; Classic always shows the box. */}
+          <label className={cn('flex items-center gap-2 text-xs text-slate-400 cursor-pointer', isCompact && db.attachedServices.length === 0 && 'invisible')}>
             <input
               type="checkbox"
               checked={forceDelete}
@@ -1168,6 +1166,39 @@ function SettingsPanel({ db, onDeleted }: { db: IDatabaseDetail; onDeleted: () =
           </Button>
         </div>
       </Card>
+  );
+
+  return (
+    <div className={isCompact ? 'space-y-6' : 'max-w-2xl space-y-6'}>
+      {isCompact ? (
+        <>
+          {/* Up only for a database whose version nobody knows: it wants an answer before the next Start. */}
+          <VersionCard db={db} />
+          <div className="border-t border-line">
+            <CardGroup title={t('Size')} summary={limitsInWords(db, t)} on={[]}>{limits}</CardGroup>
+            <CardGroup
+              title={t('Who can reach it')}
+              // Says who can reach it only once that is known: "only your services" must never be a guess.
+              summary={!access ? t('Tunnel, public access and connection pool') : access.enabled ? t('Your services, and the addresses you allowed from outside') : t('Only your services')}
+              on={[...(access?.enabled ? [t('Public access')] : []), ...(pool?.enabled ? ['PgBouncer'] : [])]}
+            >
+              {reach}
+            </CardGroup>
+            <CardGroup title={t('Version')} summary={db.version ? `${(ENGINE_LABEL[db.engine] ?? db.engine)} ${db.version}` : (ENGINE_LABEL[db.engine] ?? db.engine)} on={upgrades?.some((u) => u.status === 'running') ? [t('Upgrade running')] : []}>
+              <UpgradeCard db={db} />
+            </CardGroup>
+            <CardGroup title={t('Delete')} summary={t('Its data volume is kept')} on={[]}>{danger}</CardGroup>
+          </div>
+        </>
+      ) : (
+        <>
+          {limits}
+          {reach}
+          <VersionCard db={db} />
+          <UpgradeCard db={db} />
+          {danger}
+        </>
+      )}
 
       {confirmDelete && (
         <ConfirmDialog

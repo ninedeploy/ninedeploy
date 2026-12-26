@@ -81,3 +81,12 @@ export function CardGroup({ title, summary, on, children }: { title: string; sum
     </section>
   );
 }
+
+/** "at most 0.5 CPU cores, at most 512 MiB of memory", for a closed group's line. */
+export function limitsInWords(limits: { cpuLimitMilli?: number | null; memLimitMb?: number | null }, t: ReturnType<typeof useT>): string {
+  const parts = [
+    limits.cpuLimitMilli ? t('at most {n} CPU cores', { n: limits.cpuLimitMilli / 1000 }) : null,
+    limits.memLimitMb ? t('at most {n} MiB of memory', { n: limits.memLimitMb }) : null,
+  ].filter((x) => x !== null);
+  return parts.length > 0 ? parts.join(', ') : t('no CPU or memory limit');
+}

@@ -3,7 +3,7 @@ import { Cpu, GitPullRequest, Layers, Server, Settings, Tag } from 'lucide-react
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { usePanelLayout } from '../../lib/layout.js';
 import { FEATURE_NAME, useFeaturesOn, type Feature } from './SettingsFold.js';
-import { CardGroup, FormPart } from './SettingsParts.js';
+import { CardGroup, FormPart, limitsInWords } from './SettingsParts.js';
 import { useWatchedQuery } from '../../lib/watchQuery.js';
 import { dockerBuildTarget, formatDockerLabels, parseDockerLabels } from '@ninedeploy/schemas';
 import type { Service, ServiceDetail } from '@ninedeploy/sdk';
@@ -149,11 +149,7 @@ function sizeInWords(svc: ServiceDetail, t: ReturnType<typeof useT>): string {
     parts.push(auto ? t('{min} to {max} containers', { min: auto.minReplicas, max: auto.maxReplicas }) : count === 1 ? t('1 container') : t('{n} containers', { n: count }));
   }
   if (svc.type === 'compose') return t('Limits are in the stack\'s own file');
-  const limits = [
-    svc.cpuLimitMilli ? t('at most {n} CPU cores', { n: svc.cpuLimitMilli / 1000 }) : null,
-    svc.memLimitMb ? t('at most {n} MiB of memory', { n: svc.memLimitMb }) : null,
-  ].filter((x) => x !== null);
-  return [...parts, ...(limits.length > 0 ? limits : [t('no CPU or memory limit')])].join(', ');
+  return [...parts, limitsInWords(svc, t)].join(', ');
 }
 
 /**

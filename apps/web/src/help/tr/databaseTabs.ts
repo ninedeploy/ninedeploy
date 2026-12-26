@@ -167,7 +167,7 @@ export const DATABASE_TAB_TOPICS_TR: Record<string, HelpTopic> = {
   'database.settings': {
     title: 'Veritabanı · Ayarlar',
     summary:
-      'Kaynak sınırları, panel dışından erişim, sürüm yükseltme ve silme.',
+      'Kaynak sınırları, panel dışından erişim, sürüm yükseltme ve silme. Kompakt düzen bunları, satırında ne ayarlı olduğu yazan kapalı gruplarda tutar.',
     sections: [
       {
         heading: 'Neleri değiştirebilirsiniz?',

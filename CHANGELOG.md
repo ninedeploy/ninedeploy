@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Edit as .env** counts what **Apply** will add, change and delete, and names the variables it deletes.
 - After a variable is saved, the card says that the running app gets it with the next deploy.
+- A database's **Settings** in the Compact layout stand in four closed groups that say what is set: size, who can reach it, version and deletion.
+- Saving a database's limits says that it restarts a running database for a moment.
 - In the Compact layout **Attached Databases** shows one sentence when there is no database to attach, in place of an empty form.
 
 ### Fixed

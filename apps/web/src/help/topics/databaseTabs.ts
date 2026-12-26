@@ -167,7 +167,7 @@ export const DATABASE_TAB_TOPICS: Record<string, HelpTopic> = {
   'database.settings': {
     title: 'Database · Settings',
     summary:
-      'Resource limits, access from outside the panel, version upgrades and deletion.',
+      'Resource limits, access from outside the panel, version upgrades and deletion. The Compact layout keeps them in closed groups whose line says what is set.',
     sections: [
       {
         heading: 'What you can change',
