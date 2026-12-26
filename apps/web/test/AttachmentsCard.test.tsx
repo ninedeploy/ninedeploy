@@ -1,6 +1,6 @@
 ﻿import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../src/components/Toast.js';
 import { createQueryClient, renderWithProviders } from './web-utils.js';
 
@@ -50,12 +50,40 @@ function renderCardWithToasts() {
 }
 
 describe('AttachmentsCard', () => {
+  afterEach(() => localStorage.removeItem('ninedeploy_layout'));
   beforeEach(() => {
     vi.clearAllMocks();
     apiMock.api.attachments.list.mockResolvedValue(ATTACHMENTS);
     apiMock.api.databases.list.mockResolvedValue(DATABASES);
     apiMock.api.attachments.create.mockResolvedValue(ATTACHMENTS[0]);
     apiMock.api.attachments.remove.mockResolvedValue(undefined);
+  });
+
+  it('does not call a list that failed to load empty', async () => {
+    apiMock.api.attachments.list.mockRejectedValue(new Error('boom'));
+    renderCard();
+    expect(await screen.findByText('Could not load the attached databases')).toBeInTheDocument();
+    expect(screen.queryByText('No databases attached.')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [[], 'There is no database yet. A new one can be attached here.'],
+    [[DATABASES[2]], 'No database is running. Start one to attach it here.'],
+  ])('compact: one sentence in place of a form with nothing to choose (%#)', async (databases, sentence) => {
+    localStorage.setItem('ninedeploy_layout', 'compact');
+    apiMock.api.attachments.list.mockResolvedValue([]);
+    apiMock.api.databases.list.mockResolvedValue(databases);
+    renderCard();
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Attach' })).not.toBeInTheDocument();
+  });
+
+  it('compact: the form alone when there is a database to choose', async () => {
+    localStorage.setItem('ninedeploy_layout', 'compact');
+    apiMock.api.attachments.list.mockResolvedValue([]);
+    renderCard();
+    expect(await screen.findByRole('option', { name: 'pg-main (postgres)' })).toBeInTheDocument();
+    expect(screen.queryByText('No databases attached.')).not.toBeInTheDocument();
   });
 
   it('shows a skeleton while loading', () => {

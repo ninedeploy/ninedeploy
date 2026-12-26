@@ -87,7 +87,8 @@ async function api(path, { method = 'GET', token, body } = {}) {
       ...(token ? { authorization: `Bearer ${token}` } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(30_000),
+    // Creating a database pulls its image into the empty daemon within the request.
+    signal: AbortSignal.timeout(180_000),
   });
   const text = await r.text();
   let json = null;

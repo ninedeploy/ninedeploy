@@ -139,6 +139,38 @@ describe('EnvCard', () => {
     expect(screen.getByLabelText('Value of API_KEY')).toHaveAttribute('type', 'password');
   });
 
+  it('splits a pasted KEY=VALUE over both fields, and leaves a plain name alone', async () => {
+    apiMock.api.env.list.mockResolvedValue([]);
+    renderCard();
+    const name = await screen.findByRole('textbox', { name: 'Key' });
+    const paste = (text: string) => fireEvent.paste(name, { clipboardData: { getData: () => text } });
+    expect(paste('JUST_A_NAME')).toBe(true);
+    expect(paste('API_URL="https://api.example.com?a=b"')).toBe(false);
+    expect(name).toHaveValue('API_URL');
+    expect(screen.getByRole('textbox', { name: 'Value' })).toHaveValue('https://api.example.com?a=b');
+  });
+
+  it('puts a pasted .env below what is there, and says what Apply will do', async () => {
+    apiMock.api.env.list.mockResolvedValue([{ id: 1, key: 'OLD', value: '1', isSecret: false }, { id: 2, key: 'KEEP', value: '2', isSecret: false }] as never);
+    renderCard();
+    await screen.findByText('OLD');
+    fireEvent.paste(screen.getByRole('textbox', { name: 'Key' }), { clipboardData: { getData: () => 'KEEP=9\nNEW=3' } });
+    const text = screen.getByRole('textbox', { name: 'Raw .env content' });
+    expect(text).toHaveValue('OLD=1\nKEEP=2\nKEEP=9\nNEW=3');
+    expect(screen.getByRole('status')).toHaveTextContent('1 new, 1 changed, 0 deleted');
+    fireEvent.change(text, { target: { value: 'KEEP=2' } });
+    expect(screen.getByRole('status')).toHaveTextContent('0 new, 0 changed, 1 deleted: OLD');
+  });
+
+  it('says that a saved variable waits for the next deploy, for a service only', async () => {
+    apiMock.api.env.list.mockResolvedValue([]);
+    renderCard();
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Key' }), { target: { value: 'A' } });
+    expect(screen.queryByText(/next deploy/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add variable' }));
+    expect(await screen.findByText('Saved. The running app gets the change with the next deploy.')).toBeInTheDocument();
+  });
+
   it('adds a secret variable when the checkbox is checked', async () => {
     const user = userEvent.setup();
     renderCard();

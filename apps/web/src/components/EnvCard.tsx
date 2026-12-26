@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { type FormEvent, useMemo, useState } from 'react';
+import { type ClipboardEvent, type FormEvent, useMemo, useState } from 'react';
 import { FileCode, GitPullRequest, KeyRound, Layers, Lock, Plus, Rows3, Save, Trash2 } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { multilineDotenvValue } from '@ninedeploy/schemas';
@@ -118,22 +118,52 @@ export function EnvCard({
   // Raw-text editing: bulk-paste or edit an entire .env file in one go.
   const [rawMode, setRawMode] = useState(false);
   const [rawText, setRawText] = useState('');
+  // Something was saved since the page opened: the running app does not have it yet.
+  const [saved, setSaved] = useState(false);
 
   const env = useQuery({ queryKey, queryFn: () => envApi.list(serviceId) });
-  const invalidate = () => qc.invalidateQueries({ queryKey });
+  const invalidate = () => {
+    setSaved(true);
+    return qc.invalidateQueries({ queryKey });
+  };
   // r562: the raw editor DIFFS against the loaded list — every key it does not
   // see is deleted on Apply. A failed load used to read as "no variables", so
   // applying a pasted .env over it would have wiped every existing one.
   const envLoaded = env.data !== undefined;
 
-  const enterRaw = () => {
+  const enterRaw = (pasted = '') => {
     if (!envLoaded) return;
-    setRawText((env.data ?? []).map((v) => envText(v.key, v.value) ?? `# ${v.key}=<not editable as text, kept as it is>`).join('\n'));
+    const current = (env.data ?? []).map((v) => envText(v.key, v.value) ?? `# ${v.key}=<not editable as text, kept as it is>`);
+    setRawText([...current, ...(pasted ? [pasted] : [])].join('\n'));
     setDrafts({});
     setFilter('');
     setRawMode(true);
   };
   const parsed = useMemo(() => parseEnvText(rawText), [rawText]);
+  // What Apply would do, said before it is done: a line that is missing is a variable deleted.
+  const plan = useMemo(() => {
+    const current: EnvEntry[] = env.data ?? [];
+    const wanted = new Map(parsed.entries.map((e) => [e.key, e.value]));
+    return {
+      added: [...wanted.keys()].filter((k) => !current.some((v) => v.key === k)).length,
+      changed: current.filter((v) => wanted.has(v.key) && wanted.get(v.key) !== v.value).length,
+      removed: current.filter((v) => !wanted.has(v.key) && envText(v.key, v.value) !== null).map((v) => v.key),
+    };
+  }, [env.data, parsed]);
+
+  /** KEY=VALUE pasted into the name fills both fields; several lines open the text editor below what is there. */
+  const onPasteKey = (e: ClipboardEvent<HTMLInputElement>) => {
+    const text = e.clipboardData.getData('text').trim();
+    const { entries, errors } = parseEnvText(text);
+    if (entries.length === 0 || errors.length > 0 || (entries.length > 1 && !envLoaded)) return;
+    e.preventDefault();
+    if (entries.length > 1) {
+      enterRaw(text);
+      return;
+    }
+    setKey(entries[0]!.key);
+    setValue(entries[0]!.value);
+  };
 
   const add = useMutation({
     mutationFn: () => envApi.create(serviceId, { key, value, isSecret: secret }),
@@ -306,6 +336,12 @@ export function EnvCard({
                 ))}
               </ul>
             )}
+            {parsed.errors.length === 0 && (
+              <p className={cn('mt-2 text-xs', plan.removed.length > 0 ? 'text-amber-300' : 'text-slate-400')} role="status">
+                {t('{added} new, {changed} changed, {removed} deleted', { added: plan.added, changed: plan.changed, removed: plan.removed.length })}
+                {plan.removed.length > 0 && `: ${plan.removed.join(', ')}`}
+              </p>
+            )}
             <div className="mt-2 flex items-center justify-end gap-2">
               <Button variant="ghost" size="sm" onClick={() => setRawMode(false)} disabled={saveRaw.isPending}>
                 {t('Cancel')}
@@ -345,10 +381,13 @@ export function EnvCard({
               </p>
             )}
 
+            {saved && variant === 'service' && (
+              <p role="status" className="mb-2 text-xs text-amber-300">{t('Saved. The running app gets the change with the next deploy.')}</p>
+            )}
             <form onSubmit={onAdd} className="space-y-2">
               {/* N10: named, not just placeheld — a placeholder leaves with the first character typed. */}
               <div className="flex gap-2">
-                <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="KEY" aria-label={t('Key')} className="h-9 min-w-0 flex-[2] font-mono text-xs" />
+                <Input value={key} onChange={(e) => setKey(e.target.value)} onPaste={onPasteKey} placeholder="KEY" aria-label={t('Key')} className="h-9 min-w-0 flex-[2] font-mono text-xs" />
                 <Input
                   value={value}
                   onChange={(e) => setValue(e.target.value)}
@@ -365,6 +404,7 @@ export function EnvCard({
                 <input type="checkbox" checked={secret} onChange={(e) => setSecret(e.target.checked)} className="accent-indigo-500" />
                 <Lock size={11} /> {t('Secret (encrypted, hidden in UI)')}
               </label>
+              <p className="text-[11px] text-slate-500">{t('Paste KEY=VALUE, or a whole .env, into the first field.')}</p>
             </form>
 
             <div className="mt-3 space-y-1.5">

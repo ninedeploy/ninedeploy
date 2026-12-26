@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- Paste `KEY=VALUE`, or a whole `.env`, into the name field of an environment variable: it is taken apart for you.
+- Editing variables as text says what will be added, changed and deleted before you apply it.
+
+**Action needed:** No.
+
+### Added
+
+- **Environment**: `KEY=VALUE` pasted into the name field fills both fields. Several lines open the text editor, below the variables that are there.
+
+### Changed
+
+- **Edit as .env** counts what **Apply** will add, change and delete, and names the variables it deletes.
+- After a variable is saved, the card says that the running app gets it with the next deploy.
+- In the Compact layout **Attached Databases** shows one sentence when there is no database to attach, in place of an empty form.
+
+### Fixed
+
+- Attached databases that could not be loaded no longer read as "No databases attached".
+
 ## [0.24.7] - 2026-12-26
 
 **Highlights**

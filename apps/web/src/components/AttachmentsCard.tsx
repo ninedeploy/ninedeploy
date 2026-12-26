@@ -5,7 +5,8 @@ import { Link } from 'react-router';
 import { api } from '../lib/api.js';
 import { useToast } from './Toast.js';
 import { useT } from '../lib/i18n.js';
-import { Button, Card, CardBody, Input, Select, Skeleton, StatusBadge, Tooltip, cn } from './ui.js';
+import { usePanelLayout } from '../lib/layout.js';
+import { Button, Card, CardBody, ErrorCard, Input, Select, Skeleton, StatusBadge, Tooltip, cn } from './ui.js';
 
 function aliasFor(engine: string | undefined): string {
   if (!engine) return 'DATABASE_URL';
@@ -61,6 +62,7 @@ export function AttachmentsCard({ serviceId, isPreview = false }: { serviceId: n
   const t = useT();
   const qc = useQueryClient();
   const { toast } = useToast();
+  const { isCompact } = usePanelLayout();
   const [dbId, setDbId] = useState<string>('');
   const [alias, setAlias] = useState<string>('');
 
@@ -100,6 +102,9 @@ export function AttachmentsCard({ serviceId, isPreview = false }: { serviceId: n
   };
 
   const available = (databases.data ?? []).filter((d) => d.status === 'running');
+  const none = attachments.data?.length === 0;
+  // Compact: no form with nothing to choose in it, and no empty box under a form that says the same.
+  const showForm = !isCompact || available.length > 0 || !databases.data;
   const selectedDb = available.find((d) => d.id === Number(dbId));
   const defaultPlaceholder = dbId ? aliasFor(selectedDb?.engine) : 'DATABASE_URL';
 
@@ -127,7 +132,7 @@ export function AttachmentsCard({ serviceId, isPreview = false }: { serviceId: n
         </div>
 
         {/* Attachment form */}
-        <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3 space-y-2.5">
+        {showForm && <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3 space-y-2.5">
           <div className="space-y-2">
             <Select
               value={dbId}
@@ -169,7 +174,7 @@ export function AttachmentsCard({ serviceId, isPreview = false }: { serviceId: n
               <span>⚠️</span> {t('No active databases running. Launch a database in the Databases tab first.')}
             </p>
           )}
-        </div>
+        </div>}
 
         {/* Attached databases list */}
         <div className="space-y-2">
@@ -178,6 +183,11 @@ export function AttachmentsCard({ serviceId, isPreview = false }: { serviceId: n
               <Skeleton className="h-12 w-full" />
               <Skeleton className="h-12 w-full" />
             </div>
+          ) : attachments.isError && !attachments.data ? (
+            // A list that failed to load is not an empty one.
+            <ErrorCard title={t('Could not load the attached databases')} error={attachments.error} onRetry={() => void attachments.refetch()} />
+          ) : isCompact && none ? (
+            !showForm && <p className="text-sm text-dim">{databases.data!.length === 0 ? t('There is no database yet. A new one can be attached here.') : t('No database is running. Start one to attach it here.')}</p>
           ) : !attachments.data || attachments.data.length === 0 ? (
             <div className="rounded-xl border border-dashed border-white/10 p-4 text-center">
               <Database size={20} className="mx-auto text-slate-600 mb-1" />
