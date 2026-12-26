@@ -458,38 +458,57 @@ export const acceptInvitationRoutes: FastifyPluginAsync = async (app) => {
       reply.status(409);
       return { error: { code: 'user_deactivated', message: 'This account is deactivated. Reactivate it before adding it to a workspace.' } };
     }
-    // Idempotent: a member who clicks accept twice should not error out.
-    const existing = await app.db.query.workspaceMembers.findFirst({
-      where: and(eq(workspaceMembers.workspaceId, inv.workspaceId), eq(workspaceMembers.userId, req.user!.id)),
-    });
+    // Atomically claim the invitation inside a transaction so a concurrent
+    // revoke, refresh (new token), expiry, or double-accept cannot grant
+    // membership from a stale pre-check.
     const now = new Date();
-    if (!existing) {
-      try {
-        await app.db.insert(workspaceMembers).values({
-          workspaceId: inv.workspaceId,
-          userId: req.user!.id,
-          role: inv.role as WorkspaceRole,
-        });
-      } catch (err) {
-        // r425: two tabs accepting concurrently both passed the
-        // existence check; the loser hit the unique (workspace, user) index
-        // and answered 500 — the loser's acceptance is the same fact, so
-        // treat the collision as success like the idempotent re-accept.
-        if (!isUniqueViolation(err, /workspace_members_workspace_user_idx|UNIQUE constraint failed/)) throw err;
+    const claimed = await app.db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(workspaceInvitations)
+        .set({ acceptedAt: now, acceptedByUserId: req.user!.id, updatedAt: now })
+        .where(
+          and(
+            eq(workspaceInvitations.id, inv.id),
+            eq(workspaceInvitations.token, inv.token),
+            isNull(workspaceInvitations.revokedAt),
+            isNull(workspaceInvitations.acceptedAt),
+            gt(workspaceInvitations.expiresAt, now),
+          ),
+        )
+        .returning();
+      if (!row) return null;
+      const existing = await tx.query.workspaceMembers.findFirst({
+        where: and(eq(workspaceMembers.workspaceId, row.workspaceId), eq(workspaceMembers.userId, req.user!.id)),
+      });
+      if (!existing) {
+        try {
+          await tx.insert(workspaceMembers).values({
+            workspaceId: row.workspaceId,
+            userId: req.user!.id,
+            role: row.role as WorkspaceRole,
+          });
+        } catch (err) {
+          // r425: two tabs accepting concurrently both passed the
+          // existence check; the loser hit the unique (workspace, user) index
+          // and answered 500 — the loser's acceptance is the same fact, so
+          // treat the collision as success like the idempotent re-accept.
+          if (!isUniqueViolation(err, /workspace_members_workspace_user_idx|UNIQUE constraint failed/)) throw err;
+        }
       }
+      return row;
+    });
+    if (!claimed) {
+      reply.status(404);
+      return { error: { code: 'invitation_not_found', message: 'Invitation is invalid, expired, or already used' } };
     }
-    await app.db
-      .update(workspaceInvitations)
-      .set({ acceptedAt: now, acceptedByUserId: req.user!.id, updatedAt: now })
-      .where(eq(workspaceInvitations.id, inv.id));
     void audit(
       app.db,
       req.user!.id,
       'workspace.invitation.accept',
-      `${inv.email} → workspace #${inv.workspaceId} as ${inv.role}`,
+      `${claimed.email} → workspace #${claimed.workspaceId} as ${claimed.role}`,
     );
 
-    return { ok: true, workspaceId: inv.workspaceId, role: inv.role as WorkspaceRole };
+    return { ok: true, workspaceId: claimed.workspaceId, role: claimed.role as WorkspaceRole };
   });
 };
 

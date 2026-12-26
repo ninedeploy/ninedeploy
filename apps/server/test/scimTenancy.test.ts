@@ -367,4 +367,23 @@ describe('F1004: a deactivated account gets no SCIM seat', () => {
     expect([back.statusCode, back.json().active]).toEqual([200, true]);
     expect((await seat(id, wsA))!.role).toBe('member');
   });
+
+  it('refuses to reactivate an operator-deactivated instance operator or local ($argon2) account (F2271)', async () => {
+    const [op] = await db
+      .insert(users)
+      .values({ email: 'deactivated-op@x.test', passwordHash: LOCAL_HASH, isInstanceOperator: true, deactivatedAt: new Date(), deactivatedByWorkspaceId: null })
+      .returning();
+    const [local] = await db
+      .insert(users)
+      .values({ email: 'deactivated-local@x.test', passwordHash: LOCAL_HASH, isInstanceOperator: false, deactivatedAt: new Date(), deactivatedByWorkspaceId: null })
+      .returning();
+    await db.insert(workspaceMembers).values([
+      { workspaceId: wsA, userId: op!.id, role: 'member' },
+      { workspaceId: wsA, userId: local!.id, role: 'member' },
+    ]);
+    expect((await reactivate(op!.id)).statusCode).toBe(403);
+    expect((await reactivate(local!.id)).statusCode).toBe(403);
+    expect((await userById(op!.id))!.deactivatedAt).not.toBeNull();
+    expect((await userById(local!.id))!.deactivatedAt).not.toBeNull();
+  });
 });

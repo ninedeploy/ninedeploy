@@ -378,4 +378,32 @@ describe('gitlab sources', () => {
     expect(down.headers['x-nd-source-error']).toMatch(/^GitLab API unreachable: /);
     expect(down.headers['x-nd-source-error']).not.toContain('GITLAB_TOKEN_VALUE');
   });
+
+  it('F2255 & F2257: rejects traversal repo params on GitHub/Bitbucket branches and redacts tokens across all providers in /test', async () => {
+    const [ghSrc] = await db.insert(sources).values({ name: 'gh', type: 'github', tokenEncrypted: encrypt('ghp_SECRET_TOKEN_12345678') }).returning();
+    const [bbSrc] = await db.insert(sources).values({ name: 'bb', type: 'bitbucket', tokenEncrypted: encrypt('bb_SECRET_TOKEN_87654321') }).returning();
+    const [gtSrc] = await db.insert(sources).values({ name: 'gt', type: 'gitea', baseUrl: 'https://git.example.com', tokenEncrypted: encrypt('GITEA_SECRET_TOKEN_999999') }).returning();
+    const app = await server();
+
+    const callsBefore = h.guardedFetch.mock.calls.length;
+    const ghTrav = await app.inject({ method: 'GET', url: `/${ghSrc!.id}/branches?repo=${encodeURIComponent('../../user/orgs#')}`, headers: asUser() });
+    const bbTrav = await app.inject({ method: 'GET', url: `/${bbSrc!.id}/branches?repo=${encodeURIComponent('../../user?')}`, headers: asUser() });
+    expect(h.guardedFetch.mock.calls.length).toBe(callsBefore);
+    expect(ghTrav.headers['x-nd-source-error']).toMatch(/invalid repository/i);
+    expect(bbTrav.headers['x-nd-source-error']).toMatch(/invalid repository/i);
+
+    h.guardedFetch.mockResolvedValueOnce(new Response('denied ghp_SECRET_TOKEN_12345678', { status: 401 }));
+    const ghTest = await app.inject({ method: 'GET', url: `/${ghSrc!.id}/test`, headers: asUser() });
+    expect(ghTest.body).not.toContain('ghp_SECRET_TOKEN_12345678');
+    expect(ghTest.body).toContain('[redacted]');
+
+    h.guardedFetch.mockResolvedValueOnce(new Response('denied bb_SECRET_TOKEN_87654321', { status: 401 }));
+    const bbTest = await app.inject({ method: 'GET', url: `/${bbSrc!.id}/test`, headers: asUser() });
+    expect(bbTest.body).not.toContain('bb_SECRET_TOKEN_87654321');
+    expect(bbTest.body).toContain('[redacted]');
+
+    h.guardedFetch.mockResolvedValueOnce(new Response('x'.repeat(225) + 'GITEA_SECRET_TOKEN_999999', { status: 401 }));
+    const gtTest = await app.inject({ method: 'GET', url: `/${gtSrc!.id}/test`, headers: asUser() });
+    expect(gtTest.body).not.toContain('GITEA_SECRET_TO');
+  });
 });

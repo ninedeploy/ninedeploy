@@ -57,6 +57,7 @@ interface TunnelChannel {
 }
 
 const channels = new Map<string, TunnelChannel>();
+let opening = 0;
 
 export const tunnelChannelCount = (): number => channels.size;
 
@@ -89,29 +90,34 @@ async function tunnelOpenOp(params: Record<string, unknown>, onLine: (line: stri
   if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error('tunnel.open: invalid port');
   const kind = params['kind'] ?? 'service';
   if (kind !== 'service' && kind !== 'database') throw new Error('tunnel.open: invalid kind');
-  if (channels.size >= TUNNEL_MAX_CHANNELS) throw new Error(`Too many open tunnels on this node (at most ${TUNNEL_MAX_CHANNELS})`);
-  const [label = '', running = ''] = (await capture('docker', ['inspect', '--format', TUNNEL_INSPECT_FORMAT, container], { timeoutMs: 30_000 })).trim().split('\t');
-  if (label !== kind) throw new Error(`tunnel.open: ${container} is not a ${kind} container the panel started`);
-  if (running !== 'true') throw new Error(`tunnel.open: ${container} is not running`);
-  const id = randomBytes(16).toString('hex');
-  const ch: TunnelChannel = {
-    id,
-    salt: randomBytes(FRAME_SALT_BYTES),
-    container,
-    port,
-    state: 'pending',
-    timers: [],
-    helper: null,
-    helperName: `nd-tunnel-${id.slice(0, 16)}`,
-  };
-  const ttl = setTimeout(() => {
-    if (ch.state === 'pending') closeChannel(ch);
-  }, TUNNEL_CHANNEL_TTL_MS);
-  ttl.unref?.();
-  ch.timers.push(ttl);
-  channels.set(id, ch);
-  onLine(`ND-TUNNEL ${JSON.stringify({ channel: id, salt: ch.salt.toString('base64') })}`);
-  return 0;
+  if (channels.size + opening >= TUNNEL_MAX_CHANNELS) throw new Error(`Too many open tunnels on this node (at most ${TUNNEL_MAX_CHANNELS})`);
+  opening++;
+  try {
+    const [label = '', running = ''] = (await capture('docker', ['inspect', '--format', TUNNEL_INSPECT_FORMAT, container], { timeoutMs: 30_000 })).trim().split('\t');
+    if (label !== kind) throw new Error(`tunnel.open: ${container} is not a ${kind} container the panel started`);
+    if (running !== 'true') throw new Error(`tunnel.open: ${container} is not running`);
+    const id = randomBytes(16).toString('hex');
+    const ch: TunnelChannel = {
+      id,
+      salt: randomBytes(FRAME_SALT_BYTES),
+      container,
+      port,
+      state: 'pending',
+      timers: [],
+      helper: null,
+      helperName: `nd-tunnel-${id.slice(0, 16)}`,
+    };
+    const ttl = setTimeout(() => {
+      if (ch.state === 'pending') closeChannel(ch);
+    }, TUNNEL_CHANNEL_TTL_MS);
+    ttl.unref?.();
+    ch.timers.push(ttl);
+    channels.set(id, ch);
+    onLine(`ND-TUNNEL ${JSON.stringify({ channel: id, salt: ch.salt.toString('base64') })}`);
+    return 0;
+  } finally {
+    opening--;
+  }
 }
 
 export const tunnelOps: AgentOpModule = {

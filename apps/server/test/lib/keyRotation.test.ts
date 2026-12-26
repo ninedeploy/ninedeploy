@@ -238,4 +238,37 @@ describe('rotateSecretsWithReport', () => {
     // The plaintext SSO survivor produced no update at all.
     expect(updates.every((u) => u.table !== ssoProviders)).toBe(true);
   });
+
+  it('leaves a service file or source map no configured key can read, and still rotates the rest', async () => {
+    cryptoMock.reencrypt.mockImplementation((v: string) => {
+      if (v.startsWith('lost')) throw new Error('Unknown master key version 0');
+      return `re:${v}`;
+    });
+    try {
+      const { serviceFiles, serviceSourceMaps } = await import('@ninedeploy/db');
+      const updates: Array<{ table: unknown; values: Record<string, unknown> }> = [];
+      const db = makeDb(new Map<unknown, Array<Record<string, unknown>>>([
+        [serviceFiles, [{ id: 1, v: 'lost-file' }, { id: 2, v: 'file-enc' }]],
+        [serviceSourceMaps, [{ id: 3, v: 'lost-map' }]],
+      ]), updates);
+      expect(await rotateSecrets(db as never)).toBe(1);
+      expect(updates.map((u) => u.values)).toEqual([{ contentEncrypted: 're:file-enc' }]);
+    } finally {
+      cryptoMock.reencrypt.mockImplementation((v: string) => `re:${v}`);
+    }
+  });
+
+  it('rotates serviceFiles.contentEncrypted and serviceSourceMaps.mapEncrypted (F2285)', async () => {
+    const { rotateSecrets } = await import('../../src/lib/keyRotation.js');
+    const { serviceFiles, serviceSourceMaps } = await import('@ninedeploy/db');
+    const updates: Array<{ table: unknown; values: Record<string, unknown> }> = [];
+    const rows = new Map<unknown, Array<Record<string, unknown>>>([
+      [serviceFiles, [{ id: 1, v: 'file-enc' }]],
+      [serviceSourceMaps, [{ id: 2, v: 'map-enc' }]],
+    ]);
+    const db = makeDb(rows, updates);
+    expect(await rotateSecrets(db as never)).toBe(2);
+    expect(updates.find((u) => u.table === serviceFiles)?.values).toEqual({ contentEncrypted: 're:file-enc' });
+    expect(updates.find((u) => u.table === serviceSourceMaps)?.values).toEqual({ mapEncrypted: 're:map-enc' });
+  });
 });

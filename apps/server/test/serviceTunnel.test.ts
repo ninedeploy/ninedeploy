@@ -185,4 +185,21 @@ describe('service tunnels', () => {
       serviceTunnelDeps.openNode = openNode;
     }
   });
+
+  it('releases the per-user slot and closes 1008 when resolveAddress rejects (F2276)', async () => {
+    const { MAX_TUNNELS_PER_USER } = await import('../src/modules/databaseTunnel.js');
+    serviceTunnelDeps.resolveAddress = async () => Promise.reject(new Error('docker inspect failed'));
+    for (let i = 0; i < MAX_TUNNELS_PER_USER + 1; i++) {
+      expect(await closed(open('/v1/services/5/tunnel', 'op'))).toEqual({ code: 1008, reason: 'docker inspect failed' });
+    }
+    serviceTunnelDeps.resolveAddress = async () => '127.0.0.1';
+    const ws = open('/v1/services/5/tunnel', 'op');
+    await opened(ws);
+    const reply = new Promise<Buffer>((r) => ws.addEventListener('message', (e) => r(Buffer.from(e.data as ArrayBuffer))));
+    ws.send(Buffer.from('ok'));
+    expect((await reply).toString()).toBe('ok');
+    const end = closed(ws);
+    ws.close(1000);
+    await end;
+  });
 });

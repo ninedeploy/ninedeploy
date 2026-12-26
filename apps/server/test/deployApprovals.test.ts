@@ -171,6 +171,36 @@ describe('approving and rejecting', () => {
     expect((await app.inject({ method: 'POST', url: '/v1/services/6/deploys/42/approve', headers: MEMBER })).statusCode).toBe(200);
   });
 
+  it('refuses a non-operator workspace admin approving a host-privileged service, while still allowing reject and operator approve (F2288)', async () => {
+    await db.insert(services).values({
+      id: 8,
+      name: 'stack',
+      slug: 'stack',
+      type: 'compose',
+      composeContent: 'services:\n  a:\n    image: nginx\n',
+      branch: 'main',
+      ownerUserId: 1,
+      environmentId: 1,
+    } as never);
+    await db.insert(serviceWorkspaces).values({ serviceId: 8, workspaceId: 1 });
+    await db.insert(deployments).values([
+      { id: 44, serviceId: 8, status: 'awaiting_approval', trigger: 'webhook' },
+      { id: 45, serviceId: 8, status: 'awaiting_approval', trigger: 'webhook' },
+    ]);
+
+    const denied = await app.inject({ method: 'POST', url: '/v1/services/8/deploys/44/approve', headers: ADMIN });
+    expect(denied.statusCode).toBe(403);
+    expect((await dep(44)).status).toBe('awaiting_approval');
+
+    const rejected = await app.inject({ method: 'POST', url: '/v1/services/8/deploys/45/reject', headers: ADMIN });
+    expect(rejected.statusCode).toBe(200);
+    expect((await dep(45)).status).toBe('cancelled');
+
+    const approved = await app.inject({ method: 'POST', url: '/v1/services/8/deploys/44/approve', headers: OPERATOR });
+    expect(approved.statusCode).toBe(200);
+    expect((await dep(44)).status).toBe('queued');
+  });
+
   it('lets anyone who may cancel withdraw a waiting deploy, and refuses to delete one', async () => {
     const del = await app.inject({ method: 'DELETE', url: '/v1/services/5/deploys/40', headers: ADMIN });
     expect(del.statusCode).toBe(400);

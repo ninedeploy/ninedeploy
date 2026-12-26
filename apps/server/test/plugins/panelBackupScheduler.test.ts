@@ -101,4 +101,23 @@ describe('panel backup scheduler', () => {
     await app.close();
     expect(libMock.setPanelBackupScheduleListener).toHaveBeenLastCalledWith(null);
   });
+
+  it('drops a stale config read that finishes after a newer disable (F2284)', async () => {
+    const app = await boot();
+    let releaseStale!: (v: typeof libMock.state.cfg) => void;
+    const stalePromise = new Promise<typeof libMock.state.cfg>((r) => { releaseStale = r; });
+    let staleStarted!: () => void;
+    const staleStartedP = new Promise<void>((r) => { staleStarted = r; });
+    libMock.getPanelBackupConfig
+      .mockImplementationOnce(async () => { staleStarted(); return stalePromise; })
+      .mockResolvedValueOnce({ enabled: false, cron: '0 4 * * *', destinationId: 1, retain: 7 });
+    libMock.state.listener!();
+    await staleStartedP;
+    libMock.state.listener!();
+    await settle();
+    releaseStale({ enabled: true, cron: '0 4 * * *', destinationId: 1, retain: 7 });
+    await settle();
+    expect(CronMock.instances).toHaveLength(0);
+    await app.close();
+  });
 });

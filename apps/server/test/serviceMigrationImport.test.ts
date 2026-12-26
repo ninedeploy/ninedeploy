@@ -138,6 +138,17 @@ describe('POST /services/import (r656)', () => {
     const hooks = await db.select().from(webhooks);
     expect(hooks.map((w) => w.watchPaths)).toEqual(['apps/web/**', 'apps/web/**']);
   });
+
+  it('rejects invalid volumeMount, port, webhook branch, and duplicate envVars with 400 before writing (F2281)', async () => {
+    const cases = [
+      bundle({ domains: [], service: { ...bundle().service, volumeMount: '../../etc/passwd' } }),
+      bundle({ domains: [], service: { ...bundle().service, port: -1 } }),
+      bundle({ domains: [], webhooks: [{ branch: '--upload-pack=evil', events: ['push'], secret: 's3cret' }] }),
+      bundle({ domains: [], envVars: [{ key: 'PORT', value: '80', isSecret: false }, { key: 'PORT', value: '81', isSecret: false }] }),
+    ];
+    for (const c of cases) expect((await importBundle(c)).statusCode).toBe(400);
+    expect(await db.select().from(services)).toHaveLength(0);
+  });
 });
 
 describe('what a bundle carries of a service', () => {

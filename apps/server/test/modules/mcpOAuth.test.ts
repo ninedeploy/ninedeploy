@@ -8,7 +8,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiTokens, auditLog, settings, users, type DB } from '@ninedeploy/db';
-import { like } from 'drizzle-orm';
+import { eq, like } from 'drizzle-orm';
 import authPlugin from '../../src/plugins/auth.js';
 import { issueSessionTokens } from '../../src/lib/sessions.js';
 import { MAX_CLIENTS, resetCodes, sweepMcpOAuth } from '../../src/lib/mcpOAuth.js';
@@ -296,5 +296,20 @@ describe('remote MCP OAuth (R4)', () => {
     expect(await db.select().from(apiTokens)).toHaveLength(0);
     clients = await db.select().from(settings).where(like(settings.key, 'oauth_client:%'));
     expect(clients).toHaveLength(0);
+  });
+
+  it('refuses code exchange for a user deactivated after consent and mismatched resource on refresh_token (F2272)', async () => {
+    const { clientId, body } = await fullGrant();
+    const badRef = await token({ grant_type: 'refresh_token', refresh_token: body.refresh_token, client_id: clientId, resource: 'https://other.example/v1/mcp' });
+    expect(badRef.statusCode).toBe(400);
+    expect(JSON.parse(badRef.body).error).toBe('invalid_target');
+
+    const { verifier, challenge } = pkce();
+    const back = await authorize(clientId, challenge);
+    await db.update(users).set({ deactivatedAt: new Date() }).where(eq(users.id, 4));
+    const ex = await token({ grant_type: 'authorization_code', code: back.searchParams.get('code')!, redirect_uri: REDIRECT, client_id: clientId, code_verifier: verifier });
+    expect(ex.statusCode).toBe(400);
+    expect(JSON.parse(ex.body).error).toBe('invalid_grant');
+    expect(await db.select().from(apiTokens)).toHaveLength(1);
   });
 });

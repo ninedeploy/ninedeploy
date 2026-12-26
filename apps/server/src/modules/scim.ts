@@ -188,11 +188,19 @@ async function isMemberOf(db: DB, userId: number, workspaceId: number): Promise<
  */
 async function mayReactivate(
   db: DB,
-  user: { id: number; deactivatedAt: Date | null; deactivatedByWorkspaceId: number | null },
+  user: {
+    id: number;
+    passwordHash: string;
+    isInstanceOperator: boolean | null;
+    deactivatedAt: Date | null;
+    deactivatedByWorkspaceId: number | null;
+  },
   workspaceId: number,
 ): Promise<boolean> {
   if (!user.deactivatedAt) return true;
+  if (user.isInstanceOperator) return false;
   if (user.deactivatedByWorkspaceId !== null) return user.deactivatedByWorkspaceId === workspaceId;
+  if (user.passwordHash.startsWith('$argon2')) return false;
   const seats = await db.query.workspaceMembers.findMany({ where: eq(workspaceMembers.userId, user.id) });
   for (const seat of seats) {
     if (seat.workspaceId === workspaceId) continue;

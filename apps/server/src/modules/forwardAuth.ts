@@ -175,7 +175,8 @@ export const forwardAuthVerifyRoutes: FastifyPluginAsync = async (app) => {
     const raw = readCookie(req.headers.cookie, sessionCookieName(d.id));
     const s = readSession(raw);
     if (raw && s && s.d === d.id) {
-      let decision = cachedDecision(raw);
+      const cacheKey = `${raw}|${fa.minRole}`;
+      let decision = cachedDecision(cacheKey);
       if (!decision) {
         const user = await app.db.query.users.findFirst({ where: eq(users.id, s.u) });
         const svc = await app.db.query.services.findFirst({ where: eq(services.id, d.serviceId) });
@@ -185,7 +186,7 @@ export const forwardAuthVerifyRoutes: FastifyPluginAsync = async (app) => {
           ok = role !== null && roleAtLeast(role, fa.minRole);
         }
         decision = { ok, email: user?.email ?? '' };
-        rememberDecision(raw, ok, decision.email);
+        rememberDecision(cacheKey, ok, decision.email);
       }
       if (decision.ok) return reply.code(200).header('x-forwarded-user', decision.email).send();
     }

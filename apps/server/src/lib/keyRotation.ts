@@ -15,6 +15,8 @@ import {
   primaryTransitions,
   secretProviders,
   servers,
+  serviceFiles,
+  serviceSourceMaps,
   settings,
   sources,
   swarmTransitions,
@@ -28,6 +30,23 @@ import {
 } from '@ninedeploy/db';
 import { activeKeyVersion, reencrypt } from './crypto.js';
 import { conflict } from './errors.js';
+import { createLogger } from './log.js';
+
+const log = createLogger('KeyRotation');
+
+/**
+ * Rotations before 0.24.6 skipped service files and source maps. Where the old
+ * key is gone since, such a row cannot be read by anyone: it is left as it is
+ * and named, so that it does not stop the rotation of every other secret.
+ */
+function reencryptReadable(what: string, id: number, value: string): string | null {
+  try {
+    return reencrypt(value);
+  } catch (err) {
+    log.warn(`${what} #${id} cannot be read with any configured master key and was left as it is: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
+}
 
 /**
  * Single registry of every encrypted column in the schema. `rotateSecrets`
@@ -146,6 +165,24 @@ const ENCRYPTED_COLUMNS = [
     table: secretProviders,
     select: { id: secretProviders.id, v: secretProviders.credentialEncrypted },
     pick: (r: { id: number; v: string }) => ({ credentialEncrypted: reencrypt(r.v) }),
+  },
+  // 0.16.3: mounted service config files (encrypted at rest, like env_vars).
+  {
+    table: serviceFiles,
+    select: { id: serviceFiles.id, v: serviceFiles.contentEncrypted },
+    pick: (r: { id: number; v: string }): Partial<{ contentEncrypted: string }> => {
+      const contentEncrypted = reencryptReadable('Service file', r.id, r.v);
+      return contentEncrypted === null ? {} : { contentEncrypted };
+    },
+  },
+  // N15: uploaded error-tracking source maps (encrypted at rest, like service_files).
+  {
+    table: serviceSourceMaps,
+    select: { id: serviceSourceMaps.id, v: serviceSourceMaps.mapEncrypted },
+    pick: (r: { id: number; v: string }): Partial<{ mapEncrypted: string }> => {
+      const mapEncrypted = reencryptReadable('Source map', r.id, r.v);
+      return mapEncrypted === null ? {} : { mapEncrypted };
+    },
   },
   {
     table: users,

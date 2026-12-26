@@ -331,6 +331,9 @@ export const volumeBackupRoutes: FastifyPluginAsync = async (app) => {
       where: and(eq(backups.id, bid), eq(backups.volumeName, name), eq(backups.scope, 'volumes')),
     });
     if (!b) throw notFound('Backup not found');
+    if (b.status !== 'completed') {
+      throw conflict(`Backup #${bid} is ${b.status} — only completed backups can be restored`);
+    }
     // ── 0.16 T5 node volumes ──
     const takenOn = b.serverId ?? null;
     if (takenOn !== host && !acrossHosts) {
@@ -411,7 +414,11 @@ export const volumeBackupRoutes: FastifyPluginAsync = async (app) => {
     const b = await app.db.query.backups.findFirst({
       where: and(eq(backups.id, bid), eq(backups.volumeName, name), eq(backups.scope, 'volumes')),
     });
-    if (!b || !existsSync(b.path)) throw notFound('Backup file not found');
+    if (!b) throw notFound('Backup file not found');
+    if (b.status !== 'completed') {
+      throw conflict(`Backup #${bid} is ${b.status} — only completed backups can be downloaded`);
+    }
+    if (!existsSync(b.path)) throw notFound('Backup file not found');
     reply
       .type('application/gzip')
       .header('content-disposition', `attachment; filename="${path.basename(b.path)}"`)

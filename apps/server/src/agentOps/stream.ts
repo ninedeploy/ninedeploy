@@ -292,6 +292,7 @@ function bridgeStreamChannel(socket: AgentStreamSocket, ch: StreamChannel, token
   let bytes = 0;
   let authed = false;
   let finished = false;
+  let uploadEnded = false;
   const send = (frame: Buffer) => {
     if (socket.readyState !== OPEN) return;
     try {
@@ -421,6 +422,7 @@ function bridgeStreamChannel(socket: AgentStreamSocket, ch: StreamChannel, token
     } catch {
       return; // failWith already ran
     }
+    if (finished) return;
     const sha256 = hash.digest('hex');
     if (end.bytes !== bytes || end.sha256 !== sha256) {
       return failWith(
@@ -477,7 +479,7 @@ function bridgeStreamChannel(socket: AgentStreamSocket, ch: StreamChannel, token
       case STREAM_FRAME_TYPE.close:
         return finish(1000, 'closed by the panel');
       case STREAM_FRAME_TYPE.data: {
-        if (prepared.direction !== 'panel-to-agent' || !sink) return failWith('unexpected data frame');
+        if (prepared.direction !== 'panel-to-agent' || !sink || uploadEnded) return failWith('unexpected data frame');
         bytes += frame.payload.length;
         if (bytes > ch.maxBytes) return failWith(`the stream exceeded its ${ch.maxBytes}-byte limit`);
         hash.update(frame.payload);
@@ -493,7 +495,8 @@ function bridgeStreamChannel(socket: AgentStreamSocket, ch: StreamChannel, token
         return;
       }
       case STREAM_FRAME_TYPE.end:
-        if (prepared.direction !== 'panel-to-agent') return failWith('unexpected end frame');
+        if (prepared.direction !== 'panel-to-agent' || uploadEnded) return failWith('unexpected end frame');
+        uploadEnded = true;
         void onUploadEnd(frame.payload, prepared);
         return;
       default:

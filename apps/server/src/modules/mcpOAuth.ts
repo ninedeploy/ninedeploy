@@ -1,4 +1,6 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
+import { eq } from 'drizzle-orm';
+import { users } from '@ninedeploy/db';
 import { z } from 'zod';
 import { audit } from '../lib/audit.js';
 import {
@@ -149,11 +151,14 @@ export const mcpOAuthServerRoutes: FastifyPluginAsync = async (app) => {
       }
       if (!pkceMatches(str('code_verifier'), grant.codeChallenge)) return oauthError(reply, 400, 'invalid_grant', 'PKCE verification failed');
       if (str('resource') && str('resource') !== grant.resource) return oauthError(reply, 400, 'invalid_target', 'The resource does not match the authorization');
+      const owner = await app.db.query.users.findFirst({ where: eq(users.id, grant.userId) });
+      if (!owner || owner.deactivatedAt) return oauthError(reply, 400, 'invalid_grant', 'This account is no longer active');
       const tokens = await issueTokens(app.db, grant, client.name);
       void audit(app.db, grant.userId, 'mcp.oauth.grant', `MCP: ${client.name}`, { clientId, access: grant.access });
       return reply.header('Cache-Control', 'no-store').send(tokens);
     }
     if (str('grant_type') === 'refresh_token') {
+      if (str('resource') && str('resource') !== resourceOf(req)) return oauthError(reply, 400, 'invalid_target', 'The resource does not match the authorization');
       const tokens = await refreshTokens(app.db, str('refresh_token'), clientId);
       if (!tokens) return oauthError(reply, 400, 'invalid_grant', 'The refresh token is invalid, expired or revoked');
       return reply.header('Cache-Control', 'no-store').send(tokens);

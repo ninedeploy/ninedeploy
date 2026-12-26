@@ -540,4 +540,16 @@ describe('volume backup routes', () => {
     });
     expect(res.statusCode).toBe(404);
   });
+
+  it('refuses restore and download for running or failed backups (F2283)', async () => {
+    const file = path.join(tmp, 'incomplete.tar.gz');
+    writeFileSync(file, 'partial');
+    for (const status of ['running', 'failed'] as const) {
+      const app = await appWith({ findFirst: { backups: backupRow({ status, path: file }) } });
+      expect((await app.inject({ method: 'POST', url: `/volumes/${VOLUME}/backups/10/restore`, headers: asUser() })).statusCode).toBe(409);
+      expect((await app.inject({ method: 'GET', url: `/volumes/${VOLUME}/backups/10/download`, headers: asUser() })).statusCode).toBe(409);
+      await app.close();
+    }
+    expect(engineMocks.restoreVolume).not.toHaveBeenCalled();
+  });
 });

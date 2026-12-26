@@ -11,10 +11,12 @@
  * server's response shape — a unit test on either side alone would
  * not surface a missing field or a renamed key.
  */
+import { eq } from 'drizzle-orm';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { createClient } from '@ninedeploy/sdk';
-import { deployments, services } from '@ninedeploy/db';
+import { deployments, services, users } from '@ninedeploy/db';
 import { queueResponse } from '@ninedeploy/schemas';
+import { deployAbortSignal, runInDeployScope } from '../src/lib/deployAbort.js';
 import { deploysRoutes } from '../src/modules/deploys.js';
 import { asUser, buildTestApp, createFakeDb, depRow, svcRow } from './helpers.js';
 import { closeMigratedDb, migratedDb } from './lib/githubAppKit.js';
@@ -146,5 +148,80 @@ describe('SDK ↔ server queue end-to-end', () => {
     });
 
     await app.close();
+  });
+
+  it('acts on the exact pre-cancel status across queued->building and building->deploying races (F2289)', async () => {
+    const deferred = () => {
+      let resolve!: () => void;
+      const promise = new Promise<void>((r) => { resolve = r; });
+      return { promise, resolve };
+    };
+    const db = await migratedDb();
+    await db.insert(users).values({ id: 1, email: 'op@example.com', passwordHash: 'x', isInstanceOperator: true });
+    await db.insert(services).values({ id: 1, name: 'web', slug: 'web', type: 'docker', image: 'nginx', branch: 'main', ownerUserId: 1 } as never);
+    await db.insert(deployments).values([
+      { id: 11, serviceId: 1, status: 'queued', trigger: 'user' },
+      { id: 12, serviceId: 1, status: 'building', trigger: 'user' },
+    ]);
+
+    const origFindFirst = db.query.deployments.findFirst.bind(db.query.deployments);
+    let onFirstRead: ((row: { id: number; status: string }) => Promise<void>) | null = null;
+    (db.query.deployments as { findFirst: typeof origFindFirst }).findFirst = (async (...args: Parameters<typeof origFindFirst>) => {
+      const row = await origFindFirst(...args);
+      const hook = onFirstRead;
+      if (hook && row) {
+        onFirstRead = null;
+        await hook(row as { id: number; status: string });
+      }
+      return row;
+    }) as typeof origFindFirst;
+
+    const app = await buildTestApp({ db });
+    await app.register(deploysRoutes, { prefix: '/v1/services' });
+    try {
+      // queued -> building between read and update must still abort the active build scope.
+      const r1Done = deferred();
+      let r1Run: Promise<void> | null = null;
+      let r1Sig: AbortSignal | undefined;
+      onFirstRead = async (row) => {
+        if (row.id !== 11 || row.status !== 'queued') return;
+        const started = deferred();
+        r1Run = runInDeployScope(11, async () => {
+          r1Sig = deployAbortSignal();
+          started.resolve();
+          await r1Done.promise;
+        });
+        await started.promise;
+        await db.update(deployments).set({ status: 'building' }).where(eq(deployments.id, 11));
+      };
+      const c1 = await app.inject({ method: 'POST', url: '/v1/services/1/deploys/11/cancel', headers: asUser() });
+      r1Done.resolve();
+      await r1Run;
+      expect(c1.statusCode).toBe(200);
+      expect(r1Sig?.aborted).toBe(true);
+
+      // building -> deploying between read and update must NOT abort routing finalize.
+      const r2Done = deferred();
+      const r2Started = deferred();
+      let r2Sig: AbortSignal | undefined;
+      const r2Run = runInDeployScope(12, async () => {
+        r2Sig = deployAbortSignal();
+        r2Started.resolve();
+        await r2Done.promise;
+      });
+      await r2Started.promise;
+      onFirstRead = async (row) => {
+        if (row.id !== 12 || row.status !== 'building') return;
+        await db.update(deployments).set({ status: 'deploying' }).where(eq(deployments.id, 12));
+      };
+      const c2 = await app.inject({ method: 'POST', url: '/v1/services/1/deploys/12/cancel', headers: asUser() });
+      r2Done.resolve();
+      await r2Run;
+      expect(c2.statusCode).toBe(200);
+      expect(r2Sig?.aborted).toBe(false);
+    } finally {
+      await app.close();
+      closeMigratedDb(db);
+    }
   });
 });

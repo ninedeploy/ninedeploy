@@ -21,17 +21,19 @@ export default fp(
     let stopped = false;
     let active: Cron | null = null;
     let armedFor = '';
+    let generation = 0;
     let reloadTimer: NodeJS.Timeout | undefined;
     const log = (line: string) => fastify.log.info({ component: 'panel-backup' }, line);
 
     const arm = async (): Promise<void> => {
+      const gen = ++generation;
       let cfg: Awaited<ReturnType<typeof getPanelBackupConfig>>;
       try {
         cfg = await getPanelBackupConfig(fastify.db);
       } catch {
         return; // settings unreadable (pre-migration database): leave as is
       }
-      if (stopped) return;
+      if (stopped || gen !== generation) return;
       const wanted = cfg.enabled && cfg.destinationId != null ? cfg.cron : '';
       if (wanted === armedFor && (wanted === '' || active)) return;
       active?.stop();
@@ -57,6 +59,7 @@ export default fp(
 
     fastify.addHook('onClose', async () => {
       stopped = true;
+      generation++;
       clearTimeout(reloadTimer);
       setPanelBackupScheduleListener(null);
       active?.stop();

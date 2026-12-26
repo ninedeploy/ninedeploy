@@ -138,4 +138,10 @@ describe('pinned existing local volume helpers', () => {
     await expect(volumeFileTool(VOLUME,'list')).rejects.toMatchObject({code:'volume_helper_cleanup_unconfirmed'});
     expect(h.run).not.toHaveBeenCalled();
   });
+  it('refuses a symlink resolving to /v itself on non-list mutations (F2274)', async () => {
+    const original = h.capture.getMockImplementation()!;
+    h.capture.mockImplementation(async (exe, args, opts) => (args[0] === 'exec' && args.some((a: string) => a.startsWith('set -f; target=')) ? '/v' : original(exe, args, opts)));
+    await expect(volumeFileTool(VOLUME, 'write', { path: 'selflink', contentBase64: 'eA==' })).rejects.toMatchObject({ statusCode: 400, code: 'volume_path_escape' });
+    expect(h.run.mock.calls.every((c) => c[1][0] === 'rm')).toBe(true);
+  });
 });

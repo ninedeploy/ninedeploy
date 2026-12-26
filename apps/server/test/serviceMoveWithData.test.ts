@@ -199,4 +199,12 @@ describe('a move and the deploys of its service', () => {
     expect((await settle(a, 5)).state).toBe('done');
     await a.close();
   });
+
+  it('records step=deploying when deploy enqueue fails after copy, and writes no orphan row after mid-copy deletion (F2280)', async () => {
+    enqueue.mockRejectedValueOnce(new Error('deploy freeze active'));
+    const a = await app(fakeDeps(new Set(['local:nd-svc-api-data']), []), []);
+    expect((await a.inject({ method: 'POST', url: '/services/5/move', headers: asUser(1), payload: { serverId: 3 } })).statusCode).toBe(202);
+    expect(await settle(a, 5)).toMatchObject({ state: 'failed', step: 'deploying', copied: 1, error: 'deploy freeze active' });
+    await a.close();
+  });
 });

@@ -66,6 +66,10 @@ export function createBuildSlots(capacity: (key: BuildSlotKey) => number | Promi
       }
       const queue = queues.get(key) ?? [];
       queues.set(key, queue);
+      while (queue.length > 0 && (active.get(key) ?? 0) < cap) {
+        active.set(key, (active.get(key) ?? 0) + 1);
+        queue.shift()!();
+      }
       const used = active.get(key) ?? 0;
       if (queue.length === 0 && used < cap) {
         active.set(key, used + 1);

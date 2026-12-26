@@ -414,6 +414,9 @@ async function healthy(db: DB, row: PrimaryTransition, group: PrimaryRuntimeSnap
   return ready;
 }
 
+/** A first deploy the panel's restart cut short may still be booting: this many checks, with the usual backoff between them, before its container is given up. */
+const FIRST_DEPLOY_ATTEMPTS = 4;
+
 export async function reconcilePrimaryTransitions(db: DB, opts: { serviceId?: number; force?: boolean; signal?: AbortSignal; log?: (line: string) => void } = {}) {
   const now = new Date();
   // The backoff grows to an hour, and the worker holds every queued deploy of
@@ -455,13 +458,14 @@ export async function reconcilePrimaryTransitions(db: DB, opts: { serviceId?: nu
       };
       if (entry.phase === 'retiring') {
         if (svc.runtimeId !== entry.desiredRuntimeId) throw new Error('Committed serving generation changed; retained for review');
-        if (svc.status !== 'stopped' && (!selected || !await healthy(db, lease.row, view(selected)))) throw new Error('Committed generation is not healthy; obsolete runtimes retained');
+        if (svc.status !== 'stopped' && !(entry.desiredRuntimeId == null && !lease.row.previous) && (!selected || !await healthy(db, lease.row, view(selected)))) throw new Error('Committed generation is not healthy; obsolete runtimes retained');
       } else if (svc.status !== 'stopped') {
         if (interruptedActive && entry.desiredRuntimeId === entry.candidate.runtimeId) selected = lease.row.candidate;
         if (!selected && !lease.row.previous && interruptedActive) selected = lease.row.candidate;
         if (dep.status === 'cancelled' && lease.row.previous && await healthy(db, lease.row, view(lease.row.previous))) selected = lease.row.previous;
         if (!selected || !await healthy(db, lease.row, view(selected))) {
           if (interruptedActive && lease.row.previous && selected?.runtimeId === entry.candidate.runtimeId && await healthy(db, lease.row, view(lease.row.previous))) selected = lease.row.previous;
+          else if (!lease.row.previous && svc.runtimeId == null && (dep.status === 'failed' || dep.status === 'cancelled' || (interruptedActive && entry.attempts >= FIRST_DEPLOY_ATTEMPTS))) selected = null;
           else throw new Error('No confirmed healthy generation; runtimes retained');
         }
       }
@@ -472,6 +476,12 @@ export async function reconcilePrimaryTransitions(db: DB, opts: { serviceId?: nu
         const changed = await db.update(services).set({ status: 'running', ...(before !== selected.runtimeId ? { runtimeId: selected.runtimeId, port: selected.port,
           commitSha: selected.commitSha, runtimeReplicas: selected.replicas, asleepAt: null } : {}),
         }).where(and(eq(services.id, entry.serviceId), before == null ? isNull(services.runtimeId) : eq(services.runtimeId, before), sameHost(services.serverId, entry.serverId), eq(services.status, svc.status), lease.fence(),
+          exists(db.select({ id: deployments.id }).from(deployments).where(and(eq(deployments.id, dep.id), eq(deployments.status, dep.status)))),
+        )).returning();
+        if (!changed.length) throw new Error('Service changed during recovery');
+        svc = changed[0]!;
+      } else if (!selected && !lease.row.previous && svc.runtimeId == null && svc.status === 'deploying') {
+        const changed = await db.update(services).set({ status: 'error', runtimeId: null, runtimeReplicas: 0 }).where(and(eq(services.id, entry.serviceId), isNull(services.runtimeId), sameHost(services.serverId, entry.serverId), eq(services.status, svc.status), lease.fence(),
           exists(db.select({ id: deployments.id }).from(deployments).where(and(eq(deployments.id, dep.id), eq(deployments.status, dep.status)))),
         )).returning();
         if (!changed.length) throw new Error('Service changed during recovery');

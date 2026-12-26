@@ -159,6 +159,8 @@ describe('remote MCP over Streamable HTTP (R4)', () => {
     await enable({ enabled: true });
     expect((await rpc(FULL, INIT, { origin: 'https://evil.example' })).statusCode).toBe(403);
     expect((await rpc(FULL, INIT, { origin: 'not a url' })).statusCode).toBe(403);
+    expect((await rpc(FULL, INIT, { origin: 'https://localhost:80' })).statusCode).toBe(200); // behind a TLS proxy that is not trusted
+    expect((await rpc(FULL, INIT, { origin: 'ftp://localhost:80' })).statusCode).toBe(403);
     expect((await rpc(FULL, INIT, { origin: 'http://localhost:80' })).statusCode).toBe(200);
   });
 

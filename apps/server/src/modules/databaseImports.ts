@@ -253,7 +253,12 @@ export const databaseImportRoutes: FastifyPluginAsync<DatabaseImportRouteOptions
           .returning();
         if (!updated) {
           // A concurrent retry of the same chunk won the race (or a cancel did).
-          return serializeImport((await app.db.query.databaseImports.findFirst({ where: eq(databaseImports.id, row.id) }))!);
+          const latest = await app.db.query.databaseImports.findFirst({ where: eq(databaseImports.id, row.id) });
+          if (!latest) throw notFound('Import not found');
+          if (latest.status !== 'uploading' && latest.status !== 'pending') {
+            throw conflict(`The import is ${latest.status}; chunks are accepted only while it is uploading`);
+          }
+          return serializeImport(latest);
         }
         // One audit entry per upload, not per chunk.
         if (done) void audit(app.db, req.user!.id, 'database.import.upload', d.name, importAuditMeta(updated));

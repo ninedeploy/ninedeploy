@@ -37,9 +37,12 @@ export const serviceTunnelDeps = {
 
 export const serviceTunnelRoutes: FastifyPluginAsync = async (app) => {
   app.get('/:id/tunnel', { websocket: true }, async (socket, req) => {
-    const refuse = (reason: string) => socket.close(1008, reason);
     // Before any await: what the client sends meanwhile must reach the target.
     const takeEarly = holdEarlyMessages(socket);
+    const refuse = (reason: string) => {
+      takeEarly();
+      socket.close(1008, reason);
+    };
     const token = websocketBearerToken(req.headers);
     const user = token ? await resolveUser(app.db, token) : null;
     if (!user || !authorizeWebsocketUser(user, req.url) || !tokenMayWrite(user.tokenScopes, 'services')) return refuse('unauthorized');
@@ -72,12 +75,17 @@ export const serviceTunnelRoutes: FastifyPluginAsync = async (app) => {
         return refuse((err instanceof Error ? err.message : String(err)).slice(0, 120));
       }
     } else {
-      const host = await serviceTunnelDeps.resolveAddress(container);
-      if (!host) {
+      try {
+        const host = await serviceTunnelDeps.resolveAddress(container);
+        if (!host) {
+          release();
+          return refuse('the service container has no address');
+        }
+        target = serviceTunnelDeps.connect(host, port);
+      } catch (err) {
         release();
-        return refuse('the service container has no address');
+        return refuse((err instanceof Error ? err.message : String(err)).slice(0, 120));
       }
-      target = serviceTunnelDeps.connect(host, port);
     }
     const early = takeEarly();
     if (socket.readyState !== socket.OPEN || early.refused) {

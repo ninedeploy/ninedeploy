@@ -361,4 +361,48 @@ describe('R2: a Swarm service ships the lines of every task, wherever it runs', 
     expect(f.listSwarmTasks).not.toHaveBeenCalled();
     expect(f.readLogs).toHaveBeenCalledWith('nd-web_web', expect.any(String));
   });
+
+  it('F2258: concurrent drain delete or edit mid-tick neither crashes capture nor queues stale-binding batches', async () => {
+    const f = await setup();
+    const [drainB] = await f.db.insert(logDrains).values({ name: 'b', url: 'https://logs.example/b' }).returning();
+    const at = new Date('2026-10-22T15:00:00Z');
+    await f.db.insert(logDrainBatches).values({
+      drainId: drainB!.id, serviceId: 1, runtimeKey: 'web-1', binding: logDrainBinding(drainB!),
+      payloadEncrypted: encrypt(JSON.stringify([{ timestamp: at.toISOString(), service: 'web', container: 'web-1', line: 'seed' }])),
+      payloadBytes: 64, entryCount: 1, nextAttemptAt: at, createdAt: at,
+    });
+    let deleted = false;
+    f.dispatch.mockImplementation(async () => {
+      if (!deleted) { deleted = true; await f.db.delete(logDrains).where(eq(logDrains.id, f.drain.id)); }
+      return { ok: true, status: 204 };
+    });
+    await expect(f.tick()).resolves.toMatchObject({ shipped: 1, failed: 0 });
+
+    // Edit drainB mid-readLogs: must not queue a blocked batch under the old binding.
+    f.readLogs.mockImplementationOnce(async () => {
+      await f.db.update(logDrains).set({ url: 'https://logs.example/b-new' }).where(eq(logDrains.id, drainB!.id));
+      return ['2026-10-22T15:00:01.000000001Z after edit'];
+    });
+    await f.tick();
+    const freshB = (await f.db.query.logDrains.findFirst({ where: eq(logDrains.id, drainB!.id) }))!;
+    expect((await logQueueStatus(f.db, freshB)).blockedBatches).toBe(0);
+  });
+
+  it('F2259: mid-flight AbortSignal does not increment backoff attempts or emit logdrain.failing', async () => {
+    const f = await setup();
+    const at = new Date('2026-10-22T15:00:00Z');
+    await f.db.insert(logDrainBatches).values({
+      drainId: f.drain.id, serviceId: 1, runtimeKey: 'web-1', binding: logDrainBinding(f.drain),
+      payloadEncrypted: encrypt(JSON.stringify([{ timestamp: at.toISOString(), service: 'web', container: 'web-1', line: 'x' }])),
+      payloadBytes: 64, entryCount: 1, attempts: 2, nextAttemptAt: at, createdAt: at,
+    });
+    const ac = new AbortController();
+    f.dispatch.mockImplementationOnce(async () => { ac.abort(); return { ok: false, status: 0, error: 'aborted' }; });
+    const res = await shipLogsOnce(f.db, f.deps, ac.signal);
+    const [row] = await f.db.select().from(logDrainBatches).where(eq(logDrainBatches.drainId, f.drain.id));
+    expect(res.failed).toBe(0);
+    expect(row!.attempts).toBe(2);
+    expect(row!.nextAttemptAt.toISOString()).toBe(at.toISOString());
+    expect(f.notify).not.toHaveBeenCalled();
+  });
 });

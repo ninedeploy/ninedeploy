@@ -83,3 +83,13 @@ it('native write failure closes ownership and permits retry', async () => {
 it('validation failure releases admission for valid chunk', async () => {
  const input = await createUpload(); expect((await chunk(input.id,1,a)).statusCode).toBe(409); expect((await put(input.id,Buffer.from('x'))).statusCode).toBe(400); expect((await put(input.id,a)).statusCode).toBe(200); expect(readFileSync(input.file)).toEqual(a);
 });
+it('returns 409 instead of 200 when the import is cancelled mid-write (F2294)', async () => {
+ const input = await createUpload();
+ m.writeHook = async (_body, perform) => {
+  const result = await perform();
+  expect((await app.inject({ method: 'DELETE', url: `/databases/${databaseId}/imports/${input.id}`, headers: narrow() })).statusCode).toBe(200);
+  return result;
+ };
+ expect((await put(input.id, a)).statusCode).toBe(409);
+ expect((await db.query.databaseImports.findFirst({ where: eq(databaseImports.id, input.id) }))?.status).toBe('cancelled');
+});

@@ -56,6 +56,7 @@ describe('GET /backup-destinations/:id/objects', () => {
     expect((await a.inject({ method: 'GET', url: '/backup-destinations/3/objects?prefix=ninedeploy/2026', headers: asUser() })).statusCode).toBe(200);
     expect(m.s3List).toHaveBeenLastCalledWith(expect.anything(), 'ninedeploy/2026');
     expect((await a.inject({ method: 'GET', url: '/backup-destinations/3/objects?prefix=other/', headers: asUser() })).statusCode).toBe(400);
+    expect((await a.inject({ method: 'GET', url: '/backup-destinations/3/objects?prefix=ninedeploy-other/', headers: asUser() })).statusCode).toBe(400);
     const open = await app(dest(''));
     expect((await open.inject({ method: 'GET', url: '/backup-destinations/3/objects', headers: asUser() })).statusCode).toBe(200);
     expect(m.s3List).toHaveBeenLastCalledWith(expect.anything(), '');

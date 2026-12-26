@@ -250,6 +250,9 @@ export function parseRunSpec(p: Params, env: NodeJS.ProcessEnv = process.env): R
     const m = typeof p['publish'] === 'string' ? /^(\d{1,5}):(\d{1,5})$/.exec(p['publish']) : null;
     const ports = m ? [Number(m[1]), Number(m[2])] : [];
     if (!m || ports.some((n) => n < 1 || n > 65535)) throw new Error('Invalid publish spec');
+    if (nodeReservedPorts(env).includes(ports[0]!)) {
+      throw new Error(`Invalid publish spec: host port ${ports[0]} is reserved on this node`);
+    }
     publish = `${ports[0]}:${ports[1]}`;
   }
   // 0.16.1 port mappings: every operand parsed and re-formatted, so only the

@@ -211,6 +211,11 @@ function lease(db: DB, initial: SwarmTransition, token: string, signal?: AbortSi
     await patch({}, true);
     const current = await fenceNative();
     if (!current && (stopped || cancelled) && !payload.previousDocker) {
+      if (!stopped) {
+        const updated = await db.update(services).set({ status: 'error', runtimeId: null, runtimeReplicas: 0 })
+          .where(and(eq(services.id, row.serviceId), eq(services.status, ctx.service.status), fence())).returning({ id: services.id });
+        if (!updated.length) throw new SwarmRecoveryPending('Service state changed during Swarm recovery');
+      }
       await db.update(deployments).set({ status: 'cancelled', finishedAt: new Date() }).where(and(eq(deployments.id, row.deploymentId), inArray(deployments.status, [...ACTIVE]), fence()));
       clearInterval(timer); await renewal; await check();
       const removed = await db.delete(swarmTransitions).where(and(held(), fence())).returning({ id: swarmTransitions.id });
@@ -228,7 +233,14 @@ function lease(db: DB, initial: SwarmTransition, token: string, signal?: AbortSi
       if (payload.selected === 'previous' && payload.previous) await ready(payload.previous);
     }
     await check();
-    const fresh = await context(); const success = payload.selected === 'candidate' && fresh.service.status !== 'stopped' && fresh.deployment.status !== 'cancelled';
+    const fresh = await context();
+    if (fresh.service.status === 'stopped' && payload.selected !== 'stopped') {
+      payload.selected = 'stopped'; await patch({}, true); await finishSelected(); return;
+    }
+    if (fresh.deployment.status === 'cancelled' && payload.selected === 'candidate') {
+      payload.selected = 'previous'; await patch({}, true); await finishSelected(); return;
+    }
+    const success = payload.selected === 'candidate' && fresh.service.status !== 'stopped' && fresh.deployment.status !== 'cancelled';
     const selected = success ? payload.candidate : payload.previous;
     const selectedDocker = !success && fresh.service.status !== 'stopped' ? payload.previousDocker : undefined;
     if (selectedDocker && !await previousDockerHealthy(selectedDocker)) throw new SwarmRecoveryPending('Previous Docker readiness is unconfirmed; both generations retained');
@@ -246,7 +258,7 @@ function lease(db: DB, initial: SwarmTransition, token: string, signal?: AbortSi
       await retirePreviousDocker(db, payload.previousDocker, check);
       if (!await previousDockerRetired(payload.previousDocker)) throw new SwarmRecoveryPending('Previous Docker cleanup is unconfirmed');
     }
-    const outcome = success || fresh.service.status === 'stopped' && fresh.deployment.status === 'running' ? 'running' : fresh.service.status === 'stopped' || cancelled ? 'cancelled' : 'failed';
+    const outcome = success || fresh.service.status === 'stopped' && fresh.deployment.status === 'running' ? 'running' : fresh.service.status === 'stopped' || fresh.deployment.status === 'cancelled' ? 'cancelled' : 'failed';
     const done = await db.update(deployments).set({ status: outcome, finishedAt: fresh.deployment.status === outcome && fresh.deployment.finishedAt ? fresh.deployment.finishedAt : new Date(), ...(success ? { imageDigest: payload.candidate.imageId ?? specImage(payload.candidate.spec), ...(row.finalizeSnapshot ? { configSnapshot: row.finalizeSnapshot } : {}) } : {}) })
       .where(and(eq(deployments.id, row.deploymentId), eq(deployments.status, fresh.deployment.status), success ? inArray(deployments.status, [...ACTIVE, 'running']) : inArray(deployments.status, [...ACTIVE, 'running', 'cancelled', 'failed']),
         success ? exists(db.select({ id: services.id }).from(services).where(and(eq(services.id, row.serviceId), eq(services.status, 'running'), eq(services.runtimeId, row.runtimeId)))) : undefined, fence())).returning({ id: deployments.id });
@@ -306,7 +318,7 @@ export async function beginSwarmTransition(db: DB, service: Service, deploymentI
     try { const snap = JSON.parse(prior?.configSnapshot ?? '{}'); if (Number.isInteger(snap.port)) priorPort = snap.port; } catch { /* current port is validated again by readiness */ }
     if (replicas(current.Spec) > 0 && priorPort !== runtime.port) throw new SwarmRecoveryPending('Stop the active Swarm service before changing its routed container port');
     previous = { spec: current.Spec, imageId: prior?.imageDigest?.match(/^sha256:[a-f0-9]{64}$/) ? prior.imageDigest : null, knownImageIds: [], port: priorPort,
-      healthPath: service.healthPath, healthCheck: record(record(current.Spec.TaskTemplate).ContainerSpec).Healthcheck ? 'command' : null,
+      healthPath: service.healthPath, healthCheck: record(record(current.Spec.TaskTemplate).ContainerSpec).Healthcheck ? 'command' : service.healthCheck === 'running' ? 'running' : null,
       commitSha: service.commitSha, deploymentId: priorId, epochs: [typeof labels(current.Spec)[EPOCH] === 'string' ? labels(current.Spec)[EPOCH] as string : null] };
     if (replicas(current.Spec)) previous.knownImageIds = await verifySwarmTaskImages(db, { runtimeId: runtime.runtimeId, imageRef: specImage(current.Spec), imageId: previous.imageId, replicas: replicas(current.Spec), serviceId: service.id, deploymentId: priorId, panelNodeId: info.nodeId, nativeServiceId: current.ID });
   }

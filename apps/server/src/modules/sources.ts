@@ -656,10 +656,13 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
 
     const token = decrypt(src.tokenEncrypted);
     if (src.type === 'github') {
+      const cleanRepo = repoFullName(repo, 'https://github.com');
+      if (!cleanRepo) {
+        reply.header('x-nd-source-error', 'GitHub API: invalid repository identifier (expected owner/repo)');
+        return ['main', 'master'];
+      }
       try {
-        // repo can be full_name "owner/repo" or clone_url
-        const cleanRepo = repo.replace('https://github.com/', '').replace(/\.git$/, '');
-        const res = await guardedFetch(`https://api.github.com/repos/${cleanRepo}/branches?per_page=100`, {
+        const res = await guardedFetch(`https://api.github.com/repos/${encodeRepo(cleanRepo)}/branches?per_page=100`, {
           headers: {
             Authorization: `Bearer ${token}`,
             Accept: 'application/vnd.github+json',
@@ -680,10 +683,13 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
       }
     }
     if (src.type === 'bitbucket') {
+      const cleanRepo = repoFullName(repo, 'https://bitbucket.org');
+      if (!cleanRepo) {
+        reply.header('x-nd-source-error', 'Bitbucket API: invalid repository identifier (expected workspace/repo)');
+        return ['main', 'master'];
+      }
       try {
-        // repo is full_name "workspace/repo" or a bitbucket.org clone URL.
-        const cleanRepo = repo.replace(/^https:\/\/bitbucket\.org\//, '').replace(/\.git$/, '');
-        const res = await guardedFetch(`https://api.bitbucket.org/2.0/repositories/${cleanRepo}/refs/branches?pagelen=100`, {
+        const res = await guardedFetch(`https://api.bitbucket.org/2.0/repositories/${encodeRepo(cleanRepo)}/refs/branches?pagelen=100`, {
           headers: {
             Authorization: `Bearer ${token}`,
             'User-Agent': 'NineDeploy',
@@ -817,7 +823,7 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
           return { ok: true, provider: 'github', login: data.login, name: data.name ?? null, ...githubTokenDiagnostics(token, res) };
         }
         const body = await res.text().catch(() => '');
-        return { ok: false, provider: 'github', status: res.status, error: body.slice(0, 240) };
+        return { ok: false, provider: 'github', status: res.status, error: providerErrorText(body, token).slice(0, 240) };
       }
       if (src.type === 'gitlab') {
         const gitlab = gitlabBase(src);
@@ -830,7 +836,7 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
           return { ok: true, provider: 'gitlab', login: data.username, name: data.name };
         }
         const body = await res.text().catch(() => '');
-        return { ok: false, provider: 'gitlab', status: res.status, error: providerErrorText(body.slice(0, 240), token) };
+        return { ok: false, provider: 'gitlab', status: res.status, error: providerErrorText(body, token).slice(0, 240) };
       }
       if (src.type === 'bitbucket') {
         // Bearer auth works with Bitbucket Cloud API tokens and repository
@@ -847,7 +853,7 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
           return { ok: true, provider: 'bitbucket', login: data.account_id, name: data.display_name ?? null };
         }
         const body = await res.text().catch(() => '');
-        return { ok: false, provider: 'bitbucket', status: res.status, error: body.slice(0, 240) };
+        return { ok: false, provider: 'bitbucket', status: res.status, error: providerErrorText(body, token).slice(0, 240) };
       }
       if (src.type === 'gitea') {
         // 0.13: a live test against the source's own Gitea; without a base URL, the old `{ ok:false, error }` shape.
@@ -861,7 +867,7 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
           return { ok: true, provider: 'gitea', login: data.login, name: data.full_name || null };
         }
         const body = await res.text().catch(() => '');
-        return { ok: false, provider: 'gitea', status: res.status, error: providerErrorText(body.slice(0, 240), token) };
+        return { ok: false, provider: 'gitea', status: res.status, error: providerErrorText(body, token).slice(0, 240) };
       }
       return { ok: false, error: `Unknown source type: ${src.type}` };
     } catch (err) {

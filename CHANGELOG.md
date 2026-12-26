@@ -9,6 +9,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- Changing the master key now covers the config files of services and uploaded source maps too. They stayed on the old key before.
+- Approving a deploy, a deploy hook, an invitation and a protected address now check who may do it at that very moment, not a little earlier.
+- A first deploy that failed or was cancelled while the panel restarted no longer holds back every later deploy of that service.
+
+**Action needed:** Yes: if you ever changed the master key and still keep the old one, run `ninedeploy system rotate-keys` once after the update, before you remove the old key.
+
+### Security
+
+- Approving a deploy that waits for approval checks the same host rights as starting one: a workspace admin who may not run a service with host access can no longer approve it. Rejecting stays possible.
+- A deploy hook stops working when the person who made it is deactivated. It answered as before until now.
+- An address protected by sign-in applies a raised minimum role at once. Someone with a lower role could stay in for a short while.
+- An invitation that was revoked, renewed or expired at the moment it was accepted could still add the person to the workspace.
+- A workspace's SCIM token can no longer reactivate an instance operator, or an account with its own password, that an operator deactivated.
+- An MCP client no longer gets a token for an account that was deactivated after it gave its consent.
+- The remote MCP endpoint refuses a browser page served over plain `http` when the panel itself is on `https`.
+- Branch lists refuse a repository name that points outside the repository API, and the source test hides the token in every provider's error text.
+- A Git token for commit statuses goes over plain `http` only when private egress is allowed, and never when the source's own address is `https`.
+- The desktop app refuses links that carry a user name or password, and ignores a saved panel whose address was edited by hand.
+
+### Fixed
+
+- Rotating the master key left out the config files of services and uploaded source maps, so they could not be read once the old key was gone. Where it is gone already, the rotation names those files in the server log and goes on; save them again on the service.
+- Two operators who removed each other at the same moment could leave the instance without one. A deactivated operator no longer counts as the one who stays.
+- Handing a workspace to a member who was removed at the same moment left it without its owner.
+- A first deploy that failed or was cancelled while the panel restarted could stay "deploying" and hold every later deploy of that service. Its container is removed now; one that a restart cut short gets several checks first, since it may still be starting.
+- Stopping a Swarm service, or cancelling its deploy, while the panel recovers it is respected.
+- A log destination that is changed or deleted while logs are read no longer gets lines meant for its old address, and stopping the panel no longer counts as a failed delivery.
+- Volume backups that failed or are still running can no longer be restored or downloaded.
+- PgBouncer keeps its earlier port when it cannot start on the new one.
+- A database import that was cancelled while a part was uploading reports that, instead of success.
+- Importing a service refuses a wrong port, volume path, health path or branch, and an environment variable listed twice, before it writes anything.
+- A tunnel whose container could not be found kept its place among the open tunnels until the panel restarted.
+- Turning panel backups off while their schedule was being read could leave them on.
+- A sandboxed plugin that crashes is cleaned up fully, and removing two plugins at once no longer drops a third from the start order.
+
 ## [0.24.5] - 2026-12-26
 
 **Highlights**

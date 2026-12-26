@@ -119,7 +119,8 @@ class LogBus extends EventEmitter {
       closeSync(fd);
     }
     const tail = buf.subarray(0, read);
-    const firstLine = startsAtLineBoundary ? -1 : tail.indexOf(10);
+    const rawFirstLine = startsAtLineBoundary ? -1 : tail.indexOf(10);
+    const firstLine = rawFirstLine === read - 1 ? -1 : rawFirstLine;
     const text = (firstLine === -1 ? tail : tail.subarray(firstLine + 1)).toString('utf8');
     return `… ${size - (read - (firstLine + 1))} earlier bytes of this log omitted — download the full log to see them\n${text}`;
   }

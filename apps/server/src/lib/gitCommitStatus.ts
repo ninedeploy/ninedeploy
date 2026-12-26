@@ -1,7 +1,7 @@
 import { asc, eq } from 'drizzle-orm';
 import { deployments, domains, services, sources, type DB, type Service } from '@ninedeploy/db';
 import { decrypt } from './crypto.js';
-import { guardedFetch } from './egressGuard.js';
+import { guardedFetch, privateEgressAllowed } from './egressGuard.js';
 import { commitStateFor, type CommitState, type FeedbackLog } from './githubFeedback.js';
 import { redactSecrets } from './redactSecret.js';
 import { setSettingJson } from './settings.js';
@@ -124,13 +124,14 @@ async function target(db: DB, serviceId: number): Promise<Target | null> {
   if (!src || !reportsCommitStatus(src.type) || !src.tokenEncrypted) return null;
   const repo = parseRepoUrl(owner.repoUrl);
   if (!repo) return null;
+  if (repo.origin.startsWith('http://') && !privateEgressAllowed()) return null;
   if (src.type === 'bitbucket' && repo.host !== 'bitbucket.org') return null;
   // Gitea and Bitbucket address a repository as owner/name; nested paths are GitLab's.
   if (src.type !== 'gitlab' && repo.path.split('/').length !== 2) return null;
-  // A self-hosted source names its server: never send its token to another host.
+  // A self-hosted source names its server: never send its token to another host or weaker scheme.
   if (src.baseUrl) {
     const base = parseRepoUrl(`${src.baseUrl.replace(/\/+$/, '')}/x/y`);
-    if (!base || base.host !== repo.host) return null;
+    if (!base || base.host !== repo.host || (base.origin.startsWith('https://') && !repo.origin.startsWith('https://'))) return null;
   }
   // The clone's own rule; a refusal is logged by the caller.
   await assertTokenHost(db, src, owner.repoUrl);

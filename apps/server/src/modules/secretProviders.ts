@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import { secretProviders, type SecretProvider } from '@ninedeploy/db';
 import {
@@ -249,10 +249,19 @@ export const secretProviderRoutes: FastifyPluginAsync = async (app) => {
       return { ok: false, detail };
     }
     const result = await testSecretProvider(provider, probe);
+    // Guard against a concurrent PUT /<kind> save (which mints a fresh IV in
+    // credentialEncrypted and resets lastTestedAt/lastTestError to null): a
+    // stale probe for previous settings must never overwrite the newer save.
     await app.db
       .update(secretProviders)
       .set({ lastTestedAt: new Date(), lastTestError: result.ok ? null : result.detail })
-      .where(eq(secretProviders.id, row.id));
+      .where(
+        and(
+          eq(secretProviders.id, row.id),
+          eq(secretProviders.credentialEncrypted, row.credentialEncrypted),
+          eq(secretProviders.enabled, row.enabled),
+        ),
+      );
     return result;
   };
 

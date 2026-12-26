@@ -77,17 +77,31 @@ export const pgbouncerRoutes: FastifyPluginAsync = async (app) => {
         if (!body.success) throw unprocessable(body.error.issues[0]!.message);
         // Apply the port override to the row before enabling
         // so the helper picks it up via d.pgbouncerPort.
-        if (body.data.port && body.data.port !== d.pgbouncerPort) {
+        const previousPort = d.pgbouncerPort;
+        const newPort = body.data.port;
+        const portChanged = newPort !== undefined && newPort !== previousPort;
+        if (portChanged) {
           await app.db
             .update(databases)
-            .set({ pgbouncerPort: body.data.port, updatedAt: new Date() })
+            .set({ pgbouncerPort: newPort, updatedAt: new Date() })
             .where(eq(databases.id, d.id));
-          d.pgbouncerPort = body.data.port;
+          d.pgbouncerPort = newPort;
         }
         const log = (line: string) => app.log.info({ component: 'pgbouncer' }, line);
         try {
           await enablePgbouncer(app.db, d, log);
         } catch (err) {
+          if (portChanged) {
+            try {
+              await app.db
+                .update(databases)
+                .set({ pgbouncerPort: previousPort, updatedAt: new Date() })
+                .where(eq(databases.id, d.id));
+            } catch {
+              // The refusal below is what the caller must see.
+            }
+            d.pgbouncerPort = previousPort;
+          }
           // A node's refusal (agent too old, unreachable, database not running) keeps its status.
           if (err instanceof HttpError) throw err;
           throw badRequest(err instanceof Error ? err.message : String(err));

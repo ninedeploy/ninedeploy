@@ -1378,4 +1378,41 @@ describe('a deactivated account gets no seat and no ownership (F1004/F1005)', ()
     expect(await wsOwner()).toBe(dead);
     expect((await seatOf(ws, owner))?.role).toBe('admin');
   });
+
+  it('keeps the workspace owner intact if the target member is removed during ownership transfer (F2292)', async () => {
+    const owner = await user('owner@example.com');
+    const carol = await user('carol@example.com');
+    const ws = await team('ws-race', owner);
+    const [carolSeat] = await db.insert(workspaceMembers).values({ workspaceId: ws, userId: carol, role: 'admin' }).returning();
+    const origFindFirst = db.query.users.findFirst.bind(db.query.users);
+    let removeOnce: (() => Promise<void>) | null = async () => {
+      await db.delete(workspaceMembers).where(eq(workspaceMembers.id, carolSeat!.id));
+    };
+    (db.query.users as { findFirst: typeof origFindFirst }).findFirst = (async (...args: Parameters<typeof origFindFirst>) => {
+      const row = await origFindFirst(...args);
+      const fn = removeOnce;
+      if (fn && row && (row as { id: number }).id === carol) {
+        removeOnce = null;
+        await fn();
+      }
+      return row;
+    }) as typeof origFindFirst;
+
+    const app = await appFor();
+    try {
+      const res = await app.inject({
+        method: 'PATCH',
+        url: `/workspaces/${ws}/members/${carolSeat!.id}`,
+        headers: { ...asUser({ id: owner, isOperator: false }), ...json },
+        payload: { role: 'owner' },
+      });
+      expect(res.statusCode).toBe(404);
+      const wsRow = (await db.select().from(workspacesTable).where(eq(workspacesTable.id, ws)))[0]!;
+      expect(wsRow.ownerId).toBe(owner);
+      expect((await seatOf(ws, owner))?.role).toBe('owner');
+    } finally {
+      (db.query.users as { findFirst: typeof origFindFirst }).findFirst = origFindFirst;
+      await app.close();
+    }
+  });
 });

@@ -580,6 +580,7 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
       throw forbidden('The workspace owner role can only change through ownership transfer');
     }
 
+    let updated: WorkspaceMember | undefined;
     if (input.role === 'owner') {
       if (ws.ownerId !== userId && !req.user!.isOperator) {
         throw forbidden('Only the workspace owner can transfer ownership');
@@ -588,20 +589,32 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
       // so ownership never goes to an account that cannot act.
       const heir = await app.db.query.users.findFirst({ where: eq(users.id, targetMembership.userId) });
       if (heir?.deactivatedAt) throw userDeactivated('transferring workspace ownership to it');
-      // Demote current owner to admin in members table and update workspace ownerId
-      await app.db
+      // Promote the target FIRST inside one transaction: if the member was
+      // removed concurrently, throw 404 before demoting the current owner or
+      // re-pointing workspaces.ownerId.
+      updated = await app.db.transaction(async (tx) => {
+        const [promoted] = await tx
+          .update(workspaceMembers)
+          .set({ role: 'owner' })
+          .where(and(eq(workspaceMembers.id, memberId), eq(workspaceMembers.workspaceId, id)))
+          .returning();
+        if (!promoted) throw notFound('Member not found in this workspace');
+        if (targetMembership.userId !== ws.ownerId) {
+          await tx
+            .update(workspaceMembers)
+            .set({ role: 'admin' })
+            .where(and(eq(workspaceMembers.workspaceId, id), eq(workspaceMembers.userId, ws.ownerId)));
+          await tx.update(workspaces).set({ ownerId: targetMembership.userId }).where(eq(workspaces.id, id));
+        }
+        return promoted;
+      });
+    } else {
+      [updated] = await app.db
         .update(workspaceMembers)
-        .set({ role: 'admin' })
-        .where(and(eq(workspaceMembers.workspaceId, id), eq(workspaceMembers.userId, ws.ownerId)));
-
-      await app.db.update(workspaces).set({ ownerId: targetMembership.userId }).where(eq(workspaces.id, id));
+        .set({ role: input.role })
+        .where(eq(workspaceMembers.id, memberId))
+        .returning();
     }
-
-    const [updated] = await app.db
-      .update(workspaceMembers)
-      .set({ role: input.role })
-      .where(eq(workspaceMembers.id, memberId))
-      .returning();
 
     if (!updated) throw badRequest('Could not update member role');
     const targetUser = await app.db.query.users.findFirst({ where: eq(users.id, targetMembership.userId) });

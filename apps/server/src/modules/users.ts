@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { audit } from '../lib/audit.js';
 import { type DB, users, workspaceMembers, workspaces } from '@ninedeploy/db';
 import { assertPresent, PROOF_LIMIT, turnOffSecondFactor } from '../lib/secondFactor.js';
@@ -14,9 +14,12 @@ import { config } from '../config.js';
 import { normalizeEmail } from '../lib/authHelpers.js';
 import { rehomeOwnedResources } from './workspaces.js';
 
-/** How many accounts currently carry the instance-operator flag. */
-async function operatorCount(db: import('@ninedeploy/db').DB): Promise<number> {
-  const rows = await db.select({ id: users.id }).from(users).where(eq(users.isInstanceOperator, true));
+/** How many active (non-deactivated) accounts currently carry the instance-operator flag. */
+async function operatorCount(db: Pick<DB, 'select'>): Promise<number> {
+  const rows = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.isInstanceOperator, true), isNull(users.deactivatedAt)));
   return rows.length;
 }
 
@@ -185,9 +188,13 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
     const target = await app.db.query.users.findFirst({ where: eq(users.id, id) });
     if (!target) throw notFound('User not found');
 
-    // Never let the instance end up with zero operators — nobody could grant
+    if (isOperator && target.deactivatedAt) {
+      throw badRequest('Cannot grant operator status to a deactivated user');
+    }
+
+    // Never let the instance end up with zero active operators — nobody could grant
     // the flag back. Self-demotion is the realistic way to hit this.
-    if (!isOperator && (await operatorCount(app.db)) <= 1 && target.isInstanceOperator) {
+    if (!isOperator && target.isInstanceOperator && target.deactivatedAt == null && (await operatorCount(app.db)) <= 1) {
       throw badRequest('Cannot remove the last instance operator');
     }
 
@@ -201,7 +208,17 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
       await assertPresent(app.db, req, await actor(req), proof, { operatorGrant: id });
     }
 
-    await app.db.update(users).set({ isInstanceOperator: isOperator }).where(eq(users.id, id));
+    await app.db.transaction(async (tx) => {
+      const current = await tx.query.users.findFirst({ where: eq(users.id, id) });
+      if (!current) throw notFound('User not found');
+      if (isOperator && current.deactivatedAt) {
+        throw badRequest('Cannot grant operator status to a deactivated user');
+      }
+      if (!isOperator && current.isInstanceOperator && current.deactivatedAt == null && (await operatorCount(tx)) <= 1) {
+        throw badRequest('Cannot remove the last instance operator');
+      }
+      await tx.update(users).set({ isInstanceOperator: isOperator }).where(eq(users.id, id));
+    });
     void audit(
       app.db,
       req.user!.id,
@@ -218,7 +235,7 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
     // Deleting the last operator would lock the instance out of every
     // operator-only route, including the one that grants the flag back.
     const target = await app.db.query.users.findFirst({ where: eq(users.id, id) });
-    if (target?.isInstanceOperator && (await operatorCount(app.db)) <= 1) {
+    if (target?.isInstanceOperator && target.deactivatedAt == null && (await operatorCount(app.db)) <= 1) {
       throw badRequest('Cannot delete the last instance operator');
     }
 
@@ -244,6 +261,11 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
     // seats, and invitations / domain transfers they started. Services and
     // databases they owned outside any workspace are detached (owner NULL).
     const result = await app.db.transaction(async (tx) => {
+      const current = await tx.query.users.findFirst({ where: eq(users.id, id) });
+      if (!current) throw notFound('User not found');
+      if (current.isInstanceOperator && current.deactivatedAt == null && (await operatorCount(tx)) <= 1) {
+        throw badRequest('Cannot delete the last instance operator');
+      }
       const transferred = await transferUserHoldings(tx, id, heirId);
       const deleted = await tx.delete(users).where(eq(users.id, id)).returning({ id: users.id });
       if (deleted.length === 0) throw notFound('User not found');

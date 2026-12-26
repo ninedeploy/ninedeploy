@@ -3,7 +3,7 @@ import {
   buildConfigs, buildPack as buildPackValues, databaseAttachments, databases, type DB, type dbEngine, domains, envVars, services, webhooks,
 } from '@ninedeploy/db';
 import type { FastifyPluginAsync } from 'fastify';
-import { createDomain, domainPatch, envVarName, gitBranch, gitRepoUrl, updateService, webhookCreate } from '@ninedeploy/schemas';
+import { containerPath, createDomain, domainPatch, envVarName, gitBranch, gitRepoUrl, httpPath, updateService, webhookCreate } from '@ninedeploy/schemas';
 import { z } from 'zod';
 import { decrypt, encrypt } from '../lib/crypto.js';
 import { badRequest, conflict, isUniqueViolation, notFound, parseId as num } from '../lib/errors.js';
@@ -226,6 +226,20 @@ export const serviceMigrationRoutes: FastifyPluginAsync = async (app) => {
     if (raw.service.branch !== undefined && !gitBranch.safeParse(raw.service.branch).success) {
       throw badRequest(`Invalid bundle: invalid branch name ${JSON.stringify(raw.service.branch)}`);
     }
+    if (raw.service.volumeMount != null && !containerPath.safeParse(raw.service.volumeMount).success) {
+      throw badRequest(`Invalid bundle: invalid volumeMount ${JSON.stringify(raw.service.volumeMount)}`);
+    }
+    if (raw.service.port != null && (typeof raw.service.port !== 'number' || !Number.isInteger(raw.service.port) || raw.service.port < 1 || raw.service.port > 65535)) {
+      throw badRequest(`Invalid bundle: service.port must be an integer between 1 and 65535`);
+    }
+    if (raw.service.healthPath != null && raw.service.healthPath !== '' && !httpPath.safeParse(raw.service.healthPath).success) {
+      throw badRequest(`Invalid bundle: invalid healthPath ${JSON.stringify(raw.service.healthPath)}`);
+    }
+    for (const field of ['cpuShares', 'cpuLimitMilli', 'memLimitMb'] as const) {
+      if (raw.service[field] != null && !runtimeFields[field].safeParse(raw.service[field]).success) {
+        throw badRequest(`Invalid bundle: service.${field} is out of range`);
+      }
+    }
     const checked = <T>(schema: z.ZodType<T>, value: unknown, where: string): T => {
       const parsed = schema.safeParse(value);
       if (parsed.success) return parsed.data;
@@ -260,10 +274,15 @@ export const serviceMigrationRoutes: FastifyPluginAsync = async (app) => {
     // domains and webhooks one by one — any later failure (a bad key, a
     // duplicate hostname's raw UNIQUE error, a non-string secret) left a
     // half-built service behind and answered 500.
+    const seenEnvKeys = new Set<string>();
     for (const e of bundle.envVars) {
       if (typeof e?.key !== 'string' || !envVarName.safeParse(e.key).success) {
         throw badRequest(`Invalid bundle: bad env var key ${JSON.stringify(e?.key)}`);
       }
+      if (seenEnvKeys.has(e.key)) {
+        throw badRequest(`Invalid bundle: duplicate env var key ${JSON.stringify(e.key)}`);
+      }
+      seenEnvKeys.add(e.key);
       if (typeof e.value !== 'string') {
         throw badRequest(`Invalid bundle: env var ${e.key} has no value`);
       }
@@ -271,6 +290,9 @@ export const serviceMigrationRoutes: FastifyPluginAsync = async (app) => {
     for (const w of bundle.webhooks) {
       if (typeof w?.branch !== 'string' || typeof w.secret !== 'string' || !Array.isArray(w.events)) {
         throw badRequest('Invalid bundle: each webhook needs a branch, an events list and a secret');
+      }
+      if (!gitBranch.safeParse(w.branch).success) {
+        throw badRequest(`Invalid bundle: invalid webhook branch ${JSON.stringify(w.branch)}`);
       }
       // F193: same glob limits the webhook API applies (the patterns are matched per push).
       if (w.watchPaths != null && !webhookCreate.shape.watchPaths.safeParse(w.watchPaths).success) {
@@ -345,7 +367,7 @@ export const serviceMigrationRoutes: FastifyPluginAsync = async (app) => {
           scopeKey: created.id,
           key: e.key,
           valueEncrypted: encrypt(e.value),
-          isSecret: e.isSecret,
+          isSecret: Boolean(e.isSecret),
         });
       }
 

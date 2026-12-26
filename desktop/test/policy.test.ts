@@ -53,6 +53,20 @@ describe('NavigationGuard', () => {
     // …but a link clicked on a panel page still goes to the browser.
     expect(guard.decide('https://phish.example/login', 'navigate', `${ORIGIN}/v1/auth/anything`)).toBe('external');
     expect(guard.decide('https://phish.example/login', 'navigate', `${ORIGIN}/services/1`)).toBe('external');
+    // And missing, blank, or non-https origins fail closed to external (F2249).
+    expect(guard.decide('https://phish.example/login')).toBe('external');
+    expect(guard.decide('https://phish.example/login', 'navigate', 'about:blank')).toBe('external');
+    expect(guard.decide('https://phish.example/login', 'navigate', 'http://other.example/')).toBe('external');
+  });
+
+  it('blocks credentialed URLs even on the instance origin or during SSO sign-in (F2250)', () => {
+    const guard = new NavigationGuard(ORIGIN);
+    expect(guard.decide('https://user:pw@panel.example.com/')).toBe('block');
+    expect(guard.decide('https://user@panel.example.com/v1/auth/oidc')).toBe('block');
+    expect(guard.inSignIn()).toBe(false);
+    expect(guard.decide(`${ORIGIN}/v1/auth/oidc/corp/start`, 'navigate', `${ORIGIN}/login`)).toBe('allow');
+    expect(guard.decide('https://panel.example.com@evil.example/login', 'redirect', `${ORIGIN}/login`)).toBe('block');
+    expect(guard.decide('https://user:pw@idp.example.net/mfa', 'navigate', 'https://idp.example.net/authorize')).toBe('block');
   });
 });
 

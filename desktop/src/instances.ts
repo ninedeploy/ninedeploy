@@ -23,15 +23,19 @@ interface StoreFile {
 
 function isInstance(value: unknown): value is Instance {
   const v = value as Partial<Instance> | null;
-  return (
-    !!v &&
-    typeof v.id === 'string' &&
-    typeof v.name === 'string' &&
-    typeof v.origin === 'string' &&
-    typeof v.insecure === 'boolean' &&
-    typeof v.addedAt === 'string' &&
-    normalizeInstanceUrl(v.origin).ok
-  );
+  if (
+    !v ||
+    typeof v.id !== 'string' ||
+    v.id.length === 0 ||
+    typeof v.name !== 'string' ||
+    typeof v.origin !== 'string' ||
+    typeof v.insecure !== 'boolean' ||
+    typeof v.addedAt !== 'string'
+  ) {
+    return false;
+  }
+  const normalized = normalizeInstanceUrl(v.origin);
+  return normalized.ok && normalized.origin === v.origin && normalized.insecure === v.insecure;
 }
 
 /** Write through a temporary file so a crash mid-write never leaves half a JSON document. */

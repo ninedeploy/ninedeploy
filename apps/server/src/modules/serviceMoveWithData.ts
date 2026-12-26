@@ -203,7 +203,8 @@ export function serviceMoveRoutes(deps: MoveDeps = defaultMoveDeps): FastifyPlug
               await setState(app.db, svc.id, state);
             }
             copying = false;
-            await setState(app.db, svc.id, { ...state, step: 'deploying' });
+            state.step = 'deploying';
+            await setState(app.db, svc.id, state);
             const fresh = await app.db.query.services.findFirst({ where: eq(services.id, svc.id) });
             const deploymentId = fresh ? await enqueueUserDeploy(app.db, user, fresh, { message: 'Moved with its data' }) : null;
             await setState(app.db, svc.id, { ...state, state: 'done', step: null, finishedAt: new Date().toISOString(), deploymentId });

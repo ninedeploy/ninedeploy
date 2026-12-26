@@ -41,9 +41,12 @@ export const tunnelDeps = {
 
 export const databaseTunnelRoutes: FastifyPluginAsync = async (app) => {
   app.get('/:id/tunnel', { websocket: true }, async (socket, req) => {
-    const refuse = (reason: string) => socket.close(1008, reason);
     // Before any await: what the client sends meanwhile must reach the target.
     const takeEarly = holdEarlyMessages(socket);
+    const refuse = (reason: string) => {
+      takeEarly();
+      socket.close(1008, reason);
+    };
     const token = websocketBearerToken(req.headers);
     const user = token ? await resolveUser(app.db, token) : null;
     if (!user || !authorizeWebsocketUser(user, req.url) || !tokenMayWrite(user.tokenScopes, 'databases')) return refuse('unauthorized');
@@ -72,12 +75,17 @@ export const databaseTunnelRoutes: FastifyPluginAsync = async (app) => {
         return refuse((err instanceof Error ? err.message : String(err)).slice(0, 120));
       }
     } else {
-      const host = await tunnelDeps.resolveAddress(container);
-      if (!host) {
+      try {
+        const host = await tunnelDeps.resolveAddress(container);
+        if (!host) {
+          release();
+          return refuse('the database container has no address');
+        }
+        target = tunnelDeps.connect(host, d.internalPort);
+      } catch (err) {
         release();
-        return refuse('the database container has no address');
+        return refuse((err instanceof Error ? err.message : String(err)).slice(0, 120));
       }
-      target = tunnelDeps.connect(host, d.internalPort);
     }
     // The client may have left while the target was opened: keep nothing for it.
     const early = takeEarly();

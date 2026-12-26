@@ -401,4 +401,20 @@ describe('durable fan-out reconciliation', () => {
     expect((await finish(recover())).held).toBe(1);
     expect((await target())?.runtimeId).toBe(candidate); expect(stops()).toEqual([]);
   });
+
+  it('F2262: pre-run file mount errors do not wedge a routed target into unrecoverable blocked state', async () => {
+    caps.push('docker.runSpec', 'docker.fileMounts');
+    const original = h.agent.getMockImplementation()!;
+    let runSpecCalled = false;
+    h.agent.mockImplementation(async (...args) => {
+      if (args[2] === 'file.writeMount') throw new Error('transient mount write failure');
+      if (args[2] === 'docker.runSpec') runSpecCalled = true;
+      if (args[2] === 'docker.identity' && args[3].name === candidate) return { exitCode: 0, lines: ['ND-CONTAINER null'] };
+      return original(...args);
+    });
+    await finish(deployToTargets(f.db, { service, deploymentId: 9, primaryRuntimeId: 'web-7', image: 'app:1', env: {}, primaryServerId: null, files: [{ id: 1, containerPath: '/etc/app.conf', content: 'a=1' }] }, line => logs.push(line)));
+    expect(runSpecCalled).toBe(false);
+    expect((await pendingJournal())[0]?.phase).not.toBe('blocked');
+    expect(await finish(recover())).toEqual({ recovered: 1, held: 0 });
+  });
 });

@@ -33,4 +33,17 @@ describe('engine/volumeFiles guard', () => {
     await expect(volumeFiles.deleteVolumePath('..', 'a', vi.fn())).rejects.toThrow('non-managed volume');
     expect(execMocks.run).not.toHaveBeenCalled();
   });
+
+  it('normalizes paths and refuses traversal or root-equivalent paths at the choke point (F2273)', async () => {
+    execMocks.capture.mockClear();
+    execMocks.run.mockClear();
+    await expect(volumeFiles.deleteVolumePath('nd-svc-web-data', '.', vi.fn())).rejects.toThrow('volume root');
+    await expect(volumeFiles.deleteVolumePath('nd-svc-web-data', 'a/..', vi.fn())).rejects.toThrow('volume root');
+    await expect(volumeFiles.readVolumeFile('nd-svc-web-data', '../../etc/passwd')).rejects.toThrow('Invalid volume path');
+    await expect(volumeFiles.writeVolumeFile('nd-svc-web-data', '../escape', 'eA==', vi.fn())).rejects.toThrow('Invalid volume path');
+    await expect(volumeFiles.makeVolumeDir('nd-svc-web-data', '.')).rejects.toThrow('volume root');
+    await expect(volumeFiles.listVolumeDir('nd-svc-web-data', '../../etc')).rejects.toThrow('Invalid volume path');
+    expect(execMocks.capture).not.toHaveBeenCalled();
+    expect(execMocks.run).not.toHaveBeenCalled();
+  });
 });

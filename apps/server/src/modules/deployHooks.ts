@@ -77,9 +77,11 @@ export const publicDeployHookRoutes: FastifyPluginAsync = async (app) => {
   app.post('/:token', async (req, reply) => {
     const token = String((req.params as { token: string }).token);
     const svc = TOKEN_RE.test(token) ? await app.db.query.services.findFirst({ where: eq(services.deployHookToken, token) }) : undefined;
-    // One answer for a wrong token and a hook whose creator is gone: nothing to learn by guessing.
-    const creator = svc?.deployHookUserId != null ? await app.db.query.users.findFirst({ where: eq(users.id, svc.deployHookUserId), columns: { id: true } }) : undefined;
-    if (!svc || !creator) throw notFound('No such deploy hook');
+    // One answer for a wrong token and a hook whose creator is gone or deactivated: nothing to learn by guessing.
+    const creator = svc?.deployHookUserId != null
+      ? await app.db.query.users.findFirst({ where: eq(users.id, svc.deployHookUserId), columns: { id: true, deactivatedAt: true } })
+      : undefined;
+    if (!svc || !creator || creator.deactivatedAt) throw notFound('No such deploy hook');
     const user = { id: creator.id, isOperator: svc.deployHookOperator && (await isOperator(app.db, creator)) };
     // Every check a manual deploy makes, as that user, now.
     await assertServiceRole(app.db, svc, user, 'member');

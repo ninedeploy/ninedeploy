@@ -93,7 +93,9 @@ export const backupDestinationRoutes: FastifyPluginAsync = async (app) => {
     if (!row) throw notFound('Destination not found');
     const base = row.prefix.replace(/^\/+|\/+$/g, '');
     const prefix = query.prefix ?? (base ? `${base}/` : '');
-    if (base && !prefix.startsWith(base)) throw badRequest(`The prefix must start with the destination prefix "${base}"`);
+    if (base && prefix !== base && !prefix.startsWith(`${base}/`)) {
+      throw badRequest(`The prefix must start with the destination prefix "${base}"`);
+    }
     let objects: Awaited<ReturnType<typeof s3List>>;
     try {
       objects = await s3List(

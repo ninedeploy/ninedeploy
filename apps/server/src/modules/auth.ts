@@ -196,7 +196,7 @@ export async function createFirstAdmin(db: DB, input: Register) {
 
 /** Register a user. The first user gets a personal workspace; everyone else
  *  lands without any until invited into one. */
-export async function registerAccount(db: DB, input: Register) {
+export async function registerAccount(db: DB, input: Register, opts?: { enforceRegistrationOpen?: boolean }) {
   // Same transactional guard as the bootstrap: the count-then-insert race
   // between two simultaneous first registrations must not create two users.
   // The password is hashed before the transaction opens, as in createFirstAdmin.
@@ -204,6 +204,9 @@ export async function registerAccount(db: DB, input: Register) {
   const result = await db.transaction(async (tx) => {
     const isFirst = (await userCount(tx)) === 0;
     if (isFirst) assertSetupToken(input.setupToken);
+    else if (opts?.enforceRegistrationOpen && !((await readSingletonSetting(tx as unknown as DB, 'allow_registration')) ?? ALLOW_REGISTRATION_DEFAULT)) {
+      throw forbidden('Registration is disabled on this instance');
+    }
     // r159: the unique index on users.email is case-sensitive, while login,
     // invitations and domain transfers match on lower(email). Registering
     // `Victim@corp.com` next to `victim@corp.com` auto-accepted the victim's
@@ -331,7 +334,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     if (!noUsers && !((await readSingletonSetting(app.db, 'allow_registration')) ?? ALLOW_REGISTRATION_DEFAULT)) {
       throw forbidden('Registration is disabled on this instance');
     }
-    return registerAccount(app.db, register.parse(req.body));
+    return registerAccount(app.db, register.parse(req.body), { enforceRegistrationOpen: true });
   });
 
   app.post('/login', { config: { rateLimit: AUTH_LIMIT } }, async (req) => {
@@ -745,9 +748,18 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     if (session.userId !== user.id) throw unauthorized('Invalid refresh token');
     // `payload.gen` binds this refresh token to the generation it was minted
     // against — see refreshSessionTokens. Absent on pre-rotation tokens.
+    let tokens: Awaited<ReturnType<typeof refreshSessionTokens>>;
+    try {
+      tokens = await refreshSessionTokens(app.db, user, payload.jti, payload.gen, sessionAuthMethod(payload));
+    } catch (err) {
+      if (err instanceof Error && err.message === 'session_revoked') {
+        throw unauthorized('Invalid refresh token');
+      }
+      throw err;
+    }
     return {
       user: toUser(user, await isOperator(app.db, user)),
-      tokens: await refreshSessionTokens(app.db, user, payload.jti, payload.gen, sessionAuthMethod(payload)),
+      tokens,
     };
   });
 

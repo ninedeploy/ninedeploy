@@ -63,6 +63,15 @@ function volPath(rel: string): string {
   return rel ? `${VOL_ROOT}/${rel}` : VOL_ROOT;
 }
 
+function cleanRel(rel: string, allowRoot: boolean, action: string): string {
+  const clean = safeRelPath(rel);
+  if (clean === null) throw new Error(`Invalid volume path for ${action}`);
+  if (!allowRoot && !clean) {
+    throw new Error(`Refusing to ${action} the volume root — a path inside the volume is required`);
+  }
+  return clean;
+}
+
 /** List a directory inside the volume.
  *
  * Uses busybox `stat` (`-printf` is GNU find only — alpine's busybox find
@@ -74,11 +83,12 @@ export async function listVolumeDir(
   rel: string,
 ): Promise<VolumeEntry[]> {
   assertManagedVolume(volume);
+  const clean = cleanRel(rel, true, 'list');
   await prepareVolumeHelper();
   const out = await capture('docker', [
     'run', '--rm', '-v', `${volume}:${VOL_ROOT}`, VOLUME_HELPER_IMAGE,
     'sh', '-c',
-    `cd ${shellQuote(volPath(rel))} 2>/dev/null && find . -mindepth 1 -maxdepth 1 -exec stat -c '%F|%s|%Y|%n' {} + | sort`,
+    `cd ${shellQuote(volPath(clean))} 2>/dev/null && find . -mindepth 1 -maxdepth 1 -exec stat -c '%F|%s|%Y|%n' {} + | sort`,
   ]);
   const entries: VolumeEntry[] = [];
   for (const line of out.split('\n')) {
@@ -111,12 +121,12 @@ export async function readVolumeFile(
   // `''` is the volume ROOT (a directory), never a readable file: volPath('')
   // is '/v', so the generated `test -f '/v'` fails and the shell exits non-zero.
   // Guarding here — not only at the route — keeps a future non-route caller safe.
-  if (!rel) throw new Error('Refusing to read the volume root — a path inside the volume is required');
+  const clean = cleanRel(rel, false, 'read');
   await prepareVolumeHelper();
   const out = await capture('docker', [
     'run', '--rm', '-v', `${volume}:${VOL_ROOT}`, VOLUME_HELPER_IMAGE,
     'sh', '-c',
-    `test -f ${shellQuote(volPath(rel))} && head -c ${VOLUME_FILE_READ_CAP + 1} ${shellQuote(volPath(rel))} | base64`,
+    `test -f ${shellQuote(volPath(clean))} && head -c ${VOLUME_FILE_READ_CAP + 1} ${shellQuote(volPath(clean))} | base64`,
   ]);
   // The cap keeps a runaway log from blowing up the API/UI. r277: a file over
   // it is REFUSED — `tail -c 1M` returned the last MiB as if it were the whole
@@ -143,7 +153,7 @@ export async function writeVolumeFile(
   // `''` is the volume ROOT: volPath('') is '/v', so the generated command is
   // `mkdir -p '' && base64 -d > '/v'` and mkdir fails. Guarding here — not only
   // at the route — keeps a future non-route caller safe.
-  if (!rel) throw new Error('Refusing to write the volume root — a path inside the volume is required');
+  const clean = cleanRel(rel, false, 'write');
   await prepareVolumeHelper(sink);
   // base64 is validated upstream (schemas); it rides through stdin so the
   // content never touches argv or a shell string.
@@ -151,7 +161,7 @@ export async function writeVolumeFile(
     'docker',
     [
       'run', '--rm', '-i', '-v', `${volume}:${VOL_ROOT}`, VOLUME_HELPER_IMAGE,
-      'sh', '-c', `mkdir -p ${shellQuote(dirname(volPath(rel)))} && base64 -d > ${shellQuote(volPath(rel))}`,
+      'sh', '-c', `mkdir -p ${shellQuote(dirname(volPath(clean)))} && base64 -d > ${shellQuote(volPath(clean))}`,
     ],
     {},
     sink,
@@ -162,10 +172,11 @@ export async function writeVolumeFile(
 /** Create a directory (mkdir -p semantics). */
 export async function makeVolumeDir(volume: string, rel: string): Promise<void> {
   assertManagedVolume(volume);
+  const clean = cleanRel(rel, false, 'create directory at');
   await prepareVolumeHelper();
   await capture('docker', [
     'run', '--rm', '-v', `${volume}:${VOL_ROOT}`, VOLUME_HELPER_IMAGE,
-    'mkdir', '-p', '--', volPath(rel),
+    'mkdir', '-p', '--', volPath(clean),
   ]);
 }
 
@@ -179,11 +190,11 @@ export async function deleteVolumePath(
   // `''` is not "no path" — volPath('') === VOL_ROOT ('/v'), so `rm -rf /v`
   // would empty the entire volume. Listing and reading may address the root;
   // destroying it is never a valid file-manager operation.
-  if (!rel) throw new Error('Refusing to delete the volume root — a path inside the volume is required');
+  const clean = cleanRel(rel, false, 'delete');
   await prepareVolumeHelper(sink);
   await run(
     'docker',
-    ['run', '--rm', '-v', `${volume}:${VOL_ROOT}`, VOLUME_HELPER_IMAGE, 'rm', '-rf', '--', volPath(rel)],
+    ['run', '--rm', '-v', `${volume}:${VOL_ROOT}`, VOLUME_HELPER_IMAGE, 'rm', '-rf', '--', volPath(clean)],
     {},
     sink,
   );

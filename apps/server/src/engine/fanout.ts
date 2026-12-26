@@ -483,6 +483,7 @@ export async function deployToTargets(
         runParams['publish'] = `${ctx.service.publishedPort}:${ctx.service.port}`;
       }
       let creationId: string | undefined;
+      let creationDispatched = false;
       const recordCreation = (result: { exitCode: number; lines: string[] }) => {
         const ids = result.lines.map(line => line.trim()).filter(line => /^[a-f0-9]{64}$/.test(line));
         if (result.exitCode === 0 && ids.length === 1) creationId = ids[0];
@@ -507,6 +508,7 @@ export async function deployToTargets(
           }
           // 0.16.5: the files are on the target before its container starts.
           const fileMounts = await writeNodeFileMounts(agent, ctx.service, ctx.deploymentId, files, log);
+          creationDispatched = true;
           if (recovery) await recovery.blockUnknownCreation();
           recordCreation(await agent(
             'docker.runSpec',
@@ -526,6 +528,7 @@ export async function deployToTargets(
             log,
           ));
         } else {
+          creationDispatched = true;
           if (recovery) await recovery.blockUnknownCreation();
           recordCreation(await agent('docker.runEnv', runParams, log));
         }
@@ -535,7 +538,7 @@ export async function deployToTargets(
         // container under this name, and the catch below records the OLD
         // runtime — nothing would ever reference (or remove) it again. Same
         // cleanup as the primary (remoteDocker r264); never the tracked one.
-        if (name !== target.runtimeId) {
+        if (creationDispatched && name !== target.runtimeId) {
           if (recovery) await recovery.blockUnknownCreation();
           else await agent('docker.rm', { name }, () => undefined).catch(() => undefined);
         }

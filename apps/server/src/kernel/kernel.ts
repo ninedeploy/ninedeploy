@@ -130,14 +130,6 @@ export class NineDeployKernel implements KernelContext {
       return false;
     }
 
-    if (plugin.destroy) {
-      try {
-        await plugin.destroy(this);
-      } catch (err) {
-        log.error(`Error in destroy for plugin "${id}":`, err);
-      }
-    }
-
     this.menuRegistry.purgePluginMenus(id);
     // r527: unregistering is a RUNTIME teardown — disable, reload and a
     // reinstall over a loaded instance all go through here — so it no longer
@@ -146,7 +138,17 @@ export class NineDeployKernel implements KernelContext {
 
     this.plugins.delete(id);
     const idx = this.bootOrder.indexOf(id);
-    this.bootOrder.splice(idx, 1);
+    if (idx >= 0) {
+      this.bootOrder.splice(idx, 1);
+    }
+
+    if (plugin.destroy) {
+      try {
+        await plugin.destroy(this);
+      } catch (err) {
+        log.error(`Error in destroy for plugin "${id}":`, err);
+      }
+    }
 
     this.events.emit('plugin.status_changed', { pluginId: id, status: 'disabled' });
     return true;

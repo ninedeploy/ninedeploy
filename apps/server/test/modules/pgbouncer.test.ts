@@ -285,6 +285,20 @@ describe('POST /:id/pgbouncer/enable', () => {
     expect(body.error?.message).toMatch(/container already in use/);
   });
 
+  it('restores the previous pgbouncerPort when enablePgbouncer fails (F2293)', async () => {
+    currentRow = rowDbFixture({ pgbouncerPort: 6433 });
+    lib.enableThrow = new Error('port 7777 already in use');
+    const { app } = await startApp();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/1/pgbouncer/enable',
+      headers: asUser(1),
+      payload: { port: 7777 },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(currentRow.pgbouncerPort).toBe(6433);
+  });
+
   it('emits an audit log on success', async () => {
     const { port, app } = await startApp();
     const audit = (await import('../../src/lib/audit.js')).audit as unknown as ReturnType<typeof vi.fn>;

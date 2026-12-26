@@ -192,8 +192,12 @@ export async function shipLogsOnce(
               if (attemptsSoFar >= FAILING_AFTER_ATTEMPTS) told.push({ action: 'logdrain.recovered', entity: `${fresh.name}: delivery recovered — ${count} ${count === 1 ? 'line' : 'lines'} delivered`, meta: { drainId: fresh.id } });
               continue;
             }
+            if (deps.signal?.aborted) return;
             error = response.status ? 'http_' + response.status : 'transport_error';
-          } catch { error = 'delivery_unavailable'; }
+          } catch {
+            if (deps.signal?.aborted) return;
+            error = 'delivery_unavailable';
+          }
         }
         failed += count;
         const attempts = attemptsSoFar + 1;
@@ -248,6 +252,14 @@ export async function shipLogsOnce(
     action: 'logdrain.capture_resumed', entity: `${svc.slug} (${runtimeKey}): capture resumed`,
     meta: { drainId: d.row.id, serviceId: svc.id, runtimeKey },
   });
+  const drainStillActive = async (
+    conn: Pick<DB, 'query'>,
+    d: { row: LogDrain; binding: string },
+  ): Promise<boolean> => {
+    const fresh = await conn.query.logDrains.findFirst({ where: eq(logDrains.id, d.row.id) });
+    if (!fresh?.enabled) return false;
+    try { return logDrainBinding(fresh) === d.binding; } catch { return false; }
+  };
   for (const svc of running) {
     if (!svc.runtimeId || deps.signal?.aborted) continue;
     // Listing a Swarm service's tasks asks the manager: only for a service some destination takes.
@@ -256,13 +268,17 @@ export async function shipLogsOnce(
       for (const d of configured.values()) {
         if (d.row.serviceId != null && d.row.serviceId !== svc.id) continue;
         if (deps.signal?.aborted) break;
+        if (!(await drainStillActive(db, d))) continue;
         const key = and(eq(logDrainCursors.drainId, d.row.id), eq(logDrainCursors.runtimeKey, runtimeKey), eq(logDrainCursors.binding, d.binding));
         const cursor = await db.query.logDrainCursors.findFirst({ where: key });
         if (!cursor) {
-          await db.insert(logDrainCursors).values({
-            drainId: d.row.id, serviceId: svc.id, runtimeKey, binding: d.binding,
-            lastTimestamp: deps.now().toISOString(), boundaryCount: -1, updatedAt: deps.now(),
-          }).onConflictDoNothing();
+          await db.transaction(async (tx) => {
+            if (!(await drainStillActive(tx, d))) return;
+            await tx.insert(logDrainCursors).values({
+              drainId: d.row.id, serviceId: svc.id, runtimeKey, binding: d.binding,
+              lastTimestamp: deps.now().toISOString(), boundaryCount: -1, updatedAt: deps.now(),
+            }).onConflictDoNothing();
+          });
           continue; // A newly enabled destination starts now, without historical backfill.
         }
         let raw: string[];
@@ -296,15 +312,16 @@ export async function shipLogsOnce(
         const payloadBytes = Buffer.byteLength(payloadEncrypted);
         // N15: what this batch did to the cursor's pause, told once the transaction has committed.
         let pause: 'began' | 'ended' | null = null;
-        const stored = await db.transaction(async (tx) => {
+        const stored = await db.transaction(async (tx): Promise<'stored' | 'paused' | 'skipped'> => {
+          if (!(await drainStillActive(tx, d))) return 'skipped';
           const current = await tx.query.logDrainCursors.findFirst({ where: key });
-          if (!current || current.lastTimestamp !== cursor.lastTimestamp || current.boundaryCount !== cursor.boundaryCount) return false;
+          if (!current || current.lastTimestamp !== cursor.lastTimestamp || current.boundaryCount !== cursor.boundaryCount) return 'paused';
           const [usage] = await tx.select({ bytes: sql<number>`coalesce(sum(${logDrainBatches.payloadBytes}), 0)`, batches: sql<number>`count(*)` })
             .from(logDrainBatches).where(eq(logDrainBatches.drainId, d.row.id));
           if (Number(usage?.bytes ?? 0) + payloadBytes > logQueueMaxMb * 1024 ** 2 || Number(usage?.batches ?? 0) >= 10_000) {
             if (cursor.pausedReason !== 'queue_full') pause = 'began';
             await tx.update(logDrainCursors).set({ pausedReason: 'queue_full', updatedAt: deps.now() }).where(key);
-            return false;
+            return 'paused';
           }
           await tx.insert(logDrainBatches).values({
             drainId: d.row.id, serviceId: svc.id, runtimeKey, binding: d.binding,
@@ -312,17 +329,19 @@ export async function shipLogsOnce(
           });
           if (cursor.pausedReason) pause = 'ended';
           await tx.update(logDrainCursors).set({ lastTimestamp: last, boundaryCount, pausedReason: null, updatedAt: deps.now() }).where(key);
-          return true;
+          return 'stored';
         });
-        if (stored) queued += entries.length; else paused++;
+        if (stored === 'stored') queued += entries.length; else if (stored === 'paused') paused++;
         if (pause === 'began') capturePaused(d, svc, runtimeKey, 'queue_full');
         if (pause === 'ended') captureResumed(d, svc, runtimeKey);
       }
     }
   }
-  await deliver();
-  await pruneLogDrainCursors(db, deps.now());
-  for (const event of told) await notify(event).catch(() => undefined);
+  if (!deps.signal?.aborted) {
+    await deliver();
+    await pruneLogDrainCursors(db, deps.now());
+    for (const event of told) await notify(event).catch(() => undefined);
+  }
   return { shipped, failed, queued, paused, told: told.length };
 }
 

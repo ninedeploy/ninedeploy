@@ -622,4 +622,33 @@ describe('a queued deploy shortens the recovery backoff', () => {
     expect(h.agent).not.toHaveBeenCalled();
     expect((await rows())[0]).toMatchObject({ attempts: 4, ownerToken: null });
   });
+
+  it('F2261: recovers and retires an abandoned candidate for a failed or unhealthy first-ever primary deploy', async () => {
+    await f.db.update(services).set({ runtimeId: null, status: 'error' }).where(eq(services.id, 1));
+    await f.db.update(deployments).set({ status: 'failed' }).where(eq(deployments.id, 9));
+    containers.delete(oldId);
+    unready.add(candidate);
+    await journal({ previous: null, phase: 'ready', interrupted: false, desiredRuntimeId: null });
+    expect(await finish(recover())).toEqual({ recovered: 1, held: 0 });
+    expect(await rows()).toHaveLength(0);
+    expect(containers.has(candidateId)).toBe(false);
+    expect((await service())?.runtimeId).toBeNull();
+  });
+
+  it('keeps the container of an interrupted first deploy while it may still be booting, and gives up only after several checks', async () => {
+    await f.db.update(services).set({ runtimeId: null, status: 'deploying' }).where(eq(services.id, 1));
+    await f.db.update(deployments).set({ status: 'deploying' }).where(eq(deployments.id, 9));
+    containers.delete(oldId);
+    unready.add(candidateId);
+    await journal({ previous: null, phase: 'ready', interrupted: true, desiredRuntimeId: null });
+    for (let i = 0; i < 3; i++) {
+      expect(await finish(recover())).toEqual({ recovered: 0, held: 1 });
+      expect(containers.has(candidateId)).toBe(true);
+      expect((await job())?.status).toBe('deploying');
+    }
+    expect(await finish(recover())).toEqual({ recovered: 1, held: 0 });
+    expect(containers.has(candidateId)).toBe(false);
+    expect((await job())?.status).toBe('failed');
+    expect((await service())?.status).toBe('error');
+  });
 });

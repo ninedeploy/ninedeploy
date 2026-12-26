@@ -707,6 +707,9 @@ describe('publicInvitationRoutes', () => {
           workspace_members: undefined,
           users: userRow({ id: 99, email: 'bob@example.com', emailVerified: true }),
         },
+        update: {
+          workspace_invitations: [inv],
+        },
       }),
     });
     await app.register(acceptInvitationRoutes);
@@ -759,5 +762,52 @@ describe('publicInvitationRoutes', () => {
       headers: asUser({ id: 99 }),
     });
     expect(res.statusCode).toBe(404);
+  });
+
+  it('refuses to seat a user if the invitation is revoked between token lookup and insert (F2291)', async () => {
+    const { db } = createDb({ url: ':memory:' });
+    await migrate(db, { migrationsFolder: fileURLToPath(new URL('../../../packages/db/src/migrations', import.meta.url)) });
+    await db.insert(users).values([
+      { id: 1, email: 'owner@example.com', passwordHash: 'x', isInstanceOperator: false },
+      { id: 3, email: 'carol@example.com', passwordHash: 'x', isInstanceOperator: false },
+    ]);
+    await db.insert(workspaces).values({ id: 1, name: 'Acme', slug: 'acme', ownerId: 1 });
+    await db.insert(workspaceMembers).values({ workspaceId: 1, userId: 1, role: 'owner' });
+    const inv = await createOrRefreshInvitation(db, { workspaceId: 1, email: 'carol@example.com', role: 'member', invitedByUserId: 1 });
+
+    const origFindFirst = db.query.users.findFirst.bind(db.query.users);
+    let revokeOnce: (() => Promise<void>) | null = null;
+    (db.query.users as { findFirst: typeof origFindFirst }).findFirst = (async (...args: Parameters<typeof origFindFirst>) => {
+      const row = await origFindFirst(...args);
+      const fn = revokeOnce;
+      if (fn && row && (row as { id: number }).id === 3) {
+        revokeOnce = null;
+        await fn();
+      }
+      return row;
+    }) as typeof origFindFirst;
+
+    const app = await buildTestApp({ db });
+    await app.register(invitationRoutes, { prefix: '/workspaces' });
+    await app.register(acceptInvitationRoutes);
+    try {
+      revokeOnce = async () => {
+        const res = await app.inject({
+          method: 'DELETE',
+          url: `/workspaces/1/invitations/${inv.invitation.id}`,
+          headers: asUser({ id: 1, isOperator: false }),
+        });
+        expect(res.statusCode).toBe(200);
+      };
+      const res = await app.inject({ method: 'POST', url: `/invitations/${inv.token}/accept`, headers: asUser({ id: 3, isOperator: false }) });
+      expect(res.statusCode).toBe(404);
+      const seats = await db.select().from(workspaceMembers).where(eq(workspaceMembers.workspaceId, 1));
+      expect(seats.some((s) => s.userId === 3)).toBe(false);
+      const invRow = await db.query.workspaceInvitations.findFirst({ where: eq(workspaceInvitations.id, inv.invitation.id) });
+      expect(invRow?.revokedAt).not.toBeNull();
+      expect(invRow?.acceptedAt).toBeNull();
+    } finally {
+      await app.close();
+    }
   });
 });

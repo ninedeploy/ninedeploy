@@ -79,7 +79,11 @@ export const mcpEndpointRoutes: FastifyPluginAsync = async (app) => {
       try {
         const o = new URL(origin);
         // Both sides through URL, so a default port (`:80`, `:443`) compares equal either way.
-        same = o.host === new URL(`${o.protocol}//${req.headers.host ?? ''}`).host;
+        // An https origin on a request that looks like http is the panel's own page behind a TLS
+        // proxy whose protocol header is not trusted; a plain http page never speaks for https.
+        same =
+          (o.protocol === 'https:' || (o.protocol === 'http:' && req.protocol === 'http')) &&
+          o.host === new URL(`${o.protocol}//${req.headers.host ?? ''}`).host;
       } catch {
         /* not a URL */
       }

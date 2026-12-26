@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
-import { domains, services, users, type DB } from '@ninedeploy/db';
+import { domains, services, serviceWorkspaces, users, workspaceMembers, workspaces, type DB } from '@ninedeploy/db';
 
 vi.hoisted(() => {
   process.env['NINEDEPLOY_MASTER_KEY'] = 'ab'.repeat(32);
@@ -22,7 +22,7 @@ vi.mock('../src/engine/proxy.js', async (importOriginal) => ({
 }));
 
 const { domainForwardAuthRoutes, forwardAuthGrantRoutes, forwardAuthVerifyRoutes } = await import('../src/modules/forwardAuth.js');
-const { resetForwardAuthState } = await import('../src/lib/forwardAuth.js');
+const { resetForwardAuthState, signSession } = await import('../src/lib/forwardAuth.js');
 const { renderDynamicConfig } = await import('../src/engine/proxy.js');
 const { buildTestApp, asUser } = await import('./helpers.js');
 const { closeMigratedDb, migratedDb } = await import('./lib/githubAppKit.js');
@@ -175,6 +175,27 @@ describe('forward auth', () => {
     expect(await renderDynamicConfig(db, { serverId: 3 })).not.toContain('grafana.example.com');
     // And the panel's verify endpoint denies instead of letting an unreadable protection through.
     expect((await a.inject({ method: 'GET', url: '/_nd/fa/verify/11', headers: traefik('/') })).statusCode).toBe(403);
+    await a.close();
+  });
+
+  it('denies a cached lower-role session immediately after minRole is raised (F2290)', async () => {
+    await db.insert(workspaces).values({ id: 1, name: 'Acme', slug: 'acme', ownerId: OWNER });
+    await db.insert(workspaceMembers).values([
+      { workspaceId: 1, userId: OWNER, role: 'admin' },
+      { workspaceId: 1, userId: OUTSIDER, role: 'viewer' },
+    ]);
+    await db.insert(serviceWorkspaces).values({ serviceId: 5, workspaceId: 1 });
+    await db.update(domains).set({ forwardAuth: { minRole: 'viewer' } } as never).where(eq(domains.id, 11));
+    const a = await app();
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const viewerCookie = signSession({ u: OUTSIDER, d: 11, v: 0, e: exp });
+    const adminCookie = signSession({ u: OWNER, d: 11, v: 0, e: exp });
+    expect((await a.inject({ method: 'GET', url: '/_nd/fa/verify/11', headers: traefik('/api/x', { cookie: `nd_fa_11=${viewerCookie}` }) })).statusCode).toBe(200);
+    expect((await a.inject({ method: 'GET', url: '/_nd/fa/verify/11', headers: traefik('/api/x', { cookie: `nd_fa_11=${adminCookie}` }) })).statusCode).toBe(200);
+
+    await db.update(domains).set({ forwardAuth: { minRole: 'admin' } } as never).where(eq(domains.id, 11));
+    expect((await a.inject({ method: 'GET', url: '/_nd/fa/verify/11', headers: traefik('/api/x', { cookie: `nd_fa_11=${viewerCookie}` }) })).statusCode).toBe(401);
+    expect((await a.inject({ method: 'GET', url: '/_nd/fa/verify/11', headers: traefik('/api/x', { cookie: `nd_fa_11=${adminCookie}` }) })).statusCode).toBe(200);
     await a.close();
   });
 });

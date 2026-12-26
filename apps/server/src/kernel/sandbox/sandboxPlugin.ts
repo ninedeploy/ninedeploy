@@ -221,7 +221,11 @@ export class SandboxPlugin implements KernelPlugin {
     });
 
     const send = (msg: MainToWorkerMessage) => {
-      this.child?.send(msg);
+      if (this.child?.connected) {
+        this.child.send(msg, (err) => {
+          if (err) this.log.warn(`Sandbox IPC send failed: ${err.message}`);
+        });
+      }
     };
     return this.awaitInit(
       (onMsg, onErr, onExit) => {
@@ -342,6 +346,15 @@ export class SandboxPlugin implements KernelPlugin {
           }
         },
         (code) => {
+          if (gen === this.transportGen) {
+            this.transportGen++;
+            for (const unsub of this.unsubs) {
+              bestEffort('sandbox unsubscribe', unsub, this.log);
+            }
+            this.unsubs.length = 0;
+            this.child = undefined;
+            this.worker = undefined;
+          }
           if (code !== 0) {
             this.log.warn(`Sandbox exited with code ${code}`);
             ctx.events.emit('plugin.status_changed', { pluginId: this.id, status: 'disabled' });
@@ -598,7 +611,9 @@ export class SandboxPlugin implements KernelPlugin {
 
     if (this.child) {
       const child = this.child;
-      bestEffort('sandbox SHUTDOWN (child)', () => child.send({ type: 'SHUTDOWN' }), this.log);
+      if (child.connected) {
+        bestEffort('sandbox SHUTDOWN (child)', () => child.send({ type: 'SHUTDOWN' }, () => undefined), this.log);
+      }
       await new Promise((res) => setTimeout(res, 50));
       this.terminate();
       return;

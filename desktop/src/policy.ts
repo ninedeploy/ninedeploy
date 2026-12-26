@@ -51,13 +51,14 @@ export class NavigationGuard {
    */
   decide(url: string, kind: 'navigate' | 'redirect' = 'navigate', fromUrl = ''): NavigationDecision {
     const target = parse(url);
-    if (!target) return 'block';
+    if (!target || target.username || target.password) return 'block';
     if (target.origin === this.origin) {
       if (target.pathname.startsWith(SIGN_IN_PREFIX)) this.signInUntil = this.now() + SIGN_IN_WINDOW_MS;
       return 'allow';
     }
-    const fromPanel = parse(fromUrl)?.origin === this.origin;
-    if (this.inSignIn() && target.protocol === 'https:' && (kind === 'redirect' || !fromPanel)) return 'allow';
+    const from = parse(fromUrl);
+    const fromIdp = !!from && from.protocol === 'https:' && from.origin !== this.origin;
+    if (this.inSignIn() && target.protocol === 'https:' && (kind === 'redirect' || fromIdp)) return 'allow';
     return isExternalWebUrl(url) ? 'external' : 'block';
   }
 

@@ -12,7 +12,7 @@ type Watcher = (newVal: unknown) => void;
 export class ConfigCenter implements IConfigCenter {
   private readonly db: DB;
   private readonly definitions = new Map<string, ConfigDefinition>();
-  private readonly inMemoryCache = new Map<string, { value: unknown; isSecret: boolean }>();
+  private readonly inMemoryCache = new Map<string, { value: unknown; isSecret: boolean; pluginId: string | null }>();
   private readonly watchers = new Map<string, Set<Watcher>>();
   /**
    * F249: bumped by every committed write (set/delete/purge). A get() that
@@ -73,10 +73,10 @@ export class ConfigCenter implements IConfigCenter {
 
     try {
       const parsed = JSON.parse(row.value) as T;
-      if (fresh) this.inMemoryCache.set(key, { value: parsed, isSecret: false });
+      if (fresh) this.inMemoryCache.set(key, { value: parsed, isSecret: false, pluginId: row.pluginId ?? null });
       return parsed;
     } catch {
-      if (fresh) this.inMemoryCache.set(key, { value: row.value, isSecret: false });
+      if (fresh) this.inMemoryCache.set(key, { value: row.value, isSecret: false, pluginId: row.pluginId ?? null });
       return row.value as unknown as T;
     }
   }
@@ -158,7 +158,7 @@ export class ConfigCenter implements IConfigCenter {
 
     this.writeEpoch++;
     if (!isSecret) {
-      this.inMemoryCache.set(key, { value, isSecret: false });
+      this.inMemoryCache.set(key, { value, isSecret: false, pluginId });
     } else {
       this.inMemoryCache.delete(key);
     }
@@ -206,8 +206,8 @@ export class ConfigCenter implements IConfigCenter {
 
   async purgePluginConfigs(pluginId: string): Promise<number> {
     const prefix = `plugin:${pluginId}:`;
-    for (const key of Array.from(this.inMemoryCache.keys())) {
-      if (key.startsWith(prefix)) {
+    for (const [key, entry] of Array.from(this.inMemoryCache.entries())) {
+      if (key.startsWith(prefix) || entry.pluginId === pluginId) {
         this.inMemoryCache.delete(key);
       }
     }
@@ -219,8 +219,8 @@ export class ConfigCenter implements IConfigCenter {
       .delete(configEntries)
       .where(or(eq(configEntries.pluginId, pluginId), sql`instr(${configEntries.key}, ${prefix}) = 1`));
     this.writeEpoch++;
-    for (const key of Array.from(this.inMemoryCache.keys())) {
-      if (key.startsWith(prefix)) {
+    for (const [key, entry] of Array.from(this.inMemoryCache.entries())) {
+      if (key.startsWith(prefix) || entry.pluginId === pluginId) {
         this.inMemoryCache.delete(key);
       }
     }

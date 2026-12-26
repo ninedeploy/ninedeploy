@@ -503,4 +503,26 @@ describe('NineDeployKernel', () => {
       kernel.registerPlugin({ id: 'sync-crash', name: 'Retry', version: '1.0.0', init: () => {} }),
     ).resolves.toBeUndefined();
   });
+
+  it('F2253: concurrent unregisterPlugin never splices unrelated plugins out of bootOrder', async () => {
+    const kernel = new NineDeployKernel(createFakeDb(), mockConfig);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const aDestroy = vi.fn(async () => { await gate; });
+    const bReady = vi.fn();
+    const bShutdown = vi.fn();
+    const bDestroy = vi.fn();
+    await kernel.registerPlugin({ id: 'a', name: 'A', version: '1.0.0', init: () => {}, destroy: aDestroy });
+    await kernel.registerPlugin({ id: 'b', name: 'B', version: '1.0.0', init: () => {}, onReady: bReady, onShutdown: bShutdown, destroy: bDestroy });
+    const p1 = kernel.unregisterPlugin('a');
+    const p2 = kernel.unregisterPlugin('a');
+    release();
+    expect(await Promise.all([p1, p2])).toEqual([true, false]);
+    expect(aDestroy).toHaveBeenCalledTimes(1);
+    await kernel.boot();
+    await kernel.shutdown();
+    expect(bReady).toHaveBeenCalledTimes(1);
+    expect(bShutdown).toHaveBeenCalledTimes(1);
+    expect(bDestroy).toHaveBeenCalledTimes(1);
+  });
 });

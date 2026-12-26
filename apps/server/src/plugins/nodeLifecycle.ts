@@ -12,10 +12,11 @@ export default fp(async app => {
     if (abort.signal.aborted || cycle) return;
     cycle = reconcileNodeLifecycleIntents(app.db, { signal: abort.signal, log: line => app.log.warn(line), held,
       settled: async (serviceId, action, id) => {
+        if (abort.signal.aborted) return;
         const service = await app.db.query.services.findFirst({ where: eq(services.id, serviceId) });
-        if (!service) return;
+        if (abort.signal.aborted || !service) return;
         await audit(app.db, null, `service.${action}`, `${service.name} #${serviceId}`, { serviceId, commandId: id });
-        if (action === 'stop') app.kernel?.events.emit('service.stopped', { serviceId });
+        if (!abort.signal.aborted && action === 'stop') app.kernel?.events.emit('service.stopped', { serviceId });
       },
     }).catch(error => { if (!abort.signal.aborted) app.log.warn({ err: error }, 'node lifecycle recovery unavailable'); });
     await cycle; cycle = undefined;

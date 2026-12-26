@@ -553,4 +553,32 @@ describe('G3.2 secret providers over the routes', () => {
     const none = await app.inject({ method: 'POST', url: '/settings/secret-providers/onepassword/test', headers: OP, payload: { probeName: 'V/I/F' } });
     expect(none.json()).toEqual({ ok: false, detail: 'No onepassword secret manager is configured' });
   });
+
+  it('an in-flight test does not overwrite lastTestedAt/lastTestError of a newer PUT save (F2286)', async () => {
+    const app = await providerApp();
+    await app.inject({
+      method: 'PUT', url: '/settings/secret-providers/vault', headers: OP,
+      payload: { enabled: true, config: { address: 'https://v1.example', authMethod: 'token', mount: 'secret' }, credentials: { token: 't1' } },
+    });
+    let inFetch!: () => void;
+    const inFetchP = new Promise<void>((r) => { inFetch = r; });
+    let releaseFetch!: (r: Response) => void;
+    const fetchP = new Promise<Response>((r) => { releaseFetch = r; });
+    egress.guardedFetch.mockImplementationOnce(async () => { inFetch(); return fetchP; });
+
+    const testReq = app.inject({ method: 'POST', url: '/settings/secret-providers/vault/test', headers: OP, payload: {} });
+    await inFetchP;
+    const saved = await app.inject({
+      method: 'PUT', url: '/settings/secret-providers/vault', headers: OP,
+      payload: { enabled: true, config: { address: 'https://v2.example', authMethod: 'token', mount: 'secret' }, credentials: { token: 't2' } },
+    });
+    expect(saved.statusCode).toBe(200);
+    releaseFetch(json({ errors: ['permission denied'] }, 403));
+    await testReq;
+
+    const row = await db.query.secretProviders.findFirst({ where: eq(secretProviders.kind, 'vault') });
+    expect(row?.lastTestedAt).toBeNull();
+    expect(row?.lastTestError).toBeNull();
+    await app.close();
+  });
 });

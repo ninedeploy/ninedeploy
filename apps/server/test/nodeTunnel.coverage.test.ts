@@ -650,4 +650,18 @@ describe('attachTunnelChannel', () => {
     expect(sock.closes).toHaveLength(0);
     expect(tunnels.tunnelChannelCount()).toBe(0);
   });
+
+  it('F2265: concurrent tunnel.open calls honor TUNNEL_MAX_CHANNELS', async () => {
+    let release!: () => void;
+    const gate = new Promise<string>((r) => { release = () => r('service\ttrue\n'); });
+    capture.mockImplementationOnce(() => gate);
+    capture.mockImplementation(() => gate);
+    const calls = Array.from({ length: tunnels.TUNNEL_MAX_CHANNELS + 4 }, () =>
+      tunnels.tunnelOps.ops['tunnel.open']!.run({ container: 'nd-svc-api', port: 8080 } as never, () => undefined, { sealed: true }),
+    );
+    release();
+    const settled = await Promise.allSettled(calls);
+    expect(settled.filter((r) => r.status === 'fulfilled')).toHaveLength(tunnels.TUNNEL_MAX_CHANNELS);
+    expect(tunnels.tunnelChannelCount()).toBe(tunnels.TUNNEL_MAX_CHANNELS);
+  });
 });

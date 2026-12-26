@@ -132,6 +132,29 @@ describe('what does not report', () => {
     await lib.outcomeCommitStatus(db, log, await deployment(5), 'success');
     expect(JSON.stringify(log.warn.mock.calls.at(-1))).toContain('gitlab answered 403');
   });
+
+  it('F2256: refuses plaintext http commit status without private egress and never downgrades an https source', async () => {
+    delete process.env['NINEDEPLOY_ALLOW_PRIVATE_EGRESS'];
+    await db.update(services).set({ repoUrl: 'http://git.example.com/acme/site.git' }).where(eq(services.id, 6));
+    await lib.outcomeCommitStatus(db, log, await deployment(6), 'success');
+    expect(sent).toEqual([]);
+    process.env['NINEDEPLOY_ALLOW_PRIVATE_EGRESS'] = '1';
+    try {
+      // Even with private egress enabled, an https baseUrl must not downgrade to http.
+      await lib.outcomeCommitStatus(db, log, await deployment(6), 'success');
+      expect(sent).toEqual([]);
+    } finally {
+      delete process.env['NINEDEPLOY_ALLOW_PRIVATE_EGRESS'];
+    }
+  });
+
+  it('still reports to an https repository whose source names the same server over http', async () => {
+    await db.update(sources).set({ baseUrl: 'http://git.example.com' }).where(eq(sources.id, 2));
+    await db.update(services).set({ repoUrl: 'https://git.example.com/acme/site.git' }).where(eq(services.id, 6));
+    await lib.outcomeCommitStatus(db, log, await deployment(6), 'success');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.url).toMatch(/^https:\/\/git\.example\.com\//);
+  });
 });
 
 describe('parseRepoUrl', () => {

@@ -568,4 +568,21 @@ describe('transfer directory hygiene', () => {
     await stream.closeAllStreamChannels();
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('F2264: rejects late data or duplicate end frames after upload end without throwing ERR_CRYPTO_HASH_FINALIZED', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let started!: () => void;
+    const applyStarted = new Promise<void>((r) => { started = r; });
+    prepareAs('image.load', { direction: 'panel-to-agent', apply: async () => { started(); await gate; return { ok: true }; } } as never);
+    const u = attach(await openChannel({ kind: 'image.load', maxBytes: 1024 }));
+    const data = Buffer.from('abc');
+    u.toAgent(T.resume);
+    u.toAgent(T.data, data);
+    u.toAgent(T.end, cipher.encodeStreamEnd({ bytes: data.length, sha256: sha(data) }));
+    await applyStarted;
+    expect(() => u.toAgent(T.data, Buffer.from('late'))).not.toThrow();
+    expect(u.socket.closes[0]?.[0]).toBe(1011);
+    release();
+  });
 });

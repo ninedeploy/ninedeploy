@@ -387,4 +387,16 @@ describe('ConfigCenter against SQLite', () => {
     }
     vi.unstubAllEnvs();
   });
+
+  it('F2254: purgePluginConfigs evicts non-prefixed keys owned by pluginId from warm cache', async () => {
+    const client = createDb({ url: ':memory:' });
+    await client.ready;
+    await migrate(client.db, { migrationsFolder: MIGRATIONS });
+    const cc = new ConfigCenter(client.db);
+    await cc.set('custom.flag', 'enabled', { pluginId: 'acme' });
+    await cc.set('other.flag', 'keep', { pluginId: 'other' });
+    expect(await cc.purgePluginConfigs('acme')).toBe(1);
+    expect(await cc.get('custom.flag', 'fallback')).toBe('fallback');
+    expect(await cc.get('other.flag', 'fallback')).toBe('keep');
+  });
 });

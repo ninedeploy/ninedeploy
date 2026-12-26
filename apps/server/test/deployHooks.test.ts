@@ -131,6 +131,15 @@ describe('POST /deploy-hooks/:token', () => {
     await app.close();
   });
 
+  it('a deactivated creator leaves a hook that answers 404 and queues nothing (F2287)', async () => {
+    const { app, id, call, queued } = await setup();
+    const { url } = (await app.inject({ method: 'POST', url: `/services/${id}/deploy-hook`, headers: member })).json() as { url: string };
+    await db.update(users).set({ deactivatedAt: new Date() }).where(eq(users.id, OWNER));
+    expect((await call(tokenOf(url))).statusCode).toBe(404);
+    expect(await queued()).toEqual([]);
+    await app.close();
+  });
+
   it('a member who lost the service leaves a hook that is refused', async () => {
     const { app, id, call, queued } = await setup();
     const { url } = (await app.inject({ method: 'POST', url: `/services/${id}/deploy-hook`, headers: member })).json() as { url: string };

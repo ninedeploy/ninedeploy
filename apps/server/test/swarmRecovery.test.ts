@@ -272,4 +272,49 @@ describe('durable Swarm service transitions', () => {
     await expect(begin(9090)).rejects.toThrow('before changing its routed container port');
     expect(mutations()).toHaveLength(0); expect(await f.db.select().from(swarmTransitions)).toHaveLength(0);
   });
+  it('reconciles Swarm replicas when Stop or Cancel arrives mid-recovery (F2246)', async () => {
+    const controller = await begin(); await controller.release('crash');
+    const entered = gate(), resume = gate();
+    const baseCapture = h.capture.getMockImplementation()!;
+    let armed = true;
+    h.capture.mockImplementation(async (cmd: string, args: string[]) => {
+      if (armed && args.includes(SWARM_IMAGE_TASK_FORMAT)) { armed = false; entered.release(); await resume.promise; }
+      return baseCapture(cmd, args);
+    });
+    const run = reconcileSwarmTransitions(f.db, { force: true });
+    await entered.promise;
+    await f.db.update(deployments).set({ status: 'cancelled' }).where(eq(deployments.id, 9));
+    resume.release();
+    expect(await run).toEqual({ recovered: 1, held: 0 });
+    expect(ref()).toBe(OLD_REF); expect((await job())?.status).toBe('cancelled');
+    expect(await f.db.select().from(swarmTransitions)).toHaveLength(0);
+  });
+  it('transitions service out of deploying when a first Swarm deploy is cancelled before native creation (F2247)', async () => {
+    h.native = null;
+    await f.db.update(services).set({ runtimeId: null, commitSha: null }).where(eq(services.id, 1));
+    const controller = await begin(); await controller.release('crash');
+    await f.db.update(deployments).set({ status: 'cancelled' }).where(eq(deployments.id, 9));
+    expect(await reconcileSwarmTransitions(f.db, { force: true })).toEqual({ recovered: 1, held: 0 });
+    expect(h.native).toBeNull(); expect((await svc())?.status).toBe('error'); expect((await job())?.status).toBe('cancelled');
+    expect(await f.db.select().from(swarmTransitions)).toHaveLength(0);
+  });
+  it('preserves healthCheck=running on payload.previous during rollback recovery (F2248)', async () => {
+    await f.db.update(services).set({ healthCheck: 'running', healthCommand: null }).where(eq(services.id, 1));
+    const noCmd = (id: number, image: string): StackSpec => ({ ...stack(id, image), services: [{ ...stack(id, image).services[0]!, healthCommand: undefined }] });
+    h.native = { ID: SVC, Version: { Index: 7 }, Spec: await managedSwarmServiceSpec(noCmd(7, OLD_REF)), UpdateStatus: { State: 'completed' } };
+    const baseCapture = h.capture.getMockImplementation()!;
+    let execCalls = 0;
+    h.capture.mockImplementation(async (cmd: string, args: string[]) => {
+      if (args.includes('container') && !args.includes('{{.Image}}')) return 'running|none|0|0';
+      if (args[0] === 'exec') { execCalls++; throw new Error('no http listener'); }
+      return baseCapture(cmd, args);
+    });
+    const service = (await f.db.query.services.findFirst({ where: eq(services.id, 1) }))!;
+    const controller = await beginSwarmTransition(f.db, service, 9, noCmd(9, NEXT_REF), { runtimeId: 'nd-web_web', port: 8080, healthPath: '/', healthCheck: 'running', imageDigest: NEXT }, 'b'.repeat(40));
+    controllers.push(controller);
+    await controller.submit(); h.native.UpdateStatus.State = 'paused'; await controller.release('crash');
+    expect(await reconcileSwarmTransitions(f.db, { force: true })).toEqual({ recovered: 1, held: 0 });
+    expect(execCalls).toBe(0); expect(ref()).toBe(OLD_REF);
+    expect(await f.db.select().from(swarmTransitions)).toHaveLength(0);
+  });
 });

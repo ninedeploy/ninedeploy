@@ -7,7 +7,7 @@ import { HttpError } from '../lib/errors.js';
 import { HELPER_IMAGE } from '../lib/inventory.js';
 import { isManagedVolume } from '../agentOps/operands.js';
 import { safeRelPath } from './volumeFiles.js';
-import { listContainerDir, readContainerFile, writeContainerFile, makeContainerDir, deleteContainerPath, type ContainerFileEntry } from './containerFiles.js';
+import { listContainerDir, readContainerFile, writeContainerFile, makeContainerDir, deleteContainerPath, safeContainerPath, type ContainerFileEntry } from './containerFiles.js';
 
 const MAX_REPLY = 2 * 1024 * 1024;
 const CAP = 1024 * 1024;
@@ -125,13 +125,16 @@ export async function volumeFileTool<A extends VolumeFileAction>(volume: string,
     let resolved: string;
     try { resolved = await read('docker', ['exec', helperId, 'sh', '-c', guard, 'sh', target, action], { maxOutputBytes: 4096 }); }
     catch { throw new HttpError(400, 'volume_path_escape', 'Path cannot be resolved inside the volume'); }
-    if (resolved !== '/v' && !resolved.startsWith('/v/')) throw new HttpError(400, 'volume_path_escape', 'Path cannot be resolved inside the volume');
+    const cleanResolved = safeContainerPath(resolved);
+    if (!cleanResolved || (action === 'list' ? (cleanResolved !== '/v' && !cleanResolved.startsWith('/v/')) : !cleanResolved.startsWith('/v/'))) {
+      throw new HttpError(400, 'volume_path_escape', 'Path cannot be resolved inside the volume');
+    }
     switch (action) {
-      case 'list': result = await listContainerDir(helperId, resolved, read); break;
-      case 'read': result = await readContainerFile(helperId, resolved, read); break;
-      case 'write': await writeContainerFile(helperId, resolved, content!, () => undefined, execute); result = { ok: true }; break;
-      case 'mkdir': await makeContainerDir(helperId, resolved, read); result = { ok: true }; break;
-      case 'delete': await deleteContainerPath(helperId, resolved, () => undefined, execute); result = { ok: true }; break;
+      case 'list': result = await listContainerDir(helperId, cleanResolved, read); break;
+      case 'read': result = await readContainerFile(helperId, cleanResolved, read); break;
+      case 'write': await writeContainerFile(helperId, cleanResolved, content!, () => undefined, execute); result = { ok: true }; break;
+      case 'mkdir': await makeContainerDir(helperId, cleanResolved, read); result = { ok: true }; break;
+      case 'delete': await deleteContainerPath(helperId, cleanResolved, () => undefined, execute); result = { ok: true }; break;
     }
     await verify();
   } catch (error) {

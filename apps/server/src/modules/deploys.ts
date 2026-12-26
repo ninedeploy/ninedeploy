@@ -515,23 +515,31 @@ export const deploysRoutes: FastifyPluginAsync = async (app) => {
     await assertServiceRole(app.db, cancelTarget, req.user!, 'member');
     const dep = await app.db.query.deployments.findFirst({ where: eq(deployments.id, depId) });
     if (!dep || dep.serviceId !== id) throw notFound('Deployment not found');
-    if (!isCancellable(dep.status)) {
-      throw badRequest('Deployment is not in progress');
+    let prevStatus: (typeof CANCELLABLE_STATUSES)[number] | null = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const current = attempt === 0 ? dep : await app.db.query.deployments.findFirst({ where: eq(deployments.id, depId) });
+      if (!current || current.serviceId !== id || !isCancellable(current.status)) {
+        throw badRequest('Deployment is not in progress');
+      }
+      const flipped = await app.db
+        .update(deployments)
+        .set({ status: 'cancelled', finishedAt: new Date() })
+        .where(and(eq(deployments.id, depId), eq(deployments.status, current.status)))
+        .returning({ id: deployments.id });
+      if (flipped.length > 0) {
+        prevStatus = current.status as (typeof CANCELLABLE_STATUSES)[number];
+        break;
+      }
     }
-    const flipped = await app.db
-      .update(deployments)
-      .set({ status: 'cancelled', finishedAt: new Date() })
-      .where(and(eq(deployments.id, depId), inArray(deployments.status, [...CANCELLABLE_STATUSES])))
-      .returning({ id: deployments.id });
-    if (flipped.length === 0) throw badRequest('Deployment is not in progress');
-    if (dep.status === 'awaiting_approval' || dep.status === 'awaiting_ci') {
+    if (!prevStatus) throw badRequest('Deployment is not in progress');
+    if (prevStatus === 'awaiting_approval' || prevStatus === 'awaiting_ci') {
       // No run owns it — end the log stream of anyone following it.
       logBus.publish(depId, '⏹ Withdrawn before it was approved');
       logBus.end(depId);
-    } else if (dep.status === 'queued') {
+    } else if (prevStatus === 'queued') {
       // Never picked up — it is fully cancelled here.
       logBus.publish(depId, '⏹ Cancelled before the worker picked it up');
-    } else if (dep.status === 'building' && abortDeployment(depId)) {
+    } else if (prevStatus === 'building' && abortDeployment(depId)) {
       // The running step (a build, a healthcheck) is stopped now, not at the
       // next checkpoint: until the old pipeline exits, the worker holds every
       // queued deploy of this service. `deploying` is the routing finalize,
@@ -562,6 +570,11 @@ export const deploysRoutes: FastifyPluginAsync = async (app) => {
     // their own deploy into production.
     if (!(await isLaneAdmin(app.db, svc, req.user!))) {
       throw forbidden('Only a workspace admin may approve or reject a deploy into this lane');
+    }
+    // Approving authorizes execution of the stored service definition; enforce
+    // the same host-privilege boundary as POST /deploys, promote and rollback.
+    if (decision === 'approve') {
+      await assertMayDeployStoredService(app.db, req.user!, svc);
     }
     const dep = await app.db.query.deployments.findFirst({ where: eq(deployments.id, depId) });
     if (!dep || dep.serviceId !== id) throw notFound('Deployment not found');
