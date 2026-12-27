@@ -177,9 +177,9 @@ export const DEPLOY_TOPICS_TR: Record<string, HelpTopic> = {
         heading: 'Nasıl kullanılır?',
         steps: [
           'Hazır ayarlardan biriyle (Node, Next.js, FastAPI, Django, Go, Rust, Rails, Laravel, Java, monorepo, arka plan işçisi, API + veritabanı) ya da boş başlayın.',
-          'Gruplanmış bölümleri sırayla geçin: Temel, Derleme hattı, Operasyon, Trafik, Gözlemlenebilirlik. Kenar çubuğu ne kadarını doldurduğunuzu gösterir.',
-          'Zaten bir .ninedeploy dosyanız mı var? İçe aktar ile yapıştırın ya da yükleyin. Dosya, dağıtımda kullanılan şemayla doğrulanır ve forma yüklenir.',
-          'Her değişikliği geri alabilirsiniz (üstteki Geri al / Yinele). Taslak, sayfayı yenileseniz de kaybolmaz.',
+          'Yalnızca uygulamanın gerektirdiği bölümleri açın. Kapalı satır içinde ne ayarlandığını söyler, yanındaki dosya da siz yazdıkça değişir. Klasik düzende bölümler kenar çubuğunda, dosya Önizleme düğmesinin arkasındadır.',
+          'Zaten bir .ninedeploy dosyanız mı var? ⋯ menüsünden açın (Klasik düzende İçe aktar). Dosya, dağıtımda kullanılan şemayla doğrulanır ve forma yüklenir.',
+          'Her değişikliği oklarla geri alabilirsiniz. Taslak, sayfayı yenileseniz de kaybolmaz.',
           'Commit etmeden önce hataları yakalamak için canlı doğrulama bandına ve gizli değer taramasının uyarılarına bakın.',
           "YAML'ı kopyalayın ya da indirin ve deponun kök klasörüne .ninedeploy adıyla commit edin.",
         ],
@@ -192,7 +192,7 @@ export const DEPLOY_TOPICS_TR: Record<string, HelpTopic> = {
           'Alan adları; www yönlendirmesi, yanıt başlıkları, IP izin listesi ve hız sınırıyla birlikte.',
           'Port, sağlık kontrolü yolu, yeniden başlatma politikası, CPU ve bellek sınırları ve kopya sayısı.',
           'Otomatik dağıtımın izleyeceği yollar, PR önizleme ayarları, uyarı kuralları ve bildirimler.',
-          'Dosyadan alınmayanlar: kancalar, statik site sunumu ve ağ ayarları. Bunları burada yazabilirsiniz, ancak dağıtım onları yok sayar ve logunda bunu belirtir. Panelden ayarlayın.',
+          'Dosyadan alınmayanlar: kancalar, statik site sunumu ve ağ ayarları. Kompakt düzen bunları yalnızca açtığınız dosyada zaten varsa gösterir. Dağıtım onları yok sayar ve logunda bunu belirtir. Panelden ayarlayın.',
         ],
       },
       {

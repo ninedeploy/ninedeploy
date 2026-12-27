@@ -66,6 +66,7 @@ const getOriginalGlobals = () => ({
 beforeEach(() => {
   if (typeof window !== 'undefined') {
     window.localStorage.clear();
+    window.localStorage.setItem('ninedeploy_layout', 'classic');
   }
 });
 
@@ -848,5 +849,90 @@ describe('ManifestCreator', () => {
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     await user.click(screen.getByRole('button', { name: /Run section/ }));
     expect(await screen.findByDisplayValue('8080')).toBeInTheDocument();
+  });
+});
+
+describe('ManifestCreator in the Compact layout', () => {
+  beforeEach(() => window.localStorage.setItem('ninedeploy_layout', 'compact'));
+  const file = () => screen.getByRole('region', { name: 'The file' });
+  const line = (name: RegExp) => screen.getByRole('button', { name });
+
+  it('shows the file beside the questions and what each closed line holds', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    expect(file()).toHaveTextContent('version: "1"');
+    // The examples are open on an empty file; one of them fills it.
+    await user.click(screen.getByRole('button', { name: 'Node API (Express)' }));
+    expect(file()).toHaveTextContent('type: node');
+    expect(line(/^Language/)).toHaveTextContent(/node, /);
+    expect(line(/^Database/)).toHaveTextContent('One of the databases in this panel');
+    await user.click(line(/^Port and health check/));
+    const port = screen.getByLabelText('Container port');
+    await user.clear(port);
+    await user.type(port, '4100');
+    expect(file()).toHaveTextContent('port: 4100');
+    expect(line(/^Port and health check/)).toHaveTextContent('4100');
+    await user.click(within(file()).getByRole('button', { name: 'Undo' }));
+    expect(within(file()).getByRole('button', { name: 'Redo' })).toBeEnabled();
+  });
+
+  it('names a part that a deploy would refuse, and opens it', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(line(/^Port and health check/));
+    await user.type(screen.getByLabelText('Healthcheck path'), 'ready');
+    const alert = within(file()).getByRole('alert');
+    expect(alert).toHaveTextContent('A deploy would refuse this file');
+    expect(alert).toHaveTextContent('Port and health check');
+  });
+
+  it('warns about a secret in the file', () => {
+    window.localStorage.setItem('ninedeploy.manifest.draft', JSON.stringify({ version: '1', build: { start: `TOKEN=ghp_${'a'.repeat(36)} node server.js` } }));
+    renderPage();
+    expect(within(file()).getByRole('alert')).toHaveTextContent('This looks like a secret');
+  });
+
+  it('says which parts of a file a deploy does not read, and offers them nowhere else', async () => {
+    const { unmount } = renderPage();
+    expect(screen.queryByText('Not used by a deploy')).not.toBeInTheDocument();
+    unmount();
+    window.localStorage.setItem('ninedeploy.manifest.draft', JSON.stringify({ version: '1', hooks: { preBuild: 'echo hi' }, alerts: [] }));
+    renderPage();
+    expect(line(/^Not used by a deploy/)).toHaveTextContent('On: Hooks');
+  });
+
+  it('opens a file, asks AI and starts over from the menu', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const pick = async (name: string) => { await user.click(screen.getByRole('button', { name: 'More actions' })); await user.click(await screen.findByRole('button', { name })); };
+    await pick('Fill with AI');
+    expect(await screen.findByLabelText('App description')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await pick('Open a file I have');
+    await user.click(await screen.findByLabelText('YAML to import'));
+    await user.paste('version: "1"\nrun:\n  port: 5050\n');
+    await user.click(screen.getByRole('button', { name: 'Import YAML' }));
+    expect(file()).toHaveTextContent('port: 5050');
+    await pick('Start over');
+    expect(file()).not.toHaveTextContent('5050');
+  });
+
+  it('copies and downloads the file', async () => {
+    const restore = stubBlobUrls();
+    try {
+      const user = userEvent.setup();
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+      renderPage();
+      await user.click(within(file()).getByRole('button', { name: 'Copy' }));
+      expect(writeText).toHaveBeenCalledWith(expect.stringContaining('version'));
+      expect(await within(file()).findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+      await user.click(screen.getByRole('button', { name: 'Download' }));
+      expect(click).toHaveBeenCalled();
+      click.mockRestore();
+    } finally {
+      restore();
+    }
   });
 });

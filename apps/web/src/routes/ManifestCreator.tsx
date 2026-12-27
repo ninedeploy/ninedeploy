@@ -19,7 +19,7 @@
  * the `Import` modal round-trips an existing `.ninedeploy` file back into
  * the form via `parseManifestYaml`.
  */
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
@@ -63,7 +63,7 @@ import { downloadBlob, useCopy } from '../lib/format.js';
 import { fill, useT } from '../lib/i18n.js';
 import { PRESETS } from './manifestCreator/presets.js';
 import { lintManifest } from './manifestCreator/secretScan.js';
-import { YAML_TOKEN_CLASS, highlightYaml } from './manifestCreator/highlightYaml.js';
+import { highlightYaml } from './manifestCreator/highlightYaml.js';
 import { validateManifest } from './manifestCreator/validation.js';
 import {
   SECTIONS,
@@ -73,6 +73,8 @@ import {
   useManifestForm,
   type SectionId,
 } from './manifestCreator/state.js';
+import { ManifestCode, ManifestCompact, UNUSED } from './manifestCreator/ManifestCompact.js';
+import { usePanelLayout } from '../lib/layout.js';
 import { AlertsSection } from './manifestCreator/sections/AlertsSection.js';
 import { BuildSection } from './manifestCreator/sections/BuildSection.js';
 import { DatabaseSection } from './manifestCreator/sections/DatabaseSection.js';
@@ -222,6 +224,7 @@ const SECTION_RENDERERS: Record<
 
 export function ManifestCreator() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const { manifest, replace, reset, undo, redo, canUndo, canRedo } = useManifestForm();
   const [activeId, setActiveId] = useState<SectionId>(
     () => (loadActiveSection(SECTIONS.map((s) => s.id)) as SectionId | null) ?? 'runtime',
@@ -358,6 +361,166 @@ export function ManifestCreator() {
     }
   };
 
+  const notice = fromService.isError && !fromService.data && (
+    <div className="mb-5">
+      <ErrorCard title={t('Could not load the service this manifest starts from')} error={fromService.error} onRetry={() => void fromService.refetch()} />
+    </div>
+  );
+  const dialogs = (
+    <>
+      <Modal
+        title={t('Import .ninedeploy YAML')}
+        onClose={() => {
+          setImportOpen(false);
+          setImportErrors(null);
+        }}
+        wide
+        open={importOpen}
+      >
+        <div className="space-y-3">
+          <p className="text-xs text-slate-500">
+            {fill(
+              t('Paste the contents of an existing {file} file — it is validated with the same schema the deploy pipeline uses, then loaded into the form.'),
+              { file: <code className="font-mono">.ninedeploy</code> },
+            )}
+          </p>
+          <Textarea
+            aria-label={t('YAML to import')}
+            value={importText}
+            onChange={(e) => setImportText(e.target.value)}
+            placeholder={'version: "1"\nruntime:\n  type: node\n  version: "22"\n…'}
+            rows={12}
+            className="font-mono text-xs"
+          />
+          {importErrors && (
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/5 p-3" role="alert">
+              <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-rose-300">
+                {t('Could not import')}
+              </div>
+              <ul className="space-y-0.5">
+                {importErrors.map((message, i) => (
+                  <li key={i} className="text-xs text-rose-200">
+                    {message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="flex items-center justify-between">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload size={12} /> {t('Choose file…')}
+            </Button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              aria-label={t('Import from file')}
+              accept=".ninedeploy,.yml,.yaml,.txt"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) onImportFile(file);
+                // Reset so picking the same file twice still fires onChange.
+                e.target.value = '';
+              }}
+            />
+            <div className="flex gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setImportOpen(false);
+                  setImportErrors(null);
+                }}
+              >
+                <X size={12} /> {t('Cancel')}
+              </Button>
+              <Button size="sm" onClick={() => runImport(importText)}>
+                <Check size={12} /> {t('Import YAML')}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        title={t('Fill with AI')}
+        onClose={() => {
+          setAiOpen(false);
+          setAiError(null);
+        }}
+        open={aiOpen}
+      >
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!aiBusy && aiDescription.trim().length >= 10) void runAiFill();
+          }}
+        >
+          <p className="text-xs text-slate-500">
+            {t('Describe the app in plain language — stack, port, health endpoint, env vars. The suggestion is validated against the manifest schema before it reaches this form and is merged over your draft (Undo brings the old draft back).')}
+          </p>
+          <Textarea
+            aria-label={t('App description')}
+            value={aiDescription}
+            onChange={(e) => setAiDescription(e.target.value)}
+            placeholder={t('A Node 20 Express API listening on port 3000, healthcheck at /healthz, needs DATABASE_URL, cap it at 512 MiB.')}
+            rows={5}
+          />
+          {aiError && (
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/5 p-3 text-xs text-rose-200" role="alert">
+              {aiError}
+            </div>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setAiOpen(false);
+                setAiError(null);
+              }}
+            >
+              <X size={12} /> {t('Cancel')}
+            </Button>
+            <Button type="submit" size="sm" disabled={aiBusy || aiDescription.trim().length < 10}>
+              <Sparkles size={12} /> {aiBusy ? t('Thinking…') : t('Generate manifest')}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+    </>
+  );
+
+  if (isCompact) {
+    return (
+      <ManifestCompact
+        manifest={manifest}
+        replace={replace}
+        history={{ undo, redo, reset, canUndo, canRedo }}
+        section={(id) => SECTION_RENDERERS[id]!({ manifest, replace })}
+        isFilled={(id) => SECTIONS.find((s) => s.id === id)!.isFilled(manifest)}
+        issues={issues}
+        secrets={lint}
+        lines={highlighted}
+        bytes={yamlBytes}
+        presetId={currentPresetId}
+        copied={copied}
+        onCopy={() => void copy(yaml)}
+        onDownload={downloadFile}
+        onImport={() => setImportOpen(true)}
+        onAi={() => setAiOpen(true)}
+        notice={notice}
+        dialogs={dialogs}
+      />
+    );
+  }
+
   return (
     <div>
       <PageHeader
@@ -414,11 +577,7 @@ export function ManifestCreator() {
         }
       />
 
-      {fromService.isError && !fromService.data && (
-        <div className="mb-5">
-          <ErrorCard title={t('Could not load the service this manifest starts from')} error={fromService.error} onRetry={() => void fromService.refetch()} />
-        </div>
-      )}
+      {notice}
 
       {/* Live validation: the exact schema the deploy pipeline enforces. */}
       {issues.length > 0 ? (
@@ -579,6 +738,9 @@ export function ManifestCreator() {
                 <p className="text-xs text-slate-500">{t(active.blurb)}</p>
               </div>
             </div>
+            {UNUSED.some(([id]) => id === activeId) && (
+              <p role="note" className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/[0.06] p-3 text-xs text-amber-200">{t('A deploy from the repository does not read this part of the file. Set it in the panel.')}</p>
+            )}
             {activeIssues.length > 0 && (
               <div className="mb-4 rounded-lg border border-rose-500/30 bg-rose-500/[0.06] p-3" role="alert">
                 <ul className="space-y-0.5">
@@ -625,21 +787,7 @@ export function ManifestCreator() {
               {t('No obvious secrets — the file is safe to commit.')}
             </div>
           )}
-          <pre className="max-h-[60vh] overflow-auto rounded-lg border border-white/10 bg-black/50 p-3 text-xs leading-relaxed text-slate-200">
-            {highlighted.map((line, i) => (
-              <Fragment key={i}>
-                <span className="mr-4 inline-block w-7 select-none text-right text-slate-600">
-                  {i + 1}
-                </span>
-                {line.tokens.map((token, j) => (
-                  <span key={j} className={YAML_TOKEN_CLASS[token.kind]}>
-                    {token.text}
-                  </span>
-                ))}
-                {'\n'}
-              </Fragment>
-            ))}
-          </pre>
+          <ManifestCode lines={highlighted} className="max-h-[60vh]" />
           <div className="flex items-center justify-between">
             <span
               className={cn(
@@ -648,7 +796,7 @@ export function ManifestCreator() {
               )}
             >
               {t('{bytes} / {max} KiB — the loader refuses files above the cap.', {
-                bytes: yamlBytes,
+                bytes: (yamlBytes / 1024).toFixed(1),
                 max: Math.round(NINEDEPLOY_MANIFEST_MAX_BYTES / 1024),
               })}
             </span>
@@ -667,132 +815,7 @@ export function ManifestCreator() {
         </div>
       </Modal>
 
-      <Modal
-        title={t('Import .ninedeploy YAML')}
-        onClose={() => {
-          setImportOpen(false);
-          setImportErrors(null);
-        }}
-        wide
-        open={importOpen}
-      >
-        <div className="space-y-3">
-          <p className="text-xs text-slate-500">
-            {fill(
-              t('Paste the contents of an existing {file} file — it is validated with the same schema the deploy pipeline uses, then loaded into the form.'),
-              { file: <code className="font-mono">.ninedeploy</code> },
-            )}
-          </p>
-          <Textarea
-            aria-label={t('YAML to import')}
-            value={importText}
-            onChange={(e) => setImportText(e.target.value)}
-            placeholder={'version: "1"\nruntime:\n  type: node\n  version: "22"\n…'}
-            rows={12}
-            className="font-mono text-xs"
-          />
-          {importErrors && (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/5 p-3" role="alert">
-              <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-rose-300">
-                {t('Could not import')}
-              </div>
-              <ul className="space-y-0.5">
-                {importErrors.map((message, i) => (
-                  <li key={i} className="text-xs text-rose-200">
-                    {message}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <div className="flex items-center justify-between">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Upload size={12} /> {t('Choose file…')}
-            </Button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              aria-label={t('Import from file')}
-              accept=".ninedeploy,.yml,.yaml,.txt"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) onImportFile(file);
-                // Reset so picking the same file twice still fires onChange.
-                e.target.value = '';
-              }}
-            />
-            <div className="flex gap-2">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setImportOpen(false);
-                  setImportErrors(null);
-                }}
-              >
-                <X size={12} /> {t('Cancel')}
-              </Button>
-              <Button size="sm" onClick={() => runImport(importText)}>
-                <Check size={12} /> {t('Import YAML')}
-              </Button>
-            </div>
-          </div>
-        </div>
-      </Modal>
-
-      <Modal
-        title={t('Fill with AI')}
-        onClose={() => {
-          setAiOpen(false);
-          setAiError(null);
-        }}
-        open={aiOpen}
-      >
-        <form
-          className="space-y-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!aiBusy && aiDescription.trim().length >= 10) void runAiFill();
-          }}
-        >
-          <p className="text-xs text-slate-500">
-            {t('Describe the app in plain language — stack, port, health endpoint, env vars. The suggestion is validated against the manifest schema before it reaches this form and is merged over your draft (Undo brings the old draft back).')}
-          </p>
-          <Textarea
-            aria-label={t('App description')}
-            value={aiDescription}
-            onChange={(e) => setAiDescription(e.target.value)}
-            placeholder={t('A Node 20 Express API listening on port 3000, healthcheck at /healthz, needs DATABASE_URL, cap it at 512 MiB.')}
-            rows={5}
-          />
-          {aiError && (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/5 p-3 text-xs text-rose-200" role="alert">
-              {aiError}
-            </div>
-          )}
-          <div className="flex justify-end gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                setAiOpen(false);
-                setAiError(null);
-              }}
-            >
-              <X size={12} /> {t('Cancel')}
-            </Button>
-            <Button type="submit" size="sm" disabled={aiBusy || aiDescription.trim().length < 10}>
-              <Sparkles size={12} /> {aiBusy ? t('Thinking…') : t('Generate manifest')}
-            </Button>
-          </div>
-        </form>
-      </Modal>
+      {dialogs}
     </div>
   );
 }

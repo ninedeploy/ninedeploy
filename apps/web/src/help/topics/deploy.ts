@@ -174,9 +174,9 @@ export const DEPLOY_TOPICS: Record<string, HelpTopic> = {
         heading: 'How to use it',
         steps: [
           'Start from one of the presets (Node, Next.js, FastAPI, Django, Go, Rust, Rails, Laravel, Java, monorepo, worker, API + database) or blank.',
-          'Walk the grouped sections — Core, Build pipeline, Operations, Traffic, Observability. The sidebar tracks how much you have configured.',
-          'Already have a .ninedeploy file? Use Import to paste or upload it — it is validated with the same schema the deploy pipeline uses and loaded into the form.',
-          'Every change is undoable (Undo / Redo in the header), and the draft survives page reloads.',
+          'Open only the parts the app needs. A closed line says what is set in it, and the file beside them changes as you type. The Classic layout has the parts in a sidebar and the file behind Preview.',
+          'Already have a .ninedeploy file? Open it from the ⋯ menu (Import in the Classic layout) — it is validated with the same schema the deploy pipeline uses and loaded into the form.',
+          'Every change can be undone with the arrows, and the draft survives page reloads.',
           'Use the live validation banner and the secret-scan feedback to catch mistakes before committing.',
           'Copy or download the YAML and commit it as .ninedeploy in the repository root.',
         ],
@@ -189,7 +189,7 @@ export const DEPLOY_TOPICS: Record<string, HelpTopic> = {
           'Domains, with the www redirect, response headers, an IP allow-list and rate limits.',
           'Port, health check path, restart policy, CPU and memory limits, and replicas.',
           'Watch paths for auto-deploys, PR preview settings, alert rules and notifications.',
-          'Not from the file: hooks, static site serving and network settings. The creator lets you write them, but a deploy ignores them and says so in its log; set them in the panel.',
+          'Not from the file: hooks, static site serving and network settings. The Compact layout shows them only when a file you open already has them; a deploy ignores them and says so in its log. Set them in the panel.',
         ],
       },
       {

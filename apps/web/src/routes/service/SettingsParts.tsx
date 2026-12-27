@@ -73,7 +73,7 @@ export function CardGroup({ title, summary, on = [], openWhen = false, children 
         >
           <span className="min-w-0 flex-1 md:grid md:grid-cols-[13rem_minmax(0,1fr)] md:items-baseline md:gap-4">
             <span className="block text-lg font-semibold leading-snug text-ink">{title}</span>
-            <span className="block text-sm font-normal text-dim">
+            <span className="block min-w-0 text-sm font-normal text-dim wrap-anywhere">
               {summary}
               {on.length > 0 && <span className="block font-medium text-accent-ink">{t('On: {features}', { features: on.join(', ') })}</span>}
             </span>

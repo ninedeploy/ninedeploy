@@ -11,9 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Highlights**
 
+- **Manifest Creator** shows the file beside the questions, and it grows as you type.
 - A service says when its logs, webhooks, scheduled jobs or shared variables could not be loaded, instead of showing none.
 
 **Action needed:** No.
+
+### Changed
+
+- **Manifest Creator** in the Compact layout: every part is a closed line that says what is set, the `.ninedeploy` file stands beside them, and examples are one press. What a deploy would refuse is named next to the file.
 
 ### Fixed
 
@@ -22,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The cards for errors, the restart-loop limit, an inline Dockerfile, HTTP/3 and shared certificates no longer vanish when they could not be loaded.
 - **Workspaces**, the **lanes** window and the maps of a service and a database say when something could not be loaded, instead of showing nobody, no lanes or a map with parts missing.
 - **New database** says when the servers or projects to choose from could not be loaded. Before, the choice was only missing, and the database went to the panel host.
+- **Manifest Creator** offered hooks, static site and network settings with no word that a deploy from the repository ignores them. The Compact layout shows them only when a file already has them, and both layouts say so. The size of the file was shown in bytes with "KiB" after it.
 - The **search** window names what it could not search, and a deployment that waits for approval no longer says that you may not approve it when that could not be checked.
 
 ## [0.24.9] - 2026-12-27
