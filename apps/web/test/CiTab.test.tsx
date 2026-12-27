@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CiTab } from '../src/routes/service/CiTab.js';
 import { CiRunnersSection } from '../src/routes/settings/CiRunnersSection.js';
@@ -209,13 +209,16 @@ describe('Settings → CI runners (R5)', () => {
   it('adds a runner and shows its token once', async () => {
     mockOf(api.ci.runners.list).mockResolvedValue([] as never);
     mockOf(api.ci.runners.create).mockResolvedValue({ id: 1, name: 'builder-1', token: 'ndrun_secret' } as never);
+    mockOf(api.system.updateCheck).mockResolvedValue({ current: 'v0.24.9', updateAvailable: false } as never);
     renderWithProviders(<CiRunnersSection />);
     expect(await screen.findByText('No runner yet. Jobs wait in the queue until one is added.')).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText('Name'), 'builder-1');
     await userEvent.type(screen.getByLabelText('Labels'), 'linux');
+    fireEvent.change(screen.getByLabelText('Jobs at the same time'), { target: { value: '3' } });
     await userEvent.click(screen.getByRole('button', { name: 'Add runner' }));
-    await waitFor(() => expect(api.ci.runners.create).toHaveBeenCalledWith({ name: 'builder-1', labels: ['linux'], capacity: 1 }));
+    await waitFor(() => expect(api.ci.runners.create).toHaveBeenCalledWith({ name: 'builder-1', labels: ['linux'], capacity: 3 }));
     expect((await screen.findAllByText(/ndrun_secret/)).length).toBeGreaterThan(0);
+    expect(await screen.findByText(/ninedeploy:v0\.24\.9 node/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(screen.queryByText(/ndrun_secret/)).not.toBeInTheDocument();
   });
@@ -262,8 +265,10 @@ describe('Settings → CI runners (R5)', () => {
   });
 
   it('shows runners that cannot be loaded', async () => {
-    mockOf(api.ci.runners.list).mockRejectedValue(new Error('down'));
+    mockOf(api.ci.runners.list).mockReset().mockRejectedValueOnce(new Error('down')).mockResolvedValue([] as never);
     renderWithProviders(<CiRunnersSection />);
     expect(await screen.findByText('Could not load CI runners')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('No runner yet. Jobs wait in the queue until one is added.')).toBeInTheDocument();
   });
 });

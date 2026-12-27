@@ -4,6 +4,7 @@ import { Check, Copy, Workflow } from 'lucide-react';
 import type { CiRunnerView } from '@ninedeploy/schemas';
 import { api } from '../../lib/api.js';
 import { formatDateTime, useCopy } from '../../lib/format.js';
+import { usePanelLayout } from '../../lib/layout.js';
 import { useToast } from '../../components/Toast.js';
 import { useT } from '../../lib/i18n.js';
 import { Badge, Button, Card, CardBody, ConfirmDialog, ErrorCard, Field, Input, Skeleton } from '../../components/ui.js';
@@ -17,6 +18,7 @@ const LABEL_RE = /^[a-z0-9][a-z0-9._-]{0,39}$/;
  */
 export function CiRunnersSection() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const runners = useQuery({ queryKey: ['ci-runners'], queryFn: () => api.ci.runners.list(), refetchInterval: 15_000 });
@@ -26,6 +28,8 @@ export function CiRunnersSection() {
   const [issued, setIssued] = useState<{ name: string; token: string } | null>(null);
   const [revoking, setRevoking] = useState<CiRunnerView | null>(null);
   const { copied, copy } = useCopy();
+  // The runner is the panel's own image, so the command names the version that runs here.
+  const version = useQuery({ queryKey: ['update-check'], queryFn: () => api.system.updateCheck(), staleTime: 60_000, enabled: issued !== null }).data?.current.replace(/^v/, '') ?? '<version>';
 
   const labelList = labels.split(/[\s,]+/).filter(Boolean);
   const badLabel = labelList.find((l) => !LABEL_RE.test(l));
@@ -57,7 +61,7 @@ export function CiRunnersSection() {
       <Card>
         <CardBody className="space-y-3 text-sm">
           <div className="flex items-center gap-2 font-semibold text-slate-200">
-            <Workflow size={15} className="text-sky-300" /> {t('CI runners')}
+            <Workflow size={15} className="text-sky-300" /> {isCompact ? t('Add a runner') : t('CI runners')}
           </div>
           <p className="text-xs text-slate-400">
             {t('A runner is a machine that pulls CI jobs from this panel over HTTPS and runs them in containers. Use a dedicated machine: jobs can reach whatever its network reaches.')}
@@ -95,7 +99,7 @@ export function CiRunnersSection() {
   -e NINEDEPLOY_RUNNER_WORKDIR=/var/lib/ninedeploy-runner \\
   -e NINEDEPLOY_RUNNER_URL=${window.location.origin} \\
   -e NINEDEPLOY_RUNNER_TOKEN=${issued.token} \\
-  ghcr.io/ninedeploy/ninedeploy:v<version> node apps/server/dist/ciRunner.js`}</pre>
+  ghcr.io/ninedeploy/ninedeploy:v${version} node apps/server/dist/ciRunner.js`}</pre>
               <div className="flex justify-end">
                 <Button size="sm" variant="secondary" onClick={() => setIssued(null)}>
                   {t('Done')}

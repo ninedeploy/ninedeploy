@@ -30,15 +30,19 @@ describe('ScimTokensCard', () => {
     mockOf(api.scim.revokeToken).mockResolvedValue({ ok: true } as never);
     const view = renderWithProviders(<ScimTokensCard />);
     await screen.findByText('Okta');
+    fireEvent.change(screen.getByLabelText('Token name'), { target: { value: ' Entra ' } });
     fireEvent.change(screen.getByLabelText('SCIM workspace'), { target: { value: '7' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create token' }));
     await screen.findByText('Copy this token now');
+    expect(api.scim.createToken).toHaveBeenCalledWith({ name: 'Entra', workspaceId: 7 });
     expect(screen.getByText('scim_plain-secret')).toBeInTheDocument();
     // Only the plaintext is shown once; dismiss removes it.
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByText('scim_plain-secret')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Revoke Okta' }));
+    expect(await screen.findByText(/Somebody switched off there keeps the access here/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
     await waitFor(() => expect(api.scim.revokeToken).toHaveBeenCalledWith(4));
     view.unmount();
   });
@@ -60,8 +64,21 @@ describe('ScimTokensCard', () => {
     const view = renderWithProviders(<ScimTokensCard />);
     await screen.findByText('Okta');
     fireEvent.click(screen.getByRole('button', { name: 'Revoke Okta' }));
+    expect(await screen.findByText(/Somebody switched off there keeps the access here/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
     await waitFor(() => expect(api.scim.revokeToken).toHaveBeenCalled());
     expect(screen.getByText('Okta')).toBeInTheDocument();
     view.unmount();
+  });
+
+  it('a failed load is not "No provisioning tokens yet", and a no keeps the token', async () => {
+    mockOf(api.scim.listTokens).mockRejectedValueOnce(new Error('HTTP 500'));
+    renderWithProviders(<ScimTokensCard />);
+    expect(await screen.findByText('Could not load the SCIM tokens')).toBeInTheDocument();
+    expect(screen.queryByText('No provisioning tokens yet.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Revoke Okta' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(api.scim.revokeToken).not.toHaveBeenCalled();
   });
 });

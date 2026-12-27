@@ -5,7 +5,8 @@ import { ANTHROPIC_DEFAULT_BASE_URL, ANTHROPIC_DEFAULT_MODEL, type AiProvider } 
 import { api } from '../../lib/api.js';
 import { useAuth } from '../../lib/auth.js';
 import { useToast } from '../../components/Toast.js';
-import { Button, Card, CardBody, Field, Input, Skeleton } from '../../components/ui.js';
+import { usePanelLayout } from '../../lib/layout.js';
+import { Button, Card, CardBody, ErrorCard, Field, Input, Skeleton } from '../../components/ui.js';
 import { useT } from '../../lib/i18n.js';
 
 /**
@@ -20,6 +21,7 @@ export function AiSection() {
   const isOperator = user?.isOperator === true;
   const { toast } = useToast();
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
 
   const [provider, setProvider] = useState<AiProvider>('openai');
@@ -77,14 +79,20 @@ export function AiSection() {
     onError: (err: unknown) => toast(err instanceof Error ? err.message : t('Failed to save'), 'error'),
   });
 
+  // A failed load is not "Not configured", and a Save over it would replace the stored provider.
+  if (config.isError && !config.data) return <ErrorCard title={t('Could not load the AI settings')} error={config.error} onRetry={() => void config.refetch()} />;
+
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-          <Bot size={16} className="text-indigo-400" /> {t('AI assistant')}
-        </h2>
+        {/* Compact: the page title already says it. */}
+        {!isCompact && (
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-200">
+            <Bot size={16} className="text-indigo-400" /> {t('AI assistant')}
+          </h2>
+        )}
         <p className="mt-1 text-xs text-slate-500">
-          {t("Bring your own key: the panel asks Claude or an OpenAI-compatible endpoint to diagnose failed builds and to read a running service's logs. The sanitized tail of the log is sent to the provider — pick a provider you trust. It spends this key's budget, so only instance operators and members of a workspace an operator owns can use it.")}
+          {t('With a key of your own, Claude or another AI explains why a build failed and reads the logs of a running service. The end of the log is sent to that provider, with known secrets removed, so pick one you trust. The key pays for it, so only operators and members of a workspace an operator owns can use it.')}
         </p>
       </div>
 

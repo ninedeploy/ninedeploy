@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Settings → Storage & Prune** says in plain words what a cleanup removes, also that stopped containers the panel did not make go too. **Clean up now** asks first.
 - **Settings → Migration** asks before an import, which replaces the whole panel, and says that the exported file is not encrypted.
 - **Settings → Firewall** asks before it is turned on or off and before a rule is deleted, and warns when that rule is the one for SSH.
+- **Settings → SSO** in the Compact layout folds SAML and SCIM, with what is set up on the closed line. Revoking a SCIM token asks first: people switched off at the provider then keep their access here.
+- **Settings → Deploy freeze** shows the freezes in force first, and asks before one is lifted, because the deploys that wait start at once.
+- **Settings → SSO**, **AI**, **Image scanning** and **CI runners** say in plain words what they do. The command for a new runner names the version of the panel.
 - **Settings → Swarm** in the Compact layout says in plain words what Swarm does, and folds what another server needs to join.
 - **Settings → GitOps** in the Compact layout asks for the repository, and folds the branch, the file and how often it is read. It says so when the Git sources could not be loaded.
 - Deleting a file, a member, a plugin, a config key, a log drain or its queue asks in a window of the panel that says what is lost, not in the grey box of the browser. On a phone the delete button of a file is visible.
@@ -30,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Deleting an SSO provider said that everyone falls back to password sign-in. An account that SSO opened has no password its owner knows; the question says so now.
+- **Settings → SSO** and **AI** say that something could not be loaded, instead of "none" or "not configured". In AI, a save could then replace the stored provider.
 - **Settings → Firewall** says that it does not close ports that Docker publishes. It said that every port without a rule is blocked.
 - **Settings → Log Drains**, **System**, **Firewall** and the **Configuration Center** say that something could not be loaded, instead of "no log drains", "Docker daemon not reachable" or "Not Installed".
 - **Namecheap DNS records** says that it is not usable yet. Its keys could be saved, but nothing used them.

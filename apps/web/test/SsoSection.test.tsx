@@ -295,12 +295,23 @@ describe('SsoSection', () => {
   });
 
   it('keeps the provider when the delete confirm is dismissed', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValueOnce(false);
     renderWithProviders(<SsoSection />);
     await waitFor(() => expect(screen.getByText('Google Workspace')).toBeInTheDocument());
 
     fireEvent.click(screen.getByTitle('Delete Provider'));
+    // Accounts that SSO opened have a random password: say how their owners get back in.
+    expect(await screen.findByText(/One that Google Workspace opened has no password its owner knows/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(api.auth.oidc.delete).not.toHaveBeenCalled();
+  });
+
+  it('a failed load is not "No SSO providers configured"', async () => {
+    mockOf(api.auth.oidc.list).mockRejectedValueOnce(new Error('HTTP 500'));
+    renderWithProviders(<SsoSection />);
+    expect(await screen.findByText('Could not load the sign-in providers')).toBeInTheDocument();
+    expect(screen.queryByText(/No SSO providers configured/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Google Workspace')).toBeInTheDocument();
   });
 
   it('cancels out of the create modal without saving', async () => {
@@ -433,5 +444,27 @@ describe('SsoSection — deprecated OIDC default role (F1014)', () => {
     expect(id).toBe(9);
     expect(sent).toEqual(expect.objectContaining({ name: 'Okta', autoEnroll: true, allowedDomains: ['corp.com'] }));
     expect('defaultRole' in sent).toBe(false);
+  });
+});
+
+describe('SsoSection in the Compact layout', () => {
+  it('folds SAML and SCIM, and says on the closed line when something is set up there', async () => {
+    localStorage.setItem('ninedeploy_layout', 'compact');
+    try {
+      mockOf(api.scim.listTokens).mockResolvedValue([
+        { id: 1, name: 'Okta', workspaceId: 1, revoked: false, lastUsedAt: null },
+        { id: 2, name: 'Old', workspaceId: 1, revoked: true, lastUsedAt: null },
+      ] as never);
+      renderWithProviders(<SsoSection />);
+      const scim = await screen.findByRole('button', { name: /^SCIM/ });
+      await waitFor(() => expect(scim).toHaveTextContent('1 set up'));
+      expect(screen.queryByText('Single Sign-On (SSO & OIDC)')).not.toBeInTheDocument();
+      expect(screen.getByLabelText('SCIM workspace')).not.toBeVisible();
+      fireEvent.click(scim);
+      expect(screen.getByLabelText('SCIM workspace')).toBeVisible();
+    } finally {
+      mockOf(api.scim.listTokens).mockResolvedValue([]);
+      localStorage.removeItem('ninedeploy_layout');
+    }
   });
 });

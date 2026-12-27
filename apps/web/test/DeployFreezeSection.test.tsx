@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DeployFreezeSection } from '../src/routes/settings/DeployFreezeSection.js';
 import { api } from '../src/lib/api.js';
@@ -53,6 +53,9 @@ describe('DeployFreezeSection (G5.5)', () => {
     expect(screen.getByText('release week')).toBeInTheDocument();
     expect(screen.getByText('until lifted')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Lift' }));
+    expect(api.deployFreezes.lift).not.toHaveBeenCalled();
+    expect(await screen.findByText(/the deploys that wait because of this freeze start at once/)).toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Lift' }));
     await waitFor(() => expect(api.deployFreezes.lift).toHaveBeenCalledWith('f1'));
   });
 
@@ -75,11 +78,24 @@ describe('DeployFreezeSection (G5.5)', () => {
     expect(api.deployFreezes.create).toHaveBeenCalledWith({ scope: 'project', targetId: 3, reason: 'incident', until: null });
   });
 
+  it('a no lifts nothing, and a list that failed to load says so', async () => {
+    mockOf(api.deployFreezes.list).mockResolvedValue([FREEZE] as never);
+    mockOf(api.projects.list).mockRejectedValueOnce(new Error('HTTP 500'));
+    renderWithProviders(<DeployFreezeSection />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Lift' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(api.deployFreezes.lift).not.toHaveBeenCalled();
+    await userEvent.selectOptions(screen.getByLabelText('Scope'), 'project');
+    expect(await screen.findByText('The list could not be loaded.')).toBeInTheDocument();
+  });
+
   it('keeps a freeze visible if lifting it fails', async () => {
     mockOf(api.deployFreezes.list).mockResolvedValue([FREEZE] as never);
     mockOf(api.deployFreezes.lift).mockRejectedValue(new Error('not permitted'));
     renderWithProviders(<DeployFreezeSection />);
     await userEvent.click(await screen.findByRole('button', { name: 'Lift' }));
+    expect(await screen.findByText(/the deploys that wait because of this freeze start at once/)).toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Lift' }));
     expect(await screen.findByText('Could not lift the freeze: not permitted')).toBeInTheDocument();
     expect(screen.getByText('release week')).toBeInTheDocument();
   });

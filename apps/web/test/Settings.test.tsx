@@ -309,11 +309,13 @@ describe('Settings', () => {
   });
 
   it('says that the server state could not be loaded, not that Docker is away', async () => {
-    mockOf(api.stats.snapshot).mockRejectedValue(new Error('HTTP 500'));
+    mockOf(api.stats.snapshot).mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue({ host: { ...host, memUsedBytes: 8 * 1024 ** 3, memTotalBytes: 16 * 1024 ** 3 } } as never);
     renderWithProviders(<Settings />);
     await openSection('System');
     expect(await screen.findByText('Could not load the state of the server')).toBeInTheDocument();
     expect(screen.queryByText('Docker daemon not reachable.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('50% · 8.0 GB / 16.0 GB')).toBeInTheDocument();
   });
 
   it('uses the default import completion message when json has none', async () => {

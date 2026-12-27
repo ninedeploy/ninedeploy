@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { KeyRound, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
-import { Badge, Button, Card, CardBody, Field, Input, Select } from '../../components/ui.js';
+import { Badge, Button, Card, CardBody, ConfirmDialog, ErrorCard, Field, Input, Select } from '../../components/ui.js';
 import { fill, useT } from '../../lib/i18n.js';
 import { formatDateTime } from '../../lib/format.js';
 
@@ -22,7 +22,9 @@ export function ScimTokensCard() {
   const [workspaceId, setWorkspaceId] = useState('');
   const [minted, setMinted] = useState<string | null>(null);
 
-  const { data: tokens = [] } = useQuery({ queryKey: ['scim-tokens'], queryFn: () => api.scim.listTokens() });
+  const [revoking, setRevoking] = useState<{ id: number; name: string } | null>(null);
+
+  const { data: tokens = [], isError, error, refetch } = useQuery({ queryKey: ['scim-tokens'], queryFn: () => api.scim.listTokens() });
   const { data: workspaces } = useQuery({ queryKey: ['workspaces'], queryFn: () => api.workspaces.list() });
 
   const create = useMutation({
@@ -68,13 +70,14 @@ export function ScimTokensCard() {
                 </div>
               </div>
               {!tok.revoked && (
-                <Button variant="ghost" size="sm" onClick={() => revoke.mutate(tok.id)} disabled={revoke.isPending} aria-label={t('Revoke {name}', { name: tok.name })}>
+                <Button variant="ghost" size="sm" onClick={() => setRevoking(tok)} disabled={revoke.isPending} aria-label={t('Revoke {name}', { name: tok.name })}>
                   <Trash2 size={13} />
                 </Button>
               )}
             </div>
           ))}
-          {tokens.length === 0 && <p className="text-xs text-slate-600">{t('No provisioning tokens yet.')}</p>}
+          {isError && tokens.length === 0 && <ErrorCard title={t('Could not load the SCIM tokens')} error={error} onRetry={() => void refetch()} />}
+          {!isError && tokens.length === 0 && <p className="text-xs text-slate-600">{t('No provisioning tokens yet.')}</p>}
         </div>
 
         <form
@@ -118,6 +121,17 @@ export function ScimTokensCard() {
           </div>
         )}
       </CardBody>
+      <ConfirmDialog
+        open={revoking !== null}
+        title={t('Revoke {name}?', { name: revoking?.name ?? '' })}
+        message={t('Your provider can no longer add or remove people here. Somebody switched off there keeps the access here until you remove it.')}
+        confirmLabel={t('Revoke')}
+        onConfirm={() => {
+          if (revoking) revoke.mutate(revoking.id);
+          setRevoking(null);
+        }}
+        onClose={() => setRevoking(null)}
+      />
     </Card>
   );
 }

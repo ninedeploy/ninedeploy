@@ -53,6 +53,16 @@ describe('AiSection', () => {
     });
   });
 
+  it('a failed load is not "Not configured", and offers no Save over the stored provider', async () => {
+    mockOf(api.ai.getConfig).mockRejectedValueOnce(new Error('HTTP 500'));
+    renderWithProviders(<AiSection />);
+    expect(await screen.findByText('Could not load the AI settings')).toBeInTheDocument();
+    expect(screen.queryByText(/Not configured/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Save AI settings/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: /Save AI settings/ })).toBeInTheDocument();
+  });
+
   it('shows the unconfigured banner and defaults for a fresh setup', async () => {
     renderWithProviders(<AiSection />);
     expect(await screen.findByText(/Not configured/)).toBeInTheDocument();
@@ -166,5 +176,16 @@ describe('AiSection', () => {
     await screen.findByText(/Not configured/);
     expect(screen.getByLabelText(/Base URL/i)).toBeDisabled();
     expect(screen.queryByRole('button', { name: /Save AI settings/ })).not.toBeInTheDocument();
+  });
+
+  it('says why the settings were not saved, and keeps the typed key', async () => {
+    mockOf(api.ai.updateConfig).mockRejectedValueOnce(new Error('base URL not reachable'));
+    renderWithProviders(<AiSection />);
+    await screen.findByText(/Not configured/);
+    await userEvent.type(screen.getByLabelText(/API key/i), 'sk-local-12345678');
+    await userEvent.click(screen.getByRole('button', { name: /Save AI settings/ }));
+    await waitFor(() => expect(api.ai.updateConfig).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole('button', { name: /Save AI settings/ })).toBeEnabled());
+    expect(screen.getByLabelText(/API key/i)).toHaveValue('sk-local-12345678');
   });
 });

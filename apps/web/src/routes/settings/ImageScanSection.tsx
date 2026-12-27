@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import { ScanSearch } from 'lucide-react';
 import type { ImageScanGate, ImageScanPolicyPatch } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
+import { usePanelLayout } from '../../lib/layout.js';
+import { CardFold } from '../../components/CardFold.js';
 import { useToast } from '../../components/Toast.js';
 import { useT } from '../../lib/i18n.js';
 import { Button, Card, CardBody, ErrorCard, Field, Input, Select, Skeleton, Switch } from '../../components/ui.js';
@@ -16,6 +18,7 @@ const errorText = (err: unknown): string => (err instanceof Error ? err.message 
  */
 export function ImageScanSection() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const q = useQuery({ queryKey: ['image-scanning'], queryFn: () => api.imageScans.policy() });
@@ -43,14 +46,12 @@ export function ImageScanSection() {
       <CardBody className="space-y-4 text-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 font-semibold text-slate-200">
-            <ScanSearch size={15} className="text-sky-300" /> {t('Image scanning')}
+            <ScanSearch size={15} className="text-sky-300" /> {isCompact ? t('Look for known holes before a deploy') : t('Image scanning')}
           </div>
           <Switch checked={policy.enabled} onChange={(enabled) => save.mutate({ enabled })} disabled={save.isPending} label={t('Scan images')} />
         </div>
         <p className="text-xs text-slate-400">
-          {t(
-            'Trivy scans the image of every docker deploy before it gets traffic, on the panel host or by the node agent (0.18.7 or newer), and the images of a Compose deploy on the panel host before the running stack is replaced, and rescans running images on a schedule. Swarm services (their image, on the panel host) are scanned on the schedule and on request, without a deploy gate. It reads the image from docker save; it never gets the Docker socket.',
-          )}
+          {t('Each image is checked with Trivy before it gets visitors, and running images are checked again on a schedule. What is found shows on the service.')}
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t('Deploy gate')} hint={t('A gated deploy fails before it gets traffic; the previous release keeps serving.')}>
@@ -82,10 +83,17 @@ export function ImageScanSection() {
           />
           {t('The gate counts only findings with a fixed version available. Off, an unfixable CVE in the base image blocks every deploy.')}
         </label>
-        <p className="break-all text-xs text-slate-500">{t('Scanner image: {image}', { image: trivyImage })}</p>
-        <p className="text-xs text-slate-500">
-          {t('A scan that cannot run (for example, no network to update the vulnerability database) never blocks a deploy; the deploy log says so.')}
-        </p>
+        <CardFold id="image-scan-details" title={t('What is scanned, and where')} hint={t('Compose, Swarm, other servers')}>
+          <p className="text-xs text-slate-400">
+            {t(
+              'Trivy scans the image of every docker deploy before it gets traffic, on the panel host or by the node agent (0.18.7 or newer), and the images of a Compose deploy on the panel host before the running stack is replaced, and rescans running images on a schedule. Swarm services (their image, on the panel host) are scanned on the schedule and on request, without a deploy gate. It reads the image from docker save; it never gets the Docker socket.',
+            )}
+          </p>
+          <p className="break-all text-xs text-slate-500">{t('Scanner image: {image}', { image: trivyImage })}</p>
+          <p className="text-xs text-slate-500">
+            {t('A scan that cannot run (for example, no network to update the vulnerability database) never blocks a deploy; the deploy log says so.')}
+          </p>
+        </CardFold>
       </CardBody>
     </Card>
   );

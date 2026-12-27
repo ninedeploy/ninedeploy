@@ -61,4 +61,19 @@ describe('SamlProvidersCard (G3.6)', () => {
     expect(name).toHaveValue('corp');
     expect(api.sso.addProvider).toHaveBeenCalledWith({ type: 'saml', name: 'corp', config: { idpMetadataXml: '<bad/>', emailDomains: ['example.com'] } });
   });
+
+  it('says why a provider could not be added or removed', async () => {
+    mockOf(api.sso.listProviders).mockResolvedValue({ providers: [{ id: 3, type: 'saml', name: 'corp', createdAt: '' }] } as never);
+    mockOf(api.sso.addProvider).mockRejectedValue(new Error('network down'));
+    mockOf(api.sso.removeProvider).mockRejectedValue(new Error('still in use'));
+    renderWithProviders(<SamlProvidersCard />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete corp' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText('still in use')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Name'), 'okta');
+    await userEvent.type(screen.getByLabelText('Email domains'), 'corp.example');
+    fireEvent.change(screen.getByLabelText('IdP metadata XML'), { target: { value: '<EntityDescriptor/>' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Add SAML provider' }));
+    expect(await screen.findByText('network down')).toBeInTheDocument();
+  });
 });

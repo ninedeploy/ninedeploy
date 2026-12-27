@@ -139,6 +139,9 @@ function renderAppAt(path: string, mode: 'simple' | 'advanced' = 'simple') {
   );
 }
 
+// Longer than the waits below, so that a slow first compile fails on the wait, which names the path.
+vi.setConfig({ testTimeout: 90_000 });
+
 describe('Sidebar menu — every nav item opens the right group and lights up the right link', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -186,7 +189,7 @@ describe('Sidebar menu — every nav item opens the right group and lights up th
           const header = findPanelHeader(container, group);
           expect(header, `panel header "${group}" should be visible at ${path}`).not.toBeNull();
         },
-        { timeout: 20_000 },
+        { timeout: 60_000 },
       );
 
       // The link inside the panel must be active. The active class is
@@ -217,7 +220,7 @@ describe('Sidebar menu — every nav item opens the right group and lights up th
         const header = findPanelHeader(container, 'Organize');
         expect(header).not.toBeNull();
       },
-      { timeout: 20_000 },
+      { timeout: 60_000 },
     );
     unmount();
   });

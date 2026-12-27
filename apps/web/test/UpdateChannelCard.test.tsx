@@ -21,4 +21,11 @@ describe('UpdateChannelCard', () => {
     await waitFor(() => expect(api.system.updateChannel.set).toHaveBeenCalledWith('stable'));
     expect(await screen.findByText('The panel now follows the stable channel')).toBeInTheDocument();
   });
+
+  it('says why the channel was not changed', async () => {
+    mockOf(api.system.updateChannel.set).mockRejectedValueOnce(new Error('not allowed'));
+    renderWithProviders(<ToastProvider><UpdateChannelCard /></ToastProvider>);
+    fireEvent.change(await screen.findByLabelText('Offer updates from'), { target: { value: 'stable' } });
+    expect(await screen.findByText('not allowed')).toBeInTheDocument();
+  });
 });

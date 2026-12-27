@@ -7,15 +7,9 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api } from '../../lib/api.js';
-import {
-  Badge,
-  Button,
-  Card,
-  ConfirmDialog,
-  Modal,
-  Field,
-  Input,
-} from '../../components/ui.js';
+import { Badge, Button, Card, ConfirmDialog, ErrorCard, Field, Input, Modal } from '../../components/ui.js';
+import { CardFold } from '../../components/CardFold.js';
+import { usePanelLayout } from '../../lib/layout.js';
 import type { OidcProviderCreateInput, OidcProviderEntry } from '@ninedeploy/sdk';
 import { ScimTokensCard } from './ScimTokensCard.js';
 import { SamlProvidersCard } from './SamlProvidersCard.js';
@@ -69,10 +63,17 @@ export function SsoSection() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const { data: providers = [], isLoading } = useQuery({
+  const { isCompact } = usePanelLayout();
+  const { data: providers = [], isLoading, isError, error: loadError, refetch } = useQuery({
     queryKey: ['oidc-providers'],
     queryFn: () => api.auth.oidc.list(),
   });
+
+  // Compact folds these two: the closed line says when something is set up in it.
+  const saml = useQuery({ queryKey: ['sso-providers'], queryFn: () => api.sso.listProviders(), retry: false, enabled: isCompact });
+  const scim = useQuery({ queryKey: ['scim-tokens'], queryFn: () => api.scim.listTokens(), enabled: isCompact });
+  const inUse = (list: readonly unknown[] | undefined, failed: boolean, unused: string) =>
+    failed && !list ? t('Could not be loaded') : list?.length ? t('{n} set up', { n: list.length }) : unused;
 
   const proof = useProof({
     title: t('Trust this sign-in provider?'),
@@ -213,12 +214,14 @@ export function SsoSection() {
       <Card className="p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
           <div>
-            <div className="flex items-center gap-2">
-              <Shield size={18} className="text-indigo-400" />
-              <h2 className="text-base font-semibold text-white">{t('Single Sign-On (SSO & OIDC)')}</h2>
-            </div>
+            {!isCompact && (
+              <div className="flex items-center gap-2">
+                <Shield size={18} className="text-indigo-400" />
+                <h2 className="text-base font-semibold text-white">{t('Single Sign-On (SSO & OIDC)')}</h2>
+              </div>
+            )}
             <p className="text-xs text-slate-400 mt-1">
-              {t('Connect external OpenID Connect and OAuth2 identity providers for one-click team authentication.')}
+              {t('Your team signs in with Google, GitHub, Okta or another provider in place of a password.')}
             </p>
           </div>
 
@@ -259,6 +262,8 @@ export function SsoSection() {
         {/* Providers List */}
         {isLoading ? (
           <div className="py-8 text-center text-xs text-slate-500">{t('Loading SSO providers…')}</div>
+        ) : isError && providers.length === 0 ? (
+          <div className="pt-5"><ErrorCard title={t('Could not load the sign-in providers')} error={loadError} onRetry={() => void refetch()} /></div>
         ) : providers.length === 0 ? (
           <div className="py-8 text-center text-xs text-slate-500">
             {t('No SSO providers configured. Add Google, GitHub, or Okta above to enable one-click login.')}
@@ -452,7 +457,7 @@ export function SsoSection() {
       <ConfirmDialog
         open={pendingDelete != null}
         title={t('Delete SSO provider')}
-        message={t('Delete {name}? Everyone signing in through it falls back to password login; linked accounts keep their data.', { name: String(pendingDelete?.name) })}
+        message={t('Nobody can sign in through {name} any more. The accounts stay. One that {name} opened has no password its owner knows: they need "Forgot password" on the sign-in page, which needs email to work here.', { name: String(pendingDelete?.name) })}
         confirmLabel={t('Delete')}
         onConfirm={() => {
           if (pendingDelete) deleteMutation.mutate(pendingDelete.id);
@@ -461,8 +466,17 @@ export function SsoSection() {
         onClose={() => setPendingDelete(null)}
       />
       {deleteError && <p className="text-xs text-rose-400">{deleteError}</p>}
-      <SamlProvidersCard />
-      <ScimTokensCard />
+      {isCompact ? (
+        <>
+          <CardFold id="sso-saml" title={t('SAML')} hint={inUse(saml.data?.providers, saml.isError, t('For a company sign-in that offers SAML only'))}><SamlProvidersCard /></CardFold>
+          <CardFold id="sso-scim" title={t('SCIM')} hint={inUse(scim.data?.filter((token) => !token.revoked), scim.isError, t('Your provider adds and removes the people here'))}><ScimTokensCard /></CardFold>
+        </>
+      ) : (
+        <>
+          <SamlProvidersCard />
+          <ScimTokensCard />
+        </>
+      )}
     </div>
   );
 }

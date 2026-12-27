@@ -4,9 +4,10 @@ import { Snowflake } from 'lucide-react';
 import type { DeployFreeze, DeployFreezeScope } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { formatDateTime } from '../../lib/format.js';
+import { usePanelLayout } from '../../lib/layout.js';
 import { useToast } from '../../components/Toast.js';
 import { msg, useT } from '../../lib/i18n.js';
-import { Badge, Button, Card, CardBody, ErrorCard, Field, Input, Select, Skeleton } from '../../components/ui.js';
+import { Badge, Button, Card, CardBody, ConfirmDialog, ErrorCard, Field, Input, Select, Skeleton } from '../../components/ui.js';
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
@@ -31,6 +32,8 @@ export function DeployFreezeSection() {
   const [targetId, setTargetId] = useState('');
   const [reason, setReason] = useState('');
   const [until, setUntil] = useState('');
+  const [lifting, setLifting] = useState<DeployFreeze | null>(null);
+  const { isCompact } = usePanelLayout();
 
   const workspaces = useQuery({ queryKey: ['workspaces'], queryFn: () => api.workspaces.list(), enabled: scope === 'workspace' });
   const projects = useQuery({ queryKey: ['projects'], queryFn: () => api.projects.list(), enabled: scope === 'project' });
@@ -70,13 +73,43 @@ export function DeployFreezeSection() {
   return (
     <div className="space-y-4">
       <Card>
+        <CardBody className="space-y-2 text-sm">
+          <div className="font-semibold text-slate-200">{t('Freezes in force')}</div>
+          {freezes.isLoading && <Skeleton className="h-10" />}
+          {freezes.isError && <ErrorCard title={t('Could not load deploy freezes')} error={freezes.error} onRetry={() => void freezes.refetch()} />}
+          {freezes.data?.length === 0 && <p className="text-xs text-slate-500">{t('No freeze is in force; deploys run normally.')}</p>}
+          <ul className="space-y-2">
+            {freezes.data?.map((f) => (
+              <li key={f.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.06] p-3">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone="sky">{describe(f)}</Badge>
+                    <span className="text-xs text-slate-400">
+                      {f.until ? t('until {time}', { time: formatDateTime(f.until) }) : t('until lifted')}
+                    </span>
+                  </div>
+                  <p className="break-words text-slate-300">{f.reason}</p>
+                  <p className="text-xs text-slate-500">
+                    {t('by {who}, {time}', { who: f.createdBy ?? t('unknown'), time: formatDateTime(f.createdAt) })}
+                  </p>
+                </div>
+                <Button size="sm" variant="secondary" onClick={() => setLifting(f)} disabled={lift.isPending}>
+                  {t('Lift')}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </CardBody>
+      </Card>
+
+      <Card>
         <CardBody className="space-y-3 text-sm">
           <div className="flex items-center gap-2 font-semibold text-slate-200">
-            <Snowflake size={15} className="text-sky-300" /> {t('Deploy freeze')}
+            <Snowflake size={15} className="text-sky-300" /> {isCompact ? t('Hold deploys for a while') : t('Deploy freeze')}
           </div>
           <p className="text-xs text-slate-400">
             {t(
-              'A freeze holds every deploy of its scope in the queue (UI, API, git pushes, deploy hooks, schedules, rollbacks) until it ends or you lift it. Held deploys then start; nothing is dropped.',
+              'During a freeze new deploys wait in the queue, whoever or whatever starts them, rollbacks too. When it ends or you lift it, they start; nothing is lost.',
             )}
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -96,7 +129,7 @@ export function DeployFreezeSection() {
               </Select>
             </Field>
             {scope !== 'instance' && (
-              <Field label={t(SCOPE_LABEL[scope])}>
+              <Field label={t(SCOPE_LABEL[scope])} error={(scope === 'workspace' ? workspaces : scope === 'project' ? projects : environments).isError ? t('The list could not be loaded.') : undefined}>
                 <Select value={targetId} onChange={(e) => setTargetId(e.target.value)}>
                   <option value="">{t('Choose…')}</option>
                   {targets.map((x) => (
@@ -122,35 +155,17 @@ export function DeployFreezeSection() {
         </CardBody>
       </Card>
 
-      <Card>
-        <CardBody className="space-y-2 text-sm">
-          <div className="font-semibold text-slate-200">{t('Freezes in force')}</div>
-          {freezes.isLoading && <Skeleton className="h-10" />}
-          {freezes.isError && <ErrorCard title={t('Could not load deploy freezes')} error={freezes.error} onRetry={() => void freezes.refetch()} />}
-          {freezes.data?.length === 0 && <p className="text-xs text-slate-500">{t('No freeze is in force; deploys run normally.')}</p>}
-          <ul className="space-y-2">
-            {freezes.data?.map((f) => (
-              <li key={f.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.06] p-3">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone="sky">{describe(f)}</Badge>
-                    <span className="text-xs text-slate-400">
-                      {f.until ? t('until {time}', { time: formatDateTime(f.until) }) : t('until lifted')}
-                    </span>
-                  </div>
-                  <p className="break-words text-slate-300">{f.reason}</p>
-                  <p className="text-xs text-slate-500">
-                    {t('by {who}, {time}', { who: f.createdBy ?? t('unknown'), time: formatDateTime(f.createdAt) })}
-                  </p>
-                </div>
-                <Button size="sm" variant="secondary" onClick={() => lift.mutate(f.id)} disabled={lift.isPending}>
-                  {t('Lift')}
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </CardBody>
-      </Card>
+      <ConfirmDialog
+        open={lifting !== null}
+        title={t('Lift the freeze?')}
+        message={t('{scope}: the deploys that wait because of this freeze start at once, unless another freeze holds them.', { scope: lifting ? describe(lifting) : '' })}
+        confirmLabel={t('Lift')}
+        onConfirm={() => {
+          if (lifting) lift.mutate(lifting.id);
+          setLifting(null);
+        }}
+        onClose={() => setLifting(null)}
+      />
     </div>
   );
 }
