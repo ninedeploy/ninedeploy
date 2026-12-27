@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.24.10",
+    "date": "2026-12-28",
+    "title": "A manifest page that shows its file, and \"could not load\" instead of \"none\"",
+    "changes": [
+      "**Manifest Creator** in the Compact layout: open only what the app needs, and see the `.ninedeploy` file change beside it. An example such as Node, Django or Laravel is one press.",
+      "**Manifest Creator** says which parts a deploy from the repository does not read: hooks, static site and network settings.",
+      "**Logs** of a service say why they could not be read, instead of \"No logs yet\".",
+      "**Environment** says when webhooks, scheduled jobs or shared variables could not be loaded, and names the project whose variables are missing.",
+      "**New database** says when servers or projects could not be loaded; the database no longer goes to the panel host unnoticed.",
+      "Workspaces, lanes, the maps of a service and a database, and the search window say what is missing when a request fails."
+    ]
+  },
+  {
     "version": "0.24.9",
     "date": "2026-12-27",
     "title": "Simpler settings, and a question before what cannot be taken back",

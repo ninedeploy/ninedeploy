@@ -9,10 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.10] - 2026-12-28
+
 **Highlights**
 
-- **Manifest Creator** shows the file beside the questions, and it grows as you type.
-- A service says when its logs, webhooks, scheduled jobs or shared variables could not be loaded, instead of showing none.
+- **Manifest Creator** shows the file beside the questions in the Compact layout, and it changes as you type.
+- Services, databases and workspaces say when something could not be loaded, instead of showing "none" or leaving it out.
+- **New database** says when the list of servers could not be loaded. Before, the database went to the panel host with no word about it.
 
 **Action needed:** No.
 
