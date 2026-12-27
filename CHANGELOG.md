@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The panel opens when the download of the proxy image takes longer than 30 seconds. It exited and started the download again, over and over on a slow line.
 - Deleting an alert rule asks first. One click deleted it before.
 - **New Notification**: the summary no longer shows the start of a bot token, a webhook address or the mail settings. It says where messages go.
 - A failed test of a notification channel says why it failed.

@@ -12,6 +12,12 @@ import { configuredPanelDomain } from '../lib/panelDomain.js';
 import { recoverProxySettings } from '../lib/proxySettingApply.js';
 
 /**
+ * How long the start waits for the proxy. Under `pluginTimeout` (app.ts): past
+ * that Fastify gives up and the panel exits, and with it goes the download.
+ */
+const START_WAIT_MS = 20_000;
+
+/**
  * Ensures the shared Docker network, the Traefik reverse proxy, and the dynamic
  * routing config are ready when the server starts.
  */
@@ -42,13 +48,9 @@ export default fp(
       return joined;
     };
 
-    fastify.addHook('onReady', async () => {
-      // 0.14 (M12): the database is the source of truth for the operator's
-      // custom config and uploaded certificates. Re-create both files BEFORE
-      // the heal below may (re)start Traefik, so it starts with them. Neither
-      // step throws.
-      await materialiseCustomConfig(fastify.db, (line) => fastify.log.warn({ component: 'infra' }, line));
-      await materialiseCertificatesFile(fastify.db);
+    let closed = false;
+    /** Heals the proxy, then writes its routes. Never throws. */
+    const prepareProxy = async (): Promise<void> => {
       // A transient docker outage at boot must not crash-exit the panel: the
       // infra heal stays failed-open and the 5-minute watchdog below is the
       // recovery path (matching how every other background subsystem treats a
@@ -58,11 +60,32 @@ export default fp(
       } catch (err) {
         fastify.log.error({ err }, 'traefik bootstrap failed (docker unreachable?) — deferring to the watchdog');
       }
-      await joinForPanelDomain();
+      // The panel may have closed while the image was being downloaded.
+      if (closed) return;
+      await joinForPanelDomain().catch((err: unknown) => fastify.log.error({ err }, 'panel container could not join the proxy network'));
       await recoverProxySettings(fastify.db).catch((err: unknown) => fastify.log.error({ err }, 'proxy setting restoration remains unconfirmed'));
       await writeDynamicConfig(fastify.db).catch((err) =>
         fastify.log.error({ err }, 'failed to write traefik dynamic config'),
       );
+    };
+
+    fastify.addHook('onReady', async () => {
+      // 0.14 (M12): the database is the source of truth for the operator's
+      // custom config and uploaded certificates. Re-create both files BEFORE
+      // the heal below may (re)start Traefik, so it starts with them. Neither
+      // step throws.
+      await materialiseCustomConfig(fastify.db, (line) => fastify.log.warn({ component: 'infra' }, line));
+      await materialiseCertificatesFile(fastify.db);
+      // The first start, and one with a new Traefik version, downloads its image.
+      // On a slow line that takes minutes, so the panel opens meanwhile and the
+      // rest of the work follows the download.
+      let timer: NodeJS.Timeout | undefined;
+      const late = new Promise<'late'>((resolve) => { timer = setTimeout(() => resolve('late'), START_WAIT_MS); });
+      const outcome = await Promise.race([prepareProxy().then(() => 'done' as const), late]);
+      clearTimeout(timer);
+      if (outcome === 'late') {
+        fastify.log.warn({ component: 'infra' }, 'the proxy is not ready yet (its image may still be downloading): the panel starts without it, and domains answer once it is up');
+      }
     });
 
     // Periodic self-healing watchdog: checks every 5 minutes and revives Traefik if stopped
@@ -87,6 +110,7 @@ export default fp(
     watchdogTimer.unref();
 
     fastify.addHook('onClose', async () => {
+      closed = true;
       clearInterval(watchdogTimer);
     });
   },

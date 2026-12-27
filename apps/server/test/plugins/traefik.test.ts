@@ -150,6 +150,50 @@ describe('traefik plugin', () => {
     await app.close();
   });
 
+  it('starts the panel while the proxy image is still being downloaded, and writes the routes once it is there', async () => {
+    vi.useFakeTimers();
+    try {
+      let downloaded!: () => void;
+      proxyMock.writeDynamicConfig.mockClear();
+      proxyMock.ensureTraefik.mockImplementationOnce(() => new Promise<void>((resolve) => { downloaded = resolve; }));
+      // The limit of the real app: past it Fastify gives up and the panel exits.
+      const app = Fastify({ logger: false, pluginTimeout: 30_000 });
+      app.decorate('db', { select: vi.fn() } as never);
+      await app.register(traefikPlugin);
+      const outcome = app.ready().then(() => 'ready', (err: Error) => err.message);
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(await outcome).toBe('ready');
+      expect(proxyMock.writeDynamicConfig).not.toHaveBeenCalled();
+      downloaded();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(proxyMock.writeDynamicConfig).toHaveBeenCalledTimes(1);
+      await app.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves the routes alone when the panel closes before the download ends', async () => {
+    vi.useFakeTimers();
+    try {
+      let downloaded!: () => void;
+      proxyMock.writeDynamicConfig.mockClear();
+      proxyMock.ensureTraefik.mockImplementationOnce(() => new Promise<void>((resolve) => { downloaded = resolve; }));
+      const app = Fastify({ logger: false, pluginTimeout: 30_000 });
+      app.decorate('db', { select: vi.fn() } as never);
+      await app.register(traefikPlugin);
+      const ready = app.ready();
+      await vi.advanceTimersByTimeAsync(21_000);
+      await ready;
+      await app.close();
+      downloaded();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(proxyMock.writeDynamicConfig).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('logs an error when writeDynamicConfig fails', async () => {
     proxyMock.writeDynamicConfig.mockRejectedValueOnce(new Error('config boom'));
 
