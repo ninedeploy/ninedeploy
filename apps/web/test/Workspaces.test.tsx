@@ -1,5 +1,5 @@
 ﻿import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { screen, within, fireEvent, waitFor } from '@testing-library/react';
 import { Workspaces } from '../src/routes/Workspaces.js';
 import { api } from '../src/lib/api.js';
 import { useAuth } from '../src/lib/auth.js';
@@ -340,7 +340,6 @@ describe('Workspaces route', () => {
   });
 
   it('removes member from workspace', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     mockOf(api.workspaces.removeMember).mockResolvedValueOnce({ ok: true } as never);
 
     renderWithProviders(<Workspaces />);
@@ -350,6 +349,7 @@ describe('Workspaces route', () => {
     });
 
     fireEvent.click(screen.getByText('Remove'));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }));
 
     await waitFor(() => {
       expect(api.workspaces.removeMember).toHaveBeenCalledWith(1, 11);
@@ -369,18 +369,14 @@ describe('Workspaces route', () => {
   });
 
   it('reports a failed member removal and keeps the member visible', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
-    try {
-      mockOf(api.workspaces.removeMember).mockRejectedValueOnce(new Error('Member removal denied'));
-      renderWithProviders(<Workspaces />);
-      await screen.findByText('dev@acme.com');
-      fireEvent.click(screen.getByText('Remove'));
-      await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Member removal denied', 'error'));
-      expect(api.workspaces.removeMember).toHaveBeenCalledWith(1, 11);
-      expect(screen.getByText('dev@acme.com')).toBeInTheDocument();
-    } finally {
-      confirm.mockRestore();
-    }
+    mockOf(api.workspaces.removeMember).mockRejectedValueOnce(new Error('Member removal denied'));
+    renderWithProviders(<Workspaces />);
+    await screen.findByText('dev@acme.com');
+    fireEvent.click(screen.getByText('Remove'));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Member removal denied', 'error'));
+    expect(api.workspaces.removeMember).toHaveBeenCalledWith(1, 11);
+    expect(screen.getByText('dev@acme.com')).toBeInTheDocument();
   });
 
   it('edits workspace details', async () => {
@@ -570,7 +566,6 @@ describe('Workspaces route', () => {
   });
 
   it('leaves the workspace as a non-owner member and maps non-Error delete failures', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     mockOf(useAuth).mockReturnValue({
       user: { id: 1, email: 'me@acme.com', name: 'Me', isOperator: true as const },
       loading: false,
@@ -587,6 +582,7 @@ describe('Workspaces route', () => {
 
     // My own non-owner row offers Leave instead of Remove.
     fireEvent.click(await screen.findByRole('button', { name: /^Leave$/ }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Leave' }));
     await waitFor(() => expect(api.workspaces.removeMember).toHaveBeenCalledWith(1, 21));
 
     // A non-Error workspace deletion failure surfaces the generic message.
@@ -634,10 +630,10 @@ describe('Workspaces route', () => {
   });
 
   it('requires confirmation before removing and skips it when declined', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
     renderWithProviders(<Workspaces />);
     fireEvent.click(await screen.findByRole('button', { name: /^Remove$/ }));
-    expect(confirmSpy).toHaveBeenCalled();
+    expect(await screen.findByText('They lose access to its projects, services and databases. What they made stays.')).toBeInTheDocument();
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     expect(api.workspaces.removeMember).not.toHaveBeenCalled();
   });
 

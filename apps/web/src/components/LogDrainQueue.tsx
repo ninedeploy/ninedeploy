@@ -4,7 +4,8 @@ import { api } from '../lib/api.js';
 import { formatBytes, formatDateTime } from '../lib/format.js';
 import { useT, type Translate } from '../lib/i18n.js';
 import { useToast } from './Toast.js';
-import { Button } from './ui.js';
+import { useState } from 'react';
+import { Button, ConfirmDialog } from './ui.js';
 
 const QUEUE_KEY = (id: number) => ['log-drain-queue', id] as const;
 const useQueue = (id: number) => useQuery({ queryKey: QUEUE_KEY(id), queryFn: () => api.logDrains.queue(id), refetchInterval: 10000, retry: false });
@@ -54,6 +55,7 @@ export function LogDrainQueue({ id, enabled }: { id: number; enabled: boolean })
   const { toast } = useToast();
   const key = QUEUE_KEY(id);
   const queue = useQueue(id);
+  const [asking, setAsking] = useState(false);
   const retry = useMutation({
     mutationFn: () => api.logDrains.retryQueue(id),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: key }); toast(t('Delivery will retry on the next cycle'), 'success'); },
@@ -73,9 +75,7 @@ export function LogDrainQueue({ id, enabled }: { id: number; enabled: boolean })
       <span>{t('{lines} queued lines · {batches} batches · {size}', { lines: data.pendingEntries, batches: data.pendingBatches, size: formatBytes(data.payloadBytes) })}</span>
       <div className="flex gap-2">
         <Button size="sm" variant="secondary" disabled={!enabled || !data.pendingBatches || data.blockedBatches === data.pendingBatches || retry.isPending} onClick={() => retry.mutate()}>{t('Retry delivery')}</Button>
-        <Button size="sm" variant="secondary" disabled={!data.pendingBatches || discard.isPending} onClick={() => {
-          if (confirm(t('Permanently discard queued logs for this destination? These captured batches cannot be recovered.'))) discard.mutate();
-        }}>{t('Discard queue')}</Button>
+        <Button size="sm" variant="secondary" disabled={!data.pendingBatches || discard.isPending} onClick={() => setAsking(true)}>{t('Discard queue')}</Button>
       </div>
     </div>
     {data.oldestAt && <p>{t('Oldest queued batch: {time}', { time: formatDateTime(data.oldestAt) })}</p>}
@@ -88,5 +88,16 @@ export function LogDrainQueue({ id, enabled }: { id: number; enabled: boolean })
       </ul>}
     </div>}
     {!enabled && data.pendingBatches > 0 && <p>{t('Delivery is paused while this destination is disabled. Its queue is retained.')}</p>}
+    <ConfirmDialog
+      open={asking}
+      title={t('Discard the logs that wait here?')}
+      message={t('{lines} lines were not sent yet. They are deleted and cannot be recovered.', { lines: data.pendingEntries })}
+      confirmLabel={t('Discard queue')}
+      onConfirm={() => {
+        discard.mutate();
+        setAsking(false);
+      }}
+      onClose={() => setAsking(false)}
+    />
   </div>;
 }

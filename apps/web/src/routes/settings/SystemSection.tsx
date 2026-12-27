@@ -2,8 +2,9 @@ import { useQuery } from '@tanstack/react-query';
 import { Cpu, Database, HardDrive, Network, Package, Server } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { api } from '../../lib/api.js';
-import { Card, CardBody, Skeleton } from '../../components/ui.js';
+import { Card, CardBody, ErrorCard, Skeleton } from '../../components/ui.js';
 import { fill, useT } from '../../lib/i18n.js';
+import { usePanelLayout } from '../../lib/layout.js';
 import { useAuth } from '../../lib/auth.js';
 import { OsUpdatesCard } from '../../components/OsUpdatesCard.js';
 import { UpdateChannelCard } from './UpdateChannelCard.js';
@@ -11,6 +12,7 @@ import { UpdateChannelCard } from './UpdateChannelCard.js';
 /** System: instance info, host resources, image storage and update check. */
 export function SystemSection() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const { user } = useAuth();
   const stats = useQuery({ queryKey: ['stats'], queryFn: () => api.stats.snapshot(), staleTime: 10000 });
   const resources = useQuery({ queryKey: ['docker-resources'], queryFn: () => api.system.resources(), staleTime: 10000 });
@@ -22,7 +24,8 @@ export function SystemSection() {
     <>
       <Card className="mb-5">
         <CardBody>
-          <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-slate-500">{t('System')}</h2>
+          {/* Compact: the page title already says it. */}
+          {!isCompact && <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-slate-500">{t('System')}</h2>}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <InfoRow icon={<Server size={14} />} label="NineDeploy" value={update.data ? `v${update.data.current.replace(/^v/, '')} · MIT` : 'MIT'} />
             <InfoRow icon={<Network size={14} />} label={t('Docker network')} value={s?.network ?? 'ninedeploy'} />
@@ -57,6 +60,8 @@ export function SystemSection() {
           <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-slate-500">{t('Host Resources')}</h2>
           {stats.isLoading ? (
             <Skeleton className="h-8 w-full" />
+          ) : stats.isError && !host ? (
+            <ErrorCard title={t('Could not load the state of the server')} error={stats.error} onRetry={() => void stats.refetch()} />
           ) : host ? (
             <div className="space-y-3">
               <Bar label={t('Memory')} pct={Math.round((host.memUsedBytes / host.memTotalBytes) * 100)} text={`${fmtB(host.memUsedBytes)} / ${fmtB(host.memTotalBytes)}`} />

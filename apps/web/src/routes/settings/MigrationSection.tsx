@@ -4,8 +4,9 @@ import { Link } from 'react-router';
 import { authedFetch } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
 import { downloadBlob } from '../../lib/format.js';
-import { Card, CardBody } from '../../components/ui.js';
+import { Card, CardBody, ConfirmDialog } from '../../components/ui.js';
 import { useT } from '../../lib/i18n.js';
+import { usePanelLayout } from '../../lib/layout.js';
 
 /** Migration: full-system export/import plus quick links. */
 export function MigrationSection() {
@@ -13,6 +14,9 @@ export function MigrationSection() {
   const t = useT();
   const fileRef = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
+  // The chosen file waits here for the yes: an import replaces the whole panel.
+  const [chosen, setChosen] = useState<File | null>(null);
+  const { isCompact } = usePanelLayout();
 
   const doExport = async () => {
     try {
@@ -53,10 +57,11 @@ export function MigrationSection() {
     <>
       <Card className="mb-5">
         <CardBody>
-          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">{t('Migration')}</h2>
+          {!isCompact && <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">{t('Migration')}</h2>}
           <p className="mb-3 text-xs text-slate-500">
-            {t('Export the full system state (database, encryption key, Traefik config, .env) to migrate to another server. Import on the new server, then restart.')}
+            {t('Moves the panel to another server: export here, import there, then restart NineDeploy there. The data of your apps and databases is not in the file; bring it over with your backups.')}
           </p>
+          <p className="mb-3 text-xs text-amber-300">{t('The file is not encrypted and holds the encryption key of the panel. Keep it as safe as a password.')}</p>
           <div className="flex flex-wrap gap-2">
             <button type="button"
               onClick={doExport}
@@ -78,7 +83,7 @@ export function MigrationSection() {
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
-                if (f) doImport(f);
+                if (f) setChosen(f);
                 e.target.value = '';
               }}
             />
@@ -86,17 +91,32 @@ export function MigrationSection() {
         </CardBody>
       </Card>
 
+      <ConfirmDialog
+        open={chosen !== null}
+        title={t('Replace this panel with the backup?')}
+        message={t('{name} takes the place of everything in this panel: users, projects, services and settings. The present files are moved aside on the server. Restart NineDeploy afterwards.', { name: chosen?.name ?? '' })}
+        confirmLabel={t('Replace this panel')}
+        onConfirm={() => {
+          if (chosen) void doImport(chosen);
+          setChosen(null);
+        }}
+        onClose={() => setChosen(null)}
+      />
+
       {/* Quick links — in-app navigation, never raw API endpoints */}
-      <Card>
-        <CardBody>
-          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">{t('Quick Links')}</h2>
-          <div className="flex flex-wrap gap-2 text-sm">
-            <Link to="/monitoring" className="rounded-lg bg-white/[0.04] px-3 py-1.5 text-slate-400 transition hover:bg-white/[0.08] hover:text-slate-200">{t('Activity log')}</Link>
-            <Link to="/monitoring" className="rounded-lg bg-white/[0.04] px-3 py-1.5 text-slate-400 transition hover:bg-white/[0.08] hover:text-slate-200">{t('Health check')}</Link>
-            <a href="https://github.com/ninedeploy/ninedeploy" target="_blank" rel="noreferrer" className="flex items-center gap-1.5 rounded-lg bg-white/[0.04] px-3 py-1.5 text-slate-400 transition hover:bg-white/[0.08] hover:text-slate-200"><GitBranch size={13} /> GitHub ↗</a>
-          </div>
-        </CardBody>
-      </Card>
+      {!isCompact && (
+        <Card>
+          <CardBody>
+            <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">{t('Quick Links')}</h2>
+            <div className="flex flex-wrap gap-2 text-sm">
+              <Link to="/monitoring" className="rounded-lg bg-white/[0.04] px-3 py-1.5 text-slate-400 transition hover:bg-white/[0.08] hover:text-slate-200">{t('Activity log')}</Link>
+              <Link to="/monitoring" className="rounded-lg bg-white/[0.04] px-3 py-1.5 text-slate-400 transition hover:bg-white/[0.08] hover:text-slate-200">{t('Health check')}</Link>
+              <a href="https://github.com/ninedeploy/ninedeploy" target="_blank" rel="noreferrer" className="flex items-center gap-1.5 rounded-lg bg-white/[0.04] px-3 py-1.5 text-slate-400 transition hover:bg-white/[0.08] hover:text-slate-200"><GitBranch size={13} /> GitHub ↗</a>
+            </div>
+          </CardBody>
+        </Card>
+      )}
+
     </>
   );
 }

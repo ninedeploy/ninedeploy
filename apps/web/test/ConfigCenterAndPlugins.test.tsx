@@ -1,5 +1,5 @@
 ﻿import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, fireEvent } from '@testing-library/react';
+import { screen, within, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Settings } from '../src/routes/settings/index.js';
 import { ConfigCenterSection } from '../src/routes/settings/ConfigCenterSection.js';
@@ -372,7 +372,6 @@ describe('Config Center & Plugins Frontend Components', () => {
     });
 
     it('deletes config entry with confirmation', async () => {
-      const confirmMock = vi.spyOn(window, 'confirm').mockReturnValue(true);
       renderWithProviders(<ConfigCenterSection />);
 
       await waitFor(() => {
@@ -381,12 +380,11 @@ describe('Config Center & Plugins Frontend Components', () => {
 
       const deleteBtns = screen.getAllByTitle('Delete');
       fireEvent.click(deleteBtns[0]!);
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
 
-      expect(confirmMock).toHaveBeenCalled();
       await waitFor(() => {
         expect(mockOf(api.config.delete)).toHaveBeenCalledWith('system.site_name');
       });
-      confirmMock.mockRestore();
     });
 
     it('reports save and delete failures, and picks a target plugin on create', async () => {
@@ -403,11 +401,10 @@ describe('Config Center & Plugins Frontend Components', () => {
       await waitFor(() => expect(api.config.set).toHaveBeenCalledTimes(1));
 
       // Delete failure is reported too.
-      const confirmMock = vi.spyOn(window, 'confirm').mockReturnValue(true);
       mockOf(api.config.delete).mockRejectedValueOnce(new Error('locked') as never);
       fireEvent.click(screen.getAllByTitle('Delete')[0]!);
+      fireEvent.click(within((await screen.findByText(/^Delete config key/)).closest('[role="dialog"]') as HTMLElement).getByRole('button', { name: 'Delete' }));
       await waitFor(() => expect(api.config.delete).toHaveBeenCalledTimes(1));
-      confirmMock.mockRestore();
     });
 
     it('falls back to generic messages for non-Error failures and sorts core first', async () => {
@@ -428,11 +425,10 @@ describe('Config Center & Plugins Frontend Components', () => {
       await waitFor(() => expect(api.config.set).toHaveBeenCalledTimes(1));
 
       // A string delete rejection surfaces its generic message.
-      const confirmMock = vi.spyOn(window, 'confirm').mockReturnValue(true);
       mockOf(api.config.delete).mockRejectedValueOnce('nope' as never);
       fireEvent.click(screen.getAllByTitle('Delete')[0]!);
+      fireEvent.click(within((await screen.findByText(/^Delete config key/)).closest('[role="dialog"]') as HTMLElement).getByRole('button', { name: 'Delete' }));
       await waitFor(() => expect(api.config.delete).toHaveBeenCalledTimes(1));
-      confirmMock.mockRestore();
     });
   });
 
@@ -479,8 +475,6 @@ describe('Config Center & Plugins Frontend Components', () => {
 
     it('renders plugin items, official/community badges, toggles enable/disable, and uninstalls', async () => {
       const user = userEvent.setup();
-      const confirmMock = vi.spyOn(window, 'confirm').mockReturnValue(true);
-
       renderPlugins();
 
       await waitFor(() => {
@@ -513,15 +507,14 @@ describe('Config Center & Plugins Frontend Components', () => {
       const uninstallBtns = screen.getAllByTitle('Uninstall Plugin');
       expect(uninstallBtns.length).toBeGreaterThan(0);
       await user.click(uninstallBtns[0]!);
-      expect(confirmMock).toHaveBeenCalled();
-      expect(mockOf(api.plugins.uninstall)).toHaveBeenCalledWith('smtp-notifier');
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Uninstall Plugin' }));
+      await waitFor(() => expect(mockOf(api.plugins.uninstall)).toHaveBeenCalledWith('smtp-notifier'));
 
       // Cancel uninstall when confirm is false
-      confirmMock.mockReturnValue(false);
-      await user.click(uninstallBtns[0]!);
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      await user.click(screen.getAllByTitle('Uninstall Plugin')[0]!);
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
       expect(mockOf(api.plugins.uninstall)).toHaveBeenCalledTimes(1);
-
-      confirmMock.mockRestore();
     });
 
     it('disables an enabled community plugin', async () => {
@@ -965,7 +958,6 @@ describe('Config Center & Plugins Frontend Components', () => {
     });
 
     it('handles reject confirmation on delete', async () => {
-      const confirmMock = vi.spyOn(window, 'confirm').mockReturnValue(false);
       renderWithProviders(<ConfigCenterSection />);
 
       await waitFor(() => {
@@ -974,10 +966,9 @@ describe('Config Center & Plugins Frontend Components', () => {
 
       const deleteBtns = screen.getAllByTitle('Delete');
       fireEvent.click(deleteBtns[0]!);
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
 
-      expect(confirmMock).toHaveBeenCalled();
       expect(mockOf(api.config.delete)).not.toHaveBeenCalled();
-      confirmMock.mockRestore();
     });
 
     it('edits a secret while secrets are revealed, and creates setting with empty description', async () => {

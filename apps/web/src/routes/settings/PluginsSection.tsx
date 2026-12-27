@@ -19,7 +19,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import type { InstallPluginInput, MarketplacePluginItem } from '@ninedeploy/sdk';
 import { CardFold } from '../../components/CardFold.js';
-import { Button, Card, CardBody, Input, Modal, Skeleton } from '../../components/ui.js';
+import { Button, Card, CardBody, ConfirmDialog, Input, Modal, Skeleton } from '../../components/ui.js';
 import { usePanelLayout } from '../../lib/layout.js';
 import { api } from '../../lib/api.js';
 import { useAuth } from '../../lib/auth.js';
@@ -807,6 +807,7 @@ function PluginCard({
   isCore,
 }: PluginCardProps) {
   const t = useT();
+  const [asking, setAsking] = useState(false);
   return (
     <Card className="transition-all hover:border-white/20">
       <CardBody>
@@ -923,11 +924,7 @@ function PluginCard({
                     size="sm"
                     title={t('Uninstall Plugin')}
                     disabled={isUninstallPending}
-                    onClick={() => {
-                      if (confirm(t('Are you sure you want to uninstall plugin "{name}"?', { name: p.name }))) {
-                        onUninstall();
-                      }
-                    }}
+                    onClick={() => setAsking(true)}
                     className="hover:text-rose-400 hover:bg-rose-500/10 border-rose-500/20"
                   >
                     <Trash2 size={14} />
@@ -938,6 +935,17 @@ function PluginCard({
           </div>
         </div>
       </CardBody>
+      <ConfirmDialog
+        open={asking}
+        title={t('Uninstall {name}?', { name: p.name })}
+        message={t('What the plugin adds to the panel stops working. You can install it again later.')}
+        confirmLabel={t('Uninstall Plugin')}
+        onConfirm={() => {
+          onUninstall();
+          setAsking(false);
+        }}
+        onClose={() => setAsking(false)}
+      />
     </Card>
   );
 }

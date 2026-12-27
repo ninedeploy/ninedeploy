@@ -4,8 +4,9 @@ import { Activity, Plus, Radio, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
 import { msg, useT } from '../../lib/i18n.js';
+import { usePanelLayout } from '../../lib/layout.js';
 import { LogDrainHealth, LogDrainQueue } from '../../components/LogDrainQueue.js';
-import { Button, Card, CardBody, Input, Modal, Select, cn } from '../../components/ui.js';
+import { Button, Card, CardBody, ConfirmDialog, ErrorCard, Input, Skeleton, Modal, Select, cn } from '../../components/ui.js';
 import type { LogDrain, LogDrainCreateInput, LogDrainFormat, LogDrainType } from '@ninedeploy/sdk';
 
 interface DrainFormState {
@@ -46,8 +47,10 @@ export function LogDrainsSection() {
   const qc = useQueryClient();
   const { toast } = useToast();
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const [createOpen, setCreateOpen] = useState(false);
   const [testingId, setTestingId] = useState<number | null>(null);
+  const [removing, setRemoving] = useState<LogDrain | null>(null);
 
   const drains = useQuery({
     queryKey: ['log-drains'],
@@ -113,21 +116,28 @@ export function LogDrainsSection() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-lg font-medium text-slate-100">{t('External Log Drains')}</h2>
-          <p className="text-xs text-slate-400">{t('Forward Docker and primary Compose container logs to external destinations. Captured batches are encrypted and retained for retry.')}</p>
+          {!isCompact && <h2 className="text-lg font-medium text-slate-100">{t('External Log Drains')}</h2>}
+          <p className="text-xs text-slate-400">{t('Sends the logs of your services to another program, such as Loki or Datadog. What cannot be sent waits here, encrypted, and is tried again.')}</p>
         </div>
-        <Button size="sm" onClick={() => setCreateOpen(true)} className="gap-1.5">
-          <Plus size={15} /> {t('Add Log Drain')}
-        </Button>
+        {/* Compact: the empty card below has the button while there is nothing yet. */}
+        {(!isCompact || drainList.length > 0) && (
+          <Button size="sm" onClick={() => setCreateOpen(true)} className="shrink-0 gap-1.5">
+            <Plus size={15} /> {t('Add Log Drain')}
+          </Button>
+        )}
       </div>
 
-      {drainList.length === 0 ? (
+      {drains.isError && !drains.data ? (
+        <ErrorCard title={t('Could not load the log drains')} error={drains.error} onRetry={() => void drains.refetch()} />
+      ) : drains.isLoading ? (
+        <Skeleton className="h-24 w-full" />
+      ) : drainList.length === 0 ? (
         <Card>
           <CardBody className="flex flex-col items-center justify-center py-12 text-center">
             <Radio size={32} className="mb-3 text-slate-600" />
             <p className="text-sm font-medium text-slate-300">{t('No external log drains configured')}</p>
             <p className="max-w-md text-xs text-slate-500 mt-1">
-              {t('Connect external log aggregation sinks to persist, query, and alert on system and container logs outside the server.')}
+              {t('Logs stay on this server only. Add a destination to keep and search them elsewhere.')}
             </p>
             <Button size="sm" variant="secondary" onClick={() => setCreateOpen(true)} className="mt-4 gap-1.5">
               <Plus size={14} /> {t('Add First Log Drain')}
@@ -194,11 +204,7 @@ export function LogDrainsSection() {
 
                   <button
                     type="button"
-                    onClick={() => {
-                      if (confirm(t('Remove log drain destination "{name}"?', { name: d.name }))) {
-                        deleteDrain.mutate(d.id);
-                      }
-                    }}
+                    onClick={() => setRemoving(d)}
                     className="p-2 text-slate-500 hover:text-rose-400 transition"
                     title={t('Delete log drain')}
                   >
@@ -211,6 +217,18 @@ export function LogDrainsSection() {
           ))}
         </div>
       )}
+
+      <ConfirmDialog
+        open={removing !== null}
+        title={t('Remove log drain destination "{name}"?', { name: removing?.name ?? '' })}
+        message={t('Logs are no longer sent there. What was already sent stays at the destination; what still waits here is not sent.')}
+        confirmLabel={t('Remove')}
+        onConfirm={() => {
+          if (removing) deleteDrain.mutate(removing.id);
+          setRemoving(null);
+        }}
+        onClose={() => setRemoving(null)}
+      />
 
       {createOpen && (
         <Modal onClose={() => setCreateOpen(false)} title={t('Add Log Drain Sink')}>

@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import { GitMerge } from 'lucide-react';
 import type { GitopsApplyStep, GitopsCheck, GitopsDriftItem, GitopsPlanStep, GitopsView } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
+import { CardFold } from '../../components/CardFold.js';
+import { usePanelLayout } from '../../lib/layout.js';
 import { formatDateTime } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
 import { msg, useT } from '../../lib/i18n.js';
@@ -25,6 +27,7 @@ const errorText = (err: unknown): string => (err instanceof Error ? err.message 
  */
 export function GitopsSection() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const view = useQuery({ queryKey: ['gitops'], queryFn: () => api.gitops.get() });
@@ -104,25 +107,38 @@ export function GitopsSection() {
   const last = view.data?.lastCheck ?? null;
   const configured = !!view.data?.config;
 
+  const details = (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Field label={t('Branch')}>
+        <Input value={form.branch} onChange={(e) => setForm({ ...form, branch: e.target.value })} />
+      </Field>
+      <Field label={t('File path')}>
+        <Input value={form.path} onChange={(e) => setForm({ ...form, path: e.target.value })} />
+      </Field>
+      <Field label={t('Check every (minutes, 0 = on request)')}>
+        <Input type="number" min={0} max={1440} value={form.intervalMinutes} onChange={(e) => setForm({ ...form, intervalMinutes: e.target.value })} />
+      </Field>
+      <label className="flex items-center gap-2 self-end text-xs text-slate-400">
+        <Switch checked={form.enabled} onChange={(v) => setForm({ ...form, enabled: v })} label={t('Scheduled checks')} /> {t('Scheduled checks')}
+      </label>
+    </div>
+  );
+
   return (
     <div className="space-y-5">
       <Card>
         <CardBody className="space-y-3 text-sm">
-          <div className="flex items-center gap-2 font-medium text-slate-300">
-            <GitMerge size={15} className="text-slate-500" /> {t('Instance GitOps')}
-          </div>
+          {!isCompact && (
+            <div className="flex items-center gap-2 font-medium text-slate-300">
+              <GitMerge size={15} className="text-slate-500" /> {t('Instance GitOps')}
+            </div>
+          )}
           <p className="text-xs text-slate-500">
-            {t('Projects, their services, domains, databases and project grants as one YAML file in a repository. The panel reads it on a schedule, shows what differs and alerts when that changes. Plan the apply to see each step before anything runs; applying creates and updates through the API and never deletes. Secrets stay in the panel.')}
+            {t('Keep the setup of this panel as one file in a Git repository: projects, services, domains, databases and access. The panel reads the file and shows what differs. You can look at every step before you apply the file, and applying never deletes anything. Secrets stay in the panel.')}
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label={t('Repository URL')}>
               <Input value={form.repoUrl} onChange={(e) => setForm({ ...form, repoUrl: e.target.value })} placeholder="https://github.com/acme/infrastructure" />
-            </Field>
-            <Field label={t('Branch')}>
-              <Input value={form.branch} onChange={(e) => setForm({ ...form, branch: e.target.value })} />
-            </Field>
-            <Field label={t('File path')}>
-              <Input value={form.path} onChange={(e) => setForm({ ...form, path: e.target.value })} />
             </Field>
             <Field label={t('Git source (private repositories)')}>
               <Select value={form.sourceId} onChange={(e) => setForm({ ...form, sourceId: e.target.value })}>
@@ -134,13 +150,9 @@ export function GitopsSection() {
                 ))}
               </Select>
             </Field>
-            <Field label={t('Check every (minutes, 0 = on request)')}>
-              <Input type="number" min={0} max={1440} value={form.intervalMinutes} onChange={(e) => setForm({ ...form, intervalMinutes: e.target.value })} />
-            </Field>
-            <label className="flex items-center gap-2 self-end text-xs text-slate-400">
-              <Switch checked={form.enabled} onChange={(v) => setForm({ ...form, enabled: v })} label={t('Scheduled checks')} /> {t('Scheduled checks')}
-            </label>
           </div>
+          {sources.isError && <p className="text-xs text-amber-300">{t('The Git sources could not be loaded, so none can be chosen here.')}</p>}
+          {isCompact ? <CardFold id="gitops-more" title={t('Branch, file and how often')} hint={`${form.branch || 'main'} / ${form.path || 'ninedeploy-instance.yaml'}`}>{details}</CardFold> : details}
           <div className="flex flex-wrap gap-2">
             <Button size="sm" onClick={() => save.mutate()} disabled={save.isPending || !form.repoUrl.trim()}>
               {t('Save')}

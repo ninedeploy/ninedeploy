@@ -233,16 +233,15 @@ describe('LogDrainsSection', () => {
 
   it('deletes log drain on confirm and handles rejection or error', async () => {
     const user = userEvent.setup();
-    vi.stubGlobal('confirm', vi.fn(() => false));
     renderWithProviders(<LogDrainsSection />);
 
     await waitFor(() => expect(screen.getAllByTitle('Delete log drain')[0]).toBeInTheDocument());
     await user.click(screen.getAllByTitle('Delete log drain')[0]!);
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
     expect(api.logDrains.remove).not.toHaveBeenCalled();
 
-    // Confirm true
-    vi.stubGlobal('confirm', vi.fn(() => true));
     await user.click(screen.getAllByTitle('Delete log drain')[0]!);
+    await user.click(await screen.findByRole('button', { name: 'Remove' }));
 
     await waitFor(() => {
       expect(api.logDrains.remove).toHaveBeenCalledWith(1);
@@ -252,9 +251,19 @@ describe('LogDrainsSection', () => {
     // Error branch
     mockOf(api.logDrains.remove).mockRejectedValueOnce(new Error('Delete failed'));
     await user.click(screen.getAllByTitle('Delete log drain')[0]!);
+    await user.click(await screen.findByRole('button', { name: 'Remove' }));
     await waitFor(() => {
       expect(toastSpy.toast).toHaveBeenCalledWith('Failed to remove log drain', 'error');
     });
+  });
+
+  it('a failed load is not shown as "no log drains"', async () => {
+    mockOf(api.logDrains.list).mockRejectedValueOnce(new Error('HTTP 500'));
+    renderWithProviders(<LogDrainsSection />);
+    expect(await screen.findByText('Could not load the log drains')).toBeInTheDocument();
+    expect(screen.queryByText('No external log drains configured')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Datadog Prod')).toBeInTheDocument();
   });
 
   it('handles create mutation error', async () => {
@@ -278,5 +287,20 @@ describe('LogDrainsSection', () => {
     await waitFor(() => {
       expect(toastSpy.toast).toHaveBeenCalledWith('Failed to create log drain destination', 'error');
     });
+  });
+});
+
+describe('LogDrainsSection in the Compact layout', () => {
+  it('has one button while there is nothing yet, and no second title', async () => {
+    localStorage.setItem('ninedeploy_layout', 'compact');
+    try {
+      mockOf(api.logDrains.list).mockReset().mockResolvedValue([] as never);
+      renderWithProviders(<LogDrainsSection />);
+      expect(await screen.findByRole('button', { name: 'Add First Log Drain' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Add Log Drain' })).not.toBeInTheDocument();
+      expect(screen.queryByText('External Log Drains')).not.toBeInTheDocument();
+    } finally {
+      localStorage.removeItem('ninedeploy_layout');
+    }
   });
 });

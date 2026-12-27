@@ -249,12 +249,12 @@ describe('ContainerFileBrowser', () => {
   });
 
   it('deletes a file and a folder after confirmation or cancels', async () => {
-    window.confirm = vi.fn(() => true);
     mockOf(api.containers.deleteFile).mockResolvedValue(undefined as never);
 
     renderWithProviders(<ContainerFileBrowser container="nd-svc-api-1" />);
     const delFileBtn = await screen.findByLabelText('Delete package.json');
     fireEvent.click(delFileBtn);
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
 
     await waitFor(() =>
       expect(api.containers.deleteFile).toHaveBeenCalledWith('nd-svc-api-1', '/package.json'),
@@ -264,13 +264,15 @@ describe('ContainerFileBrowser', () => {
     // Delete folder
     const delFolderBtn = screen.getByLabelText('Delete app');
     fireEvent.click(delFolderBtn);
+    expect(await screen.findByText('The folder and everything in it are deleted. This cannot be undone.')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
     await waitFor(() =>
       expect(api.containers.deleteFile).toHaveBeenCalledWith('nd-svc-api-1', '/app'),
     );
 
     // Cancel deletion
-    window.confirm = vi.fn(() => false);
     fireEvent.click(delFileBtn);
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
     expect(api.containers.deleteFile).toHaveBeenCalledTimes(2);
   });
 
@@ -384,7 +386,6 @@ describe('ContainerFileBrowser', () => {
     mockOf(api.containers.writeFile).mockRejectedValueOnce(new Error('err'));
     mockOf(api.containers.mkdir).mockRejectedValueOnce(new Error('err'));
     mockOf(api.containers.deleteFile).mockRejectedValueOnce(new Error('err'));
-    window.confirm = vi.fn(() => true);
     window.prompt = vi.fn(() => 'new-folder');
 
     renderWithProviders(<ContainerFileBrowser container="nd-svc-api-1" />);
@@ -416,6 +417,7 @@ describe('ContainerFileBrowser', () => {
 
     // Delete error
     fireEvent.click(screen.getByLabelText('Delete package.json'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
     await waitFor(() =>
       expect(toastSpy.toast).toHaveBeenCalledWith('Delete failed', 'error'),
     );

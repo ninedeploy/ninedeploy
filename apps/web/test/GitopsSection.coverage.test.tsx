@@ -109,3 +109,22 @@ describe('GitopsSection (coverage)', () => {
     expect(api.gitops.get).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('GitopsSection in the Compact layout', () => {
+  it('asks for the repository first, folds the rest, and says when the Git sources could not be loaded', async () => {
+    localStorage.setItem('ninedeploy_layout', 'compact');
+    try {
+      mockOf(api.gitops.get).mockReset().mockResolvedValue({ config: CONFIG, lastCheck: null } as never);
+      mockOf(api.sources.list).mockReset().mockRejectedValue(new Error('HTTP 500'));
+      renderWithProviders(<GitopsSection />);
+      expect(await screen.findByDisplayValue(CONFIG.repoUrl)).toBeVisible();
+      expect(await screen.findByText('The Git sources could not be loaded, so none can be chosen here.')).toBeInTheDocument();
+      expect(screen.queryByText('Instance GitOps')).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Branch')).not.toBeVisible();
+      await userEvent.click(screen.getByRole('button', { name: /^Branch, file and how often/ }));
+      expect(screen.getByLabelText('Branch')).toBeVisible();
+    } finally {
+      localStorage.removeItem('ninedeploy_layout');
+    }
+  });
+});

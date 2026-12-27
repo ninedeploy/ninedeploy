@@ -23,10 +23,12 @@ describe('LogDrainQueue failures', () => {
   });
 
   it('reports a discard that failed after confirmation', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     mockOf(api.logDrains.discardQueue).mockRejectedValue(new Error('locked'));
     renderWithProviders(<LogDrainQueue id={4} enabled />);
     fireEvent.click(await screen.findByRole('button', { name: 'Discard queue' }));
+    expect(await screen.findByText('10 lines were not sent yet. They are deleted and cannot be recovered.')).toBeInTheDocument();
+    expect(api.logDrains.discardQueue).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Discard queue' }).at(-1)!);
     await waitFor(() => expect(api.logDrains.discardQueue).toHaveBeenCalledWith(4));
     expect(await screen.findByText('Could not discard queued logs')).toBeInTheDocument();
     expect(screen.getByText(/10 queued lines/)).toBeInTheDocument();

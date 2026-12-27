@@ -276,6 +276,23 @@ export function Workspaces() {
     setError(null);
     setDeleteOpen(true);
   };
+  const memberDialog = (
+    <ConfirmDialog
+      open={pending !== null}
+      title={pending?.kind === 'transfer' ? t('Make {name} the owner?', { name: pending.who }) : pending?.kind === 'leave' ? t('Leave this workspace?') : t('Remove {email}?', { email: pending?.who ?? '' })}
+      message={pending?.kind === 'transfer'
+        ? t('A workspace has one owner. Whoever owns it now becomes an admin, and cannot take the seat back.')
+        : pending?.kind === 'leave'
+          ? t('You lose access to its projects, services and databases. An admin can invite you again.')
+          : t('They lose access to its projects, services and databases. What they made stays.')}
+      confirmLabel={pending?.kind === 'transfer' ? t('Transfer Owner') : pending?.kind === 'leave' ? t('Leave') : t('Remove')}
+      onConfirm={() => {
+        if (pending?.kind === 'transfer') updateRoleMutation.mutate({ memberId: pending.memberId, role: 'owner' });
+        else if (pending) removeMemberMutation.mutate(pending.memberId);
+      }}
+      onClose={() => setPending(null)}
+    />
+  );
   const dialogs = (
     <>
       {/* Invite Member Dialog */}
@@ -547,21 +564,7 @@ export function Workspaces() {
           )}
         </div>
 
-        <ConfirmDialog
-          open={pending !== null}
-          title={pending?.kind === 'transfer' ? t('Make {name} the owner?', { name: pending.who }) : pending?.kind === 'leave' ? t('Leave this workspace?') : t('Remove {email}?', { email: pending?.who ?? '' })}
-          message={pending?.kind === 'transfer'
-            ? t('A workspace has one owner. Whoever owns it now becomes an admin, and cannot take the seat back.')
-            : pending?.kind === 'leave'
-              ? t('You lose access to its projects, services and databases. An admin can invite you again.')
-              : t('They lose access to its projects, services and databases. What they made stays.')}
-          confirmLabel={pending?.kind === 'transfer' ? t('Transfer Owner') : pending?.kind === 'leave' ? t('Leave') : t('Remove')}
-          onConfirm={() => {
-            if (pending?.kind === 'transfer') updateRoleMutation.mutate({ memberId: pending.memberId, role: 'owner' });
-            else if (pending) removeMemberMutation.mutate(pending.memberId);
-          }}
-          onClose={() => setPending(null)}
-        />
+        {memberDialog}
         {dialogs}
       </div>
     );
@@ -796,9 +799,7 @@ export function Workspaces() {
                           className="h-7 px-2"
                           title={isMe ? t('Leave Workspace') : t('Remove Member')}
                           onClick={() => {
-                            if (confirm(isMe ? t('Leave this workspace?') : t('Remove {email}?', { email: m.email }))) {
-                              removeMemberMutation.mutate(m.id);
-                            }
+                            setPending({ kind: isMe ? 'leave' : 'remove', memberId: m.id, who: m.email });
                           }}
                         >
                           <UserMinus size={13} />
@@ -893,6 +894,7 @@ export function Workspaces() {
         </Card>
       )}
 
+      {memberDialog}
       {dialogs}
     </div>
   );

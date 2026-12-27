@@ -4,7 +4,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { ConfigItem } from '@ninedeploy/sdk';
-import { Button, Card, CardBody, Input, Modal, Select, Skeleton, cn } from '../../components/ui.js';
+import { Button, Card, CardBody, ConfirmDialog, Input, Modal, Select, Skeleton, cn } from '../../components/ui.js';
 import { usePanelLayout } from '../../lib/layout.js';
 import { useToast } from '../../components/Toast.js';
 import { api } from '../../lib/api.js';
@@ -75,6 +75,7 @@ export function ConfigCenterSection() {
   const [searchQuery, setSearchQuery] = useState('');
   const [editingItem, setEditingItem] = useState<ConfigItem | null>(null);
   const [editValue, setEditValue] = useState('');
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [collapsedPlugins, setCollapsedPlugins] = useState<Record<string, boolean>>({});
 
@@ -399,9 +400,7 @@ export function ConfigCenterSection() {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    if (confirm(t('Delete config key "{key}"?', { key: item.key }))) {
-                                      deleteMutation.mutate(item.key);
-                                    }
+                                    setDeleting(item.key);
                                   }}
                                   className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/20 hover:text-rose-400 transition-colors"
                                   title={t('Delete')}
@@ -423,6 +422,18 @@ export function ConfigCenterSection() {
       )}
 
       {/* Edit Modal */}
+      <ConfirmDialog
+        open={deleting !== null}
+        title={t('Delete config key "{key}"?', { key: deleting ?? '' })}
+        message={t('Its value is lost. What uses this key then has no value from here.')}
+        confirmLabel={t('Delete')}
+        onConfirm={() => {
+          if (deleting) deleteMutation.mutate(deleting);
+          setDeleting(null);
+        }}
+        onClose={() => setDeleting(null)}
+      />
+
       {editingItem && (
         <Modal
           title={t('Edit Config: {key}', { key: editingItem.key })}

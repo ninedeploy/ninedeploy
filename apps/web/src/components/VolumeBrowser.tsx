@@ -20,7 +20,7 @@ import {
 import { useState } from 'react';
 import { api } from '../lib/api.js';
 import { useToast } from './Toast.js';
-import { Button, Card, ErrorCard, Skeleton, cn } from './ui.js';
+import { Button, Card, ConfirmDialog, ErrorCard, Skeleton, cn } from './ui.js';
 import { decodeTextFile, formatBytes } from '../lib/format.js';
 import { useT } from '../lib/i18n.js';
 
@@ -117,6 +117,7 @@ function VolumeBrowserSession({ volume, serverId, onClose }: VolumeBrowserProps)
   const { toast } = useToast();
   const [cwd, setCwd] = useState('');
   const [editing, setEditing] = useState<OpenFileState | null>(null);
+  const [removing, setRemoving] = useState<{ path: string; name: string; dir: boolean } | null>(null);
 
   const dir = useQuery({
     queryKey: [...fileKey, cwd],
@@ -406,11 +407,9 @@ function VolumeBrowserSession({ volume, serverId, onClose }: VolumeBrowserProps)
                   <button
                     type="button"
                     onClick={() => {
-                      if (confirm(e.type === 'dir' ? t('Delete {name}? (folder and everything in it)', { name: e.name }) : t('Delete {name}?', { name: e.name }))) {
-                        del.mutate(full);
-                      }
+                      setRemoving({ path: full, name: e.name, dir: e.type === 'dir' });
                     }}
-                    className="shrink-0 text-slate-700 opacity-0 transition hover:text-rose-400 group-hover:opacity-100"
+                    className="shrink-0 text-slate-500 opacity-0 transition hover:text-rose-400 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
                     aria-label={t('Delete {name}', { name: e.name })}
                   >
                     <Trash2 size={13} />
@@ -420,6 +419,17 @@ function VolumeBrowserSession({ volume, serverId, onClose }: VolumeBrowserProps)
             })}
           </div>
         )}
+        <ConfirmDialog
+          open={removing !== null}
+          title={t('Delete {name}?', { name: removing?.name ?? '' })}
+          message={removing?.dir ? t('The folder and everything in it are deleted. This cannot be undone.') : t('The file is deleted. This cannot be undone.')}
+          confirmLabel={t('Delete')}
+          onConfirm={() => {
+            if (removing) del.mutate(removing.path);
+            setRemoving(null);
+          }}
+          onClose={() => setRemoving(null)}
+        />
       </div>
     </div>,
     document.body,

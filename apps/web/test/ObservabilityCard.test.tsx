@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { ObservabilityCard } from '../src/components/ObservabilityCard.js';
 import { LogDrainQueue } from '../src/components/LogDrainQueue.js';
 import { api } from '../src/lib/api.js';
@@ -58,11 +58,15 @@ describe('monitoring controls', () => {
     await waitFor(() => expect(api.logDrains.retryQueue).toHaveBeenCalledWith(3));
   });
   it('requires confirmation before discarding captured logs', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     renderWithProviders(<LogDrainQueue id={3} enabled />);
     const button = await screen.findByRole('button', { name: 'Discard queue' });
-    fireEvent.click(button); expect(api.logDrains.discardQueue).not.toHaveBeenCalled();
-    confirm.mockReturnValue(true); fireEvent.click(button);
+    const answer = async (name: string) => fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name }));
+    fireEvent.click(button);
+    await answer('Cancel');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.logDrains.discardQueue).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await answer('Discard queue');
     await waitFor(() => expect(api.logDrains.discardQueue).toHaveBeenCalledWith(3));
   });
   it('keeps retry disabled while the destination is disabled', async () => {

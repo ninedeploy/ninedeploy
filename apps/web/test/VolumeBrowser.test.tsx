@@ -127,9 +127,9 @@ describe('VolumeBrowser', () => {
   it('deletes an entry after confirmation', async () => {
     mockOf(api.volumes.listFiles).mockResolvedValue(dir as never);
     mockOf(api.volumes.deleteFile).mockResolvedValue({ ok: true } as never);
-    window.confirm = vi.fn(() => true);
     renderWithProviders(<VolumeBrowser volume="nd-svc-web-data" onClose={vi.fn()} />);
     fireEvent.click(await screen.findByLabelText('Delete app.env'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(api.volumes.deleteFile).toHaveBeenCalledWith('nd-svc-web-data', 'app.env'));
   });
 
@@ -229,11 +229,13 @@ describe('VolumeBrowser', () => {
   it('deletes a folder with the recursive warning', async () => {
     mockOf(api.volumes.listFiles).mockResolvedValue({ path: '', entries: [dir.entries[0]] } as never);
     mockOf(api.volumes.deleteFile).mockResolvedValue({ ok: true } as never);
-    const confirmSpy = vi.fn(() => false);
-    window.confirm = confirmSpy;
-    renderWithProviders(<VolumeBrowser volume="nd-svc-web-data" onClose={vi.fn()} />);
+    const onClose = vi.fn();
+    renderWithProviders(<VolumeBrowser volume="nd-svc-web-data" onClose={onClose} />);
     fireEvent.click(await screen.findByLabelText('Delete configs'));
-    expect(confirmSpy).toHaveBeenCalledWith('Delete configs? (folder and everything in it)');
+    expect(await screen.findByText('The folder and everything in it are deleted. This cannot be undone.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    // A no closes the question, not the file window behind it.
+    expect(onClose).not.toHaveBeenCalled();
     expect(api.volumes.deleteFile).not.toHaveBeenCalled(); // cancelled
   });
 
@@ -260,11 +262,11 @@ describe('VolumeBrowser', () => {
     mockOf(api.volumes.mkdir).mockRejectedValue(new Error('nope') as never);
     mockOf(api.volumes.writeFile).mockRejectedValue(new Error('nope') as never);
     mockOf(api.volumes.readFile).mockResolvedValue({ content: btoa('x'), encoding: 'base64' } as never);
-    window.confirm = vi.fn(() => true);
     window.prompt = vi.fn(() => 'newdir');
     renderWithProviders(<VolumeBrowser volume="nd-svc-web-data" onClose={vi.fn()} />);
 
     fireEvent.click(await screen.findByLabelText('Delete app.env'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(screen.getByText('Delete failed')).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: /Folder/ }));

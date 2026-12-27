@@ -290,9 +290,30 @@ describe('Settings', () => {
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File(['data'], 'backup.tar.gz', { type: 'application/gzip' });
     fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace this panel' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Restart required', 'success'));
+  });
+
+  it('asks before an import, and a no sends nothing', async () => {
+    renderWithProviders(<Settings />);
+    await openSection('Migration');
+    await screen.findByRole('button', { name: /Export backup/ });
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(['x'], 'other-panel.tar.gz')] } });
+    expect(await screen.findByText(/other-panel\.tar\.gz takes the place of everything in this panel/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByText(/takes the place of everything/)).not.toBeInTheDocument());
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('says that the server state could not be loaded, not that Docker is away', async () => {
+    mockOf(api.stats.snapshot).mockRejectedValue(new Error('HTTP 500'));
+    renderWithProviders(<Settings />);
+    await openSection('System');
+    expect(await screen.findByText('Could not load the state of the server')).toBeInTheDocument();
+    expect(screen.queryByText('Docker daemon not reachable.')).not.toBeInTheDocument();
   });
 
   it('uses the default import completion message when json has none', async () => {
@@ -303,6 +324,7 @@ describe('Settings', () => {
     await screen.findByRole('button', { name: /Export backup/ });
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File(['x'], 'b.tar.gz')] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace this panel' }));
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Import complete — restart NineDeploy', 'success'));
   });
 
@@ -315,6 +337,7 @@ describe('Settings', () => {
     await screen.findByRole('button', { name: /Export backup/ });
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File(['x'], 'b.tar.gz')] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace this panel' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe(null);
   });
@@ -379,6 +402,7 @@ describe('Settings', () => {
     await screen.findByRole('button', { name: /Export backup/ });
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File(['data'], 'b.tar.gz')] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace this panel' }));
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Invalid bundle', 'error'));
     expect(toastSpy.toast).not.toHaveBeenCalledWith(expect.stringContaining('Import complete'), 'success');
   });
@@ -391,6 +415,7 @@ describe('Settings', () => {
     await screen.findByRole('button', { name: /Export backup/ });
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File(['data'], 'b.tar.gz')] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace this panel' }));
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('boom', 'error'));
   });
 
@@ -1248,6 +1273,7 @@ describe('Settings', () => {
     await screen.findByRole('button', { name: /Export backup/ });
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File(['data'], 'b.tar.gz')] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace this panel' }));
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Import failed', 'error'));
   });
 
@@ -1259,6 +1285,7 @@ describe('Settings', () => {
     await screen.findByRole('button', { name: /Export backup/ });
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File(['data'], 'b.tar.gz')] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace this panel' }));
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Import failed', 'error'));
   });
 
@@ -1270,6 +1297,7 @@ describe('Settings', () => {
     await screen.findByRole('button', { name: /Export backup/ });
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File(['data'], 'b.tar.gz')] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace this panel' }));
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Import failed', 'error'));
   });
 
