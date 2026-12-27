@@ -6,14 +6,17 @@ import type { CreateServiceInput } from '@ninedeploy/schemas';
 import type { ComposePreviewResponse, RepoInsights, ServerListEntry, Template } from '@ninedeploy/sdk';
 import { api } from '../lib/api.js';
 import { cleanHost, type DeployProgress, type EnvRow, runServiceDeploy } from '../lib/deployRun.js';
+import { knownPort } from '../lib/deployTarget.js';
 import { copyText, toInt } from '../lib/format.js';
 import { useAuth } from '../lib/auth.js';
+import { usePanelLayout } from '../lib/layout.js';
 import { useExperienceMode } from '../lib/mode.js';
 import { registeredNodes } from '../lib/multiNode.js';
 import { openFirstRunWarning } from '../lib/openFirstRun.js';
 import { useToast } from './Toast.js';
 import { ReleaseOutlook } from './ReleaseOutlook.js';
-import { Button, Input, Select, Textarea, cn, useDialogFocus } from './ui.js';
+import { FormPart } from '../routes/service/SettingsParts.js';
+import { Button, Field, Input, Select, Textarea, cn, useDialogFocus } from './ui.js';
 import { DeploymentSupport } from './DeploymentSupport.js';
 import { fill, msg, useT } from '../lib/i18n.js';
 
@@ -61,6 +64,8 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
   const qc = useQueryClient();
   const { toast } = useToast();
   const { isAdvanced } = useExperienceMode();
+  // Classic asks in five steps. Compact has the source on top and the rest in closed parts below it.
+  const { isCompact } = usePanelLayout();
   const { user } = useAuth();
   // Compose and PM2 both execute on the host, so the API admits operators only.
   const isAdmin = user?.isOperator === true;
@@ -214,6 +219,7 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
   // prevents a successful first deploy from ending up with no Traefik target;
   // image/template deploys retain their registry-declared port.
   const [port, setPort] = useState(template ? String(template.port) : (preset?.start?.port ?? '3000'));
+  const portTyped = useRef(preset?.start?.port !== undefined);
   const [publishedPort, setPublishedPort] = useState('');
   const [volumeMount, setVolumeMount] = useState(template?.volumeMount ?? '');
   const [healthPath, setHealthPath] = useState('/');
@@ -326,6 +332,10 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
     setAnalyzing(false);
     setInsights(null);
     setAnalyzeError(null);
+    // The commands came from the repository that was there before.
+    setInstallCmd('');
+    setBuildCmd('');
+    setStartCmd('');
     const timer = setTimeout(() => void runAnalyze(), 900);
     return () => clearTimeout(timer);
   }, [repoUrl, branch, baseDir, mode, template, runAnalyze]);
@@ -393,6 +403,45 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
     });
     setSuggestionsApplied(true);
   };
+
+  // Compact has no Apply button to press: what the repository says is filled in
+  // as soon as it is known, as on the New page.
+  useEffect(() => {
+    if (!isCompact || !insights) return;
+    const f = insights.framework;
+    const ownImage = insights.hasDockerfile === true;
+    if (!ownImage) {
+      setInstallCmd(f.installCmd ?? '');
+      setBuildCmd(f.buildCmd ?? '');
+      setStartCmd(f.startCmd ?? '');
+      setEnvRows((rows) => [...rows, ...f.env.filter((e) => !rows.some((r) => r.key === e.key)).map((e) => ({ key: e.key, value: e.value, secret: false }))]);
+    }
+    setSuggestionsApplied(true);
+  }, [isCompact, insights]);
+
+  // The port, from the repository or the image's name. One the person typed stays.
+  const imagePort = mode === 'image' ? knownPort({ kind: 'image', value: image.trim() }) : null;
+  useEffect(() => {
+    if (!isCompact || template || portTyped.current || mode === 'paste') return;
+    const found = mode === 'image'
+      ? imagePort
+      : (insights?.hasDockerfile ? insights.preflight?.exposedTcpPort : null) ?? insights?.framework.port;
+    setPort(String(found ?? 3000));
+  }, [isCompact, template, mode, imagePort, insights]);
+
+  // The variables a pasted stack asks for. Classic adds them on the way to its Environment step.
+  const offeredEnv = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (!isCompact || !composePreview) return;
+    const suggested = composePreview.configurableEnv;
+    const before = offeredEnv.current;
+    offeredEnv.current = new Map(suggested.map((e) => [e.key, e.value]));
+    setEnvRows((rows) => {
+      // A row that came from an earlier version of the text, and was left as it was, goes with it.
+      const kept = rows.filter((r) => r.key.trim() && !(before.get(r.key) === r.value && !suggested.some((e) => e.key === r.key)));
+      return [...kept, ...suggested.filter((e) => !kept.some((r) => r.key === e.key)).map((e) => ({ key: e.key, value: e.value, secret: false }))];
+    });
+  }, [isCompact, composePreview]);
 
   // A build pack only means something for a Docker service built from a repo.
   const buildPackSent: BuildPack = type === 'docker' && mode === 'repo' ? buildPack : 'auto';
@@ -525,9 +574,7 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
     },
   });
 
-  const canNext =
-    step === 0
-      ? !!name.trim() && (
+  const sourceReady = !!name.trim() && (
           mode === 'image'
             ? !!image.trim()
             // A pasted stack may only advance once the SERVER has said it can
@@ -537,11 +584,10 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
             : mode === 'paste'
               ? !!composeContent.trim() && composePreview?.ok === true && !!composeService
               : !!repoUrl.trim()
-        )
-      // A node that certainly cannot run the service is not a place to deploy to.
-      : step === 1
-        ? !chosenNodeRefusal && (!templateProjectRequired || projectId !== '')
-        : true;
+        );
+  // A node that certainly cannot run the service is not a place to deploy to.
+  const placeReady = !chosenNodeRefusal && (!templateProjectRequired || projectId !== '');
+  const canNext = isCompact ? sourceReady && placeReady : step === 0 ? sourceReady : step === 1 ? placeReady : true;
 
   // H-3: a template that mounts the Docker socket is admin-only server-side —
   // and so is a compose stack, because a compose file can bind-mount host paths
@@ -574,11 +620,38 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
   const back = () => setStep((s) => Math.max(s - 1, 0));
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (step < STEPS.length - 1) next();
-    else deploy.mutate({});
+    if (!isCompact && step < STEPS.length - 1) next();
+    else if (canNext && !deploy.isPending && !adminOnlyTemplate) deploy.mutate({});
   };
 
   const setEnv = (i: number, patch: Partial<EnvRow>) => setEnvRows((rows) => rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
+
+  // An image's port decides whether the first deploy comes up, so Compact asks for it beside the image.
+  const portBesideImage = isCompact && mode === 'image' && !template;
+  const envCount = envRows.filter((e) => e.key.trim()).length;
+  const placeSummary = [
+    !portBesideImage && port && t('port {port}', { port }),
+    cleanHost(customDomain),
+    volumeMount && t('data kept in {path}', { path: volumeMount }),
+    projects.data?.find((p) => String(p.id) === projectId)?.name,
+    environments.data?.find((e) => String(e.id) === environmentId)?.name,
+    chosenNode?.name,
+  ].filter(Boolean).join(', ') || t('no domain, nothing kept');
+
+  // The first question in Compact, after the credential in Classic.
+  const repoUrlField = (
+    <L label={t('Repository URL')}>
+      <Input
+        value={repoUrl}
+        onChange={(e) => setRepoUrl(e.target.value)}
+        placeholder="https://github.com/you/repo"
+        className="font-mono text-xs"
+      />
+    </L>
+  );
+  const portField = (
+    <L label={template ? t('Registry-managed container port') : t('Container Port')}><Input value={port} disabled={!!template} onChange={(e) => { portTyped.current = true; setPort(e.target.value); }} inputMode="numeric" autoComplete="off" placeholder="3000" className="font-mono text-xs" /></L>
+  );
 
   const wizardContent = (
     <div className="fixed inset-0 z-[9999] flex items-end justify-center sm:items-center p-4 sm:p-6">
@@ -595,21 +668,23 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
         role="dialog"
         aria-modal="true"
         aria-label={template ? t('Deploy {name}', { name: template.name }) : t('New service')}
-        className="nd-fade relative flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-slate-950 shadow-2xl z-10"
+        className={cn('nd-fade relative flex max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-slate-950 shadow-2xl z-10', isCompact ? 'max-w-3xl' : 'max-w-xl')}
       >
         {/* Header + stepper */}
         <div className="border-b border-white/5 p-5">
-          <div className="mb-3 flex items-center justify-between">
+          <div className={cn('flex items-center justify-between', !isCompact && 'mb-3')}>
             <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-100">
-              <Rocket size={18} className="text-indigo-400" />
+              {!isCompact && <Rocket size={18} className="text-indigo-400" />}
               <span>{template ? t('Deploy {name}', { name: template.name }) : t('New service')}</span>
-              <span className={cn('ml-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border inline-flex items-center gap-1', isAdvanced ? 'bg-amber-500/10 border-amber-500/30 text-amber-300' : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300')}>
-                {isAdvanced ? <><Terminal size={10} /> {t('Advanced')}</> : <><Sparkles size={10} /> {t('Quick Mode')}</>}
-              </span>
+              {!isCompact && (
+                <span className={cn('ml-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border inline-flex items-center gap-1', isAdvanced ? 'bg-amber-500/10 border-amber-500/30 text-amber-300' : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300')}>
+                  {isAdvanced ? <><Terminal size={10} /> {t('Advanced')}</> : <><Sparkles size={10} /> {t('Quick Mode')}</>}
+                </span>
+              )}
             </h2>
             <button type="button" onClick={() => !busyRef.current && onClose()} aria-label={t('Close dialog')} className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-slate-200 transition"><X size={16} /></button>
           </div>
-          <div className="flex items-center gap-2">
+          <div className={cn('flex items-center gap-2', isCompact && 'hidden')}>
             {STEPS.map((label, i) => (
               <div key={label} className="flex flex-1 items-center gap-2">
                 <div className={cn('grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-semibold transition', i < step ? 'bg-emerald-500 text-white' : i === step ? 'bg-indigo-500 text-white' : 'bg-white/10 text-slate-500')}>
@@ -622,7 +697,7 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
           </div>
         </div>
 
-        <form onSubmit={onSubmit} className="flex-1 overflow-auto p-5">
+        <form onSubmit={onSubmit} className={cn('flex-1 overflow-auto p-5', isCompact && 'space-y-5')}>
           {deploy.isPending && template && (
             <div role="status" className="mb-4 rounded-xl border border-indigo-500/25 bg-indigo-500/[0.08] p-3.5">
               <div className="mb-2 text-xs font-semibold text-indigo-200">{t('Server provisioning pipeline')}</div>
@@ -652,10 +727,11 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
             </div>
           )}
           {/* Step 1: Source */}
-          {step === 0 && (
+          {(isCompact || step === 0) && (
             <div className="space-y-4">
               <L label={t('Name')}><Input ref={nameInputRef} value={name} onChange={(e) => setName(e.target.value)} placeholder="my-app" /></L>
-              <div className="grid grid-cols-2 gap-3">
+              {/* A template's type and source are fixed, so Compact leaves them out. */}
+              <div className={cn('grid grid-cols-2 gap-3', isCompact && template && 'hidden')}>
                 <L label={t('Type')}>
                   <Select
                     value={type}
@@ -686,7 +762,8 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
               </div>
               {mode === 'repo' ? (
                 <>
-                  <div className="grid grid-cols-2 gap-3">
+                  {isCompact && repoUrlField}
+                  <div className={cn('grid gap-3', isCompact ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-2')}>
                     <L label={t('Source (Git Credential)')}>
                       <div className="flex gap-2">
                         <Select value={sourceId} onChange={(e) => setSourceId(e.target.value)} className="flex-1">
@@ -775,6 +852,7 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
                   <div
                     className={cn(
                       'rounded-lg border px-3 py-2 text-[11px] leading-relaxed',
+                      isCompact && !sourceId && !repoUrl.trim() && 'hidden',
                       sourceId
                         ? 'border-emerald-500/20 bg-emerald-500/[0.05] text-slate-300'
                         : repoUrl.trim()
@@ -962,14 +1040,7 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
                   )}
                   {/* v8 ignore stop */}
 
-                  <L label={t('Repository URL')}>
-                    <Input
-                      value={repoUrl}
-                      onChange={(e) => setRepoUrl(e.target.value)}
-                      placeholder="https://github.com/you/repo"
-                      className="font-mono text-xs"
-                    />
-                  </L>
+                  {!isCompact && repoUrlField}
 
                   {/* Build pack — Coolify/Dokploy ask this up front; before
                       0.16.1 it was only reachable in Settings after a
@@ -1022,7 +1093,7 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
                   )}
 
                   {/* Framework detection + detailed deploy plan for this repo */}
-                  <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3.5 space-y-3">
+                  <div className={cn('rounded-xl border border-white/10 bg-white/[0.02] p-3.5 space-y-3', isCompact && !repoUrl.trim() && 'hidden')}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{t('Repository analysis')}</span>
                       {insights && !analyzing && (
@@ -1250,7 +1321,9 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
                       {composePreview.openPlaceholders.length > 0 && (
                         <p>
                           {fill(
-                            t('{label} {names} — add them on the Environment step, or the stack starts with empty values.'),
+                            isCompact
+                              ? t('{label} {names} — add them under Environment variables, or the stack starts with empty values.')
+                              : t('{label} {names} — add them on the Environment step, or the stack starts with empty values.'),
                             {
                               label: <span className="font-medium text-slate-300">{t('You must supply:')}</span>,
                               names: <span className="font-mono">{composePreview.openPlaceholders.join(', ')}</span>,
@@ -1272,8 +1345,14 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
                   />
                 </L>
               )}
+              {portBesideImage && (
+                <div>
+                  {portField}
+                  {image.trim() && imagePort === null && !portTyped.current && <p className="mt-1.5 text-sm text-busy">{t('Check it: the port the app listens on')}</p>}
+                </div>
+              )}
 
-              {!isAdvanced && (
+              {!isAdvanced && !isCompact && (
                 <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3.5 flex items-center justify-between">
                   <div>
                     <div className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5">
@@ -1305,10 +1384,11 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
           )}
 
           {/* Step 2: Runtime (Ports & Volumes) */}
-          {step === 1 && (
-            <div className="space-y-4">
+          {(isCompact || step === 1) && (
+            <FormPart compact={isCompact} title={t('Address, port and storage')} summary={placeSummary} blocked={!placeReady}>
+            <div className="col-span-full space-y-4">
               <div className="grid grid-cols-2 gap-3">
-                <L label={template ? t('Registry-managed container port') : t('Container Port')}><Input value={port} disabled={!!template} onChange={(e) => setPort(e.target.value)} inputMode="numeric" autoComplete="off" placeholder="3000" className="font-mono text-xs" /></L>
+                {!portBesideImage && portField}
                 {!composeDeploy && <L label={t('Public Host Port (optional)')}><Input value={publishedPort} onChange={(e) => setPublishedPort(e.target.value)} placeholder={t('e.g. 8080')} className="font-mono text-xs" /></L>}
               </div>
               <L label={template ? t('Registry-managed volume mount') : t('Persistent Volume Mount')}><Input value={volumeMount} disabled={!!template} onChange={(e) => setVolumeMount(e.target.value)} placeholder="/app/data" className="font-mono text-xs" /></L>
@@ -1404,11 +1484,18 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
                 </L>
               )}
             </div>
+            </FormPart>
           )}
 
           {/* Step 3: Environment Variables */}
-          {step === 2 && (
-            <div className="space-y-3">
+          {(isCompact || step === 2) && (
+            <FormPart
+              compact={isCompact}
+              title={t('Environment variables')}
+              summary={envCount === 0 ? t('none') : envCount === 1 ? t('1 variable') : t('{n} variables', { n: envCount })}
+              blocked={!!template?.requires || (mode === 'paste' && (composePreview?.openPlaceholders.length ?? 0) > 0)}
+            >
+            <div className="col-span-full space-y-3">
               {template?.requires && (
                 <div className="rounded-xl border border-indigo-500/20 bg-indigo-500/5 p-3 text-xs text-indigo-300">
                   {template.requires}
@@ -1473,10 +1560,11 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
                 </div>
               )}
             </div>
+            </FormPart>
           )}
 
           {/* Step 4: Resource Limits */}
-          {step === 3 && composeDeploy && (
+          {!isCompact && step === 3 && composeDeploy && (
             <p className="rounded-xl border border-white/10 bg-white/[0.02] p-3.5 text-xs text-slate-400">
               {fill(t('A compose stack sets its own host ports and resource limits — use {ports} and {limits} in the compose file.'), {
                 ports: <code className="font-mono">ports:</code>,
@@ -1484,17 +1572,23 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
               })}
             </p>
           )}
-          {step === 3 && !composeDeploy && (
-            <div className="space-y-4">
+          {(isCompact || step === 3) && !composeDeploy && (
+            <FormPart
+              compact={isCompact}
+              title={t('Limits')}
+              summary={toInt(cpuShares) || toInt(memLimitMb) ? t('{cpu} shares · {mem} MB', { cpu: cpuShares || '—', mem: memLimitMb || '—' }) : t('none')}
+            >
+            <div className="col-span-full space-y-4">
               <div className="grid grid-cols-2 gap-3">
                 <L label={t('CPU shares (0 = unlimited)')}><Input value={cpuShares} onChange={(e) => setCpuShares(e.target.value)} placeholder="512" className="font-mono text-xs" /></L>
                 <L label={t('Memory limit MB (0 = unlimited)')}><Input value={memLimitMb} onChange={(e) => setMemLimitMb(e.target.value)} placeholder="256" className="font-mono text-xs" /></L>
               </div>
             </div>
+            </FormPart>
           )}
 
-          {/* Step 5: Review */}
-          {step === 4 && (
+          {/* Step 5: Review. Compact's closed parts say the same. */}
+          {!isCompact && step === 4 && (
             <div className="space-y-2 text-sm">
               <Row label={t('Name')} value={name} />
               <Row label={t('Type')} value={type} />
@@ -1536,12 +1630,12 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
 
         {/* Footer */}
         <div className="flex items-center justify-between border-t border-white/5 p-4 bg-slate-950/50">
-          <Button type="button" variant="ghost" size="sm" onClick={back} className={cn(step === 0 && 'invisible')}><ArrowLeft size={14} /> {t('Back')}</Button>
+          <Button type="button" variant="ghost" size="sm" onClick={back} className={cn((isCompact || step === 0) && 'invisible')}><ArrowLeft size={14} /> {t('Back')}</Button>
           <div className="flex items-center gap-3">
             {provisionStatus && <span className={cn('max-w-xs text-right text-xs', deploy.isError ? 'text-rose-300' : 'text-emerald-300')}>{provisionStatus}</span>}
             {deploy.isError && <span className="text-xs text-rose-400">{t('Failed — try again')}</span>}
             <Button type="submit" onClick={onSubmit} disabled={!canNext || deploy.isPending || adminOnlyTemplate}>
-              {step === STEPS.length - 1 ? (deploy.isPending ? t('Deploying…') : <><Rocket size={15} /> {t('Deploy')}</>) : <>{t('Continue')} <ArrowRight size={14} /></>}
+              {isCompact || step === STEPS.length - 1 ? (deploy.isPending ? t('Deploying…') : <><Rocket size={15} /> {t('Deploy')}</>) : <>{t('Continue')} <ArrowRight size={14} /></>}
             </Button>
           </div>
         </div>
@@ -1552,7 +1646,7 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
 }
 
 function L({ label, children }: { label: string; children: React.ReactNode }) {
-  return <div><span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{label}</span>{children}</div>;
+  return <Field label={label}>{children}</Field>;
 }
 function Row({ label, value }: { label: string; value: string }) {
   return <div className="flex items-center justify-between rounded-lg bg-white/[0.02] px-3 py-2"><span className="text-xs text-slate-500">{label}</span><span className="max-w-[60%] truncate font-medium text-slate-200">{value}</span></div>;

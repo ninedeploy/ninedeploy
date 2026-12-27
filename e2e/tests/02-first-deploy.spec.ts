@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, perLayout, test, webService } from './fixtures';
 import { deploysOf, watch, type Deploy } from './support';
 
-test('repository preflight shows build files, port and example keys before deploy', async ({ page }) => {
+test('repository preflight shows build files, port and example keys before deploy', async ({ page, layout }) => {
   const fixture = JSON.parse(process.env.ND_E2E_GIT ?? 'null') as { container: string } | null;
   expect(fixture?.container).toMatch(/^nd-e2e-git-[0-9a-f]{8}$/);
   const w = watch(page);
@@ -19,8 +19,13 @@ test('repository preflight shows build files, port and example keys before deplo
   await expect(dialog.getByText('DEMO_TOKEN', { exact: true })).toBeVisible();
   await expect(dialog.getByText('example-value-for-e2e')).toHaveCount(0);
 
-  for (let step = 0; step < 4; step++) await dialog.getByRole('button', { name: 'Continue' }).click();
-  await expect(dialog.getByText('GET /', { exact: true })).toBeVisible();
+  if (layout === 'classic') {
+    for (let step = 0; step < 4; step++) await dialog.getByRole('button', { name: 'Continue' }).click();
+    await expect(dialog.getByText('GET /', { exact: true })).toBeVisible();
+  } else {
+    // One page: the closed part names the port that was read from the Dockerfile.
+    await expect(dialog.getByRole('button', { name: /^Address, port and storage/ })).toContainText('port 8080');
+  }
   await expect(dialog.getByText('Environment keys in .env.example (1)')).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Deploy', exact: true })).toBeEnabled();
   w.assertClean();
@@ -38,14 +43,16 @@ test('first deploy: an image through the deploy wizard comes up running', async 
 
   await dialog.getByPlaceholder('my-app').fill(webService(layout));
   await dialog.getByPlaceholder('n8nio/n8n').fill('nginx:1.27-alpine');
-  await dialog.getByRole('button', { name: /Continue/ }).click();
+  // Compact has everything on one page and knows nginx's port.
+  if (layout === 'compact') await expect(dialog.getByLabel('Container Port')).toHaveValue('80');
+  else await dialog.getByRole('button', { name: /Continue/ }).click();
   await dialog.getByPlaceholder('3000', { exact: true }).fill('80');
   // Environment, resources, then the review step's Deploy.
   const deploy = dialog.getByRole('button', { name: /^Deploy$/ });
   for (let i = 0; i < 5 && !(await deploy.isVisible()); i++) {
     await dialog.getByRole('button', { name: /Continue/ }).click();
   }
-  await expect(dialog.getByText('nginx:1.27-alpine')).toBeVisible();
+  if (layout === 'classic') await expect(dialog.getByText('nginx:1.27-alpine')).toBeVisible();
   await deploy.click();
 
   // The wizard hands over to the new service's page.

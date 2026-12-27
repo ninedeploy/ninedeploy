@@ -1784,3 +1784,96 @@ describe('DeployWizard — advanced review and repository-picker variants', () =
   });
 
 });
+
+describe('DeployWizard in the Compact layout', () => {
+  const analysis = {
+    framework: { id: 'next', name: 'Next.js', emoji: '▲', category: 'ssr', port: 4321, installCmd: 'pnpm install', buildCmd: 'pnpm build', startCmd: 'pnpm start', env: [{ key: 'NODE_ENV', value: 'production' }], notes: [] },
+    language: 'TypeScript', packageManager: 'pnpm', nodeVersion: null, frameworkVersion: null, dependencyCount: 1, devDependencyCount: 0,
+    detectedFiles: [], monorepo: false, workspacePackages: [], hasDockerfile: false, hasCompose: false, scripts: {},
+  };
+  const okPreview = (configurableEnv: { key: string; value: string }[]) => ({
+    ok: true, reasons: [], warnings: [], services: ['web'], suggestedService: 'web', magicTokens: [], openPlaceholders: [], configurableEnv,
+  });
+  const open = (props: Parameters<typeof DeployWizard>[0]) => renderTree(<DeployWizard {...props} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.setItem('ninedeploy_layout', 'compact');
+    authMock.user = { id: 1, isOperator: true, email: 'a@test', name: 'A' };
+    apiMock.api.sources.list.mockResolvedValue([]);
+    apiMock.api.servers.list.mockResolvedValue([]);
+    apiMock.api.services.create.mockResolvedValue({ id: 42, name: 'app' });
+    apiMock.api.env.create.mockResolvedValue({ id: 1 });
+    apiMock.api.deploys.trigger.mockResolvedValue({ deploymentId: 7 });
+    apiMock.api.insights.analyze.mockResolvedValue(analysis);
+  });
+  afterEach(() => localStorage.removeItem('ninedeploy_layout'));
+
+  it('deploys an image from one page, with the port its name tells', async () => {
+    open({ preset: { type: 'docker', mode: 'image' }, onClose: vi.fn() });
+    expect(screen.queryByRole('button', { name: /Continue/ })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText('my-app'), { target: { value: 'web' } });
+    fireEvent.change(screen.getByPlaceholderText('n8nio/n8n'), { target: { value: 'nginx:1.27-alpine' } });
+    await waitFor(() => expect(screen.getByLabelText('Container Port')).toHaveValue('80'));
+    fireEvent.click(screen.getByRole('button', { name: 'Deploy' }));
+    await waitFor(() => expect(apiMock.api.services.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'web', image: 'nginx:1.27-alpine', port: 80 })));
+  });
+
+  it('asks to check the port of an image it does not know, and keeps the one that is typed', async () => {
+    open({ preset: { type: 'docker', mode: 'image' }, onClose: vi.fn() });
+    fireEvent.change(screen.getByPlaceholderText('n8nio/n8n'), { target: { value: 'acme/thing' } });
+    expect(await screen.findByText('Check it: the port the app listens on')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Container Port'), { target: { value: '9001' } });
+    expect(screen.queryByText('Check it: the port the app listens on')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText('n8nio/n8n'), { target: { value: 'nginx' } });
+    expect(screen.getByLabelText('Container Port')).toHaveValue('9001');
+  });
+
+  it('fills in what the repository says, and says it on the closed parts', async () => {
+    open({ preset: { mode: 'repo' }, onClose: vi.fn() });
+    fireEvent.change(screen.getByPlaceholderText('my-app'), { target: { value: 'site' } });
+    fireEvent.change(screen.getByPlaceholderText('https://github.com/you/repo'), { target: { value: 'https://github.com/acme/site' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Address, port and storage/ })).toHaveTextContent('port 4321'), { timeout: 5000 });
+    expect(screen.getByRole('button', { name: /^Environment variables/ })).toHaveTextContent('1 variable');
+    fireEvent.click(screen.getByRole('button', { name: 'Deploy' }));
+    await waitFor(() => expect(apiMock.api.services.create).toHaveBeenCalledWith(expect.objectContaining({
+      port: 4321, build: { installCmd: 'pnpm install', buildCmd: 'pnpm build', startCmd: 'pnpm start' },
+    })));
+  });
+
+  it('does not send the commands of a repository that was replaced', async () => {
+    open({ preset: { mode: 'repo' }, onClose: vi.fn() });
+    fireEvent.change(screen.getByPlaceholderText('my-app'), { target: { value: 'site' } });
+    const url = screen.getByPlaceholderText('https://github.com/you/repo');
+    fireEvent.change(url, { target: { value: 'https://github.com/acme/site' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Address, port and storage/ })).toHaveTextContent('port 4321'), { timeout: 5000 });
+    apiMock.api.insights.analyze.mockRejectedValue(new Error('not reachable'));
+    fireEvent.change(url, { target: { value: 'https://github.com/acme/other' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Deploy' }));
+    await waitFor(() => expect(apiMock.api.services.create).toHaveBeenCalled());
+    expect(apiMock.api.services.create.mock.calls[0]![0]).not.toHaveProperty('build');
+  });
+
+  it('follows the variables of a pasted stack while its text changes, and keeps what was edited', async () => {
+    apiMock.api.services.composePreview.mockResolvedValue(okPreview([{ key: 'TAG', value: '1' }, { key: 'MODE', value: 'a' }]));
+    open({ preset: { type: 'compose', mode: 'paste' }, onClose: vi.fn() });
+    const text = screen.getByRole('textbox', { name: 'Compose file' });
+    fireEvent.change(text, { target: { value: 'services: {web: {image: a:1}}' } });
+    const part = screen.getByRole('button', { name: /^Environment variables/ });
+    await waitFor(() => expect(part).toHaveTextContent('2 variables'), { timeout: 5000 });
+    fireEvent.change(screen.getByDisplayValue('a'), { target: { value: 'mine' } });
+    apiMock.api.services.composePreview.mockResolvedValue(okPreview([{ key: 'OTHER', value: '2' }]));
+    fireEvent.change(text, { target: { value: 'services: {web: {image: b:2}}' } });
+    await screen.findByDisplayValue('OTHER', {}, { timeout: 5000 });
+    expect(screen.queryByDisplayValue('TAG')).not.toBeInTheDocument();
+    expect(screen.getByDisplayValue('mine')).toBeInTheDocument();
+    // A compose file sets its own limits.
+    expect(screen.queryByRole('button', { name: /^Limits/ })).not.toBeInTheDocument();
+  });
+
+  it('leaves out what a template fixes', () => {
+    open({ template: TEMPLATE as never, onClose: vi.fn() });
+    expect(screen.getByText('Source type').closest('.hidden')).not.toBeNull();
+    expect(screen.getByRole('button', { name: /^Address, port and storage/ })).toHaveTextContent('port 5678, data kept in /home/node/.n8n');
+  });
+});

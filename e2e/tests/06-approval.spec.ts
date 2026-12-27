@@ -36,7 +36,8 @@ test('approval: a deploy-hook deploy into a lane that requires approval waits, a
   const dialog = page.getByRole('dialog');
   await dialog.getByPlaceholder('my-app').fill(serviceName);
   await dialog.getByPlaceholder('n8nio/n8n').fill('nginx:1.27-alpine');
-  await dialog.getByRole('button', { name: /Continue/ }).click();
+  // Classic's next step, or Compact's closed part, has the environment.
+  await dialog.getByRole('button', { name: layout === 'classic' ? /Continue/ : /^Address, port and storage/ }).click();
   await dialog.getByPlaceholder('3000', { exact: true }).fill('80');
   await dialog.getByRole('combobox', { name: 'Environment' }).selectOption({ label: lane });
   const deployButton = dialog.getByRole('button', { name: /^Deploy$/ });

@@ -64,7 +64,7 @@ const IMAGE_PORTS: Record<string, number> = {
   nginx: 80, httpd: 80, caddy: 80, whoami: 80, apache: 80, wordpress: 80, nextcloud: 80, phpmyadmin: 80, adminer: 8080,
   ghost: 2368, grafana: 3000, 'uptime-kuma': 3001, n8n: 5678, gitea: 3000, jenkins: 8080, metabase: 3000, minio: 9000, vaultwarden: 80,
 };
-export function knownPort(target: DeployTarget): number | null {
+export function knownPort(target: Pick<DeployTarget, 'kind' | 'value'>): number | null {
   if (target.kind !== 'image') return null;
   const last = target.value.split('@')[0]!.replace(/:[^:/]*$/, '').split('/').pop() ?? '';
   return IMAGE_PORTS[last] ?? null;

@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Edit as .env** counts what **Apply** will add, change and delete, and names the variables it deletes.
 - After a variable is saved, the card says that the running app gets it with the next deploy.
+- **New service** in the Compact layout is one page in place of five steps. Address, variables and limits stay closed and say what is set; the port comes from the repository or the image's name.
 - **New database** in the Compact layout is one page: engine, name, **Create database**. Version, limits, project and host stay closed under **More settings**.
 - **Monitoring** in the Compact layout says in a sentence what is empty, opens the alert rule form on request, and writes "is above" and "is below" in place of signs.
 - A database's **Settings** in the Compact layout stand in four closed groups that say what is set: size, who can reach it, version and deletion.
@@ -32,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The commands suggested for one repository are no longer sent with another one, when its address is changed in the new service window.
 - **New database** says when the name brings back the kept data of a deleted database. It promised a fresh volume.
 - The new database window scrolls on a small screen, its engine descriptions are translated, and its review names the limits and pgvector.
 - The panel opens when the download of the proxy image takes longer than 30 seconds. It exited and started the download again, over and over on a slow line.

@@ -77,7 +77,7 @@ export const DEPLOY_TOPICS_TR: Record<string, HelpTopic> = {
         steps: [
           'Listeyi daraltmak için kutuya bir ad yazın. Klasik yerleşimde / tuşu sizi kutuya götürür.',
           'Bir kart seçin ve sihirbazı doldurun. Varsayılanlar çoğu uygulamaya uyar; ancak port, uygulamanızın dinlediği port olmalıdır.',
-          'Dağıt (ya da Hızlı dağıt) düğmesine basın ve derleme logunu servisin Dağıtımlar sekmesinden izleyin.',
+          'Dağıt (Klasik düzende Hızlı dağıt da olur) düğmesine basın ve derleme logunu servisin Dağıtımlar sekmesinden izleyin.',
           'Servis çalışınca Alan adları sekmesinden bir alan adı ekleyin.',
         ],
         tip: 'Başka bir panelden mi geliyorsunuz? "Taşıma planını incele", NineDeploy CLI ile kaydedilen JSON planını açar ve neleri getireceğini gösterir. Bir operatör "Kaynakları hazırla" düğmesine basıp onaylayana kadar hiçbir şey oluşturulmaz.',
@@ -219,7 +219,7 @@ export const DEPLOY_TOPICS_TR: Record<string, HelpTopic> = {
         steps: [
           'Yeni servis düğmesine basın ve kaynağı seçin: bir Git deposu ya da bir konteyner imajı. Herkese açık depo için kimlik bilgisi gerekmez. Özel depo için Kaynaklar sayfasındaki bir kimlik bilgisi gerekir; onu yalnızca operatör kullanabilir.',
           "Git için depoyu ve dalı seçin. Panel kullandığınız framework'ü bulup ayarları önerir; yanlış tahmin ederse derleme aracını değiştirin.",
-          'Hızlı dağıt düğmesine basın ya da adımları geçip özeti gözden geçirin ve Dağıt düğmesine basın. İlk dağıtım imajı derler ve servisi başlatır.',
+          'Dağıt düğmesine basın. Kompakt düzende her şey tek sayfadadır, kapalı bölümler ne ayarlı olduğunu söyler. Klasik düzende Hızlı dağıt düğmesine basın ya da adımları geçin. İlk dağıtım imajı derler ve servisi başlatır.',
         ],
       },
       {

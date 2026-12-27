@@ -90,7 +90,7 @@ test('a workspace member signs in and deploys an app with member permissions', a
   const wizard = member.getByRole('dialog');
   await wizard.getByPlaceholder('my-app').fill(perLayout(layout, 'e2e-member-web'));
   await wizard.getByPlaceholder('n8nio/n8n').fill('nginx:1.27-alpine');
-  await wizard.getByRole('button', { name: /^Continue$/ }).click();
+  if (layout === 'classic') await wizard.getByRole('button', { name: /^Continue$/ }).click();
   await wizard.getByPlaceholder('3000', { exact: true }).fill('80');
   const deploy = wizard.getByRole('button', { name: /^Deploy$/ });
   for (let step = 0; step < 5 && !(await deploy.isVisible()); step++) {

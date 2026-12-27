@@ -74,7 +74,7 @@ export const DEPLOY_TOPICS: Record<string, HelpTopic> = {
         steps: [
           'Type a name in the box to narrow the list. In the Classic layout the / key jumps to it.',
           'Pick a card and fill in the wizard. The defaults suit most apps; the port has to be the one your app listens on.',
-          "Press Deploy (or Quick Deploy), and follow the build log on the service's Deploys tab.",
+          "Press Deploy (or Quick Deploy in Classic), and follow the build log on the service's Deploys tab.",
           "Add a domain on the service's Domains tab once it runs.",
         ],
         tip: 'Coming from another panel? "Review migration plan" opens the JSON plan saved by the NineDeploy CLI and shows what it would bring over. Nothing is created until an operator presses "Prepare resources" and confirms.',
@@ -216,7 +216,7 @@ export const DEPLOY_TOPICS: Record<string, HelpTopic> = {
         steps: [
           'Press New service and pick the source: a Git repository or a container image. A public repository needs no credential; a private one needs one from the Sources page, and only an operator can use it.',
           'For Git: choose the repository and branch. The panel looks for the framework and suggests the settings; change the build pack if it guesses wrong.',
-          'Press Quick Deploy, or go through the steps, review the summary and press Deploy. The first deploy builds the image and starts the service.',
+          'Press Deploy. In Compact everything is on one page, and the closed parts say what is set. In Classic, press Quick Deploy or go through the steps. The first deploy builds the image and starts the service.',
         ],
       },
       {
