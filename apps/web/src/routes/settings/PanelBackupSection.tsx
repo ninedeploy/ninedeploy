@@ -7,6 +7,7 @@ import { describeCron, isValidCron } from '../../lib/cron.js';
 import { formatBytes, formatDateTime } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
 import { fill, useT } from '../../lib/i18n.js';
+import { usePanelLayout } from '../../lib/layout.js';
 import { Badge, Button, Card, CardBody, ErrorCard, Field, Input, Modal, Select, Skeleton, Switch } from '../../components/ui.js';
 
 interface FormState {
@@ -38,6 +39,7 @@ export function PanelBackupSection() {
   const qc = useQueryClient();
   const { toast } = useToast();
   const t = useT();
+  const { isCompact } = usePanelLayout();
 
   const status = useQuery({
     queryKey: ['panel-backup'],
@@ -121,11 +123,14 @@ export function PanelBackupSection() {
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-          <DatabaseBackup size={16} className="text-indigo-400" /> {t('Panel backup')}
-        </h2>
+        {/* Compact: the page title already says it. */}
+        {!isCompact && (
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-200">
+            <DatabaseBackup size={16} className="text-indigo-400" /> {t('Panel backup')}
+          </h2>
+        )}
         <p className="mt-1 text-xs text-slate-500">
-          {t('Backs up the panel itself — its database, master key, .env and Traefik config (the same archive as Settings → Migration → Export) — encrypted with a recovery passphrase, to an S3 destination on a schedule. App volumes and managed database data are not included; they have their own backups.')}
+          {t('Saves the panel itself: its database and settings, locked with a passphrase that you choose. The data of your apps and databases is not in it; that has its own backups.')}
         </p>
       </div>
 
@@ -136,13 +141,13 @@ export function PanelBackupSection() {
             {running ? (
               <Badge tone="sky">{t('running…')}</Badge>
             ) : last ? (
-              <Badge tone={last.status === 'completed' ? 'emerald' : 'rose'}>{last.status}</Badge>
+              <Badge tone={last.status === 'completed' ? 'emerald' : 'rose'}>{last.status === 'completed' ? t('completed') : t('failed')}</Badge>
             ) : (
               <span className="text-slate-500">{t('never')}</span>
             )}
             {last && !running && (
               <span className="text-slate-500">
-                {formatDateTime(last.finishedAt ?? last.startedAt)} · {last.trigger}
+                {formatDateTime(last.finishedAt ?? last.startedAt)} · {last.trigger === 'schedule' ? t('scheduled') : t('manual')}
                 {last.sizeBytes != null && ` · ${formatBytes(last.sizeBytes)}`}
               </span>
             )}

@@ -26,7 +26,7 @@ const STEPS: Record<OnboardingStepId, StepCopy> = {
     hint: msg('Free sslip.io test URLs or your wildcard domain — no DNS work per app.'),
     cta: msg('Set up'),
     icon: Link2,
-    to: '/settings?section=security',
+    to: '/settings?section=security&open=services',
   },
   git_source: {
     title: msg('Connect your Git provider'),
@@ -61,7 +61,7 @@ const STEPS: Record<OnboardingStepId, StepCopy> = {
     hint: msg("Set a Let's Encrypt email; certificates are issued and renewed automatically."),
     cta: msg('Set email'),
     icon: Lock,
-    to: '/settings?section=security',
+    to: '/settings?section=security&open=address',
   },
   notifications: {
     title: msg('Get notified'),

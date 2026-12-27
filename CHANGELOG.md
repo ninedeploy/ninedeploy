@@ -11,13 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Highlights**
 
-- Your account and the integrations are short lists in the Compact layout: each line says what is on or connected, and opens on a click.
+- Your account, the security settings and the integrations are short lists in the Compact layout: each line says what is on or connected, and opens on a click.
 
 **Action needed:** No.
 
 ### Changed
 
 - **Settings → Account** in the Compact layout shows a line for the password, two-factor authentication, passkeys, single sign-on and signed-in devices, with the state of each.
+- **Settings → Security** in the Compact layout is seven lines that say what is set: the panel's address, who can get in, tokens, remote MCP, addresses of services, terminals and ready-made apps. Links from other pages open the right one.
+- **Settings → Storage & Prune** says in plain words what a cleanup removes, also that stopped containers the panel did not make go too. **Clean up now** asks first.
 - **Settings → Plugins** in the Compact layout says in plain words what is installed, and folds the parts that come with the panel.
 - **Settings → Integrations** in the Compact layout says what is connected, and shows the form of one DNS provider at a time.
 

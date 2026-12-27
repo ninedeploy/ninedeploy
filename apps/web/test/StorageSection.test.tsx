@@ -49,17 +49,17 @@ describe('StorageSection', () => {
     mockOf(api.housekeeping.getAutoPrune).mockRejectedValueOnce(new Error('HTTP 500'));
     renderWithProviders(<StorageSection />);
     expect(await screen.findByText('Could not load the storage settings')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Save Auto-Prune Settings/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Save cleanup settings/ })).toBeNull();
     expect(api.housekeeping.updateAutoPrune).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('65%')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Save Auto-Prune Settings/ })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: /Save cleanup settings/ })).not.toBeDisabled();
   });
 
   it('r562: Save stays disabled until the real configuration has loaded', () => {
     mockOf(api.housekeeping.getAutoPrune).mockReturnValue(new Promise(() => {}) as never);
     renderWithProviders(<StorageSection />);
-    expect(screen.getByRole('button', { name: /Save Auto-Prune Settings/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Save cleanup settings/ })).toBeDisabled();
   });
 
   it('renders disk usage gauge, threshold, and cleanup targets', async () => {
@@ -71,11 +71,11 @@ describe('StorageSection', () => {
 
     expect(screen.getByText(/used of 100.0 GB \(35.0 GB free\)/)).toBeInTheDocument();
     expect(screen.getByText('85%')).toBeInTheDocument();
-    expect(screen.getByText('Unused Docker Images')).toBeInTheDocument();
-    expect(screen.getByText('BuildKit Cache Layers')).toBeInTheDocument();
-    expect(screen.getByText('Stopped Containers')).toBeInTheDocument();
-    expect(screen.getByText('Anonymous Volumes')).toBeInTheDocument();
-    expect(screen.getByText(/Last pruned:/)).toBeInTheDocument();
+    expect(screen.getByText('Unused Docker images')).toBeInTheDocument();
+    expect(screen.getByText('Build cache')).toBeInTheDocument();
+    expect(screen.getByText('Stopped containers')).toBeInTheDocument();
+    expect(screen.getByText('Unused volumes without a name')).toBeInTheDocument();
+    expect(screen.getByText(/Last cleanup:/)).toBeInTheDocument();
     expect(screen.getByText('1.0 GB')).toBeInTheDocument();
   });
 
@@ -117,8 +117,8 @@ describe('StorageSection', () => {
     renderWithProviders(<StorageSection />);
     await waitFor(() => {
       expect(screen.getByText('92%')).toBeInTheDocument();
-      expect(screen.getByText(/Last pruned:/)).toBeInTheDocument();
-      expect(screen.queryByText(/Reclaimed:/)).not.toBeInTheDocument();
+      expect(screen.getByText(/Last cleanup:/)).toBeInTheDocument();
+      expect(screen.queryByText(/Freed:/)).not.toBeInTheDocument();
     });
   });
 
@@ -126,15 +126,15 @@ describe('StorageSection', () => {
     const user = userEvent.setup();
     renderWithProviders(<StorageSection />);
 
-    await waitFor(() => expect(screen.getByText('Save Auto-Prune Settings')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Save cleanup settings')).toBeInTheDocument());
     expect(await screen.findByText('65%')).toBeInTheDocument();
-    expect(await screen.findByText('Enabled')).toBeInTheDocument();
 
     const slider = screen.getByRole('slider');
     fireEvent.change(slider, { target: { value: '90' } });
 
     // Toggle master switch
-    const masterSwitch = await screen.findByText('Enabled');
+    const masterSwitch = screen.getByRole('switch', { name: 'Clean up by itself' });
+    await waitFor(() => expect(masterSwitch).toBeChecked());
     await user.click(masterSwitch);
 
     // Change max age hours
@@ -150,7 +150,7 @@ describe('StorageSection', () => {
     fireEvent.click(checkboxes[3]!); // pruneVolumes
 
     // Save
-    await user.click(screen.getByText('Save Auto-Prune Settings'));
+    await user.click(screen.getByText('Save cleanup settings'));
 
     await waitFor(() => {
       expect(api.housekeeping.updateAutoPrune).toHaveBeenCalledWith(
@@ -161,7 +161,7 @@ describe('StorageSection', () => {
         }),
       );
       expect(toastSpy.toast).toHaveBeenCalledWith(
-        expect.stringContaining('Auto-prune settings saved'),
+        expect.stringContaining('Saved: cleans up when the disk is 90% full'),
         'success',
       );
     });
@@ -171,16 +171,44 @@ describe('StorageSection', () => {
     const user = userEvent.setup();
     renderWithProviders(<StorageSection />);
 
-    await waitFor(() => expect(screen.getByText('Run Cleanup Now')).toBeInTheDocument());
-    await user.click(screen.getByText('Run Cleanup Now'));
+    await waitFor(() => expect(screen.getByText('Clean up now')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Clean up now' })).toBeEnabled());
+    await user.click(screen.getByText('Clean up now'));
+    // It says what goes, from the saved targets, and removes nothing before the yes.
+    expect(await screen.findByText(/This removes from the server: Unused Docker images, Build cache, Stopped containers\. Stopped containers of other programs/)).not.toHaveTextContent('volumes');
+    expect(api.housekeeping.runPrune).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Clean up' }));
 
     await waitFor(() => {
       expect(api.housekeeping.runPrune).toHaveBeenCalled();
       expect(toastSpy.toast).toHaveBeenCalledWith(
-        expect.stringContaining('Disk clean completed! Reclaimed 500.0 MB'),
+        expect.stringContaining('Cleaned up 500.0 MB'),
         'success',
       );
     });
+  });
+
+  it('says so when a part of the cleanup failed, and warns about volumes first', async () => {
+    const user = userEvent.setup();
+    mockOf(api.housekeeping.getAutoPrune).mockResolvedValue({ ...fakeStatus, pruneVolumes: true } as never);
+    mockOf(api.housekeeping.runPrune).mockResolvedValue({ ok: true, freedBytes: 1024, details: { imagesFreed: 'Prune images failed or skipped' } } as never);
+    renderWithProviders(<StorageSection />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Clean up now' })).toBeEnabled());
+    await user.click(screen.getByText('Clean up now'));
+    expect(await screen.findByText(/Data in volumes without a name cannot be brought back/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clean up' }));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Cleaned up 1.0 KB, but not everything could be cleaned', 'error'));
+  });
+
+  it('Compact leaves out the second title, and says when it will not clean by itself', async () => {
+    localStorage.setItem('ninedeploy_layout', 'compact');
+    mockOf(api.housekeeping.updateAutoPrune).mockResolvedValue({ ...fakeStatus, enabled: false } as never);
+    renderWithProviders(<StorageSection />);
+    expect(await screen.findByText('65%')).toBeInTheDocument();
+    expect(screen.queryByText('Storage and cleanup')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Save cleanup settings'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Saved: the panel does not clean up by itself', 'success'));
+    localStorage.removeItem('ninedeploy_layout');
   });
 
   it('handles update and prune execution errors gracefully', async () => {
@@ -189,16 +217,18 @@ describe('StorageSection', () => {
     mockOf(api.housekeeping.runPrune).mockRejectedValueOnce(new Error('Prune failed'));
 
     renderWithProviders(<StorageSection />);
-    await waitFor(() => expect(screen.getByText('Run Cleanup Now')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Clean up now')).toBeInTheDocument());
 
-    await user.click(screen.getByText('Run Cleanup Now'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Clean up now' })).toBeEnabled());
+    await user.click(screen.getByText('Clean up now'));
+    await user.click(await screen.findByRole('button', { name: 'Clean up' }));
     await waitFor(() => {
       expect(toastSpy.toast).toHaveBeenCalledWith('Failed to execute disk cleanup', 'error');
     });
 
-    await user.click(screen.getByText('Save Auto-Prune Settings'));
+    await user.click(screen.getByText('Save cleanup settings'));
     await waitFor(() => {
-      expect(toastSpy.toast).toHaveBeenCalledWith('Failed to update auto-prune settings', 'error');
+      expect(toastSpy.toast).toHaveBeenCalledWith('Could not save the cleanup settings', 'error');
     });
   });
 });

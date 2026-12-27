@@ -1543,7 +1543,7 @@ describe('Settings', () => {
     expect(await screen.findByText('External Log Drains')).toBeInTheDocument();
 
     await openSection('Storage & Prune');
-    expect(await screen.findByText('Storage & Auto-Pruning')).toBeInTheDocument();
+    expect(await screen.findByText('Storage and cleanup')).toBeInTheDocument();
 
     mockOf(api.auth.oidc.list).mockResolvedValue([] as never);
     await openSection('SSO & OIDC');

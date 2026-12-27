@@ -73,7 +73,7 @@ describe('GettingStartedCard', () => {
   it('the first-service step opens the Deploy Wizard; others link to their page', async () => {
     mockOf(api.onboarding.get).mockResolvedValue(status([]));
     renderCard();
-    expect(await screen.findByRole('link', { name: 'Set up: Give services a URL' })).toHaveAttribute('href', '/settings?section=security');
+    expect(await screen.findByRole('link', { name: 'Set up: Give services a URL' })).toHaveAttribute('href', '/settings?section=security&open=services');
     expect(screen.getByRole('link', { name: 'Add destination: Back up your data' })).toHaveAttribute('href', '/backups');
     fireEvent.click(screen.getByRole('button', { name: 'New service: Create your first service' }));
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('?deploy=new'));

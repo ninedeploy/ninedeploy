@@ -3,9 +3,10 @@ import { useState, useEffect } from 'react';
 import { HardDrive, Sparkles } from 'lucide-react';
 import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
-import { useT } from '../../lib/i18n.js';
+import { msg, useT } from '../../lib/i18n.js';
+import { usePanelLayout } from '../../lib/layout.js';
 import { formatDateTime } from '../../lib/format.js';
-import { Button, Card, CardBody, ErrorCard, Input, cn } from '../../components/ui.js';
+import { Button, Card, CardBody, ConfirmDialog, ErrorCard, Input, Switch, cn } from '../../components/ui.js';
 import type { AutoPruneConfigUpdateInput } from '@ninedeploy/sdk';
 
 function formatBytes(bytes: number): string {
@@ -36,7 +37,16 @@ const DEFAULT_CONFIG: StorageFormState = {
   maxAgeHours: 168,
 };
 
+const TARGETS = [
+  { key: 'pruneImages', label: msg('Unused Docker images'), note: msg('An image that a stopped service or a recorded release needs stays.') },
+  { key: 'pruneBuildCache', label: msg('Build cache'), note: msg('The next build of each service takes longer.') },
+  { key: 'pruneContainers', label: msg('Stopped containers'), note: msg('Also those that the panel did not make. A service you stopped here stays.') },
+  { key: 'pruneVolumes', label: msg('Unused volumes without a name'), note: msg('Of any age. Their data is gone for good.') },
+] as const;
+
 export function StorageSection() {
+  const { isCompact } = usePanelLayout();
+  const [asking, setAsking] = useState(false);
   const qc = useQueryClient();
   const { toast } = useToast();
   const t = useT();
@@ -66,22 +76,30 @@ export function StorageSection() {
     mutationFn: (data: AutoPruneConfigUpdateInput) => api.housekeeping.updateAutoPrune(data),
     onSuccess: (updated) => {
       qc.invalidateQueries({ queryKey: ['auto-prune-status'] });
-      toast(t('Auto-prune settings saved (trigger at {percent}% disk usage)', { percent: updated.thresholdPercent }), 'success');
+      toast(updated.enabled ? t('Saved: cleans up when the disk is {percent}% full', { percent: updated.thresholdPercent }) : t('Saved: the panel does not clean up by itself'), 'success');
     },
-    onError: () => toast(t('Failed to update auto-prune settings'), 'error'),
+    onError: () => toast(t('Could not save the cleanup settings'), 'error'),
   });
 
   const runPrune = useMutation({
     mutationFn: () => api.housekeeping.runPrune(),
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['auto-prune-status'] });
+      setAsking(false);
       const freed = formatBytes(res.freedBytes);
-      toast(t('Disk clean completed! Reclaimed {freed}', { freed }), 'success');
+      // The server goes on with the next target when one fails, and says so only here.
+      if (Object.values(res.details).some((line) => line?.endsWith('failed or skipped'))) toast(t('Cleaned up {freed}, but not everything could be cleaned', { freed }), 'error');
+      else toast(t('Cleaned up {freed}', { freed }), 'success');
     },
-    onError: () => toast(t('Failed to execute disk cleanup'), 'error'),
+    onError: () => {
+      setAsking(false);
+      toast(t('Failed to execute disk cleanup'), 'error');
+    },
   });
 
   const data = pruneStatus.data;
+  // What a cleanup now would remove: the saved targets, not the unsaved ticks below.
+  const saved = TARGETS.filter(({ key }) => data?.[key]);
   const usedPercent = data ? data.diskUsedPercent : 0;
   const totalGb = data ? (data.diskTotalBytes / 1024 / 1024 / 1024).toFixed(1) : '0';
   const freeGb = data ? (data.diskFreeBytes / 1024 / 1024 / 1024).toFixed(1) : '0';
@@ -89,11 +107,12 @@ export function StorageSection() {
   const gaugeColor =
     usedPercent > 85 ? 'bg-rose-500' : usedPercent > 70 ? 'bg-amber-500' : 'bg-emerald-500';
 
-  const header = (
+  // Compact: the page title already says it.
+  const header = !isCompact && (
     <div>
-      <h2 className="text-lg font-medium text-slate-100">{t('Storage & Auto-Pruning')}</h2>
+      <h2 className="text-lg font-medium text-slate-100">{t('Storage and cleanup')}</h2>
       <p className="text-xs text-slate-400">
-        {t('Monitor host disk utilization and configure automated background cleanup of dangling Docker images, builder layers, containers, and volumes.')}
+        {t('How full the disk is, and what the panel removes when it gets too full.')}
       </p>
     </div>
   );
@@ -123,7 +142,7 @@ export function StorageSection() {
                 <HardDrive size={20} />
               </div>
               <div>
-                <span className="text-xs font-medium uppercase tracking-wider text-slate-400">{t('Host Storage Gauge')}</span>
+                <span className="text-xs font-medium text-slate-400">{t('Disk of the server')}</span>
                 <div className="flex items-baseline gap-2">
                   <span className="text-2xl font-bold text-slate-100">{usedPercent}%</span>
                   <span className="text-xs text-slate-400">{t('used of {total} GB ({free} GB free)', { total: totalGb, free: freeGb })}</span>
@@ -134,12 +153,12 @@ export function StorageSection() {
             <Button
               size="sm"
               variant="secondary"
-              disabled={runPrune.isPending}
-              onClick={() => runPrune.mutate()}
+              disabled={runPrune.isPending || !data || saved.length === 0}
+              onClick={() => setAsking(true)}
               className="gap-1.5"
             >
               <Sparkles size={14} />
-              {t('Run Cleanup Now')}
+              {t('Clean up now')}
             </Button>
           </div>
 
@@ -152,9 +171,9 @@ export function StorageSection() {
 
           {data && data.lastPrunedAt && (
             <div className="flex items-center justify-between border-t border-white/[0.06] pt-3 text-xs text-slate-400">
-              <span>{t('Last pruned: {when}', { when: formatDateTime(data.lastPrunedAt) })}</span>
+              <span>{t('Last cleanup: {when}', { when: formatDateTime(data.lastPrunedAt) })}</span>
               {data.lastFreedBytes != null && (
-                <span>{t('Reclaimed:')} <strong className="text-slate-200">{formatBytes(data.lastFreedBytes)}</strong></span>
+                <span>{t('Freed:')} <strong className="text-slate-200">{formatBytes(data.lastFreedBytes)}</strong></span>
               )}
             </div>
           )}
@@ -166,31 +185,21 @@ export function StorageSection() {
         <CardBody className="space-y-5">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="text-sm font-medium text-slate-200">{t('Automated Background Prune Engine')}</h3>
-              <p className="text-xs text-slate-400">{t('Hourly background check executes cleanup when host disk exceeds the threshold.')}</p>
+              <h3 className="text-sm font-medium text-slate-200">{t('Clean up by itself')}</h3>
+              <p className="text-xs text-slate-400">{t('The panel looks at the disk every hour and cleans up when it is fuller than the limit.')}</p>
             </div>
-            <button
-              type="button"
-              onClick={() => setForm((prev) => ({ ...prev, enabled: !prev.enabled }))}
-              className={cn(
-                'rounded-full px-3 py-1 text-xs font-semibold border transition',
-                form.enabled
-                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                  : 'bg-slate-800 text-slate-400 border-slate-700',
-              )}
-            >
-              {form.enabled ? t('Enabled') : t('Disabled')}
-            </button>
+            <Switch checked={form.enabled} disabled={!data} onChange={(enabled) => setForm((prev) => ({ ...prev, enabled }))} label={t('Clean up by itself')} />
           </div>
 
           <div className="space-y-4 pt-2 border-t border-white/[0.06]">
             <div>
               <div className="flex justify-between text-xs font-medium text-slate-300 mb-1.5">
-                <span>{t('Threshold Trigger (% Disk Utilization)')}</span>
+                <span>{t('Clean up when the disk is this full')}</span>
                 <span className="text-indigo-400 font-bold">{form.thresholdPercent}%</span>
               </div>
               <input
                 type="range"
+                aria-label={t('Clean up when the disk is this full')}
                 min={50}
                 max={95}
                 step={5}
@@ -202,16 +211,17 @@ export function StorageSection() {
                 className="w-full h-2 rounded-lg bg-black/40 accent-indigo-500 cursor-pointer"
               />
               <div className="flex justify-between text-[10px] text-slate-500 mt-1">
-                <span>{t('50% (Aggressive)')}</span>
-                <span>{t('85% (Recommended)')}</span>
-                <span>{t('95% (Conservative)')}</span>
+                <span>{t('50%: cleans often')}</span>
+                <span>{t('85%: recommended')}</span>
+                <span>{t('95%: only when nearly full')}</span>
               </div>
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">{t('Artifact Retention Max Age (Hours)')}</label>
+              <label className="mb-1 block text-xs font-medium text-slate-300">{t('Keep what is newer than (hours)')}</label>
               <Input
                 type="number"
+                aria-label={t('Keep what is newer than (hours)')}
                 min={1}
                 max={720}
                 value={form.maxAgeHours}
@@ -220,51 +230,26 @@ export function StorageSection() {
                   setForm((prev) => ({ ...prev, maxAgeHours: val }));
                 }}
               />
-              <p className="text-[11px] text-slate-500 mt-1">{t('Only images and build layers older than this age will be pruned (168h = 7 days). Images referenced by recorded Compose releases are kept until that deployment history is deleted.')}</p>
+              <p className="text-[11px] text-slate-500 mt-1">{t('168 hours are 7 days. It holds for images, build cache and stopped containers.')}</p>
             </div>
 
             <div className="space-y-2 pt-2">
-              <span className="block text-xs font-medium text-slate-300">{t('Cleanup Targets')}</span>
-              <div className="grid grid-cols-2 gap-3">
-                <label className="flex items-center gap-2 rounded-lg bg-black/20 p-2.5 border border-white/[0.06] cursor-pointer hover:bg-black/30">
-                  <input
-                    type="checkbox"
-                    checked={form.pruneImages}
-                    onChange={(e) => setForm((prev) => ({ ...prev, pruneImages: e.target.checked }))}
-                    className="rounded accent-indigo-500"
-                  />
-                  <span className="text-xs text-slate-200">{t('Unused Docker Images')}</span>
-                </label>
-
-                <label className="flex items-center gap-2 rounded-lg bg-black/20 p-2.5 border border-white/[0.06] cursor-pointer hover:bg-black/30">
-                  <input
-                    type="checkbox"
-                    checked={form.pruneBuildCache}
-                    onChange={(e) => setForm((prev) => ({ ...prev, pruneBuildCache: e.target.checked }))}
-                    className="rounded accent-indigo-500"
-                  />
-                  <span className="text-xs text-slate-200">{t('BuildKit Cache Layers')}</span>
-                </label>
-
-                <label className="flex items-center gap-2 rounded-lg bg-black/20 p-2.5 border border-white/[0.06] cursor-pointer hover:bg-black/30">
-                  <input
-                    type="checkbox"
-                    checked={form.pruneContainers}
-                    onChange={(e) => setForm((prev) => ({ ...prev, pruneContainers: e.target.checked }))}
-                    className="rounded accent-indigo-500"
-                  />
-                  <span className="text-xs text-slate-200">{t('Stopped Containers')}</span>
-                </label>
-
-                <label className="flex items-center gap-2 rounded-lg bg-black/20 p-2.5 border border-white/[0.06] cursor-pointer hover:bg-black/30">
-                  <input
-                    type="checkbox"
-                    checked={form.pruneVolumes}
-                    onChange={(e) => setForm((prev) => ({ ...prev, pruneVolumes: e.target.checked }))}
-                    className="rounded accent-indigo-500"
-                  />
-                  <span className="text-xs text-slate-200">{t('Anonymous Volumes')}</span>
-                </label>
+              <span className="block text-xs font-medium text-slate-300">{t('What to remove')}</span>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {TARGETS.map(({ key, label, note }) => (
+                  <label key={key} className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-white/[0.06] bg-black/20 p-3 hover:bg-black/30">
+                    <input
+                      type="checkbox"
+                      checked={form[key]}
+                      onChange={(e) => setForm((prev) => ({ ...prev, [key]: e.target.checked }))}
+                      className="mt-0.5 rounded accent-indigo-500"
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-sm text-slate-200">{t(label)}</span>
+                      <span className="block text-xs text-slate-500">{t(note)}</span>
+                    </span>
+                  </label>
+                ))}
               </div>
             </div>
 
@@ -274,12 +259,22 @@ export function StorageSection() {
                 disabled={updateConfig.isPending || !data}
                 onClick={() => updateConfig.mutate(form)}
               >
-                {t('Save Auto-Prune Settings')}
+                {updateConfig.isPending ? t('Saving…') : t('Save cleanup settings')}
               </Button>
             </div>
           </div>
         </CardBody>
       </Card>
+
+      <ConfirmDialog
+          open={asking}
+          title={t('Clean up the disk now?')}
+          message={`${t('This removes from the server: {targets}.', { targets: saved.map(({ label }) => t(label)).join(', ') })}${data?.pruneContainers ? ` ${t('Stopped containers of other programs on this server go too.')}` : ''}${data?.pruneVolumes ? ` ${t('Data in volumes without a name cannot be brought back.')}` : ''}`}
+          confirmLabel={t('Clean up')}
+          confirmDisabled={runPrune.isPending}
+          onConfirm={() => runPrune.mutate()}
+          onClose={() => setAsking(false)}
+      />
     </div>
   );
 }

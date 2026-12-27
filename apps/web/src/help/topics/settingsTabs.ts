@@ -319,14 +319,14 @@ export const SETTINGS_TAB_TOPICS: Record<string, HelpTopic> = {
         bullets: [
           'The panel checks the disk every hour and cleans up when usage passes the threshold (85% unless you change it).',
           'The maximum age keeps newer images, build layers and stopped containers: only those older than this are removed (168 hours = 7 days).',
-          'Cleanup targets — unused Docker images, the build cache, stopped containers and anonymous volumes. Anonymous volumes are off by default, and the age limit does not protect them.',
-          'Press Save Auto-Prune Settings to keep your changes.',
+          'Cleanup targets — unused Docker images, the build cache, stopped containers and unused volumes without a name. Stopped containers of other programs on this server are removed too; services you stopped in the panel stay. Volumes are off by default, and the age limit does not protect them.',
+          'Press Save cleanup settings to keep your changes.',
         ],
       },
       {
         heading: 'When disk is already full',
         steps: [
-          'Press Run Cleanup Now. It uses the saved targets and age.',
+          'Press Clean up now. It uses the saved targets and age, and asks first.',
           'If that frees too little, save a lower maximum age and run it again.',
           'On the Volumes page, remove retained volumes you no longer need.',
           'Leave the automatic cleanup enabled so it does not happen again.',

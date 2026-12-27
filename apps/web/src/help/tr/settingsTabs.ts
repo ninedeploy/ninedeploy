@@ -319,14 +319,14 @@ export const SETTINGS_TAB_TOPICS_TR: Record<string, HelpTopic> = {
         bullets: [
           'Panel diski her saat kontrol eder ve doluluk eşiği aşınca temizlik yapar (siz değiştirmedikçe %85).',
           'Azami yaş; yeni imajları, derleme katmanlarını ve durdurulmuş konteynerleri korur. Yalnızca bundan eski olanlar silinir (168 saat = 7 gün).',
-          'Temizlik hedefleri — kullanılmayan Docker imajları, derleme önbelleği, durdurulmuş konteynerler ve anonim birimler. Anonim birimler başlangıçta kapalıdır ve yaş sınırı onları korumaz.',
-          'Değişikliklerinizi saklamak için Otomatik temizlik ayarlarını kaydet düğmesine basın.',
+          'Temizlik hedefleri — kullanılmayan Docker imajları, derleme önbelleği, durdurulmuş konteynerler ve kullanılmayan adsız birimler. Bu sunucudaki başka programların durdurulmuş konteynerleri de silinir; panelden durdurduğunuz servisler kalır. Birimler başlangıçta kapalıdır ve yaş sınırı onları korumaz.',
+          'Değişikliklerinizi saklamak için Temizlik ayarlarını kaydet düğmesine basın.',
         ],
       },
       {
         heading: 'Disk zaten dolduysa',
         steps: [
-          'Temizliği şimdi çalıştır düğmesine basın. Kayıtlı hedefleri ve yaş sınırını kullanır.',
+          'Şimdi temizle düğmesine basın. Kayıtlı hedefleri ve yaş sınırını kullanır, önce sorar.',
           'Yeterince yer açılmadıysa daha düşük bir azami yaş kaydedin ve yeniden çalıştırın.',
           'Birimler sayfasında, artık gerekmeyen saklanan birimleri silin.',
           'Aynı şey tekrarlanmasın diye otomatik temizliği açık bırakın.',

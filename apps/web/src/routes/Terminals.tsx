@@ -140,7 +140,7 @@ export function Terminals() {
         <PageHeader
           title={t('Terminal sessions')}
           subtitle={t('Who opened a shell through the panel, where and for how long. What they typed is never recorded.')}
-          actions={<Link to="/settings?section=security" className={SECOND_ACTION}>{t('Terminal settings')}</Link>}
+          actions={<Link to="/settings?section=security&open=terminals" className={SECOND_ACTION}>{t('Terminal settings')}</Link>}
         />
         {/* Nothing to narrow down while there is nothing. */}
         {(rows.length > 0 || status || targetKind) && <div className="flex flex-wrap gap-2">{filters}</div>}
@@ -185,7 +185,7 @@ export function Terminals() {
         title={t('Terminal sessions')}
         subtitle={t('Every shell opened through the panel: metadata only, never a transcript.')}
         actions={
-          <Link to="/settings?section=security" className="text-xs text-indigo-400 hover:text-indigo-300">
+          <Link to="/settings?section=security&open=terminals" className="text-xs text-indigo-400 hover:text-indigo-300">
             {t('Terminal settings →')}
           </Link>
         }

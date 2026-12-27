@@ -117,7 +117,7 @@ describe('EnvironmentTab — scheduled jobs card', () => {
 
     expect(await screen.findByText(/Git\s+providers can.t reach that/)).toBeInTheDocument();
     // The link names the Security section and opens it: the page's landing section is Account.
-    expect(screen.getByRole('link', { name: 'Settings → Security' })).toHaveAttribute('href', '/settings?section=security');
+    expect(screen.getByRole('link', { name: 'Settings → Security' })).toHaveAttribute('href', '/settings?section=security&open=address');
   });
 
   it('does not warn for public webhook URLs', async () => {
