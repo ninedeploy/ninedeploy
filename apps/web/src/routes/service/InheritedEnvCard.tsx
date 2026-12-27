@@ -3,7 +3,7 @@ import { ArrowUpRight, Layers } from 'lucide-react';
 import { Link } from 'react-router';
 import { api } from '../../lib/api.js';
 import { useT } from '../../lib/i18n.js';
-import { Card, CardBody, cn } from '../../components/ui.js';
+import { Card, CardBody, cn, ErrorCard } from '../../components/ui.js';
 
 /**
  * 0.16.1: the shared variables this service inherits from its projects, read
@@ -33,6 +33,9 @@ export function InheritedEnvCard({
   const ownKeys = new Set((own.data ?? []).map((v) => v.key));
   const rows = projects.flatMap((p, i) => (shared[i]?.data ?? []).map((v) => ({ ...v, project: p })));
   const loading = shared.some((q) => q.isLoading);
+  // One project may fail while another answers: say which, or its variables look absent.
+  const failed = projects.filter((_, i) => shared[i]?.isError && !shared[i]?.data);
+  const failure = shared.find((q) => q.isError && !q.data)?.error;
 
   return (
     <Card>
@@ -45,7 +48,12 @@ export function InheritedEnvCard({
             projects: projects.map((p) => p.name).join(', '),
           })}
         </p>
-        {rows.length === 0 ? (
+        {failed.length > 0 && (
+          <div className="mb-3">
+            <ErrorCard title={t('Could not load the shared variables of {projects}', { projects: failed.map((p) => p.name).join(', ') })} error={failure} onRetry={() => shared.forEach((q) => { if (q.isError) void q.refetch(); })} />
+          </div>
+        )}
+        {rows.length === 0 ? failed.length === 0 && (
           <p className="py-1 text-xs text-slate-600">
             {loading ? t('Loading…') : t('None yet.')}{' '}
             {!loading && (

@@ -6,7 +6,7 @@ import { api } from '../../lib/api.js';
 import { formatDateTime } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
 import { useT } from '../../lib/i18n.js';
-import { Button, Card, CardBody, Field, Input, Switch } from '../../components/ui.js';
+import { Button, Card, CardBody, Field, Input, Switch, ErrorCard } from '../../components/ui.js';
 import { capabilityUsable, useServiceCapabilities } from '../../lib/capabilities.js';
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -42,7 +42,8 @@ export function RestartLimitCard({ svc }: { svc: ServiceDetail }) {
     },
     onError: (err) => toast(errorText(err), 'error'),
   });
-  if (!limitable || !q.data) return null;
+  if (!limitable) return null;
+  if (!q.data) return q.isError ? <ErrorCard title={t('Could not load the restart-loop limit')} error={q.error} onRetry={() => void q.refetch()} /> : null;
   const valid = !on || (/^\d+$/.test(max) && Number(max) >= 2 && Number(max) <= 100 && /^\d+$/.test(minutes) && Number(minutes) >= 1 && Number(minutes) <= 1440);
 
   return (

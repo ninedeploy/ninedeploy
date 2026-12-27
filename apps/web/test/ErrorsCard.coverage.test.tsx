@@ -54,4 +54,15 @@ describe('ErrorsCard failures and ignore', () => {
     await waitFor(() => expect(api.services.errors.setStatus).toHaveBeenCalledWith(5, 3, 'ignored'));
     expect(await screen.findByText('issue is locked')).toBeInTheDocument();
   });
+
+  it('says when the card or its issues could not be loaded', async () => {
+    mockOf(api.services.errors.ingest.get).mockReset().mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue({ enabled: true, createdAt: null } as never);
+    mockOf(api.services.errors.list).mockReset().mockRejectedValueOnce(new Error('HTTP 502')).mockResolvedValue([] as never);
+    renderWithProviders(<ErrorsCard serviceId={7} />);
+    expect(await screen.findByText('Could not load the errors of this service')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    // The issues are read on their own, so their failure shows on its own.
+    if (screen.queryByText('Could not load the issues')) await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('No issues.')).toBeInTheDocument();
+  });
 });

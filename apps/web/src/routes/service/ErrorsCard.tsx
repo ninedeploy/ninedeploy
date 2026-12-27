@@ -6,7 +6,7 @@ import { api } from '../../lib/api.js';
 import { formatDateTime } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
 import { useT } from '../../lib/i18n.js';
-import { Badge, Button, Card, CardBody, Select } from '../../components/ui.js';
+import { Badge, Button, Card, CardBody, Select, ErrorCard } from '../../components/ui.js';
 
 type Status = ErrorIssueView['status'];
 
@@ -58,7 +58,7 @@ export function ErrorsCard({ serviceId }: { serviceId: number }) {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['error-issues', serviceId] }),
     onError: (err: Error) => toast(err.message, 'error'),
   });
-  if (!ingest.data) return null;
+  if (!ingest.data) return ingest.isError ? <ErrorCard title={t('Could not load the errors of this service')} error={ingest.error} onRetry={() => void ingest.refetch()} /> : null;
   const enabled = ingest.data.enabled;
 
   return (
@@ -94,6 +94,7 @@ export function ErrorsCard({ serviceId }: { serviceId: number }) {
           )}
         </div>
 
+        {enabled && issues.isError && !issues.data && <ErrorCard title={t('Could not load the issues')} error={issues.error} onRetry={() => void issues.refetch()} />}
         {enabled && issues.data && issues.data.length === 0 && <p className="text-xs text-slate-500">{t('No issues.')}</p>}
         {enabled && (issues.data ?? []).length > 0 && (
           <ul className="divide-y divide-white/5">

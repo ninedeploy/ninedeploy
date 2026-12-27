@@ -11,7 +11,7 @@ import { AttachmentsCard } from '../../components/AttachmentsCard.js';
 import { CardFold } from '../../components/CardFold.js';
 import { EnvCard } from '../../components/EnvCard.js';
 import { useToast } from '../../components/Toast.js';
-import { Button, Card, CardBody, ConfirmDialog, Input, Skeleton, cn } from '../../components/ui.js';
+import { Button, Card, CardBody, ConfirmDialog, Input, Skeleton, cn, ErrorCard } from '../../components/ui.js';
 import { SecretRow } from './SecretRow.js';
 import { useEnvironmentFeaturesOn } from './environmentFeatures.js';
 import { InheritedEnvCard } from './InheritedEnvCard.js';
@@ -183,6 +183,8 @@ function WebhooksCard({ serviceId }: { serviceId: number }) {
         <div className="space-y-1.5">
           {hooks.isLoading ? (
             <Skeleton className="h-8 w-full" />
+          ) : hooks.isError && !hooks.data ? (
+            <ErrorCard title={t('Could not load the webhooks')} error={hooks.error} onRetry={() => void hooks.refetch()} />
           ) : !hooks.data || hooks.data.length === 0 ? (
             <p className="py-2 text-xs text-slate-600">{t('No webhooks. Create one and add it to GitHub/GitLab.')}</p>
           ) : (
@@ -433,6 +435,8 @@ function JobsCard({ serviceId }: { serviceId: number }) {
         <div className="mt-3 space-y-1.5">
           {jobs.isLoading ? (
             <Skeleton className="h-8 w-full" />
+          ) : jobs.isError && !jobs.data ? (
+            <ErrorCard title={t('Could not load the scheduled jobs')} error={jobs.error} onRetry={() => void jobs.refetch()} />
           ) : !jobs.data || jobs.data.length === 0 ? (
             <p className="py-2 text-xs text-slate-600">{t('No scheduled jobs.')}</p>
           ) : (

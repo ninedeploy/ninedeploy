@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Zap } from 'lucide-react';
 import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
-import { Card, CardBody, ConfirmDialog, Switch } from '../../components/ui.js';
+import { Card, CardBody, ConfirmDialog, Switch, ErrorCard } from '../../components/ui.js';
 import { useT } from '../../lib/i18n.js';
 
 /**
@@ -37,7 +37,7 @@ export function Http3Card() {
     onSettled: () => setConfirm(null),
   });
 
-  if (!state.data) return null;
+  if (!state.data) return state.isError ? <div className="mt-6"><ErrorCard title={t('Could not load the HTTP/3 setting')} error={state.error} onRetry={() => void state.refetch()} /></div> : null;
   return (
     <Card className="mt-6">
       <CardBody className="flex items-center justify-between gap-4">

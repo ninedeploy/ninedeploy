@@ -137,8 +137,9 @@ describe('RuntimeLogsCard', () => {
   it('empty logs: a placeholder, and nothing to download', async () => {
     apiMock.api.services.logs.mockResolvedValue({ lines: '' });
     renderCard();
-    await waitFor(() => expect(apiMock.api.services.logs).toHaveBeenCalled());
-    expect(pre().textContent).toBe('No logs yet.');
+    // Before the first answer it says that it loads, not that there is nothing.
+    expect(pre().textContent).toBe('Loading…');
+    await waitFor(() => expect(pre().textContent).toBe('No logs yet.'));
     expect(screen.getByRole('button', { name: 'Download logs' })).toBeDisabled();
   });
 
@@ -187,5 +188,16 @@ describe('RuntimeLogsCard', () => {
     await waitFor(() => expect(screen.getByLabelText('Analyze logs with AI')).not.toBeDisabled());
     fireEvent.click(screen.getByLabelText('Analyze logs with AI'));
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Analysis failed', 'error'));
+  });
+
+  it('says why the logs could not be read, not "No logs yet"', async () => {
+    apiMock.api.services.logs.mockRejectedValueOnce(new Error('Only admins see the logs of a protected lane'));
+    renderCard();
+    expect(await screen.findByText('Could not load the logs')).toBeInTheDocument();
+    expect(screen.getByText('Only admins see the logs of a protected lane')).toBeInTheDocument();
+    expect(screen.queryByText('No logs yet.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(pre().textContent).toBe(LINES));
+    expect(screen.queryByText('Could not load the logs')).not.toBeInTheDocument();
   });
 });

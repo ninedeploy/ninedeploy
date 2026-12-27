@@ -3,7 +3,7 @@ import { Share2 } from 'lucide-react';
 import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
 import { useT } from '../../lib/i18n.js';
-import { Card, CardBody, Switch } from '../../components/ui.js';
+import { Card, CardBody, Switch, ErrorCard } from '../../components/ui.js';
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
@@ -25,7 +25,7 @@ export function SharedCertificatesCard() {
     },
     onError: (err) => toast(errorText(err), 'error'),
   });
-  if (!q.data) return null;
+  if (!q.data) return q.isError ? <ErrorCard title={t('Could not load the setting for shared certificates')} error={q.error} onRetry={() => void q.refetch()} /> : null;
   return (
     <Card>
       <CardBody className="space-y-2 text-sm">

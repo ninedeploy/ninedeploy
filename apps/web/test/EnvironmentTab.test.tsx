@@ -19,6 +19,7 @@ vi.mock('../src/lib/api.js', () => apiMock);
 Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
 
 import { EnvironmentTab } from '../src/routes/service/EnvironmentTab.js';
+import { InheritedEnvCard } from '../src/routes/service/InheritedEnvCard.js';
 
 const HOOK_LOCALHOST = [{ id: 1, branch: 'main', url: 'http://localhost:3000/v1/hooks/abc', secret: 's', watchPaths: null, watchPathsGlobCount: 0 }];
 const JOB = { id: 3, name: 'nightly', cron: '0 3 * * *', kind: 'deploy' as const, command: '', enabled: true, lastRunAt: '2026-08-26T03:00:00Z' };
@@ -204,5 +205,34 @@ describe('EnvironmentTab — Compact', () => {
     await user.click(within(fold()!).getByRole('button', { name: 'New' }));
     await screen.findByTitle('Remove webhook');
     expect(screen.getByText('only-once')).toBeInTheDocument();
+  });
+
+  it('lists that failed to load are not shown as empty, and can be read again', async () => {
+    apiMock.api.webhooks.list.mockRejectedValue(new Error('HTTP 500'));
+    apiMock.api.jobs.list.mockRejectedValue(new Error('HTTP 500'));
+    renderTab();
+    const hooks = (await screen.findByText('Could not load the webhooks')).parentElement!.parentElement!;
+    const jobs = (await screen.findByText('Could not load the scheduled jobs')).parentElement!.parentElement!;
+    expect(screen.queryByText(/^No webhooks/)).not.toBeInTheDocument();
+    expect(screen.queryByText('No scheduled jobs.')).not.toBeInTheDocument();
+    apiMock.api.webhooks.list.mockResolvedValue([]);
+    apiMock.api.jobs.list.mockResolvedValue([]);
+    fireEvent.click(within(hooks).getByRole('button', { name: 'Try again' }));
+    fireEvent.click(within(jobs).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(/^No webhooks/)).toBeInTheDocument();
+    expect(await screen.findByText('No scheduled jobs.')).toBeInTheDocument();
+  });
+
+  it('names the project whose shared variables could not be loaded, and keeps those of the other', async () => {
+    apiMock.api.projectEnv.list.mockImplementation(async (id: number) => {
+      if (id === 2) throw new Error('HTTP 500');
+      return [{ id: 1, key: 'SHARED', value: 'yes', isSecret: false }];
+    });
+    renderWithProviders(<InheritedEnvCard serviceId={7} projects={[{ id: 1, name: 'shop' }, { id: 2, name: 'billing' }]} />, { queryClient: createQueryClient() });
+    expect(await screen.findByText('Could not load the shared variables of billing')).toBeInTheDocument();
+    expect(await screen.findByText('SHARED')).toBeInTheDocument();
+    apiMock.api.projectEnv.list.mockResolvedValue([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText(/Could not load the shared variables/)).not.toBeInTheDocument());
   });
 });

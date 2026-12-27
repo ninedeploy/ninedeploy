@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- A service says when its logs, webhooks, scheduled jobs or shared variables could not be loaded, instead of showing none.
+
+**Action needed:** No.
+
+### Fixed
+
+- **Runtime logs** showed "No logs yet" when the logs could not be read. They say why now, also for a protected environment, and keep the last lines on screen when the connection is lost.
+- **Environment** showed no webhooks, no scheduled jobs or no shared variables when the list could not be loaded, which invited a second webhook. It names the project whose variables are missing.
+- The cards for errors, the restart-loop limit, HTTP/3 and shared certificates no longer vanish when they could not be loaded.
+
 ## [0.24.9] - 2026-12-27
 
 **Highlights**

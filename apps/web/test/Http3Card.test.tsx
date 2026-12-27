@@ -64,4 +64,12 @@ describe('Http3Card', () => {
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('The proxy restarted before the panel could answer; re-reading the setting.', 'info'));
     expect(api.traefik.http3.get).toHaveBeenCalledTimes(3);
   });
+
+  it('does not vanish when the setting could not be loaded', async () => {
+    mockOf(api.traefik.http3.get).mockRejectedValueOnce(new Error('HTTP 500'));
+    renderWithProviders(<Http3Card />);
+    expect(await screen.findByText('Could not load the HTTP/3 setting')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('switch')).not.toBeChecked();
+  });
 });

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../lib/api.js';
 import { downloadBlob, formatDateTime } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
-import { Button, Card, CardBody, Input, Select, Spinner } from '../../components/ui.js';
+import { Button, Card, CardBody, Input, Select, Spinner, ErrorCard } from '../../components/ui.js';
 import { useT } from '../../lib/i18n.js';
 
 /** Line counts offered; the server caps a read at 5000 (RUNTIME_LOG_TAIL_MAX). */
@@ -143,6 +143,12 @@ export function RuntimeLogsCard({ serviceId, slug }: { serviceId: number; slug: 
             <div className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-slate-200">{analysis.text}</div>
           </div>
         )}
+        {/* The last lines stay on screen while the next read fails; without any, say why. */}
+        {logs.isError && (
+          <div className="mb-3">
+            <ErrorCard title={logs.data ? t('The logs are not updating') : t('Could not load the logs')} error={logs.error} onRetry={() => void logs.refetch()} />
+          </div>
+        )}
         <pre
           ref={pre}
           onScroll={(e) => {
@@ -151,7 +157,7 @@ export function RuntimeLogsCard({ serviceId, slug }: { serviceId: number; slug: 
           }}
           className="h-72 overflow-auto rounded-lg bg-black/40 p-3 font-mono text-xs leading-relaxed text-slate-300 ring-1 ring-inset ring-white/5"
         >
-          {all.length === 0 ? t('No logs yet.') : shown.length === 0 ? t('No line matches.') : shown.map((line, i) => <LogLine key={i} line={line} needle={needle} eol={i < shown.length - 1} />)}
+          {all.length === 0 ? (logs.data ? t('No logs yet.') : logs.isError ? '' : t('Loading…')) : shown.length === 0 ? t('No line matches.') : shown.map((line, i) => <LogLine key={i} line={line} needle={needle} eol={i < shown.length - 1} />)}
         </pre>
         <div className="mt-2 text-[11px] text-slate-600">
           {needle ? t('{shown} of {all} lines match', { shown: shown.length, all: all.length }) : t('{n} lines', { n: all.length })} ·{' '}

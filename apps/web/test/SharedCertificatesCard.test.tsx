@@ -20,4 +20,12 @@ describe('SharedCertificatesCard (G5.7)', () => {
     await userEvent.click(screen.getByRole('switch', { name: 'Share panel certificates with nodes' }));
     await waitFor(() => expect(api.traefik.sharedCertificates.set).toHaveBeenCalledWith(true));
   });
+
+  it('does not vanish when the setting could not be loaded', async () => {
+    mockOf(api.traefik.sharedCertificates.get).mockReset().mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue({ enabled: true } as never);
+    renderWithProviders(<SharedCertificatesCard />);
+    expect(await screen.findByText('Could not load the setting for shared certificates')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('switch')).toBeChecked();
+  });
 });

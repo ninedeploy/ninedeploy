@@ -83,4 +83,12 @@ describe('RestartLimitCard (G1.3)', () => {
     expect(api.services.restartLimit.set).toHaveBeenCalledWith(5, null);
     expect(screen.getByText('2 restarts in the window now')).toBeInTheDocument();
   });
+
+  it('does not vanish when its value could not be loaded', async () => {
+    mockOf(api.services.restartLimit.get).mockReset().mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue({ limit: null, recentRestarts: 0, trippedAt: null } as never);
+    renderWithProviders(<RestartLimitCard svc={{ id: 15, type: 'docker' } as never} />);
+    expect(await screen.findByText('Could not load the restart-loop limit')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('switch', { name: 'Restart-loop limit' })).not.toBeChecked();
+  });
 });

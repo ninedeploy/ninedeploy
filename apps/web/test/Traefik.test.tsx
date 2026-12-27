@@ -33,6 +33,8 @@ vi.mock('../src/lib/api.js', () => ({
       backupCerts: () => viaFetch('/v1/traefik/backup-certs', { method: 'POST' }),
       customConfig: { get: () => Promise.resolve({ content: null, sha256: null, updatedAt: null, updatedBy: null, status: 'none', lastError: null }) },
       customCertificates: { list: () => Promise.resolve([]) },
+      http3: { get: () => Promise.resolve({ enabled: false }) },
+      sharedCertificates: { get: () => Promise.resolve({ enabled: false }) },
     },
   },
 }));
