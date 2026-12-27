@@ -662,4 +662,22 @@ describe('Workspaces route', () => {
     // The stats grid falls all the way back to 1 without counts or a list.
     await screen.findByText('1');
   });
+
+  it.each(['classic', 'compact'])('says that the workspace or its invitations could not be loaded (%s)', async (layout) => {
+    localStorage.setItem('ninedeploy_layout', layout);
+    try {
+      mockOf(api.workspaces.get).mockReset().mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue(mockWs as never);
+      mockOf(api.workspaces.listInvitations).mockReset().mockRejectedValueOnce(new Error('HTTP 502')).mockResolvedValue([] as never);
+      mockOf(useAuth).mockReturnValue({ user: { id: 1, isOperator: true }, loading: false } as never);
+      renderWithProviders(<Workspaces />);
+      const card = (await screen.findByText('Could not load this workspace')).parentElement!.parentElement!;
+      const invitations = (await screen.findByText('Could not load the invitations')).parentElement!.parentElement!;
+      fireEvent.click(within(card).getByRole('button', { name: 'Try again' }));
+      fireEvent.click(within(invitations).getByRole('button', { name: 'Try again' }));
+      expect(await screen.findByText(/dev@acme\.com/)).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByText(/^Could not load/)).not.toBeInTheDocument());
+    } finally {
+      localStorage.removeItem('ninedeploy_layout');
+    }
+  });
 });

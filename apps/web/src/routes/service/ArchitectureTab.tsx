@@ -35,7 +35,7 @@ import {
 import type { Service } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { useThemeMode } from '../../lib/theme.js';
-import { Button, Card, CardBody, cn, StatusBadge } from '../../components/ui.js';
+import { Button, Card, CardBody, cn, ErrorCard, StatusBadge } from '../../components/ui.js';
 import { useCopy } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
 import { usePanelLayout } from '../../lib/layout.js';
@@ -297,6 +297,8 @@ export function ArchitectureTab({ service }: { service: Service }) {
   const attachments = useQuery({ queryKey: ['attachments', service.id], queryFn: () => api.attachments.list(service.id) });
   const env = useQuery({ queryKey: ['env', service.id], queryFn: () => api.env.list(service.id) });
 
+  const missing = [domains, attachments, env].filter((q) => q.isError && !q.data);
+
   const { nodes, edges } = useMemo(() => {
     const nodes: Node[] = [];
     const edges: Edge[] = [];
@@ -507,6 +509,12 @@ export function ArchitectureTab({ service }: { service: Service }) {
             </span>
           </div>
         </div>}
+
+        {missing[0] && (
+          <div className={isCompact ? 'mb-4' : 'p-4'}>
+            <ErrorCard title={t('The map is not complete: some parts could not be loaded')} error={missing[0].error} onRetry={() => { for (const q of missing) void q.refetch(); }} />
+          </div>
+        )}
 
         <div className={cn('w-full overflow-hidden relative', isCompact ? 'h-[36rem] rounded-xl border border-line' : 'h-[560px] bg-slate-950/60')}>
           <ReactFlowProvider>

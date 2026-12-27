@@ -5,7 +5,7 @@ import type { InlineDockerfileView, ServiceDetail } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
 import { useT } from '../../lib/i18n.js';
-import { Button, Card, CardBody, Textarea } from '../../components/ui.js';
+import { Button, Card, CardBody, ErrorCard, Textarea } from '../../components/ui.js';
 
 /**
  * Service → Settings (G1.1): a Dockerfile pasted here instead of kept in the
@@ -30,7 +30,8 @@ export function InlineDockerfileCard({ svc }: { svc: ServiceDetail }) {
     },
     onError: (err: Error) => toast(err.message, 'error'),
   });
-  if (!fromSource || !q.data) return null;
+  if (!fromSource) return null;
+  if (!q.data) return q.isError ? <ErrorCard title={t('Could not load the inline Dockerfile')} error={q.error} onRetry={() => void q.refetch()} /> : null;
   const stored = q.data.content;
 
   return (

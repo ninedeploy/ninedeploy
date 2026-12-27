@@ -24,7 +24,7 @@ import {
 import type { DatabaseDetail as IDatabaseDetail } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { useThemeMode } from '../../lib/theme.js';
-import { Card, CardBody, cn, StatusBadge } from '../../components/ui.js';
+import { Card, CardBody, cn, ErrorCard, StatusBadge } from '../../components/ui.js';
 import { useT } from '../../lib/i18n.js';
 import { usePanelLayout } from '../../lib/layout.js';
 
@@ -240,6 +240,12 @@ export function DatabaseTopologyTab({ db }: { db: IDatabaseDetail }) {
             {t('Interactive Schema')}
           </span>
         </div>}
+
+        {backups.isError && !backups.data && (
+          <div className={isCompact ? 'mb-4' : 'p-4'}>
+            <ErrorCard title={t('The map is not complete: the backups could not be loaded')} error={backups.error} onRetry={() => void backups.refetch()} />
+          </div>
+        )}
 
         <div className={cn('w-full overflow-hidden relative', isCompact ? 'h-[32rem] rounded-xl border border-line' : 'h-[480px] bg-slate-950/60')}>
           <ReactFlowProvider>

@@ -19,7 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Runtime logs** showed "No logs yet" when the logs could not be read. They say why now, also for a protected environment, and keep the last lines on screen when the connection is lost.
 - **Environment** showed no webhooks, no scheduled jobs or no shared variables when the list could not be loaded, which invited a second webhook. It names the project whose variables are missing.
-- The cards for errors, the restart-loop limit, HTTP/3 and shared certificates no longer vanish when they could not be loaded.
+- The cards for errors, the restart-loop limit, an inline Dockerfile, HTTP/3 and shared certificates no longer vanish when they could not be loaded.
+- **Workspaces**, the **lanes** window and the maps of a service and a database say when something could not be loaded, instead of showing nobody, no lanes or a map with parts missing.
+- **New database** says when the servers or projects to choose from could not be loaded. Before, the choice was only missing, and the database went to the panel host.
+- The **search** window names what it could not search, and a deployment that waits for approval no longer says that you may not approve it when that could not be checked.
 
 ## [0.24.9] - 2026-12-27
 

@@ -158,7 +158,7 @@ export function MonitorFormModal({
         <Field
           label={t('Service (optional)')}
           hint={t('Members who can see the service see its monitor; without one only operators do.')}
-          error={errors.serviceId}
+          error={errors.serviceId ?? (services.isError && !services.data ? t('Could not load the services') : undefined)}
         >
           <Select value={form.serviceId} onChange={(e) => set('serviceId', e.target.value)}>
             <option value="">{t('No service')}</option>

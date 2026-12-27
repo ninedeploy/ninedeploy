@@ -10,7 +10,7 @@ import { useExperienceMode } from '../lib/mode.js';
 import { registeredNodes } from '../lib/multiNode.js';
 import { usePanelLayout } from '../lib/layout.js';
 import { FormPart, limitsInWords } from '../routes/service/SettingsParts.js';
-import { Button, Field, Input, Modal, Select, cn, useDialogFocus } from './ui.js';
+import { Button, ErrorCard, Field, Input, Modal, Select, cn, useDialogFocus } from './ui.js';
 import { useToast } from './Toast.js';
 
 export const ENGINES = [
@@ -183,6 +183,12 @@ export function DatabaseWizard({
       </Field>
     </>
   );
+  // A list that did not load just takes its choice away: without the servers
+  // the database would land on the panel host with no word about it.
+  const missing = [projects, servers, volumes].filter((q) => q.isError && !q.data);
+  const missingNote = missing[0] && (
+    <ErrorCard title={t('Some choices could not be loaded')} error={missing[0].error} onRetry={() => { for (const q of missing) void q.refetch(); }} />
+  );
   const projectField = (
     <div>
       <Field label={t('Project')}>
@@ -337,6 +343,8 @@ export function DatabaseWizard({
               <Field label={t('Name')}>
                 <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={`${engine}-db`} autoFocus={initialEngine !== undefined} />
               </Field>
+              {/* In the open: the choices themselves are under More settings. */}
+              {missingNote}
               {oldData}
               {projectRequired && projectField}
               <FormPart compact title={t('More settings')} summary={set.length > 0 ? set.join(', ') : t('standard version, no limits')} blocked={badLimit}>
@@ -441,6 +449,7 @@ export function DatabaseWizard({
               </Field>
               {versionField}
               <div className="grid grid-cols-2 gap-3">{limitFields}</div>
+              {missingNote}
               {projectField}
               {pgvectorField}
               {hostField}

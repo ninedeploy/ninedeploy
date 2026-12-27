@@ -508,4 +508,13 @@ describe('DeploysTab (per-service)', () => {
     expect(api.services.runtimeRecovery).not.toHaveBeenCalled();
     expect(api.fanout.recovery).not.toHaveBeenCalled();
   });
+
+  it('does not claim that you may not approve when it could not check', async () => {
+    mockOf(api.deploys.approvals).mockRejectedValueOnce(new Error('HTTP 500'));
+    renderWithProviders(
+      <DeploysTab serviceId={1} repoUrl={null} deploys={[baseDeploy({ id: 23, status: 'awaiting_approval' })]} loading={false} activeId={null} onSelect={() => {}} />,
+    );
+    expect(await screen.findByText('Could not check whether you may approve it. Trying again.')).toBeInTheDocument();
+    expect(screen.queryByText(/^A workspace admin approves/)).not.toBeInTheDocument();
+  });
 });

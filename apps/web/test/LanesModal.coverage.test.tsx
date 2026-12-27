@@ -132,4 +132,13 @@ describe('LanesModal: failures and cancelling', () => {
     expect(screen.getByLabelText('Delete production')).toBeInTheDocument();
     expect(api.environments.remove).not.toHaveBeenCalled();
   });
+
+  it('does not say "no lanes" when they could not be loaded', async () => {
+    mockOf(api.environments.list).mockReset().mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue([] as never);
+    renderWithProviders(<LanesModal onClose={vi.fn()} />);
+    expect(await screen.findByText('Could not load the lanes')).toBeInTheDocument();
+    expect(screen.queryByText(/^No lanes yet/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(/^No lanes yet/)).toBeInTheDocument();
+  });
 });

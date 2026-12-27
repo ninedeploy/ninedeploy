@@ -8,6 +8,7 @@ const apiMock = vi.hoisted(() => ({
     databases: { create: vi.fn() },
     volumes: { list: vi.fn().mockResolvedValue([]) },
     projects: { list: vi.fn().mockResolvedValue([]) },
+    servers: { list: vi.fn().mockResolvedValue([]) },
     workspaces: { defaultLimits: { get: vi.fn().mockResolvedValue(null) } },
   },
 }));
@@ -593,5 +594,17 @@ describe('DatabaseWizard in the Compact layout', () => {
     expect(screen.getByRole('button', { name: 'Create database' })).toBeDisabled();
     await user.selectOptions(screen.getByRole('combobox', { name: 'Project' }), '7');
     expect(screen.getByRole('button', { name: 'Create database' })).toBeEnabled();
+  });
+
+  it.each(['classic', 'compact'])('says that the servers could not be loaded, instead of only leaving the choice out (%s)', async (layout) => {
+    localStorage.setItem('ninedeploy_layout', layout);
+    const user = userEvent.setup();
+    apiMock.api.servers.list.mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue([]);
+    renderWizard();
+    await user.click(screen.getByText('PostgreSQL'));
+    if (layout === 'classic') await user.click(screen.getByRole('button', { name: /continue/i }));
+    expect(await screen.findByText('Some choices could not be loaded')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText('Some choices could not be loaded')).not.toBeInTheDocument());
   });
 });

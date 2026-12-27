@@ -68,7 +68,7 @@ export function ApprovalCard({ serviceId, waiting }: { serviceId: number; waitin
             </div>
           ) : (
             <span className="text-[11px] text-slate-500">
-              {approvals.isLoading ? t('Checking…') : t('A workspace admin approves deploys into this lane. You can withdraw it with ✕ on the row.')}
+              {approvals.isLoading ? t('Checking…') : approvals.isError && !approvals.data ? t('Could not check whether you may approve it. Trying again.') : t('A workspace admin approves deploys into this lane. You can withdraw it with ✕ on the row.')}
             </span>
           )}
         </div>

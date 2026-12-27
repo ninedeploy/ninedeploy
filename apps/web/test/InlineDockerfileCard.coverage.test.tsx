@@ -54,4 +54,12 @@ describe('InlineDockerfileCard (coverage)', () => {
     expect(api.services.inlineDockerfile.set).toHaveBeenCalledWith(5, 'FROM node:22-alpine AS base');
     expect(box).toHaveValue('FROM node:22-alpine AS base');
   });
+
+  it('does not vanish when the Dockerfile could not be loaded', async () => {
+    mockOf(api.services.inlineDockerfile.get).mockReset().mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue({ content: STORED } as never);
+    renderWithProviders(<InlineDockerfileCard svc={svc} />);
+    expect(await screen.findByText('Could not load the inline Dockerfile')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByLabelText('Inline Dockerfile')).toHaveValue(STORED);
+  });
 });

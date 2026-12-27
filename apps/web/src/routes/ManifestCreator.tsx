@@ -50,6 +50,7 @@ import {
   Button,
   Card,
   CardBody,
+  ErrorCard,
   Modal,
   PageHeader,
   PresetSelector,
@@ -412,6 +413,12 @@ export function ManifestCreator() {
           </>
         }
       />
+
+      {fromService.isError && !fromService.data && (
+        <div className="mb-5">
+          <ErrorCard title={t('Could not load the service this manifest starts from')} error={fromService.error} onRetry={() => void fromService.refetch()} />
+        </div>
+      )}
 
       {/* Live validation: the exact schema the deploy pipeline enforces. */}
       {issues.length > 0 ? (

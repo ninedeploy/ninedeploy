@@ -5,7 +5,7 @@ import { api } from '../lib/api.js';
 import { useWorkspace } from '../lib/workspace.js';
 import { useToast } from './Toast.js';
 import { useT } from '../lib/i18n.js';
-import { Button, Input, Modal, Skeleton, Spinner, Switch } from './ui.js';
+import { Button, ErrorCard, Input, Modal, Skeleton, Spinner, Switch } from './ui.js';
 
 /**
  * Manage deployment lanes (environments): create, rename, delete, and
@@ -99,7 +99,11 @@ export function LanesModal({ onClose }: { onClose: () => void }) {
           <Skeleton className="h-9 w-full" />
           <Skeleton className="h-9 w-full" />
         </div>
-      ) : !lanes.data || lanes.data.length === 0 ? (
+      ) : !lanes.data ? (
+        <div className="mb-4">
+          <ErrorCard title={t('Could not load the lanes')} error={lanes.error} onRetry={() => void lanes.refetch()} />
+        </div>
+      ) : lanes.data.length === 0 ? (
         <div className="mb-4 flex items-center gap-2.5 rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-3 text-xs text-slate-500">
           <Layers size={14} className="shrink-0 text-slate-600" />
           {t('No lanes yet — services live in a single undifferentiated pool until you create one.')}

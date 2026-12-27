@@ -1,5 +1,5 @@
 ﻿import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { DatabaseTopologyTab } from '../src/routes/database/DatabaseTopologyTab.js';
 import { api } from '../src/lib/api.js';
 import { renderWithProviders, mockOf } from './helpers.js';
@@ -97,5 +97,14 @@ describe('DatabaseTopologyTab', () => {
     expect(await screen.findByText('prod-pg')).toBeInTheDocument();
     expect(screen.getByText('nd-db-prod-pg-data')).toBeInTheDocument();
     expect(screen.getByText('0 snapshot(s) retained')).toBeInTheDocument();
+  });
+
+  it('says that the map is not complete when the backups could not be loaded', async () => {
+    mockOf(api.backups.list).mockReset().mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue([] as never);
+    renderWithProviders(<DatabaseTopologyTab db={mockDb} />);
+    const title = 'The map is not complete: the backups could not be loaded';
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText(title)).not.toBeInTheDocument());
   });
 });

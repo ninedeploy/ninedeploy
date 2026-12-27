@@ -77,6 +77,13 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       return res.plugins;
     },
   });
+  // A list that did not load is not "no results".
+  const unsearched = [
+    { query: services, name: t('Services') },
+    { query: databases, name: t('Databases') },
+    { query: templates, name: t('Templates') },
+    { query: plugins, name: t('Plugins') },
+  ].filter((s) => s.query.isError && !s.query.data).map((s) => s.name);
   // r566: the shared menus query (one fetch for sidebar, palette and slots).
   const menus = usePluginMenus();
 
@@ -240,6 +247,10 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
             })
           )}
         </div>
+
+        {unsearched.length > 0 && (
+          <p role="status" className="border-t border-white/5 px-4 py-2 text-xs text-amber-300">{t('Not searched, because it could not be loaded: {names}', { names: unsearched.join(', ') })}</p>
+        )}
 
         {/* Footer */}
         <div className="flex items-center justify-between border-t border-white/5 px-4 py-2 text-[10px] text-slate-600">

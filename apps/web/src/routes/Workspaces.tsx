@@ -24,6 +24,7 @@ import {
   Button,
   Card,
   ConfirmDialog,
+  ErrorCard,
   Modal,
   Field,
   Input,
@@ -83,7 +84,7 @@ export function Workspaces() {
 
   const workspaceId = currentWorkspace?.id;
 
-  const { data: detail, isLoading } = useQuery({
+  const { data: detail, isLoading, isError: detailFailed, error: detailError, refetch: refetchDetail } = useQuery({
     queryKey: ['workspace-detail', workspaceId],
     // The null arm is unreachable: `enabled` only lets the query run once a
     // workspace is current.
@@ -98,7 +99,7 @@ export function Workspaces() {
 
   // N10: only an admin can list invitations. A member opening this page used
   // to ask anyway and get a 403 in the console, so the page does not ask.
-  const { data: invitations = [] } = useQuery<WorkspaceInvitationEntry[]>({
+  const invitationsQuery = useQuery<WorkspaceInvitationEntry[]>({
     queryKey: ['workspace-invitations', workspaceId],
     /* v8 ignore next 1 -- queryFn never runs when `enabled` is false (no workspace, or not an admin) */
     queryFn: () => (workspaceId ? api.workspaces.listInvitations(workspaceId) : []),
@@ -214,7 +215,7 @@ export function Workspaces() {
     setCopied(false);
   };
 
-  const pendingInvites = invitations.filter((i) => !i.acceptedAt && !i.revokedAt);
+  const pendingInvites = (invitationsQuery.data ?? []).filter((i) => !i.acceptedAt && !i.revokedAt);
 
   const handleUpdateWs = async (e: FormEvent) => {
     e.preventDefault();
@@ -446,6 +447,11 @@ export function Workspaces() {
     </>
   );
 
+  // Without this a workspace that did not load looked like one with nobody in it.
+  const loadError = detailFailed && !detail && (
+    <ErrorCard title={t('Could not load this workspace')} error={detailError} onRetry={() => void refetchDetail()} />
+  );
+
   if (isCompact) {
     const members = detail?.members ?? [];
     return (
@@ -480,7 +486,7 @@ export function Workspaces() {
             {/* A handful of people needs no search. */}
             {members.length > 8 && <Input type="search" aria-label={t('Search member...')} placeholder={t('Search member...')} value={memberSearch} onChange={(e) => setMemberSearch(e.target.value)} className="max-w-56" />}
           </div>
-          {isLoading ? <Skeleton className="h-24 w-full" /> : (
+          {isLoading ? <Skeleton className="h-24 w-full" /> : loadError || (
             <RowList label={t('Team Members')}>
               {members.filter(matchesSearch).map((m) => {
                 const isMe = m.userId === user?.id;
@@ -524,6 +530,9 @@ export function Workspaces() {
           )}
         </section>
 
+        {isAdmin && invitationsQuery.isError && !invitationsQuery.data && (
+          <ErrorCard title={t('Could not load the invitations')} error={invitationsQuery.error} onRetry={() => void invitationsQuery.refetch()} />
+        )}
         {isAdmin && pendingInvites.length > 0 && (
           <section>
             <h2 className="mb-3 font-display text-xl font-semibold">{t('Invited, not here yet')}</h2>
@@ -732,7 +741,7 @@ export function Workspaces() {
 
         {isLoading ? (
           <div className="py-8 text-center text-sm text-slate-500 font-mono">{t('Loading team members…')}</div>
-        ) : (
+        ) : loadError || (
           <div className="divide-y divide-white/5">
             {detail?.members
               ?.filter(matchesSearch)
@@ -815,6 +824,9 @@ export function Workspaces() {
       </Card>
 
       {/* Pending Invitations */}
+      {isAdmin && invitationsQuery.isError && !invitationsQuery.data && (
+        <ErrorCard title={t('Could not load the invitations')} error={invitationsQuery.error} onRetry={() => void invitationsQuery.refetch()} />
+      )}
       {isAdmin && pendingInvites.length > 0 && (
         <Card className="p-6">
           <div className="flex items-center gap-2 mb-4">

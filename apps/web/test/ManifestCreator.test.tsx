@@ -838,4 +838,15 @@ describe('ManifestCreator', () => {
     await user.click(screen.getByRole('button', { name: 'Use app-db (postgres)' }));
     expect((screen.getByPlaceholderText('app-db') as HTMLInputElement).value).toBe('app-db');
   });
+
+  it('says that the service it starts from could not be loaded', async () => {
+    const api = (await import('../src/lib/api.js')).api as unknown as { services: { get: ReturnType<typeof vi.fn> } };
+    api.services.get = vi.fn().mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue({ id: 1, port: 8080, healthPath: '/ready' });
+    renderPage('/manifest-creator?from=service:1');
+    expect(await screen.findByText('Could not load the service this manifest starts from')).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await user.click(screen.getByRole('button', { name: /Run section/ }));
+    expect(await screen.findByDisplayValue('8080')).toBeInTheDocument();
+  });
 });

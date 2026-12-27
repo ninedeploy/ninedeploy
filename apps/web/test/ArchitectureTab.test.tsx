@@ -1,5 +1,5 @@
 ﻿import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { ArchitectureTab } from '../src/routes/service/ArchitectureTab.js';
 import { api } from '../src/lib/api.js';
 import { renderWithProviders, mockOf } from './helpers.js';
@@ -231,5 +231,14 @@ describe('ArchitectureTab', () => {
     expect(await screen.findByText('Selected: app.example.com')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('react-flow'));
     expect(screen.queryByText(/Selected:/)).not.toBeInTheDocument();
+  });
+
+  it('says that the map is not complete when a part could not be loaded', async () => {
+    mockOf(api.attachments.list).mockReset().mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue([] as never);
+    renderWithProviders(<ArchitectureTab service={mockService} />);
+    const title = 'The map is not complete: some parts could not be loaded';
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText(title)).not.toBeInTheDocument());
   });
 });

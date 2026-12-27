@@ -165,4 +165,10 @@ describe('MonitorFormModal', () => {
     fireEvent.click(dialog().getByRole('button', { name: 'Cancel' }));
     expect(onClose).toHaveBeenCalled();
   });
+
+  it('says that the services could not be loaded', async () => {
+    mockOf(api.services.list).mockRejectedValueOnce(new Error('HTTP 500'));
+    renderWithProviders(<MonitorFormModal onClose={vi.fn()} />);
+    expect(await screen.findByText('Could not load the services')).toBeInTheDocument();
+  });
 });

@@ -310,4 +310,11 @@ describe('CommandPalette', () => {
     fireEvent.click(screen.getByText('Hub').closest('.fixed')!.firstElementChild!);
     expect(onClose).toHaveBeenCalled();
   });
+
+  it('names what it could not search', async () => {
+    apiMock.api.services.list.mockRejectedValue(new Error('HTTP 500'));
+    apiMock.api.databases.list.mockRejectedValue(new Error('HTTP 500'));
+    renderPalette();
+    expect(await screen.findByText('Not searched, because it could not be loaded: Services, Databases')).toBeInTheDocument();
+  });
 });
