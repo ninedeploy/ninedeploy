@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from 'react';
 import {
+  Plus,
   Activity,
   ArrowUpRight,
   BellRing,
@@ -24,6 +25,7 @@ import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
 import { useToast } from '../components/Toast.js';
 import {
+  ConfirmDialog,
   Button,
   Card,
   CardBody,
@@ -129,11 +131,11 @@ export function Monitoring() {
 
   return (
     <div className="space-y-8 nd-fade">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className={cn('flex flex-wrap items-center justify-between gap-4', isCompact && '-mb-2')}>
         <PageHeader
           icon={<Activity size={20} />}
-          title={t('Live Monitoring & Telemetry')}
-          subtitle={t('Real-time host, cluster nodes, container metrics, allocation breakdown, and alerts.')}
+          title={isCompact ? t('Monitoring') : t('Live Monitoring & Telemetry')}
+          subtitle={isCompact ? t('How busy the server is, what uses it, and what you are warned about.') : t('Real-time host, cluster nodes, container metrics, allocation breakdown, and alerts.')}
         />
         {serverList.length > 0 && (
           <div className="flex items-center gap-2 rounded-xl bg-white/[0.03] p-1.5 ring-1 ring-inset ring-white/10">
@@ -250,7 +252,7 @@ export function Monitoring() {
           icon={<Cpu size={18} className="text-indigo-400" />}
           label={viewingNode ? t('Node CPU') : t('Host CPU')}
           value={host ? t('{n} cores', { n: host.cpuCores }) : '—'}
-          sub={host ? t('load avg: {load} · total load: {total}%', { load: host.load1.toFixed(2), total: totalCpuUsage.toFixed(1) }) : ''}
+          sub={!host ? '' : isCompact ? t('services and databases use {n}%', { n: totalCpuUsage.toFixed(1) }) : t('load avg: {load} · total load: {total}%', { load: host.load1.toFixed(2), total: totalCpuUsage.toFixed(1) })}
           tone="indigo"
         />
         <BarCard
@@ -258,7 +260,7 @@ export function Monitoring() {
           label={viewingNode ? t('Node Memory') : t('Host Memory')}
           pct={memPct}
           text={host ? `${formatBytes(host.memUsedBytes)} / ${formatBytes(host.memTotalBytes)}` : '—'}
-          sub={t('{n} MB container allocation', { n: totalMemUsageMb.toFixed(0) })}
+          sub={isCompact ? t('services and databases use {n} MB', { n: totalMemUsageMb.toFixed(0) }) : t('{n} MB container allocation', { n: totalMemUsageMb.toFixed(0) })}
         />
         <BarCard
           icon={<HardDrive size={18} className="text-amber-400" />}
@@ -287,7 +289,7 @@ export function Monitoring() {
         />
         <StatCard
           icon={<Gauge size={18} className="text-emerald-400" />}
-          label={t('Active Workloads')}
+          label={isCompact ? t('Running now') : t('Active Workloads')}
           value={`${containers.length}`}
           sub={t('{services} services · {databases} databases', {
             services: containers.filter((c) => c.kind === 'service').length,
@@ -378,13 +380,14 @@ export function Monitoring() {
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Radio size={16} className="text-emerald-400 animate-pulse" />
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
-              {t('Live Workload Telemetry ({n})', { n: filteredContainers.length })}
+            {!isCompact && <Radio size={16} className="text-emerald-400 animate-pulse" />}
+            <h2 className={isCompact ? 'font-display text-xl font-semibold text-ink' : 'text-sm font-semibold uppercase tracking-wide text-slate-400'}>
+              {isCompact ? t('What runs now') : t('Live Workload Telemetry ({n})', { n: filteredContainers.length })}
             </h2>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Compact: nothing to search or filter while nothing runs. */}
+          <div className={cn('flex flex-wrap items-center gap-2', isCompact && containerRows.length === 0 && 'hidden')}>
             {/* Search Input */}
             <div className="relative">
               <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
@@ -461,6 +464,8 @@ export function Monitoring() {
           </div>
         ) : stats.isError ? (
           <ErrorCard title={t("Couldn't load metrics")} error={stats.error} onRetry={() => stats.refetch()} />
+        ) : isCompact && containerRows.length === 0 ? (
+          <p className="border-y border-line py-4 text-sm text-dim">{t('Nothing is running. Services and databases show up here once they start.')}</p>
         ) : filteredContainers.length === 0 ? (
           <Card className="p-10">
             <EmptyState
@@ -608,6 +613,7 @@ function AlertRulesCard({ isAdmin }: { isAdmin: boolean }) {
       }),
     onSuccess: () => {
       setName('');
+      setAdding(false);
       void qc.invalidateQueries({ queryKey: ['alerts'] });
       toast(t('Alert rule created'), 'success');
     },
@@ -632,6 +638,10 @@ function AlertRulesCard({ isAdmin }: { isAdmin: boolean }) {
     onError: () => toast(t('Could not update the alert rule'), 'error'),
   });
 
+  const { isCompact } = usePanelLayout();
+  const [adding, setAdding] = useState(false);
+  const [deleting, setDeleting] = useState<{ id: number; name: string } | null>(null);
+  const showForm = isAdmin && (!isCompact || adding);
   const rulesList = rules.data ?? [];
   const firingCount = rulesList.filter((r) => r.status === 'firing').length;
   const breachingCount = rulesList.filter((r) => r.status === 'breaching').length;
@@ -656,9 +666,12 @@ function AlertRulesCard({ isAdmin }: { isAdmin: boolean }) {
   return (
     <>
       <div className="mb-3 mt-8 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-500">
-          <BellRing size={14} /> {t('Alert Rules')}
+        <h2 className={isCompact ? 'font-display text-xl font-semibold text-ink' : 'flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-500'}>
+          {!isCompact && <BellRing size={14} />} {t('Alert Rules')}
         </h2>
+        {isCompact && isAdmin && !adding && (
+          <Button size="sm" variant="secondary" className="order-last" onClick={() => setAdding(true)}><Plus size={13} /> {t('New rule')}</Button>
+        )}
         {rulesList.length > 0 && (
           <div className="flex items-center gap-1.5 text-[11px] font-medium">
             {firingCount > 0 && (
@@ -681,7 +694,7 @@ function AlertRulesCard({ isAdmin }: { isAdmin: boolean }) {
             evaluated by the collector's real state machine, not this page. */}
         <p className="mb-3 border-b border-white/5 pb-3 text-[11px] leading-relaxed text-slate-500">
           {fill(
-            t('Evaluated every 30s by the metrics collector. A breach must persist for the configured samples before the rule fires; fired alerts re-notify after a 30 min cooldown and recover automatically when the metric returns within its threshold. Notifications are delivered to your configured channels under {settings}.'),
+            isCompact ? t('Checked every 30 seconds. While a rule stays past its limit you hear about it at most every 30 minutes, through the channels in {settings}.') : t('Evaluated every 30s by the metrics collector. A breach must persist for the configured samples before the rule fires; fired alerts re-notify after a 30 min cooldown and recover automatically when the metric returns within its threshold. Notifications are delivered to your configured channels under {settings}.'),
             { settings: <Link to="/settings" className="text-indigo-400 hover:text-indigo-300">{t('Settings')}</Link> },
           )}
         </p>
@@ -693,7 +706,9 @@ function AlertRulesCard({ isAdmin }: { isAdmin: boolean }) {
         ) : rulesList.length === 0 ? (
           <p className="py-4 text-center text-sm text-slate-500">
             {isAdmin
-              ? t('No alert rules yet — add one below to get notified when a metric crosses a threshold.')
+              ? isCompact
+                ? t('No alert rules yet. A rule tells you when the CPU, the memory or the disk goes past a number you choose.')
+                : t('No alert rules yet — add one below to get notified when a metric crosses a threshold.')
               : t('No alert rules yet.')}
           </p>
         ) : (
@@ -772,7 +787,7 @@ function AlertRulesCard({ isAdmin }: { isAdmin: boolean }) {
                       >
                         {r.enabled ? <Pause size={13} /> : <Play size={13} />}
                       </Button>
-                      <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px]" onClick={() => remove.mutate(r.id)}>
+                      <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px]" onClick={() => setDeleting({ id: r.id, name: r.name })}>
                         {t('Delete')}
                       </Button>
                     </div>
@@ -798,15 +813,15 @@ function AlertRulesCard({ isAdmin }: { isAdmin: boolean }) {
           </ul>
         )}
 
-        {isAdmin && (
+        {showForm && (
           <form onSubmit={onSubmit} className="mt-4 space-y-2 border-t border-white/5 pt-3">
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
               <label className="block">
-                <span className="mb-0.5 block text-[10px] uppercase tracking-wide text-slate-500">{t('Rule name')}</span>
+                <span className={isCompact ? 'mb-1 block text-xs font-medium text-slate-300' : 'mb-0.5 block text-[10px] uppercase tracking-wide text-slate-500'}>{t('Rule name')}</span>
                 <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('rule name')} className="h-8 text-xs" />
               </label>
               <label className="block">
-                <span className="mb-0.5 block text-[10px] uppercase tracking-wide text-slate-500">{t('Metric')}</span>
+                <span className={isCompact ? 'mb-1 block text-xs font-medium text-slate-300' : 'mb-0.5 block text-[10px] uppercase tracking-wide text-slate-500'}>{t('Metric')}</span>
                 <Select value={metric} onChange={(e) => pickMetric(e.target.value as AlertMetric)} className="h-8 text-xs">
                   {METRICS.map((m) => (
                     <option key={m} value={m}>{t(METRIC_META[m].option)}</option>
@@ -814,14 +829,14 @@ function AlertRulesCard({ isAdmin }: { isAdmin: boolean }) {
                 </Select>
               </label>
               <label className="block">
-                <span className="mb-0.5 block text-[10px] uppercase tracking-wide text-slate-500">{t('When')}</span>
+                <span className={isCompact ? 'mb-1 block text-xs font-medium text-slate-300' : 'mb-0.5 block text-[10px] uppercase tracking-wide text-slate-500'}>{t('Condition')}</span>
                 <Select value={operator} onChange={(e) => setOperator(e.target.value as typeof operator)} className="h-8 text-xs">
-                  <option value=">">&gt;</option>
-                  <option value="<">&lt;</option>
+                  <option value=">">{isCompact ? t('is above') : '>'}</option>
+                  <option value="<">{isCompact ? t('is below') : '<'}</option>
                 </Select>
               </label>
               <label className="block">
-                <span className="mb-0.5 block text-[10px] uppercase tracking-wide text-slate-500">{t('Threshold')}</span>
+                <span className={isCompact ? 'mb-1 block text-xs font-medium text-slate-300' : 'mb-0.5 block text-[10px] uppercase tracking-wide text-slate-500'}>{t('Threshold')}</span>
                 <Input
                   type="number"
                   min={0}
@@ -831,11 +846,13 @@ function AlertRulesCard({ isAdmin }: { isAdmin: boolean }) {
                   className="h-8 font-mono text-xs"
                 />
               </label>
+              <label className="mt-auto block">
+                {isCompact && <span className="mb-1 block text-xs font-medium text-slate-300">{t('Applies to')}</span>}
               <Select
                 value={METRIC_META[metric].hostOnly ? '' : serviceId}
                 onChange={(e) => setServiceId(e.target.value)}
                 disabled={METRIC_META[metric].hostOnly}
-                className="mt-auto h-8 text-xs"
+                className="h-8 text-xs"
                 title={
                   METRIC_META[metric].hostOnly
                     ? t('{metric} rules are host-wide', { metric })
@@ -849,8 +866,9 @@ function AlertRulesCard({ isAdmin }: { isAdmin: boolean }) {
                   <option key={svc.id} value={svc.id}>{svc.name}</option>
                 ))}
               </Select>
+              </label>
               <label className="block">
-                <span className="mb-0.5 block text-[10px] uppercase tracking-wide text-slate-500">{t('Fire after')}</span>
+                <span className={isCompact ? 'mb-1 block text-xs font-medium text-slate-300' : 'mb-0.5 block text-[10px] uppercase tracking-wide text-slate-500'}>{t('Fire after')}</span>
                 <Input
                   type="number"
                   min={1}
@@ -870,14 +888,23 @@ function AlertRulesCard({ isAdmin }: { isAdmin: boolean }) {
                   : t('A rule needs a name and a numeric threshold before it can be added.')}
               </p>
             )}
-            <div className="flex justify-end">
-              <Button type="submit" size="sm" variant="ghost" className="h-8 px-3 text-xs" disabled={!canSubmit || create.isPending}>
+            <div className="flex justify-end gap-2">
+              {isCompact && <Button type="button" size="sm" variant="ghost" onClick={() => setAdding(false)}>{t('Cancel')}</Button>}
+              <Button type="submit" size="sm" variant={isCompact ? 'primary' : 'ghost'} className="h-8 px-3 text-xs" disabled={!canSubmit || create.isPending}>
                 {create.isPending ? '…' : t('Add rule')}
               </Button>
             </div>
           </form>
         )}
       </Card>
+      <ConfirmDialog
+        open={deleting !== null}
+        title={t('Delete {name}?', { name: deleting?.name ?? '' })}
+        message={t('You are no longer warned about it. To pause it instead, use the pause button.')}
+        confirmLabel={t('Delete')}
+        onConfirm={() => { if (deleting) remove.mutate(deleting.id); setDeleting(null); }}
+        onClose={() => setDeleting(null)}
+      />
     </>
   );
 }

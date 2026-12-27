@@ -245,7 +245,7 @@ export function Projects() {
               ? pendingDelete.databaseCount === 1
                 ? t('"{name}" still holds {n} database: a workspace project cannot be deleted while it holds databases — delete them first. Services inside it are detached when it is deleted — they are NOT deleted.', { name: pendingDelete.name, n: pendingDelete.databaseCount })
                 : t('"{name}" still holds {n} databases: a workspace project cannot be deleted while it holds databases — delete them first. Services inside it are detached when it is deleted — they are NOT deleted.', { name: pendingDelete.name, n: pendingDelete.databaseCount })
-              : t('Delete "{name}"? Services and databases inside it are detached (their projectId is set to null) — they are NOT deleted.', { name: pendingDelete.name })
+              : t('Delete "{name}"? The services and databases in it stay and keep running; they only leave the project.', { name: pendingDelete.name })
             : ''
         }
         confirmLabel={t('Delete')}

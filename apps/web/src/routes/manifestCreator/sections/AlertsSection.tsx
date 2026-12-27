@@ -36,7 +36,7 @@ export function AlertsSection({
         const threshold = WHEN_OPTIONS.find((o) => o.value === alert.when)?.threshold ?? null;
         return (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Field label={t('When')}>
+            <Field label={t('Condition')}>
               <Select
                 value={alert.when}
                 onChange={(e) => {

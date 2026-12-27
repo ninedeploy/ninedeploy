@@ -1,5 +1,5 @@
-﻿import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { screen, waitFor, fireEvent } from '@testing-library/react';
+﻿import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
+import { screen, waitFor, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Monitoring } from '../src/routes/Monitoring.js';
 import { renderWithProviders } from './helpers.js';
@@ -248,6 +248,9 @@ describe('Monitoring', () => {
     const second = renderWithProviders(<Monitoring />);
     await screen.findByText('stale');
     fireEvent.click(screen.getByText('Delete'));
+    // One click only asks.
+    expect(apiMock.api.alerts.remove).not.toHaveBeenCalled();
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(apiMock.api.alerts.remove).toHaveBeenCalledWith(7));
     second.unmount();
 
@@ -344,6 +347,9 @@ describe('Monitoring', () => {
     renderWithProviders(<Monitoring />);
     await screen.findByText('stale');
     fireEvent.click(screen.getByText('Delete'));
+    // One click only asks.
+    expect(apiMock.api.alerts.remove).not.toHaveBeenCalled();
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(apiMock.api.alerts.remove).toHaveBeenCalledWith(7));
   });
 
@@ -586,5 +592,55 @@ describe('Monitoring', () => {
     expect(screen.getByText('Node CPU')).toBeInTheDocument();
     expect(screen.getByText('Node Memory')).toBeInTheDocument();
     expect(screen.getByText(/live telemetry from the selected node/i)).toBeInTheDocument();
+  });
+});
+
+describe('Monitoring in the Compact layout', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.setItem('ninedeploy_layout', 'compact');
+    authMock.useAuth.mockReturnValue({ user: { id: 1, isOperator: true } });
+    apiMock.api.stats.snapshot.mockResolvedValue({ host: null, containers: [] } as never);
+    apiMock.api.stats.metrics.mockResolvedValue({ points: [] } as never);
+    apiMock.api.alerts.list.mockResolvedValue([] as never);
+    apiMock.api.services.list.mockResolvedValue([] as never);
+    apiMock.api.servers.list.mockResolvedValue([] as never);
+  });
+  afterEach(() => localStorage.removeItem('ninedeploy_layout'));
+
+  it('says in a sentence that nothing runs, with no search to use on it', async () => {
+    renderWithProviders(<Monitoring />);
+    expect(await screen.findByText('Nothing is running. Services and databases show up here once they start.')).toBeInTheDocument();
+    expect(screen.queryByText('No workloads found')).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Search workloads…').closest('.hidden')).not.toBeNull();
+  });
+
+  it('opens the alert rule form on request and closes it again', async () => {
+    apiMock.api.alerts.create.mockResolvedValue({ id: 1 } as never);
+    renderWithProviders(<Monitoring />);
+    expect(await screen.findByText(/No alert rules yet\. A rule tells you/)).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('rule name')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'New rule' }));
+    expect(screen.getByRole('option', { name: 'is above' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByPlaceholderText('rule name')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'New rule' }));
+    fireEvent.change(screen.getByPlaceholderText('rule name'), { target: { value: 'busy' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add rule' }));
+    await waitFor(() => expect(apiMock.api.alerts.create).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByPlaceholderText('rule name')).not.toBeInTheDocument());
+  });
+  it('keeps the rule when its deletion is cancelled', async () => {
+    apiMock.api.alerts.list.mockResolvedValue([
+      { id: 7, serviceId: null, name: 'stale', metric: 'cpu', operator: '>', threshold: 50, durationWindows: 1, enabled: true, status: 'ok', lastValue: 10, firedAt: null, createdAt: 'x' },
+    ] as never);
+    renderWithProviders(<Monitoring />);
+    await screen.findByText('stale');
+    fireEvent.click(screen.getByText('Delete'));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Delete stale?')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(apiMock.api.alerts.remove).not.toHaveBeenCalled();
   });
 });

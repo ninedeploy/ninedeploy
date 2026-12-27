@@ -11,6 +11,7 @@ const apiMock = vi.hoisted(() => ({
       createChannel: vi.fn(),
       updateChannel: vi.fn(),
       testChannel: vi.fn(),
+      removeChannel: vi.fn(),
     },
   },
 }));
@@ -37,6 +38,73 @@ describe('NotificationWizard', () => {
     apiMock.api.notifications.createChannel.mockResolvedValue({ id: 1, name: 'ch', type: 'telegram' });
     apiMock.api.notifications.updateChannel.mockResolvedValue({ id: 1, active: true });
     apiMock.api.notifications.testChannel.mockResolvedValue({ ok: true });
+    apiMock.api.notifications.removeChannel.mockResolvedValue(undefined);
+  });
+
+  /** From the first step to the last one, with this target. */
+  async function toTest(user: ReturnType<typeof userEvent.setup>, type: string, field: string, target: string) {
+    await user.click(screen.getByText(type));
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    fireEvent.change(screen.getByLabelText(field), { target: { value: target } });
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+  }
+
+  it.each([
+    ['Telegram', 'Bot token : Chat ID', '789123456:AAExSECRET:-100555', 'chat -100555'],
+    ['Telegram', 'Bot token : Chat ID', '789123456:AAExSECRET', 'kept secret'],
+    ['Slack', 'Slack Webhook URL', 'https://hooks.slack.com/services/T0/B0/SECRET', 'hooks.slack.com'],
+    ['Pushover', 'App token @ User key', 'azSECRET@uQi', 'kept secret'],
+  ])('%s: the summary says where messages go and never shows the secret', async (type, field, target, shown) => {
+    const user = userEvent.setup();
+    renderWizard();
+    await toTest(user, type, field, target);
+    expect(screen.getByText(shown)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('SECRET');
+  });
+
+  it('says why a test failed, and removes the channel made for it when the window is closed', async () => {
+    apiMock.api.notifications.testChannel.mockRejectedValue(new Error('Test failed: invalid_token'));
+    const user = userEvent.setup();
+    const { onClose } = renderWizard();
+    await toTest(user, 'Discord', 'Discord Webhook URL', 'https://discord.com/x');
+    await user.click(screen.getByRole('button', { name: /send test/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Test failed: invalid_token');
+    expect(screen.getByText('The channel is kept only when you press Create channel.')).toBeInTheDocument();
+    apiMock.api.notifications.removeChannel.mockRejectedValue(new Error('away'));
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(apiMock.api.notifications.removeChannel).toHaveBeenCalledWith(1);
+    expect(await screen.findByText(/could not be removed. Delete it from the list/)).toBeInTheDocument();
+  });
+
+  it('removes a channel that is still being made when the window is closed', async () => {
+    const making = deferred<{ id: number }>();
+    apiMock.api.notifications.createChannel.mockReturnValue(making.promise);
+    const user = userEvent.setup();
+    renderWizard();
+    await toTest(user, 'Discord', 'Discord Webhook URL', 'https://discord.com/x');
+    await user.click(screen.getByRole('button', { name: /send test/i }));
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+    making.resolve({ id: 9 });
+    await waitFor(() => expect(apiMock.api.notifications.removeChannel).toHaveBeenCalledWith(9));
+    expect(apiMock.api.notifications.testChannel).not.toHaveBeenCalled();
+  });
+
+  it('keeps the channel once it is created, and says that no event chosen means every event', async () => {
+    const user = userEvent.setup();
+    const { onClose } = renderWizard();
+    await user.click(screen.getByText('Discord'));
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    fireEvent.change(screen.getByLabelText('Discord Webhook URL'), { target: { value: 'https://discord.com/x' } });
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    for (const name of ['Deployments', 'Services', 'Alerts']) await user.click(screen.getByRole('button', { name: new RegExp(`^${name}`) }));
+    expect(screen.getByText('With nothing chosen, this channel gets every event.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    await user.click(screen.getByRole('button', { name: /send test/i }));
+    await user.click(await screen.findByRole('button', { name: /create channel/i }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(apiMock.api.notifications.removeChannel).not.toHaveBeenCalled();
   });
 
   it('renders all channel types on the first step and requires a selection', async () => {
@@ -398,13 +466,9 @@ describe('NotificationWizard', () => {
     // Step 3 summary truncates the long target with an ellipsis.
     await user.click(screen.getByRole('button', { name: /continue/i }));
     await user.click(screen.getByRole('button', { name: /continue/i }));
-    await waitFor(() =>
-      expect(
-        screen.getByText((_, el) => (el?.textContent ?? '').startsWith('x'.repeat(40))),
-      ).toBeInTheDocument(),
-    );
-    const target = screen.getByText((_, el) => (el?.textContent ?? '').startsWith('x'.repeat(40)));
-    expect(target.textContent).toContain('…');
+    // The target holds the bot's token: not even its beginning is shown.
+    expect(await screen.findByText('kept secret')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('xxx');
     // Run the test + create and verify the custom name is sent.
     await user.click(screen.getByRole('button', { name: /send test/i }));
     await waitFor(() =>

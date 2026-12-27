@@ -10,6 +10,7 @@ import { certExpiry, formatInterval, formatResponseMs } from '../../lib/uptime.j
 import { uptimeApi, uptimeKeys } from '../../lib/uptimeApi.js';
 import { useToast } from '../Toast.js';
 import { msg, useT } from '../../lib/i18n.js';
+import { usePanelLayout } from '../../lib/layout.js';
 import { Badge, Button, Card, ConfirmDialog, EmptyState, ErrorCard, Skeleton, cn } from '../ui.js';
 import { MonitorFormModal } from './MonitorFormModal.js';
 import { MonitorSpark, MonitorStatusBadge, UptimeValue } from './MonitorBits.js';
@@ -76,6 +77,7 @@ export function UptimeSection({ isOperator }: { isOperator: boolean }) {
   const monitors = useQuery({ queryKey: uptimeKeys.monitorList(), queryFn: () => uptimeApi.monitors.list(), refetchInterval: 15_000 });
   const services = useQuery({ queryKey: ['services'], queryFn: () => api.services.list(), staleTime: 60_000 });
   const { checkNow, toggle, remove } = useMonitorActions();
+  const { isCompact } = usePanelLayout();
   const [editing, setEditing] = useState<MonitorView | 'new' | null>(null);
   const [deleting, setDeleting] = useState<MonitorView | null>(null);
 
@@ -87,8 +89,8 @@ export function UptimeSection({ isOperator }: { isOperator: boolean }) {
   return (
     <section aria-label={t('Uptime')}>
       <div className="mb-3 mt-8 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-500">
-          <HeartPulse size={14} /> {t('Uptime')}
+        <h2 className={isCompact ? 'font-display text-xl font-semibold text-ink' : 'flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-500'}>
+          {!isCompact && <HeartPulse size={14} />} {isCompact ? t('Watched addresses') : t('Uptime')}
         </h2>
         <div className="flex flex-wrap items-center gap-2">
           {list.length > 0 && (
@@ -100,7 +102,7 @@ export function UptimeSection({ isOperator }: { isOperator: boolean }) {
               </span>
             </div>
           )}
-          {isOperator && list.length > 0 && (
+          {isOperator && (list.length > 0 || isCompact) && (
             <Button size="sm" variant="secondary" onClick={() => setEditing('new')}>
               <Plus size={13} /> {t('New monitor')}
             </Button>
@@ -113,6 +115,8 @@ export function UptimeSection({ isOperator }: { isOperator: boolean }) {
           <Skeleton className="h-16 w-full" />
         ) : monitors.isError ? (
           <ErrorCard title={t("Couldn't load monitors")} error={monitors.error} onRetry={() => monitors.refetch()} />
+        ) : list.length === 0 && isCompact ? (
+          <p className="text-sm text-dim">{t(UPTIME_EMPTY_HINT)}</p>
         ) : list.length === 0 ? (
           <EmptyState
             icon={<HeartPulse size={22} />}
@@ -269,6 +273,7 @@ export function statusPageUrl(page: Pick<StatusPageView, 'path'>): string {
 /** Operators: the public status pages. */
 function StatusPagesCard({ monitors }: { monitors: readonly MonitorView[] }) {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
   const pages = useQuery({ queryKey: uptimeKeys.statusPages, queryFn: () => uptimeApi.statusPages.list() });
@@ -291,8 +296,8 @@ function StatusPagesCard({ monitors }: { monitors: readonly MonitorView[] }) {
   return (
     <>
       <div className="mb-3 mt-6 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
-          <Globe size={13} /> {t('Status pages')}
+        <h3 className={isCompact ? 'font-display text-lg font-semibold text-ink' : 'flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500'}>
+          {!isCompact && <Globe size={13} />} {t('Status pages')}
         </h3>
         <Button size="sm" variant="secondary" onClick={() => setEditing('new')}>
           <Plus size={13} /> {t('New status page')}
@@ -304,7 +309,7 @@ function StatusPagesCard({ monitors }: { monitors: readonly MonitorView[] }) {
         ) : pages.isError ? (
           <ErrorCard title={t("Couldn't load status pages")} error={pages.error} onRetry={() => pages.refetch()} />
         ) : list.length === 0 ? (
-          <p className="py-2 text-center text-sm text-slate-500">{t('No status pages yet. A status page shows chosen monitors publicly, by name only.')}</p>
+          <p className={isCompact ? 'text-sm text-dim' : 'py-2 text-center text-sm text-slate-500'}>{t('No status pages yet. A status page shows chosen monitors publicly, by name only.')}</p>
         ) : (
           <ul className="divide-y divide-white/5" aria-label={t('Status pages')}>
             {list.map((p) => (

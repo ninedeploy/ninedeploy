@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useRef, useState } from 'react';
 import {
   ArrowLeft, ArrowRight, Bell, Check, Mail, MessageCircle,
   Plug, Send, Siren, Smartphone, Webhook, X, Zap,
@@ -7,30 +7,30 @@ import {
 import { api } from '../lib/api.js';
 import { useToast } from './Toast.js';
 import { isCancelled, useProof } from '../routes/settings/useProof.js';
-import { Button, Input, Modal, Textarea, cn } from './ui.js';
+import { Button, Field, Input, Modal, Select, Textarea, cn } from './ui.js';
 import { type Translate, fill, msg, translate, useT } from '../lib/i18n.js';
 
 const STEPS = [msg('Channel'), msg('Connect'), msg('Events'), msg('Test')];
 const TYPES = [
-  { id: 'telegram', label: 'Telegram', emoji: '✈️', color: 'from-sky-500 to-blue-600', icon: MessageCircle },
-  { id: 'discord', label: 'Discord', emoji: '🎮', color: 'from-indigo-500 to-purple-600', icon: Plug },
-  { id: 'webhook', label: 'Webhook', emoji: '🔗', color: 'from-amber-500 to-orange-600', icon: Webhook },
-  { id: 'slack', label: 'Slack', emoji: '💬', color: 'from-emerald-500 to-teal-600', icon: MessageCircle },
-  { id: 'ntfy', label: 'ntfy', emoji: '📡', color: 'from-rose-500 to-pink-600', icon: Zap },
-  { id: 'gotify', label: 'Gotify', emoji: '🔔', color: 'from-fuchsia-500 to-purple-600', icon: Bell },
-  { id: 'pushover', label: 'Pushover', emoji: '📲', color: 'from-blue-500 to-indigo-600', icon: Send },
-  { id: 'lark', label: 'Lark / Feishu', emoji: '🐦', color: 'from-sky-400 to-cyan-600', icon: MessageCircle },
-  { id: 'teams', label: 'Microsoft Teams', emoji: '👥', color: 'from-violet-500 to-indigo-600', icon: MessageCircle },
-  { id: 'email', label: msg('Email (SMTP)'), emoji: '✉️', color: 'from-cyan-500 to-sky-600', icon: Mail },
-  { id: 'resend', label: msg('Email (Resend)'), emoji: '📨', color: 'from-slate-500 to-zinc-700', icon: Mail },
+  { id: 'telegram', label: 'Telegram', icon: MessageCircle },
+  { id: 'discord', label: 'Discord', icon: Plug },
+  { id: 'webhook', label: 'Webhook', icon: Webhook },
+  { id: 'slack', label: 'Slack', icon: MessageCircle },
+  { id: 'ntfy', label: 'ntfy', icon: Zap },
+  { id: 'gotify', label: 'Gotify', icon: Bell },
+  { id: 'pushover', label: 'Pushover', icon: Send },
+  { id: 'lark', label: 'Lark / Feishu', icon: MessageCircle },
+  { id: 'teams', label: 'Microsoft Teams', icon: MessageCircle },
+  { id: 'email', label: msg('Email (SMTP)'), icon: Mail },
+  { id: 'resend', label: msg('Email (Resend)'), icon: Mail },
   // G1.5: FCM (G-22) was CLI-only; the target is a device token, the config the service account JSON.
-  { id: 'fcm', label: msg('Firebase push (FCM)'), emoji: '📱', color: 'from-orange-500 to-amber-600', icon: Smartphone },
+  { id: 'fcm', label: msg('Firebase push (FCM)'), icon: Smartphone },
   // G3.7
-  { id: 'mattermost', label: 'Mattermost', emoji: '💬', color: 'from-blue-600 to-sky-700', icon: MessageCircle },
-  { id: 'googlechat', label: 'Google Chat', emoji: '💬', color: 'from-green-500 to-emerald-600', icon: MessageCircle },
-  { id: 'matrix', label: 'Matrix', emoji: '🟩', color: 'from-zinc-600 to-slate-800', icon: MessageCircle },
-  { id: 'pagerduty', label: 'PagerDuty', emoji: '🚨', color: 'from-green-600 to-lime-700', icon: Siren },
-  { id: 'opsgenie', label: 'Opsgenie', emoji: '🚨', color: 'from-blue-500 to-cyan-600', icon: Siren },
+  { id: 'mattermost', label: 'Mattermost', icon: MessageCircle },
+  { id: 'googlechat', label: 'Google Chat', icon: MessageCircle },
+  { id: 'matrix', label: 'Matrix', icon: MessageCircle },
+  { id: 'pagerduty', label: 'PagerDuty', icon: Siren },
+  { id: 'opsgenie', label: 'Opsgenie', icon: Siren },
 ] as const;
 
 /** The fields the server requires in an FCM service account (lib/fcm.ts `parseServiceAccount`). */
@@ -54,15 +54,15 @@ export function fcmServiceAccountError(
 }
 
 const EVENT_GROUPS = [
-  { id: 'deploy', label: msg('Deployments'), emoji: '🚀', desc: 'Deploy, rollback, build logs' },
-  { id: 'service', label: msg('Services'), emoji: '🖥️', desc: 'Create, delete, stop, start' },
-  { id: 'alert', label: msg('Alerts'), emoji: '🔔', desc: 'Metric threshold fired / recovered' },
-  { id: 'database', label: msg('Databases'), emoji: '🗄️', desc: 'Create, delete, backup' },
-  { id: 'domain', label: msg('Domains'), emoji: '🌐', desc: 'Add, SSL toggle' },
-  { id: 'backup', label: msg('Backups'), emoji: '💾', desc: 'Create, restore' },
+  { id: 'deploy', label: msg('Deployments'), desc: msg('Deploy, rollback, build logs') },
+  { id: 'service', label: msg('Services'), desc: msg('Create, delete, stop, start') },
+  { id: 'alert', label: msg('Alerts'), desc: msg('Metric threshold fired / recovered') },
+  { id: 'database', label: msg('Databases'), desc: msg('Create, delete, backup') },
+  { id: 'domain', label: msg('Domains'), desc: msg('Add, SSL toggle') },
+  { id: 'backup', label: msg('Backups'), desc: msg('Create, restore') },
   // N15: a log destination that keeps failing or recovers, a capture that pauses or resumes.
-  { id: 'logdrain', label: msg('Log delivery'), emoji: '📋', desc: 'Destination failing, capture paused' },
-  { id: 'user', label: msg('Users'), emoji: '👤', desc: 'Register, role change' },
+  { id: 'logdrain', label: msg('Log delivery'), desc: msg('Destination failing, capture paused') },
+  { id: 'user', label: msg('Users'), desc: msg('Register, role change') },
 ];
 
 const WIZARD_FORM_ID = 'notification-wizard-form';
@@ -81,6 +81,7 @@ export function NotificationWizard({ onClose }: { onClose: () => void }) {
   const [selectedEvents, setSelectedEvents] = useState<Set<string>>(new Set(['deploy', 'service', 'alert']));
   const [testing, setTesting] = useState(false);
   const [tested, setTested] = useState<'ok' | 'fail' | null>(null);
+  const [failure, setFailure] = useState('');
   // The test step needs a persisted channel to deliver through; remember its id
   // so finishing never creates a SECOND channel.
   const [createdId, setCreatedId] = useState<number | null>(null);
@@ -117,6 +118,17 @@ export function NotificationWizard({ onClose }: { onClose: () => void }) {
     onError: () => toast(t('Could not save the channel'), 'error'),
   });
 
+  // The test makes the channel for real. Left without "Create channel", it would go on sending.
+  const closed = useRef(false);
+  const removeUnfinished = (id: number) => api.notifications.removeChannel(id)
+    .catch(() => toast(t('The channel made for the test could not be removed. Delete it from the list.'), 'error'))
+    .finally(() => qc.invalidateQueries({ queryKey: ['notif-channels'] }));
+  const cancel = () => {
+    closed.current = true;
+    if (createdId != null) void removeUnfinished(createdId);
+    onClose();
+  };
+
   const canNext = step === 0 ? !!type : step === 1 ? !!target.trim() && (type !== 'fcm' || fcmServiceAccountError(fcmServiceAccount) === null) : true;
   const next = () => setStep((s) => Math.min(s + 1, STEPS.length - 1));
   const back = () => setStep((s) => Math.max(s - 1, 0));
@@ -140,12 +152,17 @@ export function NotificationWizard({ onClose }: { onClose: () => void }) {
         ? { id: createdId }
         : await proof.ask((p) => api.notifications.createChannel({ ...payload(), ...p }));
       if (createdId != null) await proof.ask((p) => api.notifications.updateChannel(createdId, { ...patchable, ...p }));
+      if (closed.current) {
+        void removeUnfinished(ch.id);
+        return;
+      }
       setCreatedId(ch.id);
       await api.notifications.testChannel(ch.id);
       setTested('ok');
       qc.invalidateQueries({ queryKey: ['notif-channels'] });
     } catch (err) {
       setTested(isCancelled(err) ? null : 'fail');
+      setFailure(err instanceof Error ? err.message : '');
     } finally {
       setTesting(false);
     }
@@ -167,7 +184,7 @@ export function NotificationWizard({ onClose }: { onClose: () => void }) {
     <Modal
       open={!proof.open}
       title={<span className="flex items-center gap-2"><Bell size={18} className="text-indigo-400" /> {t('New Notification')}</span>}
-      onClose={onClose}
+      onClose={cancel}
       wide
       footer={
         <>
@@ -213,9 +230,9 @@ export function NotificationWizard({ onClose }: { onClose: () => void }) {
                 const Icon = ty.icon;
                 const active = type === ty.id;
                 return (
-                  <button key={ty.id} type="button" onClick={() => { setType(ty.id); setName(''); setTarget(''); setFcmServiceAccount(''); }}
+                  <button key={ty.id} type="button" aria-pressed={active} onClick={() => { setType(ty.id); setName(''); setTarget(''); setFcmServiceAccount(''); }}
                     className={cn('group flex items-center gap-3 rounded-xl border p-3.5 text-left transition', active ? 'border-indigo-500/60 bg-indigo-500/[0.06]' : 'border-white/10 hover:border-white/20 hover:bg-white/[0.02]')}>
-                    <div className={cn('grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br text-white shadow-lg', ty.color)}>
+                    <div className={cn('grid h-10 w-10 shrink-0 place-items-center rounded-xl transition', active ? 'bg-indigo-500/15 text-indigo-300' : 'bg-white/[0.05] text-slate-400')}>
                       <Icon size={18} />
                     </div>
                     <div className="min-w-0 flex-1">
@@ -254,119 +271,112 @@ export function NotificationWizard({ onClose }: { onClose: () => void }) {
             {type === 'telegram' && (
               <>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="rounded-xl bg-sky-500/[0.06] p-3 ring-1 ring-inset ring-sky-500/20">
-                    <p className="mb-1.5 text-xs font-medium text-sky-200">{t('1. Create bot')}</p>
-                    <p className="text-[11px] text-slate-400">{fill(t('Open {bot}, send {command}'), { bot: <a href="https://t.me/BotFather" target="_blank" rel="noreferrer" className="text-sky-400 hover:underline">@BotFather</a>, command: <code className="rounded bg-black/30 px-1 text-sky-300">/newbot</code> })}</p>
+                  <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/10">
+                    <p className="mb-1 text-sm font-medium text-slate-200">{t('1. Create bot')}</p>
+                    <p className="text-xs leading-relaxed text-slate-400">{fill(t('Open {bot}, send {command}'), { bot: <a href="https://t.me/BotFather" target="_blank" rel="noreferrer" className="text-sky-400 hover:underline">@BotFather</a>, command: <code className="rounded bg-black/30 px-1 text-sky-300">/newbot</code> })}</p>
                   </div>
-                  <div className="rounded-xl bg-sky-500/[0.06] p-3 ring-1 ring-inset ring-sky-500/20">
-                    <p className="mb-1.5 text-xs font-medium text-sky-200">{t('2. Get Chat ID')}</p>
-                    <p className="text-[11px] text-slate-400">{fill(t('Send message to bot, then visit {link}'), { link: <a href="https://api.telegram.org/bot<TOKEN>/getUpdates" target="_blank" rel="noreferrer" className="text-sky-400 hover:underline">getUpdates</a> })}</p>
+                  <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/10">
+                    <p className="mb-1 text-sm font-medium text-slate-200">{t('2. Get Chat ID')}</p>
+                    <p className="text-xs leading-relaxed text-slate-400">{fill(t('Send message to bot, then visit {link}'), { link: <a href="https://api.telegram.org/bot<TOKEN>/getUpdates" target="_blank" rel="noreferrer" className="text-sky-400 hover:underline">getUpdates</a> })}</p>
                   </div>
                 </div>
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Bot token : Chat ID')}</span>
+                <Field label={t('Bot token : Chat ID')}>
                   <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="789123456:AAEx…:987654321" className="font-mono text-xs" autoFocus />
-                </div>
+                </Field>
               </>
             )}
             {type === 'discord' && (
               <>
-                <div className="rounded-xl bg-indigo-500/[0.06] p-3 ring-1 ring-inset ring-indigo-500/20">
-                  <p className="mb-1.5 text-xs font-medium text-indigo-200">{t('Create Discord Webhook')}</p>
-                  <p className="text-[11px] text-slate-400">{t('Channel settings → Integrations → Create Webhook → Copy URL')}</p>
+                <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/10">
+                  <p className="mb-1 text-sm font-medium text-slate-200">{t('Create Discord Webhook')}</p>
+                  <p className="text-xs leading-relaxed text-slate-400">{t('Channel settings → Integrations → Create Webhook → Copy URL')}</p>
                 </div>
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Discord Webhook URL')}</span>
+                <Field label={t('Discord Webhook URL')}>
                   <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="https://discord.com/api/webhooks/…" className="font-mono text-xs" autoFocus />
-                </div>
+                </Field>
               </>
             )}
             {type === 'slack' && (
               <>
-                <div className="rounded-xl bg-emerald-500/[0.06] p-3 ring-1 ring-inset ring-emerald-500/20">
-                  <p className="mb-1.5 text-xs font-medium text-emerald-200">{t('Create Slack Webhook')}</p>
-                  <p className="text-[11px] text-slate-400">{t('api.slack.com/messaging/webhooks → Create your webhook → Copy URL')}</p>
+                <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/10">
+                  <p className="mb-1 text-sm font-medium text-slate-200">{t('Create Slack Webhook')}</p>
+                  <p className="text-xs leading-relaxed text-slate-400">{t('api.slack.com/messaging/webhooks → Create your webhook → Copy URL')}</p>
                 </div>
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Slack Webhook URL')}</span>
+                <Field label={t('Slack Webhook URL')}>
                   <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="https://hooks.slack.com/services/…" className="font-mono text-xs" autoFocus />
-                </div>
+                </Field>
               </>
             )}
             {type === 'ntfy' && (
               <>
-                <div className="rounded-xl bg-rose-500/[0.06] p-3 ring-1 ring-inset ring-rose-500/20">
-                  <p className="mb-1.5 text-xs font-medium text-rose-200">{t('ntfy topic')}</p>
-                  <p className="text-[11px] text-slate-400">{t('Subscribe to a topic in the ntfy app, then use its URL here.')}</p>
+                <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/10">
+                  <p className="mb-1 text-sm font-medium text-slate-200">{t('ntfy topic')}</p>
+                  <p className="text-xs leading-relaxed text-slate-400">{t('Subscribe to a topic in the ntfy app, then use its URL here.')}</p>
                 </div>
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Topic URL')}</span>
+                <Field label={t('Topic URL')}>
                   <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="https://ntfy.sh/my-ninedeploy-alerts" className="font-mono text-xs" autoFocus />
-                </div>
+                </Field>
               </>
             )}
             {type === 'gotify' && (
               <>
-                <div className="rounded-xl bg-fuchsia-500/[0.06] p-3 ring-1 ring-inset ring-fuchsia-500/20">
-                  <p className="mb-1.5 text-xs font-medium text-fuchsia-200">{t('Gotify app token')}</p>
-                  <p className="text-[11px] text-slate-400">{t('In Gotify, create an app (Apps → Create), then paste the message endpoint with its token below.')}</p>
+                <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/10">
+                  <p className="mb-1 text-sm font-medium text-slate-200">{t('Gotify app token')}</p>
+                  <p className="text-xs leading-relaxed text-slate-400">{t('In Gotify, create an app (Apps → Create), then paste the message endpoint with its token below.')}</p>
                 </div>
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Message endpoint URL')}</span>
+                <Field label={t('Message endpoint URL')}>
                   <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="https://push.example.com/message?token=Axxxxxxxxxx" className="font-mono text-xs" autoFocus />
-                </div>
+                </Field>
               </>
             )}
             {type === 'pushover' && (
               <>
-                <div className="rounded-xl bg-blue-500/[0.06] p-3 ring-1 ring-inset ring-blue-500/20">
-                  <p className="mb-1.5 text-xs font-medium text-blue-200">{t('Pushover credentials')}</p>
-                  <p className="text-[11px] text-slate-400">{fill(t('Create an {link} for its API token; your user key is on the dashboard.'), { link: <a href="https://pushover.net/apps/build" target="_blank" rel="noreferrer" className="text-blue-400 hover:underline">{t('application')}</a> })}</p>
+                <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/10">
+                  <p className="mb-1 text-sm font-medium text-slate-200">{t('Pushover credentials')}</p>
+                  <p className="text-xs leading-relaxed text-slate-400">{fill(t('Create an {link} for its API token; your user key is on the dashboard.'), { link: <a href="https://pushover.net/apps/build" target="_blank" rel="noreferrer" className="text-blue-400 hover:underline">{t('application')}</a> })}</p>
                 </div>
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('App token @ User key')}</span>
+                <Field label={t('App token @ User key')}>
                   <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="azGDoR8w……@uQiRzpo4DXghDmr9QzzfQu27cmVRsG" className="font-mono text-xs" autoFocus />
-                </div>
+                </Field>
               </>
             )}
             {type === 'lark' && (
               <>
-                <div className="rounded-xl bg-sky-500/[0.06] p-3 ring-1 ring-inset ring-sky-500/20">
-                  <p className="mb-1.5 text-xs font-medium text-sky-200">{t('Lark / Feishu custom bot')}</p>
-                  <p className="text-[11px] text-slate-400">{t('In a group chat: Settings → Bots → Add Custom Bot, then paste its webhook URL.')}</p>
+                <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/10">
+                  <p className="mb-1 text-sm font-medium text-slate-200">{t('Lark / Feishu custom bot')}</p>
+                  <p className="text-xs leading-relaxed text-slate-400">{t('In a group chat: Settings → Bots → Add Custom Bot, then paste its webhook URL.')}</p>
                 </div>
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Webhook URL')}</span>
+                <Field label={t('Webhook URL')}>
                   <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="https://open.larksuite.com/open-apis/bot/v2/hook/…" className="font-mono text-xs" autoFocus />
-                </div>
+                </Field>
               </>
             )}
             {type === 'teams' && (
               <>
-                <div className="rounded-xl bg-violet-500/[0.06] p-3 ring-1 ring-inset ring-violet-500/20">
-                  <p className="mb-1.5 text-xs font-medium text-violet-200">{t('Microsoft Teams webhook')}</p>
-                  <p className="text-[11px] text-slate-400">{t('In the channel: Workflows → "Post to a channel when a webhook request is received" (or a legacy Incoming Webhook), then paste its URL.')}</p>
+                <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/10">
+                  <p className="mb-1 text-sm font-medium text-slate-200">{t('Microsoft Teams webhook')}</p>
+                  <p className="text-xs leading-relaxed text-slate-400">{t('In the channel: Workflows → "Post to a channel when a webhook request is received" (or a legacy Incoming Webhook), then paste its URL.')}</p>
                 </div>
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Webhook URL')}</span>
+                <Field label={t('Webhook URL')}>
                   <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="https://prod-00.westeurope.logic.azure.com:443/workflows/…" className="font-mono text-xs" autoFocus />
-                </div>
+                </Field>
               </>
             )}
             {type === 'fcm' && (
               <>
-                <div className="rounded-xl bg-orange-500/[0.06] p-3 ring-1 ring-inset ring-orange-500/20">
-                  <p className="mb-1.5 text-xs font-medium text-orange-200">Firebase Cloud Messaging</p>
-                  <p className="text-[11px] text-slate-400">
+                <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/10">
+                  <p className="mb-1 text-sm font-medium text-slate-200">Firebase Cloud Messaging</p>
+                  <p className="text-xs leading-relaxed text-slate-400">
                     {t('In the Firebase console: Project settings → Service accounts → Generate new private key. The JSON is stored encrypted; treat it as a secret.')}
                   </p>
                 </div>
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Device registration token')}</span>
+                <Field label={t('Device registration token')}>
                   <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="fMEP0vJqS0-…" className="font-mono text-xs" autoFocus />
-                </div>
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Service account JSON')}</span>
+                </Field>
+                <Field
+                  label={t('Service account JSON')}
+                  error={fcmServiceAccount.trim() ? fcmServiceAccountError(fcmServiceAccount, t) : null}
+                >
                   <Textarea
                     value={fcmServiceAccount}
                     onChange={(e) => setFcmServiceAccount(e.target.value)}
@@ -375,34 +385,29 @@ export function NotificationWizard({ onClose }: { onClose: () => void }) {
                     rows={5}
                     className="font-mono text-[11px]"
                   />
-                  {fcmServiceAccount.trim() && fcmServiceAccountError(fcmServiceAccount) && (
-                    <p className="mt-1 text-[11px] text-rose-400">{fcmServiceAccountError(fcmServiceAccount, t)}</p>
-                  )}
-                </div>
+                </Field>
               </>
             )}
             {type === 'mattermost' && (
               <>
-                <div className="rounded-xl bg-blue-500/[0.06] p-3 ring-1 ring-inset ring-blue-500/20">
-                  <p className="mb-1.5 text-xs font-medium text-blue-200">{t('Mattermost incoming webhook')}</p>
-                  <p className="text-[11px] text-slate-400">{t('Integrations → Incoming Webhooks → Add Incoming Webhook, pick the channel, then paste its URL.')}</p>
+                <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/10">
+                  <p className="mb-1 text-sm font-medium text-slate-200">{t('Mattermost incoming webhook')}</p>
+                  <p className="text-xs leading-relaxed text-slate-400">{t('Integrations → Incoming Webhooks → Add Incoming Webhook, pick the channel, then paste its URL.')}</p>
                 </div>
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Webhook URL')}</span>
+                <Field label={t('Webhook URL')}>
                   <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="https://mattermost.example.com/hooks/…" className="font-mono text-xs" autoFocus />
-                </div>
+                </Field>
               </>
             )}
             {type === 'googlechat' && (
               <>
-                <div className="rounded-xl bg-green-500/[0.06] p-3 ring-1 ring-inset ring-green-500/20">
-                  <p className="mb-1.5 text-xs font-medium text-green-200">{t('Google Chat webhook')}</p>
-                  <p className="text-[11px] text-slate-400">{t('In the space: Apps & integrations → Webhooks → Add webhook, then paste its URL.')}</p>
+                <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/10">
+                  <p className="mb-1 text-sm font-medium text-slate-200">{t('Google Chat webhook')}</p>
+                  <p className="text-xs leading-relaxed text-slate-400">{t('In the space: Apps & integrations → Webhooks → Add webhook, then paste its URL.')}</p>
                 </div>
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Webhook URL')}</span>
+                <Field label={t('Webhook URL')}>
                   <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="https://chat.googleapis.com/v1/spaces/…" className="font-mono text-xs" autoFocus />
-                </div>
+                </Field>
               </>
             )}
             {type === 'matrix' && <MatrixFields value={target} onChange={setTarget} />}
@@ -411,20 +416,18 @@ export function NotificationWizard({ onClose }: { onClose: () => void }) {
             {type === 'resend' && <ResendFields value={target} onChange={setTarget} />}
             {type === 'webhook' && (
               <>
-                <div className="rounded-xl bg-amber-500/[0.06] p-3 ring-1 ring-inset ring-amber-500/20">
-                  <p className="mb-1.5 text-xs font-medium text-amber-200">{t('Generic Webhook')}</p>
-                  <p className="text-[11px] text-slate-400">{t('NineDeploy will POST JSON for every matching event.')}</p>
+                <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/10">
+                  <p className="mb-1 text-sm font-medium text-slate-200">{t('Generic Webhook')}</p>
+                  <p className="text-xs leading-relaxed text-slate-400">{t('NineDeploy will POST JSON for every matching event.')}</p>
                 </div>
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Webhook URL')}</span>
+                <Field label={t('Webhook URL')}>
                   <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="https://your-app.com/webhook" className="font-mono text-xs" autoFocus />
-                </div>
+                </Field>
               </>
             )}
-            <div>
-              <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Name (optional)')}</span>
+            <Field label={t('Name (optional)')}>
               <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('{channel} alerts', { channel: t(selectedType!.label) })} />
-            </div>
+            </Field>
           </div>
         )}
 
@@ -432,19 +435,22 @@ export function NotificationWizard({ onClose }: { onClose: () => void }) {
         {step === 2 && (
           <div>
             <p className="mb-3 text-sm text-slate-400">{t('Which events should trigger a notification?')}</p>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid gap-2 sm:grid-cols-2">
               {EVENT_GROUPS.map((g) => {
                 const active = selectedEvents.has(g.id);
                 return (
-                  <button key={g.id} type="button" onClick={() => toggleEvent(g.id)}
+                  <button key={g.id} type="button" aria-pressed={active} onClick={() => toggleEvent(g.id)}
                     className={cn('flex items-center gap-2 rounded-lg border p-2.5 text-left transition', active ? 'border-indigo-500/60 bg-indigo-500/[0.06]' : 'border-white/10 hover:border-white/20')}>
-                    <span className="text-base">{g.emoji}</span>
-                    <span className={cn('flex-1 text-xs font-medium', active ? 'text-slate-100' : 'text-slate-400')}>{t(g.label)}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className={cn('block text-sm font-medium', active ? 'text-slate-100' : 'text-slate-400')}>{t(g.label)}</span>
+                      <span className="block text-xs text-slate-500">{t(g.desc)}</span>
+                    </span>
                     {active && <Check size={12} className="text-indigo-400 shrink-0" />}
                   </button>
                 );
               })}
             </div>
+            {selectedEvents.size === 0 && <p role="status" className="mt-3 text-xs text-amber-300">{t('With nothing chosen, this channel gets every event.')}</p>}
           </div>
         )}
 
@@ -462,13 +468,15 @@ export function NotificationWizard({ onClose }: { onClose: () => void }) {
                 ? type === 'email' || type === 'resend'
                   ? t('Check your inbox for a test message.')
                   : t('Check your {channel} for a test message.', { channel: t(selectedType!.label) })
-                : t("We'll send a test notification to verify your setup.")}
+                : tested === null && t("We'll send a test notification to verify your setup.")}
             </p>
+            {tested === 'fail' && failure && <p role="alert" className="mt-2 max-w-full break-words text-xs text-rose-300">{failure}</p>}
+            {tested !== null && <p className="mt-2 text-xs text-slate-500">{t('The channel is kept only when you press Create channel.')}</p>}
 
             {/* Summary */}
             <div className="mt-5 w-full space-y-1.5 rounded-xl bg-white/[0.02] p-3 text-left">
               <SummaryRow label={t('Channel')} value={t(selectedType!.label)} />
-              <SummaryRow label={t('Events')} value={selectedEvents.size > 0 ? Array.from(selectedEvents).join(', ') : t('all')} />
+              <SummaryRow label={t('Events')} value={selectedEvents.size > 0 ? EVENT_GROUPS.filter((g) => selectedEvents.has(g.id)).map((g) => t(g.label)).join(', ') : t('all')} />
               <SummaryRow label={t('Target')} value={summaryTarget(type, target, t)} />
             </div>
           </div>
@@ -492,43 +500,37 @@ function EmailFields({ value, onChange }: { value: string; onChange: (v: string)
   const set = (key: string, v: string) => onChange(JSON.stringify({ ...cfg, [key]: v }));
   return (
     <div className="space-y-3">
-      <div className="rounded-xl bg-cyan-500/[0.06] p-3 ring-1 ring-inset ring-cyan-500/20">
-        <p className="mb-1 text-xs font-medium text-cyan-200">{t('SMTP settings')}</p>
-        <p className="text-[11px] text-slate-400">{t('Credentials are encrypted at rest.')}</p>
+      <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/10">
+        <p className="mb-1 text-sm font-medium text-slate-200">{t('SMTP settings')}</p>
+        <p className="text-xs leading-relaxed text-slate-400">{t('Credentials are encrypted at rest.')}</p>
       </div>
       <div className="grid grid-cols-2 gap-2">
-        <div>
-          <span className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-slate-400">{t('SMTP host')}</span>
+        <Field label={t('SMTP host')}>
           <Input value={cfg['host'] ?? ''} onChange={(e) => set('host', e.target.value)} placeholder="smtp.example.com" className="h-8 font-mono text-xs" autoFocus />
-        </div>
-        <div>
-          <span className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-slate-400">{t('Port')}</span>
+        </Field>
+        <Field label={t('Port')}>
           <Input value={cfg['port'] ?? ''} onChange={(e) => set('port', e.target.value)} placeholder="587" className="h-8 font-mono text-xs" />
-        </div>
-        <div>
-          <span className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-slate-400">{t('From')}</span>
+        </Field>
+        <Field label={t('From')}>
           <Input value={cfg['from'] ?? ''} onChange={(e) => set('from', e.target.value)} placeholder="ninedeploy@example.com" className="h-8 font-mono text-xs" />
-        </div>
-        <div>
-          <span className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-slate-400">{t('To')}</span>
+        </Field>
+        <Field label={t('To')}>
           <Input value={cfg['to'] ?? ''} onChange={(e) => set('to', e.target.value)} placeholder="you@example.com" className="h-8 font-mono text-xs" />
-        </div>
-        <div>
-          <span className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-slate-400">{t('User')}</span>
+        </Field>
+        <Field label={t('User')}>
           <Input value={cfg['user'] ?? ''} onChange={(e) => set('user', e.target.value)} className="h-8 font-mono text-xs" />
-        </div>
-        <div>
-          <span className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-slate-400">{t('Password')}</span>
+        </Field>
+        <Field label={t('Password')}>
           <Input type="password" value={cfg['pass'] ?? ''} onChange={(e) => set('pass', e.target.value)} className="h-8 font-mono text-xs" />
-        </div>
+        </Field>
       </div>
     </div>
   );
 }
 
 /**
- * The Target row of the test summary. Resend, Matrix and incident targets hold
- * a secret, so show only the part that says where messages go.
+ * The Target row of the test summary. Every target holds a secret (a token, or
+ * a webhook address that is one), so show only the part that says where messages go.
  */
 function summaryTarget(type: string | null, target: string, t: Translate): string {
   const field = (key: string): string => {
@@ -539,10 +541,17 @@ function summaryTarget(type: string | null, target: string, t: Translate): strin
       return '';
     }
   };
-  if (type === 'resend') return field('to');
+  if (type === 'resend' || type === 'email') return field('to');
   if (type === 'matrix') return field('roomId');
   if (type === 'pagerduty' || type === 'opsgenie') return t('{region} region', { region: (field('region') || 'us').toUpperCase() });
-  return target.slice(0, 40) + (target.length > 40 ? '…' : '');
+  // 123456:SECRET:CHAT. Without the chat, the last part would be the secret.
+  const parts = target.split(':');
+  if (type === 'telegram') return parts.length > 2 ? t('chat {id}', { id: parts.at(-1)! }) : t('kept secret');
+  try {
+    return new URL(target).host;
+  } catch {
+    return t('kept secret');
+  }
 }
 
 /** Resend channel target editor — composes the JSON {apiKey, from, to} the server decrypts. */
@@ -557,24 +566,21 @@ function ResendFields({ value, onChange }: { value: string; onChange: (v: string
   const set = (key: string, v: string) => onChange(JSON.stringify({ ...cfg, [key]: v }));
   return (
     <div className="space-y-3">
-      <div className="rounded-xl bg-slate-500/[0.06] p-3 ring-1 ring-inset ring-slate-500/20">
-        <p className="mb-1 text-xs font-medium text-slate-200">Resend</p>
-        <p className="text-[11px] text-slate-400">{t('Create an API key at resend.com/api-keys; the From address must be on a domain you verified there. The key is encrypted at rest.')}</p>
+      <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/10">
+        <p className="mb-1 text-sm font-medium text-slate-200">Resend</p>
+        <p className="text-xs leading-relaxed text-slate-400">{t('Create an API key at resend.com/api-keys; the From address must be on a domain you verified there. The key is encrypted at rest.')}</p>
       </div>
       <div className="space-y-2">
-        <div>
-          <span className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-slate-400">{t('API key')}</span>
+        <Field label={t('API key')}>
           <Input type="password" value={cfg['apiKey'] ?? ''} onChange={(e) => set('apiKey', e.target.value)} placeholder="re_…" className="h-8 font-mono text-xs" autoFocus />
-        </div>
+        </Field>
         <div className="grid grid-cols-2 gap-2">
-          <div>
-            <span className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-slate-400">{t('From')}</span>
+          <Field label={t('From')}>
             <Input value={cfg['from'] ?? ''} onChange={(e) => set('from', e.target.value)} placeholder="ninedeploy@example.com" className="h-8 font-mono text-xs" />
-          </div>
-          <div>
-            <span className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-slate-400">{t('To (comma-separated)')}</span>
+          </Field>
+          <Field label={t('To (comma-separated)')}>
             <Input value={cfg['to'] ?? ''} onChange={(e) => set('to', e.target.value)} placeholder="you@example.com" className="h-8 font-mono text-xs" />
-          </div>
+          </Field>
         </div>
       </div>
     </div>
@@ -593,23 +599,20 @@ function MatrixFields({ value, onChange }: { value: string; onChange: (v: string
   const set = (key: string, v: string) => onChange(JSON.stringify({ ...cfg, [key]: v }));
   return (
     <div className="space-y-3">
-      <div className="rounded-xl bg-zinc-500/[0.06] p-3 ring-1 ring-inset ring-zinc-500/20">
-        <p className="mb-1 text-xs font-medium text-zinc-200">{t('Matrix room')}</p>
-        <p className="text-[11px] text-slate-400">{t('Invite a bot account to the room and use its access token. The token is encrypted at rest.')}</p>
+      <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/10">
+        <p className="mb-1 text-sm font-medium text-slate-200">{t('Matrix room')}</p>
+        <p className="text-xs leading-relaxed text-slate-400">{t('Invite a bot account to the room and use its access token. The token is encrypted at rest.')}</p>
       </div>
       <div className="space-y-2">
-        <div>
-          <span className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-slate-400">{t('Homeserver')}</span>
+        <Field label={t('Homeserver')}>
           <Input value={cfg['homeserver'] ?? ''} onChange={(e) => set('homeserver', e.target.value)} placeholder="https://matrix.example.org" className="h-8 font-mono text-xs" autoFocus />
-        </div>
-        <div>
-          <span className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-slate-400">{t('Room ID or alias')}</span>
+        </Field>
+        <Field label={t('Room ID or alias')}>
           <Input value={cfg['roomId'] ?? ''} onChange={(e) => set('roomId', e.target.value)} placeholder="!abcdef:example.org" className="h-8 font-mono text-xs" />
-        </div>
-        <div>
-          <span className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-slate-400">{t('Access token')}</span>
+        </Field>
+        <Field label={t('Access token')}>
           <Input type="password" value={cfg['accessToken'] ?? ''} onChange={(e) => set('accessToken', e.target.value)} placeholder="syt_…" className="h-8 font-mono text-xs" />
-        </div>
+        </Field>
       </div>
     </div>
   );
@@ -631,9 +634,9 @@ function IncidentFields({ type, value, onChange }: { type: 'pagerduty' | 'opsgen
   const set = (k: string, r: string) => onChange(k ? JSON.stringify({ [keyField]: k, region: r }) : '');
   return (
     <div className="space-y-3">
-      <div className="rounded-xl bg-emerald-500/[0.06] p-3 ring-1 ring-inset ring-emerald-500/20">
-        <p className="mb-1 text-xs font-medium text-emerald-200">{type === 'pagerduty' ? t('PagerDuty Events API v2') : t('Opsgenie API integration')}</p>
-        <p className="text-[11px] text-slate-400">
+      <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/10">
+        <p className="mb-1 text-sm font-medium text-slate-200">{type === 'pagerduty' ? t('PagerDuty Events API v2') : t('Opsgenie API integration')}</p>
+        <p className="text-xs leading-relaxed text-slate-400">
           {type === 'pagerduty'
             ? t('Service → Integrations → Add an integration → Events API V2, then copy its integration (routing) key.')
             : t('Team → Integrations → Add integration → API, then copy its API key.')}
@@ -641,22 +644,20 @@ function IncidentFields({ type, value, onChange }: { type: 'pagerduty' | 'opsgen
         </p>
       </div>
       <div className="grid grid-cols-[1fr_auto] gap-2">
-        <div>
-          <span className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-slate-400">{type === 'pagerduty' ? t('Routing key') : t('API key')}</span>
+        <Field label={type === 'pagerduty' ? t('Routing key') : t('API key')}>
           <Input type="password" aria-label={type === 'pagerduty' ? t('Routing key') : t('API key')} value={key} onChange={(e) => set(e.target.value.trim(), region)} className="h-8 font-mono text-xs" autoFocus />
-        </div>
-        <div>
-          <span className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-slate-400">{t('Region')}</span>
-          <select
+        </Field>
+        <Field label={t('Region')}>
+          <Select
             aria-label={t('Region')}
             value={region}
             onChange={(e) => set(key, e.target.value)}
-            className="h-8 rounded-lg border border-white/10 bg-black/20 px-2 text-xs text-slate-200"
+            className="h-8 text-xs"
           >
             <option value="us">US</option>
             <option value="eu">EU</option>
-          </select>
-        </div>
+          </Select>
+        </Field>
       </div>
     </div>
   );

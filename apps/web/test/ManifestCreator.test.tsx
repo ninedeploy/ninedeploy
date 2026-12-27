@@ -411,7 +411,7 @@ describe('ManifestCreator', () => {
     await user.click(screen.getByRole('button', { name: /Alerts section/ }));
     await user.click(screen.getByRole('button', { name: /Add alert/ }));
     // The new alert card shows the "When" select.
-    expect(screen.getByText('When')).toBeInTheDocument();
+    expect(screen.getByText('Condition')).toBeInTheDocument();
   });
 
   it('renders the preview modal Copy button', async () => {

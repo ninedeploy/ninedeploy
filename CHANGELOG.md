@@ -24,12 +24,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Edit as .env** counts what **Apply** will add, change and delete, and names the variables it deletes.
 - After a variable is saved, the card says that the running app gets it with the next deploy.
+- **Monitoring** in the Compact layout says in a sentence what is empty, opens the alert rule form on request, and writes "is above" and "is below" in place of signs.
 - A database's **Settings** in the Compact layout stand in four closed groups that say what is set: size, who can reach it, version and deletion.
 - Saving a database's limits says that it restarts a running database for a moment.
 - In the Compact layout **Attached Databases** shows one sentence when there is no database to attach, in place of an empty form.
 
 ### Fixed
 
+- Deleting an alert rule asks first. One click deleted it before.
+- **New Notification**: the summary no longer shows the start of a bot token, a webhook address or the mail settings. It says where messages go.
+- A failed test of a notification channel says why it failed.
+- Closing **New Notification** without **Create channel** removes the channel that its test made. It stayed and went on sending.
+- **New Notification** says that a channel with no event chosen gets every event.
 - Attached databases that could not be loaded no longer read as "No databases attached".
 
 ## [0.24.7] - 2026-12-26

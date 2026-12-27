@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { MonitorView, StatusPageView } from '@ninedeploy/schemas';
 import { UptimeSection, UPTIME_EMPTY_HINT, statusPageUrl } from '../src/components/uptime/UptimeSection.js';
@@ -294,5 +294,22 @@ describe('UptimeSection', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('UptimeSection in the Compact layout', () => {
+  beforeEach(() => localStorage.setItem('ninedeploy_layout', 'compact'));
+  afterEach(() => localStorage.removeItem('ninedeploy_layout'));
+
+  it('explains the empty list in a sentence and keeps New monitor in the heading', async () => {
+    mockOf(uptimeApi.monitors.list).mockResolvedValue([]);
+    mockOf(uptimeApi.statusPages.list).mockResolvedValue([]);
+    mockOf(api.services.list).mockResolvedValue([]);
+    renderWithProviders(<UptimeSection isOperator />);
+    expect(await screen.findByText(UPTIME_EMPTY_HINT)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Watched addresses' })).toBeInTheDocument();
+    expect(screen.queryByText('No uptime monitors yet')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'New monitor' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 });
