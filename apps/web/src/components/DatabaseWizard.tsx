@@ -1,13 +1,16 @@
+import { slugifyResourceName } from '@ninedeploy/schemas';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useId, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, Database, HardDrive, Server, Sparkles, Terminal, X, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Database, HardDrive, Sparkles, Terminal, X, Zap } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
 import { formatBytes, parseLimit, truncated } from '../lib/format.js';
 import { fill, msg, useT } from '../lib/i18n.js';
 import { useExperienceMode } from '../lib/mode.js';
 import { registeredNodes } from '../lib/multiNode.js';
-import { Button, Input, cn, useDialogFocus } from './ui.js';
+import { usePanelLayout } from '../lib/layout.js';
+import { FormPart, limitsInWords } from '../routes/service/SettingsParts.js';
+import { Button, Field, Input, Modal, Select, cn, useDialogFocus } from './ui.js';
 import { useToast } from './Toast.js';
 
 export const ENGINES = [
@@ -62,10 +65,13 @@ export function DatabaseWizard({
   // database there for its whole life (operator only).
   const [host, setHost] = useState('');
   const titleId = useId();
+  const formId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   // N10: the modal hygiene every other dialog has — focus moves in, Tab stays
   // in, Escape closes, and the focus goes back to the button that opened it.
-  useDialogFocus(dialogRef, true, onClose);
+  // Compact's window brings its own.
+  const { isCompact } = usePanelLayout();
+  useDialogFocus(dialogRef, !isCompact, onClose);
 
   const volumes = useQuery({
     queryKey: ['volumes'],
@@ -148,131 +154,57 @@ export function DatabaseWizard({
     else submit();
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6">
-      <button type="button" aria-label={t('Close dialog')} tabIndex={-1} aria-hidden="true" onClick={onClose} className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} className="nd-fade relative w-full max-w-lg overflow-hidden rounded-t-2xl border border-white/10 bg-slate-950 shadow-2xl sm:rounded-2xl">
-        {/* Header + stepper */}
-        <div className="border-b border-white/5 p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="flex items-center gap-2 text-lg font-semibold">
-              <Database size={18} className="text-emerald-400" />
-              <span id={titleId}>{t('New database')}</span>
-              <span className={cn('ml-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border inline-flex items-center gap-1', isAdvanced ? 'bg-amber-500/10 border-amber-500/30 text-amber-300' : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300')}>
-                {isAdvanced ? <><Terminal size={10} /> {t('Advanced')}</> : <><Sparkles size={10} /> {t('Quick Mode')}</>}
-              </span>
-            </h2>
-            <button type="button" onClick={onClose} aria-label={t('Close')} className="rounded-lg p-1.5 text-slate-500 hover:bg-white/5 hover:text-slate-300"><X size={16} /></button>
-          </div>
-          <div className="flex items-center gap-2">
-            {STEPS.map((label, i) => (
-              <div key={label} className="flex flex-1 items-center gap-2">
-                <div className={cn('grid h-6 w-6 place-items-center rounded-full text-[11px] font-semibold transition', i < step ? 'bg-emerald-500 text-white' : i === step ? 'bg-indigo-500 text-white' : 'bg-white/10 text-slate-500')}>
-                  {i < step ? <Check size={12} /> : i + 1}
-                </div>
-                <span className={cn('text-xs', i === step ? 'text-slate-200' : 'text-slate-500')}>{t(label)}</span>
-                {i < STEPS.length - 1 && <div className="h-px flex-1 bg-white/10" />}
-              </div>
-            ))}
-          </div>
-        </div>
+  // An operator who takes the name of a deleted database gets its kept volume, and
+  // so its data. Members are refused by the server and never see the inventory.
+  const finalName = name.trim() || (engine ? `${engine}-db` : '');
+  const reopens = host === '' && !selectedVolume && finalName !== '' && retainedVolumes.some((v) => v.name === `nd-db-${slugifyResourceName(finalName)}-data`);
+  const oldData = reopens ? (
+    <p role="status" className="rounded-lg border border-amber-500/25 bg-amber-500/[0.08] px-3 py-2 text-xs leading-relaxed text-amber-200">
+      {t('The server still keeps the data of a deleted database named {name}. The new database opens with that data. Choose another name to start empty.', { name: finalName })}
+    </p>
+  ) : null;
+  const badLimit = parseLimit(cpuLimit) === undefined || parseLimit(memLimit) === undefined;
+  const limits = { cpuLimitMilli: Math.round((parseLimit(cpuLimit) ?? 0) * 1000), memLimitMb: truncated(parseLimit(memLimit)) ?? 0 };
+  const hasLimit = limits.cpuLimitMilli > 0 || limits.memLimitMb > 0;
+  const projectName = projects.data?.find((p) => String(p.id) === projectId)?.name;
 
-        <form onSubmit={onSubmit} className="p-5">
-          {step === 0 && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                {ENGINES.map((e) => (
-                  <button
-                    key={e.id}
-                    type="button"
-                    onClick={() => setEngine(e.id)}
-                    className={cn(
-                      'flex items-center gap-3 rounded-xl border p-3 text-left transition',
-                      engine === e.id ? 'border-emerald-500/60 bg-emerald-500/[0.06]' : 'border-white/10 bg-white/[0.02] hover:border-white/20',
-                    )}
-                  >
-                    <span className="text-2xl">{e.emoji}</span>
-                    <span>
-                      <span className="block text-sm font-medium text-slate-100">{e.label}</span>
-                      <span className="block text-[10px] text-slate-500">{e.hint}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-
-              {/* One click names no project, so it is not offered where one is required. */}
-              {!isAdvanced && engine && !projectRequired && (
-                <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3 flex items-center justify-between">
-                  <div>
-                    <div className="text-xs font-semibold text-emerald-300 flex items-center gap-1">
-                      <Zap size={13} className="text-emerald-400" />
-                      {fill(t('1-Click Ready: {name}'), { name: <b>{name || `${engine}-db`}</b> })}
-                    </div>
-                    <div className="text-[10px] text-slate-400">
-                      {t('Standard persistent storage & credentials configured automatically.')}
-                    </div>
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={create.isPending}
-                    onClick={submit}
-                    className="bg-emerald-600 hover:bg-emerald-500 text-white"
-                  >
-                    {create.isPending ? t('Creating…') : t('Create Now')}
-                  </Button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {step === 1 && (
-            <div className="space-y-4">
-              <div>
-                <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Name')}</span>
-                <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="my-database" autoFocus />
-              </div>
-              <div>
-                <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Version (optional)')}</span>
-                <Input value={version} onChange={(e) => setVersion(e.target.value)} placeholder={t('e.g. 16 (default if empty)')} />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('CPU limit (optional)')}</span>
-                  <Input value={cpuLimit} onChange={(e) => setCpuLimit(e.target.value)} placeholder={t('e.g. 0.5 (default if empty)')} />
-                </div>
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Memory limit (optional)')}</span>
-                  <Input value={memLimit} onChange={(e) => setMemLimit(e.target.value)} placeholder={t('e.g. 512 (MB, default if empty)')} />
-                </div>
-              </div>
-
-              <div>
-                <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">{t('Project')}</span>
-                <select
-                  aria-label={t('Project')}
-                  value={projectId}
-                  onChange={(e) => setProjectId(e.target.value)}
-                  className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
-                >
-                  <option value="">{projectRequired ? t('Choose a project') : t('No project')}</option>
-                  {(projects.data ?? []).map((p) => (
-                    <option key={p.id} value={String(p.id)}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-                {projectRequired && (
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-amber-300">
-                    {projects.data && projects.data.length === 0
-                      ? t('This instance requires a database to belong to a project, and you can see none. Ask a workspace owner for access to one.')
-                      : t('This instance requires a database to belong to a project, so that a workspace can count it.')}
-                  </p>
-                )}
-              </div>
-
-              {engine === 'postgres' && (
+  const versionField = (
+    <Field label={t('Version (optional)')}>
+      <Input value={version} onChange={(e) => setVersion(e.target.value)} placeholder={t('e.g. 16 (default if empty)')} />
+    </Field>
+  );
+  const limitFields = (
+    <>
+      <Field label={t('CPU limit (optional)')}>
+        <Input value={cpuLimit} onChange={(e) => setCpuLimit(e.target.value)} placeholder={t('e.g. 0.5 (default if empty)')} />
+      </Field>
+      <Field label={t('Memory limit (optional)')}>
+        <Input value={memLimit} onChange={(e) => setMemLimit(e.target.value)} placeholder={t('e.g. 512 (MB, default if empty)')} />
+      </Field>
+    </>
+  );
+  const projectField = (
+    <div>
+      <Field label={t('Project')}>
+        <Select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+          <option value="">{projectRequired ? t('Choose a project') : t('No project')}</option>
+          {(projects.data ?? []).map((p) => (
+            <option key={p.id} value={String(p.id)}>
+              {p.name}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      {projectRequired && (
+        <p className="mt-1.5 text-[11px] leading-relaxed text-amber-300">
+          {projects.data && projects.data.length === 0
+            ? t('This instance requires a database to belong to a project, and you can see none. Ask a workspace owner for access to one.')
+            : t('This instance requires a database to belong to a project, so that a workspace can count it.')}
+        </p>
+      )}
+    </div>
+  );
+  const pgvectorField = engine === 'postgres' && (
                 <label className="flex items-center gap-2.5 rounded-lg border border-emerald-500/20 bg-emerald-500/[0.04] p-3 text-xs text-slate-200 cursor-pointer">
                   <input
                     type="checkbox"
@@ -285,40 +217,29 @@ export function DatabaseWizard({
                     <span className="block text-[11px] text-slate-400">{t('Installs vector database support for AI embeddings, similarity search, and RAG workloads.')}</span>
                   </span>
                 </label>
-              )}
-
-              {dbHosts.length > 0 && (
-                <div>
-                  <span className="mb-1.5 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-slate-400">
-                    <Server size={12} /> {t('Host')}
-                  </span>
-                  <select
-                    aria-label={t('Database host')}
-                    value={host}
-                    onChange={(e) => {
-                      setHost(e.target.value);
-                      // Re-attaching a retained volume works on the panel host only.
-                      if (e.target.value !== '') setSelectedVolume('');
-                    }}
-                    className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
-                  >
-                    <option value="">{t('Panel host')}</option>
-                    {dbHosts.map((s) => (
-                      <option key={s.id} value={String(s.id)}>
-                        {s.name}
-                        {s.status === 'online' ? '' : ` — ${s.status}`}
-                      </option>
-                    ))}
-                  </select>
-                  {host !== '' && (
-                    <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
-                      {t('The database stays on this node for its whole life, and only services on the same node can attach to it.')}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {host === '' && retainedVolumes.length > 0 && (
+              );
+  const hostField = dbHosts.length > 0 && (
+    <Field label={t('Host')} hint={host === '' ? undefined : t('The database stays on this node for its whole life, and only services on the same node can attach to it.')}>
+      <Select
+        aria-label={t('Database host')}
+        value={host}
+        onChange={(e) => {
+          setHost(e.target.value);
+          // Re-attaching a retained volume works on the panel host only.
+          if (e.target.value !== '') setSelectedVolume('');
+        }}
+      >
+        <option value="">{t('Panel host')}</option>
+        {dbHosts.map((s) => (
+          <option key={s.id} value={String(s.id)}>
+            {s.name}
+            {s.status === 'online' ? '' : ` — ${s.status}`}
+          </option>
+        ))}
+      </Select>
+    </Field>
+  );
+  const volumeField = host === '' && !reopens && retainedVolumes.length > 0 && (
                 <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3.5 space-y-2.5">
                   <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
                     <HardDrive size={14} className="text-indigo-400" />
@@ -360,13 +281,177 @@ export function DatabaseWizard({
                     )}
                   </div>
                 </div>
-              )}
+              );
 
-              <p className="rounded-lg bg-white/[0.03] px-3 py-2 text-xs text-slate-500">
-                {selectedVolume
-                  ? t('Will re-attach to existing volume "{volume}" with its previous data.', { volume: selectedVolume })
-                  : t('A fresh persistent volume, auto-generated credentials and a connection string will be created.')}
-              </p>
+  if (isCompact) {
+    const set = [
+      version && t('version {version}', { version }),
+      hasLimit && limitsInWords(limits, t),
+      !projectRequired && projectName,
+      engine === 'postgres' && pgvector && 'pgvector',
+      host !== '' && hostLabel,
+      selectedVolume && t('old data from {volume}', { volume: selectedVolume }),
+    ].filter(Boolean);
+    const chosen = ENGINES.find((e) => e.id === engine);
+    const ready = engine !== null && (!projectRequired || projectId !== '');
+    return (
+      <Modal
+        wide
+        title={initialEngine ? t('New {engine} database', { engine: chosen!.label }) : t('New database')}
+        onClose={onClose}
+        footer={(
+          <>
+            <p className="mr-auto text-sm text-dim">{engine ? t('A password is made for you, and the data survives a restart.') : t('Choose what kind of database you need.')}</p>
+            <Button type="submit" form={formId} disabled={!ready || create.isPending} className="shrink-0">
+              {create.isPending ? t('Creating…') : t('Create database')}
+            </Button>
+          </>
+        )}
+      >
+        <form id={formId} onSubmit={(e) => { e.preventDefault(); submit(); }} className="space-y-5">
+          {!initialEngine && (
+            <fieldset aria-label={t('Engine')} className="-mx-2 grid min-w-0 grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-3">
+              {ENGINES.map((e) => (
+                <button
+                  key={e.id}
+                  type="button"
+                  aria-pressed={engine === e.id}
+                  onClick={() => setEngine(e.id)}
+                  className={cn('flex min-h-12 items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors', engine === e.id ? 'bg-raised ring-2 ring-inset ring-accent' : 'hover:bg-surface', engine && engine !== e.id && 'max-sm:hidden')}
+                >
+                  <span aria-hidden="true" className="text-2xl leading-none">{e.emoji}</span>
+                  <span className="min-w-0">
+                    <span className="block font-medium text-ink">{e.label}</span>
+                    <span className="block truncate text-sm text-dim">{t(e.hint)}</span>
+                  </span>
+                </button>
+              ))}
+            </fieldset>
+          )}
+          {/* A phone shows the chosen one only: the name and the rest stay in sight. */}
+          {!initialEngine && engine && (
+            <button type="button" onClick={() => setEngine(null)} className="-mt-3 min-h-10 text-sm text-accent-ink hover:underline sm:hidden">{t('Choose another')}</button>
+          )}
+          {engine && (
+            <>
+              <Field label={t('Name')}>
+                <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={`${engine}-db`} autoFocus={initialEngine !== undefined} />
+              </Field>
+              {oldData}
+              {projectRequired && projectField}
+              <FormPart compact title={t('More settings')} summary={set.length > 0 ? set.join(', ') : t('standard version, no limits')} blocked={badLimit}>
+                {versionField}
+                {!projectRequired && projectField}
+                {limitFields}
+                {hostField}
+                {pgvectorField && <div className="col-span-full">{pgvectorField}</div>}
+                {volumeField && <div className="col-span-full">{volumeField}</div>}
+              </FormPart>
+            </>
+          )}
+        </form>
+      </Modal>
+    );
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6">
+      <button type="button" aria-label={t('Close dialog')} tabIndex={-1} aria-hidden="true" onClick={onClose} className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} className="nd-fade relative flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-white/10 bg-slate-950 shadow-2xl sm:rounded-2xl">
+        {/* Header + stepper */}
+        <div className="border-b border-white/5 p-5">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="flex items-center gap-2 text-lg font-semibold">
+              <Database size={18} className="text-emerald-400" />
+              <span id={titleId}>{t('New database')}</span>
+              <span className={cn('ml-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border inline-flex items-center gap-1', isAdvanced ? 'bg-amber-500/10 border-amber-500/30 text-amber-300' : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300')}>
+                {isAdvanced ? <><Terminal size={10} /> {t('Advanced')}</> : <><Sparkles size={10} /> {t('Quick Mode')}</>}
+              </span>
+            </h2>
+            <button type="button" onClick={onClose} aria-label={t('Close')} className="rounded-lg p-1.5 text-slate-500 hover:bg-white/5 hover:text-slate-300"><X size={16} /></button>
+          </div>
+          <div className="flex items-center gap-2">
+            {STEPS.map((label, i) => (
+              <div key={label} className="flex flex-1 items-center gap-2">
+                <div className={cn('grid h-6 w-6 place-items-center rounded-full text-[11px] font-semibold transition', i < step ? 'bg-emerald-500 text-white' : i === step ? 'bg-indigo-500 text-white' : 'bg-white/10 text-slate-500')}>
+                  {i < step ? <Check size={12} /> : i + 1}
+                </div>
+                <span className={cn('text-xs', i === step ? 'text-slate-200' : 'text-slate-500')}>{t(label)}</span>
+                {i < STEPS.length - 1 && <div className="h-px flex-1 bg-white/10" />}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <form onSubmit={onSubmit} className="min-h-0 flex-1 overflow-y-auto p-5">
+          {step === 0 && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                {ENGINES.map((e) => (
+                  <button
+                    key={e.id}
+                    type="button"
+                    onClick={() => setEngine(e.id)}
+                    className={cn(
+                      'flex items-center gap-3 rounded-xl border p-3 text-left transition',
+                      engine === e.id ? 'border-emerald-500/60 bg-emerald-500/[0.06]' : 'border-white/10 bg-white/[0.02] hover:border-white/20',
+                    )}
+                  >
+                    <span className="text-2xl">{e.emoji}</span>
+                    <span>
+                      <span className="block text-sm font-medium text-slate-100">{e.label}</span>
+                      <span className="block text-[10px] text-slate-500">{t(e.hint)}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              {!isAdvanced && oldData}
+
+              {/* One click names no project, so it is not offered where one is required. */}
+              {!isAdvanced && engine && !projectRequired && (
+                <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3 flex items-center justify-between">
+                  <div className="min-w-0 pr-3">
+                    <div className="text-xs font-semibold text-emerald-300 flex items-center gap-1">
+                      <Zap size={13} className="text-emerald-400" />
+                      {fill(t('1-Click Ready: {name}'), { name: <b>{name || `${engine}-db`}</b> })}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      {t('Standard persistent storage & credentials configured automatically.')}
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={create.isPending}
+                    onClick={submit}
+                    className="bg-emerald-600 hover:bg-emerald-500 text-white"
+                  >
+                    {create.isPending ? t('Creating…') : t('Create Now')}
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {step === 1 && (
+            <div className="space-y-4">
+              <Field label={t('Name')}>
+                <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="my-database" autoFocus />
+              </Field>
+              {versionField}
+              <div className="grid grid-cols-2 gap-3">{limitFields}</div>
+              {projectField}
+              {pgvectorField}
+              {hostField}
+              {volumeField}
+              {oldData ?? (
+                <p className="rounded-lg bg-white/[0.03] px-3 py-2 text-xs text-slate-500">
+                  {selectedVolume
+                    ? t('Will re-attach to existing volume "{volume}" with its previous data.', { volume: selectedVolume })
+                    : t('A fresh persistent volume, auto-generated credentials and a connection string will be created.')}
+                </p>
+              )}
             </div>
           )}
 
@@ -375,10 +460,13 @@ export function DatabaseWizard({
               <Row label={t('Engine')} value={`${ENGINES.find((e) => e.id === engine)!.emoji} ${ENGINES.find((e) => e.id === engine)!.label}`} />
               <Row label={t('Name')} value={name} />
               <Row label={t('Version')} value={version || t('default')} />
-              {projectId !== '' && <Row label={t('Project')} value={projects.data?.find((p) => String(p.id) === projectId)?.name ?? ''} />}
+              {hasLimit && <Row label={t('Limits')} value={limitsInWords(limits, t)} />}
+              {engine === 'postgres' && pgvector && <Row label={t('Extensions')} value="pgvector" />}
+              {projectId !== '' && <Row label={t('Project')} value={projectName ?? ''} />}
               {dbHosts.length > 0 && <Row label={t('Host')} value={hostLabel} />}
               <Row label={t('Volume')} value={selectedVolume ? t('Re-attach ({volume})', { volume: selectedVolume }) : `nd-db-${name}-data`} />
               <Row label={t('Credentials')} value={t('auto-generated, encrypted')} />
+              {oldData}
             </div>
           )}
 

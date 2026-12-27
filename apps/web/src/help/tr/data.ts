@@ -9,8 +9,8 @@ export const DATA_TOPICS_TR: Record<string, HelpTopic> = {
       {
         heading: 'Veritabanı oluşturmak',
         steps: [
-          'Yeni veritabanı düğmesine basıp bir motor seçin. Basit görünümde Şimdi oluştur düğmesi, veritabanını varsayılan ayarlarla hemen kurar.',
-          'İsterseniz devam edip bir ad verin; sürüm, CPU ve bellek sınırı ve proje de seçebilirsiniz.',
+          'Yeni veritabanı düğmesine basıp bir motor seçin. Kompakt düzende Veritabanı oluştur, Klasik düzenin basit görünümünde Şimdi oluştur düğmesi onu hemen kurar.',
+          'Bir ad ve isterseniz sürüm, CPU ve bellek sınırı ile proje belirleyin. Kompakt düzende ad dışındakiler Diğer ayarlar altındadır.',
           'Veritabanı oluştur düğmesine basın. NineDeploy kimlik bilgilerini üretir ve veriler için bir birim oluşturur; parolaya daha sonra veritabanının Genel bakış sekmesinden bakabilirsiniz.',
         ],
       },

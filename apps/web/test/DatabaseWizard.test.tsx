@@ -1,6 +1,6 @@
 ﻿import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createQueryClient, deferred, renderWithProviders } from './web-utils.js';
 
 const apiMock = vi.hoisted(() => ({
@@ -480,5 +480,118 @@ describe('DatabaseWizard from the /new picker (0.16.1)', () => {
     await waitFor(() => expect(apiMock.api.databases.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'docs', engine: 'mongo' })));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ id: 31 }));
     expect(onClose).toHaveBeenCalled();
+  });
+});
+
+const TEAM = [{ id: 7, name: 'acme-app', slug: 'acme-app', workspaceId: 1 }];
+const KEPT = [{ name: 'nd-db-shop-data', owner: null, inUse: false, sizeBytes: 1024 }];
+
+describe('the data a deleted database left behind', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    authState.isOperator = true;
+    apiMock.api.databases.create.mockResolvedValue({ id: 5 });
+    apiMock.api.projects.list.mockResolvedValue([]);
+    apiMock.api.workspaces.defaultLimits.get.mockResolvedValue(null);
+    apiMock.api.volumes.list.mockResolvedValue(KEPT);
+  });
+
+  it('says that a database of the same name opens with it, and does not promise a fresh volume', async () => {
+    const user = userEvent.setup();
+    renderWizard();
+    await user.click(screen.getByText('PostgreSQL'));
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    await user.type(screen.getByPlaceholderText('my-database'), 'Shop');
+    expect(await screen.findByText(/still keeps the data of a deleted database named Shop/)).toBeInTheDocument();
+    expect(screen.queryByText(/A fresh persistent volume/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Create fresh volume/)).not.toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText('my-database'), '-two');
+    expect(screen.queryByText(/still keeps the data/)).not.toBeInTheDocument();
+    expect(screen.getByText(/A fresh persistent volume/)).toBeInTheDocument();
+  });
+
+  it('says it beside the one-click button too', async () => {
+    apiMock.api.volumes.list.mockResolvedValue([{ ...KEPT[0], name: 'nd-db-postgres-db-data' }]);
+    const user = userEvent.setup();
+    modeMock.useExperienceMode.mockReturnValue({ mode: 'simple', isAdvanced: false, isSimple: true, setMode: vi.fn(), toggleMode: vi.fn() });
+    renderWizard();
+    await user.click(screen.getByText('PostgreSQL'));
+    expect(await screen.findByText(/deleted database named postgres-db/)).toBeInTheDocument();
+  });
+});
+
+describe('DatabaseWizard in the Compact layout', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.setItem('ninedeploy_layout', 'compact');
+    authState.isOperator = true;
+    apiMock.api.databases.create.mockResolvedValue({ id: 9 });
+    apiMock.api.volumes.list.mockResolvedValue([]);
+    apiMock.api.projects.list.mockResolvedValue(TEAM);
+    apiMock.api.workspaces.defaultLimits.get.mockResolvedValue(null);
+  });
+  afterEach(() => localStorage.removeItem('ninedeploy_layout'));
+
+  it('makes a database with an engine and one press, named after the engine', async () => {
+    const user = userEvent.setup();
+    const { onClose } = renderWizard();
+    expect(screen.getByRole('button', { name: 'Create database' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: /^Redis ?Key/ }));
+    expect(screen.getByLabelText('Name')).toHaveAttribute('placeholder', 'redis-db');
+    await user.click(screen.getByRole('button', { name: 'Create database' }));
+    await waitFor(() => expect(apiMock.api.databases.create).toHaveBeenCalledWith({ name: 'redis-db', engine: 'redis', version: undefined }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it('lets go of the chosen engine again', async () => {
+    const user = userEvent.setup();
+    renderWizard();
+    await user.click(screen.getByRole('button', { name: /PostgreSQL/ }));
+    await user.click(screen.getByRole('button', { name: 'Choose another' }));
+    expect(screen.queryByLabelText('Name')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create database' })).toBeDisabled();
+  });
+
+  it('keeps the rest behind More settings and says on the closed line what is set', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<DatabaseWizard onClose={vi.fn()} initialEngine="postgres" />, { queryClient: createQueryClient() });
+    expect(screen.getByRole('dialog', { name: 'New PostgreSQL database' })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Engine' })).not.toBeInTheDocument();
+    const more = screen.getByRole('button', { name: /More settings/ });
+    expect(more).toHaveTextContent('standard version, no limits');
+    await user.click(more);
+    await user.type(screen.getByLabelText('Version (optional)'), '16');
+    await user.type(screen.getByLabelText('Memory limit (optional)'), '512');
+    await user.click(screen.getByRole('checkbox', { name: /pgvector/ }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Project' }), '7');
+    await user.click(more);
+    expect(more).toHaveTextContent('version 16, at most 512 MiB of memory, acme-app, pgvector');
+    await user.click(screen.getByRole('button', { name: 'Create database' }));
+    await waitFor(() => expect(apiMock.api.databases.create).toHaveBeenCalledWith({ name: 'postgres-db', engine: 'postgres', version: '16', extensions: ['pgvector'], memLimitMb: 512, projectId: 7 }));
+  });
+
+  it('holds More settings open while a limit in it is not a number', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ToastProvider><DatabaseWizard onClose={vi.fn()} initialEngine="postgres" /></ToastProvider>, { queryClient: createQueryClient() });
+    const more = screen.getByRole('button', { name: /More settings/ });
+    await user.click(more);
+    await user.type(screen.getByLabelText('CPU limit (optional)'), 'two');
+    await user.click(more);
+    expect(more).toHaveAttribute('aria-expanded', 'true');
+    await user.click(screen.getByRole('button', { name: 'Create database' }));
+    expect(await screen.findByText(/A limit is a plain number/)).toBeInTheDocument();
+    expect(apiMock.api.databases.create).not.toHaveBeenCalled();
+  });
+
+  it('asks for the project in the open where one is required', async () => {
+    authState.isOperator = false;
+    apiMock.api.workspaces.defaultLimits.get.mockResolvedValue({ requireWorkspace: true });
+    const user = userEvent.setup();
+    renderWizard();
+    await user.click(screen.getByRole('button', { name: /PostgreSQL/ }));
+    expect(await screen.findByText(/requires a database to belong to a project, so that/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Create database' })).toBeDisabled();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Project' }), '7');
+    expect(screen.getByRole('button', { name: 'Create database' })).toBeEnabled();
   });
 });

@@ -9,8 +9,8 @@ export const DATA_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'Creating a database',
         steps: [
-          'Press New database and pick an engine. In the Simple view, Create Now builds it with default settings.',
-          'Or continue to set a name and, if you want, a version, CPU and memory limits and a project.',
+          'Press New database and pick an engine. In Compact, Create database then builds it at once; in the Simple view of Classic, Create Now does.',
+          'Set a name and, if you want, a version, CPU and memory limits and a project. Compact keeps all but the name under More settings.',
           'Press Create database. NineDeploy generates the credentials and a volume for the data; you can look up the password later on the database\'s Overview tab.',
         ],
       },

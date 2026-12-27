@@ -24,9 +24,10 @@ test('database backup and restore: the browser restores a protected row from a P
   await page.goto('/databases');
   await page.getByRole('button', { name: /New database/ }).click();
   await page.getByRole('button', { name: /PostgreSQL/ }).first().click();
-  await page.getByRole('button', { name: /Continue/ }).click();
-  await page.getByPlaceholder('my-database').fill(name);
-  await page.getByRole('button', { name: /Continue/ }).click();
+  // Classic asks in three steps; Compact has everything on one page.
+  if (layout === 'classic') await page.getByRole('button', { name: /Continue/ }).click();
+  await page.getByRole('dialog').getByLabel('Name', { exact: true }).fill(name);
+  if (layout === 'classic') await page.getByRole('button', { name: /Continue/ }).click();
   await page.getByRole('button', { name: 'Create database', exact: true }).click();
 
   // The managed postgres image is pulled inside dind on a cold runner.
