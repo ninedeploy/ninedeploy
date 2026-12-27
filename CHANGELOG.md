@@ -9,10 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.8] - 2026-12-27
+
 **Highlights**
 
-- Paste `KEY=VALUE`, or a whole `.env`, into the name field of an environment variable: it is taken apart for you.
-- Editing variables as text says what will be added, changed and deleted before you apply it.
+- A new service and a new database are made on one page each in the Compact layout, in place of five and three steps.
+- The panel opens on a slow connection too: it no longer stops when the download of the proxy image takes longer than 30 seconds.
+- Paste `KEY=VALUE`, or a whole `.env`, into the name field of an environment variable: it is taken apart for you, and **Apply** says first what it adds, changes and deletes.
 
 **Action needed:** No.
 
@@ -36,7 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The commands suggested for one repository are no longer sent with another one, when its address is changed in the new service window.
 - **New database** says when the name brings back the kept data of a deleted database. It promised a fresh volume.
 - The new database window scrolls on a small screen, its engine descriptions are translated, and its review names the limits and pgvector.
-- The panel opens when the download of the proxy image takes longer than 30 seconds. It exited and started the download again, over and over on a slow line.
+- The panel opens when the download of the proxy image takes longer than 30 seconds. It exited before, and on a slow line that could repeat.
 - Deleting an alert rule asks first. One click deleted it before.
 - **New Notification**: the summary no longer shows the start of a bot token, a webhook address or the mail settings. It says where messages go.
 - A failed test of a notification channel says why it failed.
