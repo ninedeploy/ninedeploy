@@ -158,9 +158,9 @@ export function PluginsSection() {
         <CardBody>
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h2 className="text-base font-semibold tracking-tight">{t('Plugin Ecosystem')}</h2>
+              <h2 className="text-base font-semibold tracking-tight">{isCompact ? t('Plugins add features to the panel') : t('Plugin Ecosystem')}</h2>
               <p className="text-xs text-slate-400">
-                {t('Modular architecture extensions, background workers, custom drivers, and dynamic UI integrations.')}
+                {isCompact ? t('Install only plugins you trust.') : t('Modular architecture extensions, background workers, custom drivers, and dynamic UI integrations.')}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -250,7 +250,7 @@ export function PluginsSection() {
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                      {t('Installed Extensions & Add-ons ({n})', { n: extList.length })}
+                      {isCompact ? t('Installed ({n})', { n: extList.length }) : t('Installed Extensions & Add-ons ({n})', { n: extList.length })}
                     </h3>
                   </div>
                   {/* Both the empty and populated extension lists render
@@ -258,7 +258,7 @@ export function PluginsSection() {
                   {/* v8 ignore start */}
                   {extList.length === 0 ? (
                     <div className="rounded-xl border border-white/5 bg-white/[0.01] p-6 text-center text-xs text-slate-500">
-                      {t('No optional extensions installed. Built-in core services are actively powering the platform.')}
+                      {isCompact ? t('You have not installed any plugins.') : t('No optional extensions installed. Built-in core services are actively powering the platform.')}
                     </div>
                   ) : (
                     extList.map((p) => (
@@ -286,7 +286,7 @@ export function PluginsSection() {
                 {/* Built-in Core Plugins */}
                 {coreList.length > 0 && (
                   <div className="space-y-3 pt-2">
-                    {(isSimple || !isCompact) && (
+                    {!isCompact && (
                     <div className="flex items-center justify-between">
                       <h3 className="text-xs font-semibold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
                         <ShieldCheck size={14} /> {t('Built-in Core Drivers & Kernel ({n})', { n: coreList.length })}
@@ -294,25 +294,22 @@ export function PluginsSection() {
                       <span className="text-[10px] text-slate-500 font-mono">{t('Always Active')}</span>
                     </div>
                     )}
-                    {isSimple ? (
+                    {isCompact ? (
+                      <CardFold id="built-in-plugins" title={t('Part of NineDeploy')} hint={t('{n} built-in parts, always on', { n: coreList.length })}>
+                        <div className="space-y-3">{coreCards}</div>
+                      </CardFold>
+                    ) : isSimple ? (
                       <div className="flex items-center justify-between rounded-xl border border-emerald-500/20 bg-emerald-500/[0.03] p-4">
                         <div className="flex items-center gap-3">
                           <div className="grid h-8 w-8 place-items-center rounded-lg bg-emerald-500/10 text-emerald-400">
                             <ShieldCheck size={18} />
                           </div>
                           <div>
-                            <div className="text-xs font-semibold text-slate-200">{t('Core Kernel & Service Drivers Active')}</div>
-                            <div className="text-[11px] text-slate-400">{t('Traefik reverse proxy, Docker monitoring, TLS issuance and database drivers are running seamlessly.')}</div>
+                            <div className="text-xs font-semibold text-slate-200">{t('Core Kernel & Service Drivers')}</div>
+                            <div className="text-[11px] text-slate-400">{t('Traefik, Docker, TLS and database drivers come with the panel and cannot be switched off.')}</div>
                           </div>
                         </div>
-                        <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-400 border border-emerald-500/30">
-                          {t('Nominal')}
-                        </span>
                       </div>
-                    ) : isCompact ? (
-                      <CardFold id="built-in-plugins" title={t('Part of NineDeploy')} hint={t('{n} built-in parts, always on', { n: coreList.length })}>
-                        <div className="space-y-3">{coreCards}</div>
-                      </CardFold>
                     ) : (
                       coreCards
                     )}

@@ -419,6 +419,7 @@ describe('IntegrationsSection in the Compact layout', () => {
     expect(screen.getByPlaceholderText('Namecheap API key')).not.toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Namecheap' }));
     expect(screen.getByPlaceholderText('Namecheap API key')).toBeVisible();
+    expect(screen.getByRole('note')).toHaveTextContent('Not usable yet');
     expect(screen.getByPlaceholderText('Zone:DNS:Edit-capable token')).not.toBeVisible();
   });
 });

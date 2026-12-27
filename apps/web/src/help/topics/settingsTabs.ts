@@ -165,7 +165,7 @@ export const SETTINGS_TAB_TOPICS: Record<string, HelpTopic> = {
         heading: 'DNS records',
         bullets: [
           'With a DNS provider set up, the panel creates the DNS record when you add a domain to a service, and deletes it with the domain.',
-          'Cloudflare, Namecheap, Route 53, OVH, Porkbun and Hetzner have a card here. Only one provider is active at a time.',
+          'Cloudflare, Route 53, OVH, Porkbun and Hetzner can be set up here. Only one provider is active at a time. Namecheap keys can be saved, but are not used yet.',
           'Create a DNS record adds a single record by hand.',
         ],
         tip: 'Wildcard certificates and the template source of the Hub are on the Security section.',

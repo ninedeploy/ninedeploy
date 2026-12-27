@@ -1103,4 +1103,12 @@ describe('Config Center and Plugins — Compact', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Part of NineDeploy/ }));
     expect(screen.getByText('Traefik Dynamic Proxy')).toBeVisible();
   });
+
+  it('folds them in the simple view too, and claims nothing about their health', async () => {
+    localStorage.setItem('ninedeploy_experience_mode', 'simple');
+    renderWithProviders(<ModeProvider><PluginsSection /></ModeProvider>);
+    expect(await screen.findByRole('button', { name: /^Part of NineDeploy/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Plugins add features to the panel' })).toBeInTheDocument();
+    expect(screen.queryByText(/running seamlessly|Nominal/)).not.toBeInTheDocument();
+  });
 });

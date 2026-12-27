@@ -18,10 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Settings → Account** in the Compact layout shows a line for the password, two-factor authentication, passkeys, single sign-on and signed-in devices, with the state of each.
+- **Settings → Plugins** in the Compact layout says in plain words what is installed, and folds the parts that come with the panel.
 - **Settings → Integrations** in the Compact layout says what is connected, and shows the form of one DNS provider at a time.
 
 ### Fixed
 
+- **Namecheap DNS records** says that it is not usable yet. Its keys could be saved, but nothing used them.
+- **Settings → Plugins** no longer says that Traefik and Docker run well. It never checked.
 - The descriptions of the databases on the **New** page are translated.
 
 ## [0.24.8] - 2026-12-27

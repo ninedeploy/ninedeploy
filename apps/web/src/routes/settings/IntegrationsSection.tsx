@@ -452,8 +452,8 @@ function NamecheapCard() {
         <CardTitle>
           <Server size={14} /> {t('Namecheap DNS records')}
         </CardTitle>
-        <p className="mb-4 text-xs text-slate-500">
-          {t("Connect a Namecheap account so adding a domain to a service can create the matching host record via Namecheap's setHosts API. The public IP below must already be whitelisted on the Namecheap account panel.")}
+        <p role="note" className="mb-4 max-w-md rounded-lg border border-amber-500/25 bg-amber-500/[0.08] px-3 py-2 text-xs leading-relaxed text-amber-200">
+          {t('Not usable yet: what you save here is kept, but no DNS record is created with it. Use another provider, or add the records on Namecheap yourself.')}
         </p>
         <div className="grid max-w-md gap-3">
           <label className="block">
@@ -493,11 +493,6 @@ function NamecheapCard() {
               {save.isPending ? t('Saving…') : t('Save')}
             </Button>
           </div>
-          <p className="text-[10px] text-slate-600">
-            {fill(t('Activate this provider by setting {setting} in Settings → DNS.'), {
-              setting: <code className="font-mono">dns_records_provider=namecheap</code>,
-            })}
-          </p>
         </div>
       </CardBody>
     </Card>

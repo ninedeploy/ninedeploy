@@ -63,7 +63,7 @@ Each domain can carry up to 10 redirect rules (Network tab → the domain's **Se
   | Provider | Configured on | Credentials |
   | --- | --- | --- |
   | Cloudflare | Settings → Integrations → Cloudflare DNS records | API token with Zone.DNS edit |
-  | Namecheap | Settings → Integrations → Namecheap | API user, API key, whitelisted IPv4 |
+  | Namecheap (not usable yet) | Settings → Integrations → Namecheap keeps the keys; nothing makes it the active provider | API user, API key, whitelisted IPv4 |
   | DNSimple | `dns_records_provider=dnsimple` + `dns_records_token_encrypted` + `dns_records_account_id` | API token, account id |
   | Amazon Route 53 (G3.5) | Settings → Integrations → DNS records: Route 53, OVH, Porkbun, Hetzner | IAM access key allowed `route53:ListHostedZones` and `route53:ChangeResourceRecordSets`; private hosted zones are skipped |
   | OVHcloud (G3.5) | same card | region (eu, ca, us), application key and secret, consumer key granted GET/POST/DELETE on `/domain/zone/*`; every change is followed by a zone refresh |

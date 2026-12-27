@@ -2463,10 +2463,6 @@ export const TR: Readonly<Record<string, string>> = {
     'Kurulu isteğe bağlı uzantı yok. Platformu yerleşik çekirdek servisler çalıştırıyor.',
   'Built-in Core Drivers & Kernel ({n})': 'Yerleşik Çekirdek Sürücüler ve Kernel ({n})',
   'Always Active': 'Her Zaman Etkin',
-  'Core Kernel & Service Drivers Active': 'Çekirdek Kernel ve Servis Sürücüleri Etkin',
-  'Traefik reverse proxy, Docker monitoring, TLS issuance and database drivers are running seamlessly.':
-    'Traefik ters proxy, Docker izleme, TLS sertifika üretimi ve veritabanı sürücüleri sorunsuz çalışıyor.',
-  'Nominal': 'Normal',
   'Marketplace Catalog': 'Pazar Yeri Kataloğu',
   'Custom Package / Repo': 'Özel Paket / Depo',
   'Search plugins by name, keyword, or author...': 'Eklentileri ad, anahtar kelime veya yazara göre ara...',
@@ -2693,8 +2689,6 @@ export const TR: Readonly<Record<string, string>> = {
   'API Key / Ingest Token (Optional)': 'API anahtarı / Alım token\'ı (isteğe bağlı)',
   'API user (account owner)': 'API kullanıcısı (hesap sahibi)',
   'Access key ID': 'Erişim anahtarı kimliği',
-  'Activate this provider by setting {setting} in Settings → DNS.':
-    'Bu sağlayıcıyı Ayarlar → DNS bölümünde {setting} ayarlayarak etkinleştirin.',
   'Add First Log Drain': 'İlk log aktarımını ekle',
   'Add Log Drain': 'Log aktarımı ekle',
   'Add Log Drain Sink': 'Log aktarım hedefi ekle',
@@ -2727,8 +2721,6 @@ export const TR: Readonly<Record<string, string>> = {
   'Config': 'Yapılandırma',
   'Configured destination': 'Yapılandırılmış hedef',
   'Confirm backup name': 'Yedek adını onaylayın',
-  'Connect a Namecheap account so adding a domain to a service can create the matching host record via Namecheap\'s setHosts API. The public IP below must already be whitelisted on the Namecheap account panel.':
-    'Bir servise alan adı eklendiğinde eşleşen host kaydının Namecheap\'in setHosts API\'si üzerinden oluşturulabilmesi için bir Namecheap hesabı bağlayın. Aşağıdaki genel IP, Namecheap hesap panelinde önceden beyaz listeye eklenmiş olmalıdır.',
   'Connect external log aggregation sinks to persist, query, and alert on system and container logs outside the server.':
     'Sistem ve konteyner loglarını sunucu dışında saklamak, sorgulamak ve bunlar için uyarı almak üzere harici log toplama hedefleri bağlayın.',
   'Connect server': 'Connect sunucusu',
@@ -6408,6 +6400,13 @@ export const TR: Readonly<Record<string, string>> = {
   'Signed-in devices': 'Oturum açık cihazlar',
   '1 device': '1 cihaz',
   '{n} devices': '{n} cihaz',
+  'Not usable yet: what you save here is kept, but no DNS record is created with it. Use another provider, or add the records on Namecheap yourself.': 'Henüz kullanılamıyor: burada kaydettikleriniz saklanır ama bunlarla DNS kaydı oluşturulmaz. Başka bir sağlayıcı kullanın ya da kayıtları Namecheap üzerinden kendiniz ekleyin.',
+  'Plugins add features to the panel': 'Eklentiler panele yeni özellikler ekler',
+  'Install only plugins you trust.': 'Yalnızca güvendiğiniz eklentileri kurun.',
+  'Installed ({n})': 'Kurulu ({n})',
+  'You have not installed any plugins.': 'Henüz eklenti kurmadınız.',
+  'Core Kernel & Service Drivers': 'Çekirdek ve Servis Sürücüleri',
+  'Traefik, Docker, TLS and database drivers come with the panel and cannot be switched off.': 'Traefik, Docker, TLS ve veritabanı sürücüleri panelle birlikte gelir ve kapatılamaz.',
   'Remove domain': 'Alan adını kaldır',
   'Remove {host}': '{host} kaldır',
   'New hostname': 'Yeni ana bilgisayar adı',

@@ -96,7 +96,7 @@ describe('domains preset — CLI actions', () => {
     const client = makeClient({ list: { providers: [] } });
     await domainsPresetListAction(client);
     expect(h.infoSpy).toHaveBeenCalledWith(expect.stringMatching(/No IDomainProvider drivers/));
-    expect(h.infoSpy).toHaveBeenCalledWith(expect.stringMatching(/Set dns_records_provider/));
+    expect(h.infoSpy).toHaveBeenCalledWith(expect.stringMatching(/Settings → Integrations/));
   });
 
   it('domainsPresetListAction surfaces upstream errors as non-zero exits', async () => {
@@ -193,6 +193,6 @@ describe('domainsPresetAddNamecheap', () => {
     const client = makeClient({ namecheapSet: { ok: true, apiUser: 'nc-user' } });
     await domainsPresetAddNamecheapAction(client, { apiUser: 'nc-user', apiKey: 'k', clientIp: '1.2.3.4' });
     expect(h.successSpy).toHaveBeenCalledWith(expect.stringMatching(/nc-user/));
-    expect(h.infoSpy).toHaveBeenCalledWith(expect.stringMatching(/dns_records_provider=namecheap/));
+    expect(h.infoSpy).toHaveBeenCalledWith(expect.stringMatching(/not used yet/));
   });
 });

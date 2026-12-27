@@ -673,7 +673,7 @@ domainsPresetsCmd.command('apply <hostname>')
 // and posted undefined credentials. The provider is now a real argument.
 domainsPresetsCmd
   .command('add <provider>')
-  .description('Save DNS provider API credentials (supported: namecheap) so dns_records_provider can use it')
+  .description('Save DNS provider API credentials (supported: namecheap; kept but not used yet)')
   .requiredOption('--api-user <user>', 'Namecheap username (account owner)')
   .requiredOption('--api-key <key>', 'Namecheap API key (the key itself; the server encrypts it at rest)')
   .requiredOption('--client-ip <ip>', 'Public IPv4 of this server, already whitelisted on the Namecheap account panel')

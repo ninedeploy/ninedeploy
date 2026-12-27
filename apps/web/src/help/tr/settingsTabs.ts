@@ -165,7 +165,7 @@ export const SETTINGS_TAB_TOPICS_TR: Record<string, HelpTopic> = {
         heading: 'DNS kayıtları',
         bullets: [
           'Bir DNS sağlayıcısı ayarladığınızda panel, servise alan adı eklediğinizde DNS kaydını oluşturur; alan adını silince kaydı da siler.',
-          'Cloudflare, Namecheap, Route 53, OVH, Porkbun ve Hetzner ayarları bu sayfadadır. Aynı anda yalnızca bir sağlayıcı etkin olur.',
+          'Cloudflare, Route 53, OVH, Porkbun ve Hetzner bu sayfada ayarlanır. Aynı anda yalnızca bir sağlayıcı etkin olur. Namecheap anahtarları kaydedilebilir ama henüz kullanılmaz.',
           'DNS kaydı oluştur kartıyla tek bir kaydı elle ekleyebilirsiniz.',
         ],
         tip: "Joker sertifikalar ve Hub'ın şablon kaynağı Güvenlik bölümündedir.",

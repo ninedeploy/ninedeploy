@@ -352,9 +352,10 @@ Watch paths, `[skip ci]` handling, cancellation and PR previews: [**docs/DEPLOYM
 
 - Traefik v3 as the single public listener; dynamic config written atomically into a directory bind
   mount, with Host/Path operands sanitized against rule and YAML injection.
-- Let's Encrypt HTTP-01 and DNS-01 (wildcards) through Cloudflare, DNSimple, Namecheap, Route 53,
-  OVH, Porkbun or Hetzner DNS, with certificate expiry parsed out of `acme.json` and fed into the
-  alert evaluator.
+- Let's Encrypt HTTP-01 and DNS-01 (wildcards) through Cloudflare, DigitalOcean, Hetzner, Linode,
+  Gandi or DuckDNS, with certificate expiry parsed out of `acme.json` and fed into the alert
+  evaluator. DNS records made for a new domain through Cloudflare, DNSimple, Route 53, OVH, Porkbun
+  or Hetzner DNS.
 - Per-domain middlewares: www→apex redirect, custom response headers, basic auth, IP allowlists, rate
   limits.
 - **Custom dynamic config** (0.14): your own `custom-*` routers, middlewares and services next to the

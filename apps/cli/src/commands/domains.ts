@@ -54,7 +54,7 @@ export async function domainsPresetListAction(client: NineDeployClient): Promise
   }
   if (result.providers.length === 0) {
     info('No IDomainProvider drivers are registered on this kernel.');
-    info('Set dns_records_provider in Settings → DNS to enable one.');
+    info('Set one up under Settings → Integrations → DNS records.');
     return;
   }
   for (const name of result.providers) {
@@ -166,5 +166,5 @@ export async function domainsPresetAddNamecheapAction(
   }
 
   success(`Saved Namecheap credentials for ${result.apiUser}`);
-  info('Set dns_records_provider=namecheap in Settings → DNS to use them.');
+  info('They are kept but not used yet: the panel cannot make Namecheap its DNS provider, so it creates no records there.');
 }
