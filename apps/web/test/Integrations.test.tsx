@@ -1,4 +1,4 @@
-﻿import { describe, expect, it, vi, beforeEach } from 'vitest';
+﻿import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IntegrationsSection } from '../src/routes/settings/IntegrationsSection.js';
@@ -363,6 +363,7 @@ describe('IntegrationsSection', () => {
       { kind: 'vault', configured: false, enabled: false, config: {}, hasCredential: false, lastTestedAt: null, lastTestError: null },
       { kind: 'aws', configured: false, enabled: false, config: {}, hasCredential: false, lastTestedAt: null, lastTestError: null },
     ]);
+    const shared = settings['secretProviders'];
     settings['secretProviders'] = { list, set: vi.fn(), delete: vi.fn(), test: vi.fn() };
     try {
       renderWithProviders(<IntegrationsSection />);
@@ -371,7 +372,53 @@ describe('IntegrationsSection', () => {
       expect(screen.getByTestId('secret-provider-aws')).toBeInTheDocument();
       expect(list).toHaveBeenCalled();
     } finally {
-      delete settings['secretProviders'];
+      settings['secretProviders'] = shared;
     }
+  });
+});
+
+describe('IntegrationsSection in the Compact layout', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.setItem('ninedeploy_layout', 'compact');
+    mockOf(api.settings.vault.get).mockResolvedValue({ provider: 'doppler', hasToken: true } as never);
+    mockOf(api.settings.dnsRecords.get).mockResolvedValue({ enabled: true, hasToken: true } as never);
+    mockOf(api.settings.dnsProvider.get).mockResolvedValue({ provider: 'cloudflare', configured: null, fields: {} } as never);
+    mockOf(api.settings.secretProviders.list).mockResolvedValue([
+      { kind: 'vault', configured: true, enabled: true, config: { address: 'https://v' } },
+      { kind: 'aws', configured: true, enabled: false, config: { region: 'eu' } },
+      { kind: 'exec', configured: true, enabled: true, config: { command: 'x' } },
+    ] as never);
+  });
+  afterEach(() => localStorage.removeItem('ninedeploy_layout'));
+
+  it('says on closed lines what is connected, and leaves out what is switched off', async () => {
+    renderWithProviders(<IntegrationsSection />);
+    const dns = screen.getByRole('button', { name: /^DNS records/ });
+    await waitFor(() => expect(dns).toHaveTextContent('Connected: Cloudflare'));
+    expect(dns).toHaveAttribute('aria-expanded', 'false');
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Secret managers/ })).toHaveTextContent('Connected: Doppler, HashiCorp Vault / OpenBao, exec command'));
+  });
+
+  it('never reads a failed load as not connected', async () => {
+    mockOf(api.settings.dnsProvider.get).mockRejectedValue(new Error('down'));
+    mockOf(api.settings.vault.get).mockRejectedValue(new Error('down'));
+    renderWithProviders(<IntegrationsSection />);
+    await waitFor(() => expect(screen.getByRole('button', { name: /^DNS records/ })).toHaveTextContent('Could not be loaded'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Secret managers/ })).toHaveTextContent('Could not be loaded'));
+  });
+
+  it('shows the form of one DNS provider at a time, the one in use first', async () => {
+    mockOf(api.settings.dnsProvider.get).mockResolvedValue({ provider: '', configured: null, fields: {} } as never);
+    renderWithProviders(<IntegrationsSection />);
+    const dns = screen.getByRole('button', { name: /^DNS records/ });
+    await waitFor(() => expect(dns).toHaveTextContent('Not connected'));
+    fireEvent.click(dns);
+    expect(screen.getByRole('button', { name: 'Cloudflare' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByPlaceholderText('Zone:DNS:Edit-capable token')).toBeVisible();
+    expect(screen.getByPlaceholderText('Namecheap API key')).not.toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Namecheap' }));
+    expect(screen.getByPlaceholderText('Namecheap API key')).toBeVisible();
+    expect(screen.getByPlaceholderText('Zone:DNS:Edit-capable token')).not.toBeVisible();
   });
 });

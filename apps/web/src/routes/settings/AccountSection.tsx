@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Fingerprint, KeyRound, MonitorSmartphone, QrCode, Smartphone } from 'lucide-react';
 import { api, setSessionTokens } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
@@ -7,12 +7,16 @@ import { QrCode as QrCodeImage } from '../../components/QrCode.js';
 import { Button, Card, CardBody, Skeleton } from '../../components/ui.js';
 import { downloadBlob, formatDateTime, useCopy } from '../../lib/format.js';
 import { fill, useT } from '../../lib/i18n.js';
+import { usePanelLayout } from '../../lib/layout.js';
+import { CardGroup } from '../service/SettingsParts.js';
+import { CardTitle } from './CardTitle.js';
 import { lockedText, SecondProofField, useSecondProof } from './SecondProof.js';
 import { useProof } from './useProof.js';
 
 /** Account: self-service password change + two-factor authentication. */
 export function AccountSection() {
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const { toast } = useToast();
   const [pwCurrent, setPwCurrent] = useState('');
   const [pwNext, setPwNext] = useState('');
@@ -46,13 +50,12 @@ export function AccountSection() {
     changePassword.mutate({ currentPassword: pwCurrent, newPassword: pwNext });
   };
 
-  return (
-    <>
+  const passwordCard = (
       <Card className="mb-5">
         <CardBody>
-          <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-500">
+          <CardTitle>
             <KeyRound size={14} /> {t('Account')}
-          </h2>
+          </CardTitle>
           <p className="mb-4 text-xs text-slate-500">
             {t('Changing your password signs out every other session of this account.')}
           </p>
@@ -114,12 +117,51 @@ export function AccountSection() {
           </div>
         </CardBody>
       </Card>
-
+  );
+  if (isCompact) return <AccountGroups passwordCard={passwordCard} passkeysLeft={passkeysLeft > 0} />;
+  return (
+    <>
+      {passwordCard}
       <TwoFactorCard />
       <SsoLinkCard />
       <PasskeyCard />
       <SessionsCard />
     </>
+  );
+}
+
+/** Compact: a line for each way in, with its state. What could not be read is never shown as off or none. */
+function AccountGroups({ passwordCard, passkeysLeft }: { passwordCard: ReactNode; passkeysLeft: boolean }) {
+  const t = useT();
+  const twoFactor = useQuery({ queryKey: ['2fa-recovery'], queryFn: () => api.auth.twoFactor.recoveryCodes.status(), retry: false });
+  const passkeys = useQuery({ queryKey: ['passkeys'], queryFn: () => api.auth.passkeys.list() });
+  const sessions = useQuery({ queryKey: ['sessions'], queryFn: () => api.auth.sessions.list(), refetchInterval: 15000 });
+  const oidc = useQuery({ queryKey: ['public-oidc-providers'], queryFn: () => api.auth.oidc.publicProviders(), retry: false });
+  const saml = useQuery({ queryKey: ['public-saml-providers'], queryFn: () => api.auth.saml.publicProviders(), retry: false });
+  const say = <T,>(q: { data: T | undefined; isError: boolean }, words: (data: T) => string) =>
+    q.data !== undefined ? words(q.data) : q.isError ? t('Could not be loaded') : t('Loading…');
+  const sso = [...(oidc.data ?? []), ...(saml.data ?? [])].map((p) => p.name);
+  // Nothing to link where no provider is set up. A failed read still shows the line.
+  const noSso = oidc.data !== undefined && saml.data !== undefined && sso.length === 0;
+  return (
+    <div className="border-t border-line">
+      <CardGroup title={t('Password')} summary={t('Changing it signs out your other devices')}>{passwordCard}</CardGroup>
+      <CardGroup title={t('Two-factor authentication')} summary={say(twoFactor, (d) => (d.totpEnabled ? t('On: a code from your app is asked at sign-in') : t('Off: your password alone is enough')))}>
+        <TwoFactorCard />
+      </CardGroup>
+      {/* The note after a password change points here, so the list has to be open. */}
+      <CardGroup title={t('Passkeys')} openWhen={passkeysLeft} summary={say(passkeys, (d) => (d.length === 0 ? t('None') : d.length === 1 ? t('1 passkey') : t('{n} passkeys', { n: d.length })))}>
+        <PasskeyCard />
+      </CardGroup>
+      {!noSso && (
+        <CardGroup title={t('Single sign-on')} summary={sso.length > 0 ? sso.join(', ') : oidc.isError || saml.isError ? t('Could not be loaded') : t('Loading…')}>
+          <SsoLinkCard />
+        </CardGroup>
+      )}
+      <CardGroup title={t('Signed-in devices')} summary={say(sessions, (d) => (d.length === 1 ? t('1 device') : t('{n} devices', { n: d.length })))}>
+        <SessionsCard />
+      </CardGroup>
+    </div>
   );
 }
 
@@ -152,7 +194,7 @@ function SsoLinkCard() {
   return (
     <Card className="mb-5">
       <CardBody>
-        <h2 className="mb-1 text-sm font-semibold uppercase tracking-wide text-slate-500">{t('Single sign-on')}</h2>
+        <CardTitle>{t('Single sign-on')}</CardTitle>
         <p className="mb-4 text-xs text-slate-500">
           {t('Link your existing account before signing in with an SSO provider. You will continue to the provider to verify your identity.')}
         </p>
@@ -234,9 +276,9 @@ export function PasskeyCard() {
   return (
     <Card id="passkeys" className="mb-5 scroll-mt-4">
       <CardBody>
-        <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-500">
+        <CardTitle>
           <Fingerprint size={14} /> {t('Passkeys')}
-        </h2>
+        </CardTitle>
         <p className="mb-4 text-xs text-slate-500">
           {t("Sign in with biometrics or a security key — no password needed. The relying party is bound to this instance's hostname, so passkeys only work on the URL they were registered on. Adding one asks for your current password; if your account signs in only through SSO, sign in again and add it within 10 minutes.")}
         </p>
@@ -320,9 +362,9 @@ function SessionsCard() {
   return (
     <Card className="mb-5">
       <CardBody>
-        <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-500">
+        <CardTitle>
           <MonitorSmartphone size={14} /> {t('Active sessions')}
-        </h2>
+        </CardTitle>
         <p className="mb-4 text-xs text-slate-500">
           {t('Devices holding a valid refresh token for your account. Revoking signs that device out on its next request.')}
         </p>
@@ -452,9 +494,9 @@ export function TwoFactorCard() {
   return (
     <Card className="mb-5">
       <CardBody>
-        <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-500">
+        <CardTitle>
           <Smartphone size={14} /> {t('Two-factor authentication')}
-        </h2>
+        </CardTitle>
         <p className="mb-4 text-xs text-slate-500">
           {t('Require a time-based one-time code (TOTP) from an authenticator app in addition to your password.')}
         </p>

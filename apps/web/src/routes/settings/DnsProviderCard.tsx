@@ -6,6 +6,7 @@ import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
 import { Button, Card, CardBody } from '../../components/ui.js';
 import { msg, useT } from '../../lib/i18n.js';
+import { CardTitle } from './CardTitle.js';
 
 interface Field {
   key: string;
@@ -123,9 +124,9 @@ export function DnsProviderCard() {
   return (
     <Card className="mb-5">
       <CardBody>
-        <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-500">
+        <CardTitle>
           <Globe size={14} /> {t('DNS records: Route 53, OVH, Porkbun, Hetzner')}
-        </h2>
+        </CardTitle>
         <p className="mb-2 text-xs text-slate-500">
           {t('When a domain goes live, NineDeploy creates its A, AAAA or CNAME record in the zone that owns it, and deletes the record with the domain. Records that already exist are left alone. One DNS record provider is active at a time: saving here replaces Cloudflare, DNSimple or Namecheap.')}
         </p>

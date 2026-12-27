@@ -108,6 +108,8 @@ test('N10 focus return: a dialog opened from the keyboard takes focus, keeps it,
 
   // New deployment: the top bar's New, then the picker's Docker image.
   await page.locator('header').first().getByRole('button', { name: 'New resource' }).click();
+  // The page loads on demand and the old one stays meanwhile: Tab must not start on that.
+  await expect(page.getByRole('button', { name: 'Docker image', exact: true })).toBeVisible();
   const image = await reach((stop) => stop.tag === 'button' && stop.name === 'Docker image');
   await page.keyboard.press('Enter');
   await openedFrom('deploy wizard', image);

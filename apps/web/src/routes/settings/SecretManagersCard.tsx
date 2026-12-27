@@ -6,6 +6,7 @@ import { api } from '../../lib/api.js';
 import { formatDateTime } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
 import { fill, useT, type Translate } from '../../lib/i18n.js';
+import { CardTitle } from './CardTitle.js';
 import { Badge, Button, Card, CardBody, ConfirmDialog, ErrorCard, Field, Input, Select, Skeleton, Switch, Textarea } from '../../components/ui.js';
 
 // `${{…}}` examples, escaped per repo convention so linters don't read them as template placeholders.
@@ -21,6 +22,15 @@ export const REF_AZURE = `${OPEN}azure:secret-name${CLOSE}`;
 export const REF_OP = `${OPEN}op:vault/item/field${CLOSE}`;
 export const REF_EXEC = `${OPEN}exec:name${CLOSE}`;
 const NAME_PLACEHOLDER = '{name}';
+
+const NAMES: Record<Exclude<SecretProviderKind, 'exec'>, string> = {
+  vault: 'HashiCorp Vault / OpenBao',
+  aws: 'AWS Secrets Manager',
+  gcp: 'GCP Secret Manager',
+  azure: 'Azure Key Vault',
+  onepassword: '1Password Connect',
+};
+export const secretManagerName = (kind: SecretProviderKind, t: Translate): string => (kind === 'exec' ? t('exec command') : NAMES[kind]);
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 /** Only the non-blank fields: a blank credential keeps the stored value. */
@@ -50,9 +60,9 @@ export function SecretManagersCard() {
   return (
     <Card className="mb-5">
       <CardBody>
-        <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-500">
+        <CardTitle>
           <Lock size={14} /> {t('Secret managers')}
-        </h2>
+        </CardTitle>
         <div className="mb-4 space-y-1 text-xs text-slate-500">
           <p>
             {fill(
@@ -244,7 +254,7 @@ function VaultPanel({ view }: { view: SecretProviderView }) {
   return (
     <ProviderShell
       view={view}
-      title="HashiCorp Vault / OpenBao"
+      title={NAMES.vault}
       enabled={enabled}
       onEnabled={setEnabled}
       canSave={address.trim() !== '' && credsReady}
@@ -330,7 +340,7 @@ function AwsPanel({ view }: { view: SecretProviderView }) {
   return (
     <ProviderShell
       view={view}
-      title="AWS Secrets Manager"
+      title={NAMES.aws}
       enabled={enabled}
       onEnabled={setEnabled}
       canSave={region.trim() !== '' && credsReady}
@@ -390,7 +400,7 @@ function GcpPanel({ view }: { view: SecretProviderView }) {
   return (
     <ProviderShell
       view={view}
-      title="GCP Secret Manager"
+      title={NAMES.gcp}
       enabled={enabled}
       onEnabled={setEnabled}
       canSave={stored || serviceAccountJson.trim() !== ''}
@@ -444,7 +454,7 @@ function AzurePanel({ view }: { view: SecretProviderView }) {
   return (
     <ProviderShell
       view={view}
-      title="Azure Key Vault"
+      title={NAMES.azure}
       enabled={enabled}
       onEnabled={setEnabled}
       canSave={vaultUrl.trim() !== '' && tenantId.trim() !== '' && clientId.trim() !== '' && (stored || clientSecret.trim() !== '')}
@@ -492,7 +502,7 @@ function OnePasswordPanel({ view }: { view: SecretProviderView }) {
   return (
     <ProviderShell
       view={view}
-      title="1Password Connect"
+      title={NAMES.onepassword}
       enabled={enabled}
       onEnabled={setEnabled}
       canSave={address.trim() !== '' && (stored || token.trim() !== '')}

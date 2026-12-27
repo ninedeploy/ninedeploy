@@ -184,7 +184,7 @@ export function NewResource() {
                     <span className="text-xl leading-none" aria-hidden="true">{e.emoji}</span>
                     <div className="min-w-0">
                       <div className="text-sm font-semibold text-white">{e.label}</div>
-                      <div className="truncate text-[11px] text-slate-500">{e.hint}</div>
+                      <div className="truncate text-[11px] text-slate-500">{t(e.hint)}</div>
                     </div>
                   </div>
                 </Card>

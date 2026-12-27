@@ -200,11 +200,55 @@ describe('Account', () => {
     mockOf(api.auth.oidc.publicProviders).mockResolvedValue([] as never);
     mockOf(api.auth.saml.link).mockRejectedValueOnce(Object.assign(new Error('sign in again'), { code: 'reauth_required' })).mockRejectedValueOnce(new Error('the provider is away'));
     renderWithProviders(<AccountSection />);
-    fireEvent.click(await screen.findByRole('button', { name: /Corp/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Single sign-on/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Link Corp' }));
     expect(await screen.findByRole('dialog', { name: 'Link this sign-in to your account?' })).toBeInTheDocument();
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Nothing was changed.', 'error'));
-    fireEvent.click(await screen.findByRole('button', { name: /Corp/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Link Corp' }));
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('the provider is away', 'error'));
+  });
+});
+
+describe('Account as lines', () => {
+  beforeEach(() => {
+    mockOf(api.auth.oidc.publicProviders).mockResolvedValue([] as never);
+    mockOf(api.auth.saml.publicProviders).mockResolvedValue([] as never);
+    mockOf(api.auth.passkeys.list).mockResolvedValue([] as never);
+    mockOf(api.auth.sessions.list).mockResolvedValue([] as never);
+    mockOf(api.auth.twoFactor.recoveryCodes.status).mockResolvedValue({ totpEnabled: true, remaining: 8 } as never);
+  });
+
+  it('says the state of each way in, and leaves single sign-on out where none is set up', async () => {
+    mockOf(api.auth.passkeys.list).mockResolvedValue([{ id: 1, name: 'Laptop', createdAt: '2026-01-01T00:00:00Z', lastUsedAt: null }] as never);
+    mockOf(api.auth.sessions.list).mockResolvedValue([
+      { id: 1, ip: '1.1.1.1', userAgent: 'a', createdAt: '2026-01-01T00:00:00Z', current: true }, { id: 2, ip: '2.2.2.2', userAgent: 'b', createdAt: '2026-01-01T00:00:00Z', current: false },
+    ] as never);
+    renderWithProviders(<AccountSection />);
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Two-factor authentication/ })).toHaveTextContent('On: a code from your app is asked at sign-in'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Passkeys/ })).toHaveTextContent('1 passkey'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Signed-in devices/ })).toHaveTextContent('2 devices'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Single sign-on/ })).not.toBeInTheDocument());
+  });
+
+  it('never shows a state it could not read as off', async () => {
+    mockOf(api.auth.twoFactor.recoveryCodes.status).mockRejectedValue(new Error('away'));
+    mockOf(api.auth.oidc.publicProviders).mockRejectedValue(new Error('away'));
+    renderWithProviders(<AccountSection />);
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Two-factor authentication/ })).toHaveTextContent('Could not be loaded'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Single sign-on/ })).toHaveTextContent('Could not be loaded'));
+  });
+
+  it('opens the passkeys after a password change that left some', async () => {
+    mockOf(api.auth.changePassword).mockResolvedValue({ tokens: { accessToken: 'a', refreshToken: 'r' }, passkeysRemaining: 2 } as never);
+    renderWithProviders(<AccountSection />);
+    const passkeys = screen.getByRole('button', { name: /^Passkeys/ });
+    expect(passkeys).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(screen.getByRole('button', { name: /^Password/ }));
+    fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'old-password' } });
+    fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'new-password' } });
+    fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: 'new-password' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
+    await waitFor(() => expect(passkeys).toHaveAttribute('aria-expanded', 'true'));
   });
 });

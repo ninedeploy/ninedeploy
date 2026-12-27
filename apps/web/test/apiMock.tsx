@@ -280,6 +280,7 @@ export function createFakeApiModule() {
         set: vi.fn(), clear: vi.fn(), test: vi.fn(),
       },
       vault: { get: vi.fn(), set: vi.fn(), test: vi.fn(), setAllowlist: vi.fn() },
+      secretProviders: { list: vi.fn(), set: vi.fn(), delete: vi.fn(), test: vi.fn() },
       autoUrl: {
         get: vi.fn().mockResolvedValue({
           effective: { mode: 'off', domain: null, ip: null, source: 'setting' },

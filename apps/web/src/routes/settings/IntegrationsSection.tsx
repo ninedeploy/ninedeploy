@@ -4,8 +4,11 @@ import { Cloud, KeyRound, Server } from 'lucide-react';
 import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
 import { fill, useT } from '../../lib/i18n.js';
-import { Button, Card, CardBody, ErrorCard } from '../../components/ui.js';
-import { SecretManagersCard } from './SecretManagersCard.js';
+import { Button, Card, CardBody, ErrorCard, cn } from '../../components/ui.js';
+import { usePanelLayout } from '../../lib/layout.js';
+import { CardGroup } from '../service/SettingsParts.js';
+import { CardTitle } from './CardTitle.js';
+import { SecretManagersCard, secretManagerName } from './SecretManagersCard.js';
 import { DnsProviderCard } from './DnsProviderCard.js';
 import { DnsRecordCard } from './DnsRecordCard.js';
 
@@ -15,6 +18,8 @@ const REF_DOPPLER = '\u0024\u007B\u007Bdoppler:KEY\u007D\u007D';
 
 /** Integrations: vault providers and secret managers (deploy-time secrets) + DNS records (Cloudflare, Namecheap, Route 53, OVH, Porkbun, Hetzner). */
 export function IntegrationsSection() {
+  const { isCompact } = usePanelLayout();
+  if (isCompact) return <IntegrationGroups />;
   return (
     <>
       <VaultCard />
@@ -25,6 +30,67 @@ export function IntegrationsSection() {
       {/* G1.5: the domain-presets apply route, by hand. */}
       <DnsRecordCard />
     </>
+  );
+}
+
+const DNS_NAMES: Record<string, string> = { cloudflare: 'Cloudflare', namecheap: 'Namecheap', dnsimple: 'DNSimple', route53: 'Amazon Route 53', ovh: 'OVHcloud', porkbun: 'Porkbun', hetzner: 'Hetzner DNS' };
+type DnsCard = 'cloudflare' | 'keys' | 'namecheap';
+
+/**
+ * Compact: one line for each thing that can be connected. It says what is
+ * connected, and "could not be loaded" is never read as "not connected".
+ */
+function IntegrationGroups() {
+  const t = useT();
+  const vault = useQuery({ queryKey: ['settings-vault'], queryFn: () => api.settings.vault.get() });
+  const managers = useQuery({ queryKey: ['secret-providers'], queryFn: () => api.settings.secretProviders.list() });
+  const dns = useQuery({ queryKey: ['settings-dns-provider'], queryFn: () => api.settings.dnsProvider.get() });
+  const [picked, setPicked] = useState<DnsCard | null>(null);
+  const say = (queries: { isError: boolean; data: unknown }[], connected: string[]) =>
+    queries.some((q) => q.data === undefined)
+      ? queries.some((q) => q.isError && q.data === undefined) ? t('Could not be loaded') : t('Loading…')
+      : connected.length > 0 ? t('Connected: {names}', { names: connected.join(', ') }) : t('Not connected');
+  const activeDns = dns.data?.provider || null;
+  const shown: DnsCard = picked ?? (activeDns === 'namecheap' ? 'namecheap' : activeDns && activeDns !== 'cloudflare' ? 'keys' : 'cloudflare');
+  const choices: [DnsCard, string][] = [['cloudflare', 'Cloudflare'], ['keys', 'Route 53, OVH, Porkbun, Hetzner'], ['namecheap', 'Namecheap']];
+  return (
+    <div className="border-t border-line">
+      <CardGroup
+        title={t('DNS records')}
+        summary={say([dns], activeDns ? [DNS_NAMES[activeDns] ?? activeDns] : [])}
+      >
+        <p className="px-2 text-sm text-dim">{t('Adding a domain can create its DNS record for you. Where is your DNS?')}</p>
+        <fieldset aria-label={t('DNS provider')} className="flex min-w-0 flex-wrap gap-2 px-2">
+          {choices.map(([id, name]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={shown === id}
+              onClick={() => setPicked(id)}
+              className={cn('min-h-10 rounded-lg px-3.5 text-sm font-medium transition-colors', shown === id ? 'bg-raised text-ink ring-2 ring-inset ring-accent' : 'bg-surface text-dim hover:text-ink')}
+            >
+              {name}
+            </button>
+          ))}
+        </fieldset>
+        {/* All stay mounted: a half-filled form survives a look at another provider. */}
+        <div hidden={shown !== 'cloudflare'}><CloudflareCard /></div>
+        <div hidden={shown !== 'keys'}><DnsProviderCard /></div>
+        <div hidden={shown !== 'namecheap'}><NamecheapCard /></div>
+        {activeDns && <DnsRecordCard />}
+      </CardGroup>
+      {/* One group: the list of allowed workspaces on the first card rules both. */}
+      <CardGroup
+        title={t('Secret managers')}
+        summary={say([vault, managers], [
+          ...(vault.data?.hasToken ? [vault.data.provider === 'doppler' ? 'Doppler' : 'Infisical'] : []),
+          ...(managers.data ?? []).filter((p) => p.configured && p.enabled).map((p) => secretManagerName(p.kind, t)),
+        ])}
+      >
+        <VaultCard />
+        <SecretManagersCard />
+      </CardGroup>
+    </div>
   );
 }
 
@@ -79,9 +145,9 @@ function VaultCard() {
   return (
     <Card className="mb-5">
       <CardBody>
-        <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-500">
+        <CardTitle>
           <KeyRound size={14} /> {t('Vault provider')}
-        </h2>
+        </CardTitle>
         <p className="mb-4 text-xs text-slate-500">
           {fill(
             t('Resolve env values from an external secret store at deploy time with {infisical} /{doppler} references. Resolved values are never stored.'),
@@ -281,9 +347,9 @@ function CloudflareCard() {
   return (
     <Card className="mb-5">
       <CardBody>
-        <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-500">
+        <CardTitle>
           <Cloud size={14} /> {t('Cloudflare DNS records')}
-        </h2>
+        </CardTitle>
         <p className="mb-4 text-xs text-slate-500">
           {t('When enabled, adding a domain to a service automatically creates the matching Cloudflare record (A for an IP, CNAME for a hostname); deleting the domain removes it.')}
         </p>
@@ -383,9 +449,9 @@ function NamecheapCard() {
   return (
     <Card className="mb-5">
       <CardBody>
-        <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-500">
+        <CardTitle>
           <Server size={14} /> {t('Namecheap DNS records')}
-        </h2>
+        </CardTitle>
         <p className="mb-4 text-xs text-slate-500">
           {t("Connect a Namecheap account so adding a domain to a service can create the matching host record via Namecheap's setHosts API. The public IP below must already be whitelisted on the Namecheap account panel.")}
         </p>

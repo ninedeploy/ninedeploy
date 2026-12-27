@@ -1,5 +1,5 @@
 import { ChevronDown } from 'lucide-react';
-import { type ReactNode, useId, useState } from 'react';
+import { createContext, type ReactNode, useEffect, useId, useState } from 'react';
 import { cn } from '../../components/ui.js';
 import { useT } from '../../lib/i18n.js';
 
@@ -48,14 +48,18 @@ export function FormPart({ compact, title, summary, blocked = false, children }:
   );
 }
 
+/** True inside a CardGroup, whose line already names the card. */
+export const InCardGroup = createContext(false);
+
 /**
  * Cards about one thing behind one line: what is set in there, and the features
  * that are on. The cards stay mounted while closed (SettingsFold.tsx says why).
- * Gone when none of them has anything to show.
+ * Gone when none of them has anything to show. `openWhen` opens it once it turns true.
  */
-export function CardGroup({ title, summary, on, children }: { title: string; summary: string; on: string[]; children: ReactNode }) {
+export function CardGroup({ title, summary, on = [], openWhen = false, children }: { title: string; summary: string; on?: string[]; openWhen?: boolean; children: ReactNode }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(openWhen);
+  useEffect(() => { if (openWhen) setOpen(true); }, [openWhen]);
   const id = useId();
   return (
     <section className="border-b border-line has-[>div:empty]:hidden">
@@ -77,7 +81,7 @@ export function CardGroup({ title, summary, on, children }: { title: string; sum
           <ChevronDown size={18} className={cn('shrink-0 text-dim transition-transform', open && 'rotate-180')} />
         </button>
       </h2>
-      <div id={id} hidden={!open} className="space-y-5 pb-6 pt-1">{children}</div>
+      <div id={id} hidden={!open} className="space-y-5 pb-6 pt-1"><InCardGroup value={true}>{children}</InCardGroup></div>
     </section>
   );
 }

@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- Your account and the integrations are short lists in the Compact layout: each line says what is on or connected, and opens on a click.
+
+**Action needed:** No.
+
+### Changed
+
+- **Settings → Account** in the Compact layout shows a line for the password, two-factor authentication, passkeys, single sign-on and signed-in devices, with the state of each.
+- **Settings → Integrations** in the Compact layout says what is connected, and shows the form of one DNS provider at a time.
+
+### Fixed
+
+- The descriptions of the databases on the **New** page are translated.
+
 ## [0.24.8] - 2026-12-27
 
 **Highlights**
