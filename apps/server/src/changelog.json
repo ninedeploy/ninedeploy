@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.24.9",
+    "date": "2026-12-27",
+    "title": "Simpler settings, and a question before what cannot be taken back",
+    "changes": [
+      "In the Compact layout **Settings** is short: account, security, integrations, SSO and more are closed lines that say what is on. **Classic** under **Settings → Appearance** keeps the open cards.",
+      "An import under **Settings → Migration** replaces the whole panel. It started as soon as a file was chosen; now it asks first.",
+      "**Settings → Firewall** says that ports published by Docker stay reachable, asks before it is turned on or off, and warns before the rule for SSH is deleted.",
+      "**Settings → Storage & Prune** says what a cleanup removes, also that stopped containers of other programs go too, and **Clean up now** asks first.",
+      "Deleting files, members, plugins, tokens and log drains asks in a window that says what is lost.",
+      "Settings pages say when something could not be loaded, instead of \"none\", \"off\" or \"not installed\"."
+    ]
+  },
+  {
     "version": "0.24.8",
     "date": "2026-12-27",
     "title": "A new service or database on one page, and a panel that opens on a slow connection",

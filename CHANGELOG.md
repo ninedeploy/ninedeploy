@@ -9,9 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.9] - 2026-12-27
+
 **Highlights**
 
-- Your account, the security settings and the integrations are short lists in the Compact layout: each line says what is on or connected, and opens on a click.
+- Every page under **Settings** is simpler in the Compact layout: closed lines say what is on, and plain words replace the jargon.
+- What cannot be taken back asks first and says what is lost: a panel import, a disk cleanup, a firewall rule, the end of a deploy freeze.
+- **Settings → Firewall** says that it does not close ports that Docker publishes, such as a database you opened to the outside.
 
 **Action needed:** No.
 
