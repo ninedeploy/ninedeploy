@@ -5,6 +5,8 @@ import { AlertTriangle, Network } from 'lucide-react';
 import type { SwarmStatus } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { errorCode, errorMessage, SWARM_FIREWALL_PORTS, swarmOptInLine } from '../../lib/multiNode.js';
+import { usePanelLayout } from '../../lib/layout.js';
+import { CardFold } from '../../components/CardFold.js';
 import { useToast } from '../../components/Toast.js';
 import { StepUpModal } from '../../components/StepUpModal.js';
 import { Badge, Button, Card, CardBody, ErrorCard, Field, Input, Skeleton, Switch } from '../../components/ui.js';
@@ -27,6 +29,7 @@ export function SwarmSection() {
   const qc = useQueryClient();
   const { toast } = useToast();
   const t = useT();
+  const { isCompact } = usePanelLayout();
   const status = useQuery({ queryKey: ['swarm'], queryFn: () => api.swarm.get() });
   const [initOpen, setInitOpen] = useState(false);
   const [enableOpen, setEnableOpen] = useState(false);
@@ -78,15 +81,36 @@ export function SwarmSection() {
   const active = view?.localState === 'active';
   const warnings = [...(view?.warnings ?? []), ...initWarnings.filter((w) => !(view?.warnings ?? []).includes(w))];
 
+  const joining = view && (
+    <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-4 text-xs text-slate-400">
+      <div className="mb-1 font-medium text-slate-300">{t("Firewall between the swarm's hosts")}</div>
+      <ul className="list-disc space-y-0.5 pl-5">
+        {SWARM_FIREWALL_PORTS.map((p) => (
+          <li key={p}>{t(p)}</li>
+        ))}
+      </ul>
+      <p className="mt-2">
+        {t("Open these only to the cluster's own hosts, never to the internet. Swarm services route over encrypted overlay networks, which Docker does not support on Windows hosts.")}
+      </p>
+      <p className="mt-2">
+        {fill(t("A node joins only after its owner sets {line} in the agent's environment."), {
+          line: <code className="font-mono text-slate-300">{swarmOptInLine(view.managerAddr)}</code>,
+        })}
+      </p>
+    </div>
+  );
+
   return (
     <Card>
       <CardBody className="space-y-5">
-        <div className="flex items-center gap-2 text-sm font-medium text-slate-300">
-          <Network size={15} className="text-slate-500" /> Docker Swarm
-        </div>
+        {!isCompact && (
+          <div className="flex items-center gap-2 text-sm font-medium text-slate-300">
+            <Network size={15} className="text-slate-500" /> Docker Swarm
+          </div>
+        )}
         <p className="text-xs text-slate-500">
           {fill(
-            t("Swarm runs a service's replicas across the panel host and the nodes that joined, behind Traefik. The panel host is the only manager; nodes join as workers from the {link}. Each service opts in under Service → Settings → Runtime orchestrator."),
+            t('Runs the copies of a service on several servers. This server is in charge; the others join from the {link}. You choose Swarm for each service in its Settings, under Runtime orchestrator.'),
             {
               link: (
                 <Link to="/servers" className="text-indigo-300 hover:underline">
@@ -199,22 +223,7 @@ export function SwarmSection() {
               </div>
             )}
 
-            <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-4 text-xs text-slate-400">
-              <div className="mb-1 font-medium text-slate-300">{t("Firewall between the swarm's hosts")}</div>
-              <ul className="list-disc space-y-0.5 pl-5">
-                {SWARM_FIREWALL_PORTS.map((p) => (
-                  <li key={p}>{t(p)}</li>
-                ))}
-              </ul>
-              <p className="mt-2">
-                {t("Open these only to the cluster's own hosts, never to the internet. Swarm services route over encrypted overlay networks, which Docker does not support on Windows hosts.")}
-              </p>
-              <p className="mt-2">
-                {fill(t("A node joins only after its owner sets {line} in the agent's environment."), {
-                  line: <code className="font-mono text-slate-300">{swarmOptInLine(view.managerAddr)}</code>,
-                })}
-              </p>
-            </div>
+            {isCompact ? <CardFold id="swarm-firewall" title={t('Before another server joins')} hint={t('Ports to open, and a line on that server')}>{joining}</CardFold> : joining}
           </>
         )}
       </CardBody>

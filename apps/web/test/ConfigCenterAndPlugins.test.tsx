@@ -371,6 +371,15 @@ describe('Config Center & Plugins Frontend Components', () => {
       fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
     });
 
+    it('a failed load is not shown as "no entries"', async () => {
+      mockOf(api.config.list).mockRejectedValueOnce(new Error('HTTP 500') as never);
+      renderWithProviders(<ConfigCenterSection />);
+      expect(await screen.findByText('Could not load the settings')).toBeInTheDocument();
+      expect(screen.queryByText(/No configuration entries found/)).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(await screen.findByText('system.site_name')).toBeInTheDocument();
+    });
+
     it('deletes config entry with confirmation', async () => {
       renderWithProviders(<ConfigCenterSection />);
 

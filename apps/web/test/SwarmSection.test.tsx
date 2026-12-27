@@ -211,3 +211,20 @@ describe('Settings → Swarm wiring', () => {
     expect(swarm.get).not.toHaveBeenCalled();
   });
 });
+
+describe('SwarmSection in the Compact layout', () => {
+  it('folds what another server needs to join, and leaves out the second title', async () => {
+    localStorage.setItem('ninedeploy_layout', 'compact');
+    try {
+      swarm.get.mockReset().mockResolvedValue(status(ACTIVE));
+      renderWithProviders(<SwarmSection />);
+      const line = await screen.findByRole('button', { name: /^Before another server joins/ });
+      expect(screen.queryByText('Docker Swarm')).not.toBeInTheDocument();
+      expect(screen.getByText("Firewall between the swarm's hosts")).not.toBeVisible();
+      fireEvent.click(line);
+      expect(screen.getByText("Firewall between the swarm's hosts")).toBeVisible();
+    } finally {
+      localStorage.removeItem('ninedeploy_layout');
+    }
+  });
+});

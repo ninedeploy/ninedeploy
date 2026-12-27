@@ -448,13 +448,14 @@ describe('Settings', () => {
 
     // Quick-start profile…
     fireEvent.click(await screen.findByRole('button', { name: 'Apply VPS Profile' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Apply VPS Profile' }));
     await waitFor(() =>
       expect(toastSpy.toast).toHaveBeenCalledWith('Recommended VPS firewall profile applied (22, 80, 443 allowed)', 'success'));
 
     // …and a custom port rule through the form.
     fireEvent.change(screen.getByPlaceholderText('e.g. 8080, 25565'), { target: { value: '8080' } });
     fireEvent.click(screen.getByRole('button', { name: /Open Port/i }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Firewall port rule opened', 'success'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Firewall rule added', 'success'));
 
     // Manual refresh refetches the firewall state.
     fireEvent.click(screen.getByTitle('Refresh firewall state'));
@@ -463,6 +464,7 @@ describe('Settings', () => {
     // Failures surface their messages.
     mockOf(api.firewall.applyRecommended).mockRejectedValueOnce(new Error('not root') as never);
     fireEvent.click(screen.getByRole('button', { name: 'Apply VPS Profile' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Apply VPS Profile' }));
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('not root', 'error'));
 
     mockOf(api.firewall.addRule).mockRejectedValueOnce(new Error('bad port') as never);

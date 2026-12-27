@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Settings → Security** in the Compact layout is seven lines that say what is set: the panel's address, who can get in, tokens, remote MCP, addresses of services, terminals and ready-made apps. Links from other pages open the right one.
 - **Settings → Storage & Prune** says in plain words what a cleanup removes, also that stopped containers the panel did not make go too. **Clean up now** asks first.
 - **Settings → Migration** asks before an import, which replaces the whole panel, and says that the exported file is not encrypted.
+- **Settings → Firewall** asks before it is turned on or off and before a rule is deleted, and warns when that rule is the one for SSH.
+- **Settings → Swarm** in the Compact layout says in plain words what Swarm does, and folds what another server needs to join.
 - **Settings → GitOps** in the Compact layout asks for the repository, and folds the branch, the file and how often it is read. It says so when the Git sources could not be loaded.
 - Deleting a file, a member, a plugin, a config key, a log drain or its queue asks in a window of the panel that says what is lost, not in the grey box of the browser. On a phone the delete button of a file is visible.
 - **Settings → Plugins** in the Compact layout says in plain words what is installed, and folds the parts that come with the panel.
@@ -28,7 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Settings → Log Drains** and **System** say that something could not be loaded, instead of "no log drains" or "Docker daemon not reachable".
+- **Settings → Firewall** says that it does not close ports that Docker publishes. It said that every port without a rule is blocked.
+- **Settings → Log Drains**, **System**, **Firewall** and the **Configuration Center** say that something could not be loaded, instead of "no log drains", "Docker daemon not reachable" or "Not Installed".
 - **Namecheap DNS records** says that it is not usable yet. Its keys could be saved, but nothing used them.
 - **Settings → Plugins** no longer says that Traefik and Docker run well. It never checked.
 - The descriptions of the databases on the **New** page are translated.

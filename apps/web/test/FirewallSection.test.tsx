@@ -1,5 +1,5 @@
 ﻿import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { screen, waitFor, fireEvent } from '@testing-library/react';
+import { screen, within, waitFor, fireEvent } from '@testing-library/react';
 import './web-utils.js';
 import { renderWithProviders } from './web-utils.js';
 import { FirewallSection, ufwRuleMatchesPort } from '../src/routes/settings/FirewallSection.js';
@@ -95,11 +95,12 @@ describe('FirewallSection', () => {
     renderWithProviders(<FirewallSection />);
 
     expect(await screen.findByText('Inactive')).toBeInTheDocument();
-    expect(screen.getByText('No active host firewall rules configured.')).toBeInTheDocument();
+    expect(screen.getByText('The rules are shown while the firewall is on.')).toBeInTheDocument();
 
     // Enable firewall
     const enableBtn = screen.getByRole('button', { name: 'Enable Firewall' });
     fireEvent.click(enableBtn);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Enable Firewall' }));
     await waitFor(() => {
       expect(apiMock.api.firewall.toggle).toHaveBeenCalledWith(true);
       expect(toastSpy.toast).toHaveBeenCalledWith('Host firewall (UFW) enabled', 'success');
@@ -108,6 +109,7 @@ describe('FirewallSection', () => {
     // Apply VPS profile
     const vpsBtn = screen.getByRole('button', { name: 'Apply VPS Profile' });
     fireEvent.click(vpsBtn);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Apply VPS Profile' }));
     await waitFor(() => {
       expect(apiMock.api.firewall.applyRecommended).toHaveBeenCalled();
       expect(toastSpy.toast).toHaveBeenCalledWith(
@@ -163,6 +165,7 @@ describe('FirewallSection', () => {
     expect(await screen.findByText('Active & Enforcing')).toBeInTheDocument();
     // The first preset is the web ingress one (80, 443).
     fireEvent.click(screen.getAllByRole('button', { name: 'Close Ports' })[0]!);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Close Ports' }));
     await waitFor(() => expect(apiMock.api.firewall.deleteRule).toHaveBeenCalledTimes(4));
     expect(apiMock.api.firewall.deleteRule.mock.calls.map((c) => c[0])).toEqual([6, 5, 3, 2]);
   });
@@ -209,6 +212,7 @@ describe('FirewallSection', () => {
     // SSH is currently open in rule id 10 -> shows "Close Ports"
     const sshCloseBtn = screen.getAllByRole('button', { name: 'Close Ports' })[0]!;
     fireEvent.click(sshCloseBtn);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Close Ports' }));
     await waitFor(() => {
       expect(apiMock.api.firewall.deleteRule).toHaveBeenCalledWith(10);
       expect(toastSpy.toast).toHaveBeenCalledWith('Closed ports for SSH Remote Console', 'success');
@@ -287,6 +291,7 @@ describe('FirewallSection', () => {
     // Delete existing rule 99 first
     const deleteBtn = screen.getByTitle('Delete rule');
     fireEvent.click(deleteBtn);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete rule' }));
     await waitFor(() => {
       expect(apiMock.api.firewall.deleteRule).toHaveBeenCalledWith(99);
       expect(toastSpy.toast).toHaveBeenCalledWith('Firewall rule removed', 'success');
@@ -317,7 +322,7 @@ describe('FirewallSection', () => {
         from: '192.168.1.1',
         comment: undefined,
       });
-      expect(toastSpy.toast).toHaveBeenCalledWith('Firewall port rule opened', 'success');
+      expect(toastSpy.toast).toHaveBeenCalledWith('Firewall rule added', 'success');
     });
   });
 
@@ -340,12 +345,14 @@ describe('FirewallSection', () => {
 
     const disableBtn = screen.getByRole('button', { name: 'Disable Firewall' });
     fireEvent.click(disableBtn);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Disable Firewall' }));
     await waitFor(() => {
       expect(toastSpy.toast).toHaveBeenCalledWith('Toggle failed', 'error');
     });
 
     const deleteBtn = screen.getByTitle('Delete rule');
     fireEvent.click(deleteBtn);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete rule' }));
     await waitFor(() => {
       expect(toastSpy.toast).toHaveBeenCalledWith('Delete failed', 'error');
     });
@@ -373,17 +380,20 @@ describe('FirewallSection', () => {
     // A successful disable toasts the disabled variant and flips the button.
     apiMock.api.firewall.toggle.mockResolvedValueOnce({ status: { ...statusPayload, active: false } });
     fireEvent.click(screen.getByRole('button', { name: 'Disable Firewall' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Disable Firewall' }));
     await waitFor(() =>
       expect(toastSpy.toast).toHaveBeenCalledWith('Host firewall (UFW) disabled', 'success'));
 
     // Non-Error rejections fall back to the generic messages.
     apiMock.api.firewall.toggle.mockRejectedValueOnce(undefined as never);
     fireEvent.click(screen.getByRole('button', { name: 'Enable Firewall' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Enable Firewall' }));
     await waitFor(() =>
       expect(toastSpy.toast).toHaveBeenCalledWith('Could not toggle firewall', 'error'), { timeout: 3000 });
 
     apiMock.api.firewall.applyRecommended.mockRejectedValueOnce('x' as never);
     fireEvent.click(screen.getByRole('button', { name: /apply vps profile/i }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Apply VPS Profile' }));
     await waitFor(() =>
       expect(toastSpy.toast).toHaveBeenCalledWith('Failed to apply recommended profile', 'error'));
 
@@ -396,14 +406,15 @@ describe('FirewallSection', () => {
     // A failing preset close surfaces the generic preset message.
     apiMock.api.firewall.deleteRule.mockRejectedValueOnce('nope' as never);
     fireEvent.click(screen.getAllByRole('button', { name: 'Close Ports' })[0]!);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Close Ports' }));
     await waitFor(() =>
       expect(toastSpy.toast).toHaveBeenCalledWith('Failed to toggle port preset', 'error'));
 
     // Direct rule deletion and custom-rule creation fall back to their
     // generic messages for non-Error rejections.
-    const confirmMock = vi.spyOn(window, 'confirm').mockReturnValue(true);
     apiMock.api.firewall.deleteRule.mockRejectedValueOnce(undefined as never);
     fireEvent.click(screen.getAllByTitle('Delete rule')[0]!);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete rule' }));
     await waitFor(() =>
       expect(toastSpy.toast).toHaveBeenCalledWith('Failed to delete rule', 'error'));
 
@@ -412,6 +423,51 @@ describe('FirewallSection', () => {
     fireEvent.submit(screen.getByPlaceholderText('e.g. 8080, 25565').closest('form')!);
     await waitFor(() =>
       expect(toastSpy.toast).toHaveBeenCalledWith('Failed to add rule', 'error'));
-    confirmMock.mockRestore();
+  });
+});
+
+describe('FirewallSection asks and tells the truth', () => {
+  const on = { installed: true, active: true, supported: true, defaultIncoming: 'deny', defaultOutgoing: 'allow', rules: [
+    { id: 1, to: '22/tcp', action: 'ALLOW IN', from: 'Anywhere', comment: 'SSH' },
+    { id: 2, to: '5432/tcp', action: 'ALLOW IN', from: '10.0.0.1', comment: '' },
+  ] };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMock.api.firewall.status.mockResolvedValue(on);
+  });
+
+  it('a failed load is not "Not Installed"', async () => {
+    apiMock.api.firewall.status.mockRejectedValueOnce(new Error('HTTP 500'));
+    renderWithProviders(<FirewallSection />);
+    expect(await screen.findByText('Could not load the firewall')).toBeInTheDocument();
+    expect(screen.queryByText('Not Installed')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('22/tcp')).toBeInTheDocument();
+    expect(screen.getByText(/It does not close ports that Docker publishes/)).toBeInTheDocument();
+  });
+
+  it('warns about SSH before its rule goes, and a no deletes nothing', async () => {
+    renderWithProviders(<FirewallSection />);
+    fireEvent.click((await screen.findAllByTitle('Delete rule'))[0]!);
+    expect(await screen.findByText(/Port 22 is SSH/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByText(/Port 22 is SSH/)).not.toBeInTheDocument());
+    fireEvent.click(screen.getAllByTitle('Delete rule')[1]!);
+    expect(await screen.findByText('ALLOW IN from 10.0.0.1: this rule no longer applies.')).toBeInTheDocument();
+    expect(apiMock.api.firewall.deleteRule).not.toHaveBeenCalled();
+  });
+
+  it('Compact shows the rules, and folds the ways to add one', async () => {
+    localStorage.setItem('ninedeploy_layout', 'compact');
+    try {
+      renderWithProviders(<FirewallSection />);
+      expect(await screen.findByText('5432/tcp')).toBeVisible();
+      expect(screen.queryByText('Multi-Layer Firewall & Security Architecture')).not.toBeInTheDocument();
+      expect(screen.getByPlaceholderText('e.g. 8080, 25565')).not.toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: /^Add a rule of your own/ }));
+      expect(screen.getByPlaceholderText('e.g. 8080, 25565')).toBeVisible();
+    } finally {
+      localStorage.removeItem('ninedeploy_layout');
+    }
   });
 });

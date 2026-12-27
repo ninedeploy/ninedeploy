@@ -4,7 +4,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { ConfigItem } from '@ninedeploy/sdk';
-import { Button, Card, CardBody, ConfirmDialog, Input, Modal, Select, Skeleton, cn } from '../../components/ui.js';
+import { Button, Card, CardBody, ConfirmDialog, ErrorCard, Input, Modal, Select, Skeleton, cn } from '../../components/ui.js';
 import { usePanelLayout } from '../../lib/layout.js';
 import { useToast } from '../../components/Toast.js';
 import { api } from '../../lib/api.js';
@@ -183,14 +183,17 @@ export function ConfigCenterSection() {
         <CardBody>
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h2 className="text-base font-semibold tracking-tight flex items-center gap-2">
-                <Cpu size={18} className="text-indigo-400" /> {t('Configuration Center')}
-              </h2>
+              {/* Compact: the page title already says it. */}
+              {!isCompact && (
+                <h2 className="text-base font-semibold tracking-tight flex items-center gap-2">
+                  <Cpu size={18} className="text-indigo-400" /> {t('Configuration Center')}
+                </h2>
+              )}
               <p className="text-xs text-slate-400 mt-0.5">
-                {t('Centralized settings vault organized by plugin modules with AES-256-GCM encryption & live config watchers.')}
+                {t('Settings that plugins read and that have no page of their own. Secrets are stored encrypted.')}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
               {isAdmin && (
                 <>
                   <Button
@@ -282,6 +285,8 @@ export function ConfigCenterSection() {
           <Skeleton className="h-28 w-full rounded-2xl" />
           <Skeleton className="h-28 w-full rounded-2xl" />
         </div>
+      ) : configQuery.isError && !configQuery.data ? (
+        <ErrorCard title={t('Could not load the settings')} error={configQuery.error} onRetry={() => void configQuery.refetch()} />
       ) : filteredGroups.length === 0 ? (
         <Card className="py-12 text-center text-sm text-slate-500">
           {t('No configuration entries found matching your search or plugin filter.')}
