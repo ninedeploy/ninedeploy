@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { containerFileWrite } from '@ninedeploy/schemas';
 import { capture, run } from '../lib/exec.js';
 import { HttpError } from '../lib/errors.js';
-import { deleteContainerPath, getContainerComposeManifest, inspectContainer, isManagedContainer, listContainerDir, makeContainerDir, readContainerFile, safeContainerPath, writeContainerFile, CONTAINER_FILE_READ_CAP } from '../engine/containerFiles.js';
+import { containerRefusal, deleteContainerPath, getContainerComposeManifest, inspectContainer, isManagedContainer, listContainerDir, makeContainerDir, readContainerFile, safeContainerPath, writeContainerFile, CONTAINER_FILE_READ_CAP } from '../engine/containerFiles.js';
 import type { AgentOpModule } from './index.js';
 import type { Params } from './operands.js';
 
@@ -48,8 +48,8 @@ async function containerTool(params: Params, onLine: (line: string) => void): Pr
     if (Buffer.byteLength(reply) > MAX_REPLY) throw new HttpError(413, 'container_reply_too_large', 'Node container result exceeds the supported size');
     onLine(reply); return 0;
   } catch (error) {
-    const known = error instanceof HttpError;
-    onLine(JSON.stringify({ ok: false, error: known ? { status: error.statusCode, code: error.code, message: error.message } : { status: 502, code: 'node_container_tool_failed', message: 'Node container operation could not be completed; no local fallback was attempted' } }));
+    const known = error instanceof HttpError ? error : containerRefusal(error);
+    onLine(JSON.stringify({ ok: false, error: known ? { status: known.statusCode, code: known.code, message: known.message } : { status: 502, code: 'node_container_tool_failed', message: 'Node container operation could not be completed; no local fallback was attempted' } }));
     return 1;
   }
 }

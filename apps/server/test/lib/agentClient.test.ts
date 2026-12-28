@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { _resetSealedSupportCache, agentOp, agentPing, agentTransportSealed, generateAgentToken, isSealedOnlyAgentOp, tokenMatches } from '../../src/lib/agentClient.js';
 import { open as openSealed, seal } from '../../src/lib/agentSeal.js';
+import { capabilityRefusal, terminalRefusal } from '../../src/lib/agentCapabilities.js';
+import { isNodeUnreachable } from '../../src/lib/errors.js';
 import { runOp } from '../../src/agent.js';
 import { createFakeDb } from '../helpers.js';
 
@@ -338,11 +340,26 @@ describe('agentOp', () => {
 
   it('fails closed when the ping is unreachable instead of assuming legacy', async () => {
     // Without cleartext opt-in, "cannot confirm" must not become "send
-    // secrets anyway" — the operation fails and names the fix.
+    // secrets anyway" — the operation fails and says that nobody answered.
     routeFetch({ sealed: true, exec: { lines: [], exitCode: 0 }, pingOk: false });
     await expect(
       agentOp(createFakeDb({ findFirst: { servers: serverRow } }), 1, 'docker.pull', {}, () => {}),
-    ).rejects.toThrow(/does not support the encrypted transport/);
+    ).rejects.toThrow(/did not answer/);
+  });
+
+  it('marks a request that nobody answered, keeps its words, and leaves a cancelled one alone', async () => {
+    honestSealedAgent();
+    const db = createFakeDb({ findFirst: { servers: serverRow } });
+    await agentOp(db, 1, 'docker.pull', {}, () => {});
+    const refused = new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED 10.0.0.5:4600') });
+    fetchMock.mockRejectedValue(refused);
+    await expect(agentOp(db, 1, 'docker.pull', {}, () => {})).rejects.toBe(refused);
+    expect(isNodeUnreachable(refused)).toBe(true);
+    const cancel = new AbortController();
+    const mine = new Error('cancelled');
+    fetchMock.mockImplementation(async () => { cancel.abort(mine); throw mine; });
+    await expect(agentOp(db, 1, 'docker.pull', {}, () => {}, { signal: cancel.signal })).rejects.toBe(mine);
+    expect(isNodeUnreachable(mine)).toBe(false);
   });
 
   it('probes each server once and reuses the answer', async () => {
@@ -373,11 +390,16 @@ describe('agentOp', () => {
 
     await expect(
       agentOp(db, 1, 'docker.pull', {}, () => {}),
-    ).rejects.toThrow(/does not support the encrypted transport/);
+    ).rejects.toMatchObject({ message: expect.stringMatching(/did not answer \(unreachable\)/), nodeUnreachable: true });
     expect(pings).toBe(1);
+    // A refusal that asks for the sealed transport names the silence too, not an old agent.
+    const ask = async () => { throw new Error('not asked'); };
+    await expect(capabilityRefusal(ask, '#1', false, { cap: 'docker.containerTools', feature: 'x', sealedRequired: true, persist: { db, serverId: 1 } })).resolves.toMatchObject({ status: 502, code: 'node_unreachable' });
+    await expect(terminalRefusal(ask, '#1', false, { host: false, serverId: 1 })).resolves.toMatchObject({ status: 502, code: 'node_unreachable' });
 
     // Second call probes again, gets the real answer, and succeeds sealed.
     await agentOp(db, 1, 'docker.pull', {}, () => {});
+    await expect(capabilityRefusal(async () => ({ lines: [], exitCode: 0 }), '#1', false, { cap: 'docker.containerTools', feature: 'x', sealedRequired: true, persist: { db, serverId: 1 } })).resolves.toMatchObject({ code: 'node_transport_unsealed' });
     expect(pings).toBe(2);
   });
 

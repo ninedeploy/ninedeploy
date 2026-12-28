@@ -281,6 +281,14 @@ describe('containerRoutes', () => {
     expect(resDeleteRoot.json().error.message).toContain('cannot delete root directory');
   });
 
+  it('says that a stopped container has to be started, instead of a 500', async () => {
+    const app = await buildTestApp({ db: createFakeDb() }); await app.register(containerRoutes);
+    engineMocks.listContainerDir.mockRejectedValueOnce(new Error('`docker exec nd-svc-web-1 sh -c …` exited 1: Error response from daemon: container e3b8d24a36 is not running'));
+    const response = await app.inject({ method: 'GET', url: '/nd-svc-web-1/files?path=/', headers: asUser({ isOperator: true }) });
+    expect([response.statusCode, response.json().error.code]).toEqual([409, 'container_not_running']);
+    await app.close();
+  });
+
   it('answers 404 for a container that does not exist, and keeps a real failure a 500', async () => {
     const app = await buildTestApp({ db: createFakeDb() }); await app.register(containerRoutes);
     const gone = new Error('`docker inspect --type container nd-svc-web-1` exited 1: Error response from daemon: No such container: nd-svc-web-1');

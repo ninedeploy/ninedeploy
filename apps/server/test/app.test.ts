@@ -304,6 +304,17 @@ describe('buildApp', () => {
     await app.close();
   });
 
+  it('answers 502 with the reason when the agent of a node is silent', async () => {
+    const app = await buildApp({ NODE_ENV: 'production', NINEDEPLOY_JWT_SECRET: 'a-strong-production-secret-value' });
+    app.get('/silent', async () => {
+      throw Object.assign(new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED 10.0.0.5:4600') }), { nodeUnreachable: true });
+    });
+    const res = await app.inject({ method: 'GET', url: '/silent' });
+    expect(res.statusCode).toBe(502);
+    expect(res.json()).toEqual({ error: { code: 'node_unreachable', message: 'The node could not be reached: connect ECONNREFUSED 10.0.0.5:4600' } });
+    await app.close();
+  });
+
   it('answers 400, not 500, when an update changes nothing', async () => {
     const app = await buildApp();
     app.patch('/thing', async () => {

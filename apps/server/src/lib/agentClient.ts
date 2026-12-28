@@ -8,6 +8,8 @@ import { STANDBY_COMMANDS, STANDBY_STATEMENTS } from './databaseStandbyNames.js'
 import { decrypt, randomToken } from './crypto.js';
 import { open as openSealed, seal } from './agentSeal.js';
 import { sha256 } from './crypto.js';
+import { networkReason, nodeUnreachable } from './errors.js';
+import { nodeSilence, noteNodeSilence } from './nodeSilence.js';
 import { timingSafeEqual } from 'node:crypto';
 
 /**
@@ -291,6 +293,7 @@ async function supportsSealed(serverId: number, host: string, port: number, sign
   if (cached?.host === host && cached.port === port) return true;
   try {
     const res = await fetch(`${agentBaseUrl(host, port)}/agent/ping`, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000) });
+    noteNodeSilence(serverId, null);
     if (!res.ok) return false;
     const body = (await res.json()) as { sealed?: unknown };
     signal?.throwIfAborted();
@@ -301,10 +304,11 @@ async function supportsSealed(serverId: number, host: string, port: number, sign
     // just fails this one operation closed and the next call re-probes.
     if (supported) sealedSupport.set(serverId, { host, port });
     return supported;
-  } catch {
+  } catch (err) {
     signal?.throwIfAborted();
-    // Unreachable right now just means "cannot confirm"; the operation itself
-    // fails with a better message a moment later, and the next call re-probes.
+    // Unreachable right now just means "cannot confirm"; the caller fails closed
+    // and says that nobody answered, and the next call re-probes.
+    noteNodeSilence(serverId, networkReason(err));
     return false;
   }
 }
@@ -383,6 +387,9 @@ export async function agentOp(
       throw new Error(`agent ${op} on ${row.host}:${row.port}: refusing to send it over the unencrypted transport; it is sealed only`);
     }
     if (!cleartextFallbackAllowed()) {
+      // An agent that is off is not an old one: "upgrade the agent" would send its owner the wrong way.
+      const silence = nodeSilence(serverId);
+      if (silence) throw nodeUnreachable(new Error(`agent ${row.host}:${row.port} did not answer (${silence})`));
       throw new Error(
         `agent ${row.host}:${row.port} does not support the encrypted transport. The cleartext ` +
           'fallback is disabled by default because the request carries the agent token and ' +
@@ -436,10 +443,12 @@ export async function agentOp(
     }
   } catch (err) {
     if (isTimeoutError(err)) {
-      throw new Error(
+      throw nodeUnreachable(new Error(
         `agent ${op} on ${row.host}:${row.port}: no answer within the panel's timeout for this operation — the node may still be running it`,
-      );
+      ));
     }
+    // A cancelled request is the caller's own doing, not the node's silence.
+    if (err instanceof Error && !opts?.signal?.aborted) nodeUnreachable(err);
     throw err;
   }
   if (!res.ok) {

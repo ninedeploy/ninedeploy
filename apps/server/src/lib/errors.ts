@@ -22,6 +22,19 @@ export const conflict = (message = 'Conflict') => new HttpError(409, 'conflict',
 export const unprocessable = (message = 'Unprocessable entity', code = 'unprocessable_entity') =>
   new HttpError(422, code, message);
 
+/**
+ * The agent of a node gave no answer: it is off, or the network is. The error keeps its class and
+ * words, which callers sort by, and carries a mark; one that nobody handled becomes `502
+ * node_unreachable` with its reason in the API answer instead of "Internal server error".
+ */
+export const nodeUnreachable = (err: Error): Error => Object.assign(err, { nodeUnreachable: true });
+/** The system's own words (`connect ECONNREFUSED …`) hide in `cause`; Node's fetch says only "fetch failed". */
+export const networkReason = (err: unknown): string => {
+  const cause = err instanceof Error ? err.cause : undefined;
+  return cause instanceof Error && cause.message ? cause.message : err instanceof Error ? err.message : String(err);
+};
+export const isNodeUnreachable = (err: unknown): boolean => (err as { nodeUnreachable?: unknown } | null)?.nodeUnreachable === true;
+
 /** drizzle-orm throws a plain Error for an update without a single column: the caller sent nothing to change. */
 export const isEmptyUpdate = (err: unknown): boolean => err instanceof Error && err.message === 'No values to set';
 

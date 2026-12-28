@@ -54,6 +54,17 @@ describe('sealed node container tools', () => {
   it.each([{ container: '--help' }, { action: 'exec' }, { command: 'host-command' }, { action: 'read', path: '/' }, { action: 'delete', path: '/tmp/..' }, { action: 'inspect', path: '/tmp' }, { action: 'read', contentBase64: '' }, { action: 'write', path: '/tmp/file', contentBase64: 'invalid!' }])('rejects invalid operands before Docker reads: %j', async patch => {
     await expect(execute('inspect', patch)).rejects.toThrow(); expect(h.capture).not.toHaveBeenCalled(); expect(h.run).not.toHaveBeenCalled();
   });
+  it.each([
+    ['Error response from daemon: No such container: same-name', 404, 'not_found'],
+    ['Error: No such object: same-name', 404, 'not_found'],
+    ['Error response from daemon: container aaaa is not running', 409, 'container_not_running'],
+    ['Error response from daemon: Container aaaa is paused, unpause the container before exec', 409, 'container_not_running'],
+    ['Cannot connect to the Docker daemon', 502, 'node_container_tool_failed'],
+  ])('answers %s with %i', async (message, status, code) => {
+    h.capture.mockImplementation(async (_exe, args: string[]) => { if (args.includes('--type') && !message.includes('aaaa')) throw new Error(message); if (args[0] === 'exec') throw new Error(message); return CID; });
+    const { exitCode, reply } = await execute('list', { path: '/' });
+    expect(exitCode).toBe(1); expect(reply.error).toMatchObject({ status, code });
+  });
   it('does not fall back to the name when immutable identity is missing', async () => {
     h.capture.mockResolvedValue('not-an-id'); const result = await execute('inspect');
     expect(result.exitCode).toBe(1); expect(h.capture).toHaveBeenCalledTimes(1); expect(result.reply.result).toBeUndefined();

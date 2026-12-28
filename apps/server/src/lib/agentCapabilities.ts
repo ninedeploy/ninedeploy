@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { servers, type DB } from '@ninedeploy/db';
 import type { MultiNodeCapability, ServerAgentInfo, ServerFeatures } from '@ninedeploy/schemas';
 import { agentOp, agentTransportSealed } from './agentClient.js';
+import { nodeSilence } from './nodeSilence.js';
 import { HttpError } from './errors.js';
 
 /**
@@ -212,6 +213,8 @@ export async function terminalRefusal(
   opts: { host: boolean; serverId?: number },
 ): Promise<TerminalRefusal | null> {
   if (!sealed) {
+    const silence = nodeSilence(opts.serverId);
+    if (silence) return { status: 502, code: 'node_unreachable', message: `Could not reach the agent on node ${nodeLabel}: ${silence}` };
     return {
       status: 422,
       code: 'node_terminal_unsupported',
@@ -583,6 +586,8 @@ export async function capabilityRefusal(
   },
 ): Promise<CapabilityRefusal | null> {
   if (opts.sealedRequired && !sealed) {
+    const silence = nodeSilence(opts.persist?.serverId);
+    if (silence) return { status: 502, code: 'node_unreachable', message: `Could not reach the agent on node ${nodeLabel}: ${silence}` };
     return {
       status: 422,
       code: 'node_transport_unsealed',

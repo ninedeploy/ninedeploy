@@ -63,7 +63,8 @@ export function StatusBadgeCard({ serviceId, serviceName }: { serviceId: number;
         </p>
         {enabled && url && (
           <div className="space-y-2">
-            <img src={url} alt={t('Deploy status badge')} className="h-5" />
+            {/* By path: opened over another address, the panel's own rules block a picture from its public one. */}
+            <img src={new URL(url).pathname} alt={t('Deploy status badge')} className="h-5" />
             <div className="flex items-center gap-2">
               <code className="min-w-0 flex-1 truncate rounded bg-black/30 px-2 py-1.5 font-mono text-[11px] text-slate-300" title={markdown}>
                 {markdown}

@@ -54,7 +54,7 @@ import swarmRecoveryPlugin from './plugins/swarmRecovery.js';
 import securityHeadersPlugin from './plugins/securityHeaders.js';
 import staticFilesPlugin from './plugins/staticFiles.js';
 import traefikPlugin from './plugins/traefik.js';
-import { isEmptyUpdate } from './lib/errors.js';
+import { isEmptyUpdate, isNodeUnreachable, networkReason } from './lib/errors.js';
 import publicDatabaseAccessPlugin from './plugins/publicDatabaseAccess.js';
 import databaseImportsPlugin from './plugins/databaseImports.js';
 import serviceMoveRecoveryPlugin from './plugins/serviceMoveRecovery.js';
@@ -140,12 +140,16 @@ export async function buildApp(): Promise<FastifyInstance> {
       return reply.status(400).send(formatZodError(err));
     }
     if (isEmptyUpdate(err)) return reply.status(400).send({ error: { code: 'nothing_to_change', message: 'The request has nothing to change' } });
+    if (isNodeUnreachable(err)) {
+      app.log.warn({ err }, 'node unreachable');
+      return reply.status(502).send({ error: { code: 'node_unreachable', message: `The node could not be reached: ${networkReason(err)}`.slice(0, 500) } });
+    }
     const status =
       err.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
     if (status >= 500) app.log.error({ err }, 'request error');
     return reply.status(status).send({
       error: {
-        code: err.code ?? 'internal_error',
+        code: err.code ?? (status === 429 ? 'rate_limited' : 'internal_error'),
         // An HttpError is written for the person at the screen ("The node could not be
         // reached: …"). Only what nobody expected stays out of a production answer.
         message: status >= 500 && config.isProd && (err as { expose?: boolean }).expose !== true ? 'Internal server error' : err.message,

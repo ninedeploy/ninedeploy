@@ -39,7 +39,7 @@ describe('StatusBadgeCard', () => {
     await waitFor(() => expect(api.services.badge.enable).toHaveBeenCalledWith(3));
     const markdown = `[![api deploy](${URL_A})](${URL_A})`;
     expect(await screen.findByText(markdown)).toBeInTheDocument();
-    expect(screen.getByAltText('Deploy status badge')).toHaveAttribute('src', URL_A);
+    expect(screen.getByAltText('Deploy status badge')).toHaveAttribute('src', new URL(URL_A).pathname);
     expect(toastSpy.toast).toHaveBeenCalledWith('Status badge on', 'success');
     fireEvent.click(screen.getByRole('button', { name: 'Copy Markdown' }));
     await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith(markdown));
@@ -53,7 +53,7 @@ describe('StatusBadgeCard', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'New badge URL' }));
     expect(api.services.badge.enable).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'New URL' }));
-    await waitFor(() => expect(screen.getByAltText('Deploy status badge')).toHaveAttribute('src', URL_B));
+    await waitFor(() => expect(screen.getByAltText('Deploy status badge')).toHaveAttribute('src', new URL(URL_B).pathname));
     expect(toastSpy.toast).toHaveBeenCalledWith('New badge URL — the old one no longer works', 'success');
 
     fireEvent.click(screen.getByRole('switch', { name: 'Status badge' }));

@@ -3,11 +3,12 @@ import { and, inArray, isNotNull, eq } from 'drizzle-orm';
 import { serviceTargets, services } from '@ninedeploy/db';
 import { containerFileWrite, containerPathCreate } from '@ninedeploy/schemas';
 import { audit } from '../lib/audit.js';
-import { badRequest, forbidden, HttpError, notFound, parseId } from '../lib/errors.js';
+import { badRequest, forbidden, HttpError, parseId } from '../lib/errors.js';
 import { nodeContainerTool } from '../lib/nodeContainerTools.js';
 import { isSwarmRuntimeId, swarmRuntimeOf } from '../lib/swarm.js';
 import { swarmTaskTarget } from '../lib/swarmTaskTarget.js';
 import {
+  containerRefusal,
   deleteContainerPath,
   getContainerComposeManifest,
   inspectContainer,
@@ -22,11 +23,10 @@ import {
 export const containerRoutes: FastifyPluginAsync<{ nodeRoute?: boolean }> = async (app, options) => {
   app.addHook('onRequest', app.authenticate);
 
-  // A service that was never deployed, or whose container is gone, is an answer
+  // A service that was never deployed, or whose container is gone or stopped, is an answer
   // and not a fault of the panel: Docker's words for it came back as a 500.
   app.setErrorHandler((err: Error & { statusCode?: number }) => {
-    if (err.statusCode === undefined && /No such (?:container|object): /.test(err.message)) throw notFound('This container does not exist. Deploy the service to create it.');
-    throw err;
+    throw containerRefusal(err) ?? err;
   });
 
   const guardContainer = (container: string): string => {

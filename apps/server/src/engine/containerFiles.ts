@@ -1,4 +1,15 @@
-import { HttpError } from '../lib/errors.js';
+import { HttpError, notFound } from '../lib/errors.js';
+
+/**
+ * Docker's refusal of a container that is gone or stopped, as an answer for the person who asked.
+ * Null for any other failure. The panel host and the agent of a node both sort by it.
+ */
+export function containerRefusal(err: unknown): HttpError | null {
+  if (!(err instanceof Error) || err instanceof HttpError) return null;
+  if (/No such (?:container|object): /.test(err.message)) return notFound('This container does not exist. Deploy the service to create it.');
+  if (/\b[Cc]ontainer \S+ is (?:not running|paused|restarting)\b/.test(err.message)) return new HttpError(409, 'container_not_running', 'This container is not running. Start it to see its files.');
+  return null;
+}
 import { capture, run } from '../lib/exec.js';
 
 export interface ContainerFileEntry {

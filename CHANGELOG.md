@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A service built from uploads said that nothing was uploaded, and **New** that no app matched, when the list could not be loaded.
 - The Danger zone, the build arguments and the response times say when something about them could not be loaded.
 - Taking a server out of the Swarm failed now and then with "exited with code 1", when Docker was still busy with the node. The panel tries again, and names the reason when it cannot.
+- While a server was off, its volumes and the buttons of its databases answered "Internal server error". They say that the server could not be reached. A server that gives no answer is no longer taken for one with an old agent.
+- **Files** of a stopped service say that it has to be started. On another server, every such failure read "no local fallback was attempted".
+- The picture of the status badge did not show when the panel was opened over an address other than its public one.
 - **Activity** has words for the other 188 kinds of event too, instead of codes such as `scim.provision`.
 
 ## [0.24.11] - 2026-12-28
