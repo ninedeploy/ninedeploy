@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.13] - 2026-12-28
+
 **Highlights**
 
 - Refreshing a GitHub App keeps its installations when something else than GitHub's list arrives, such as the sign-in page of a network.

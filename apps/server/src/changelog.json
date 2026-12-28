@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.24.13",
+    "date": "2026-12-28",
+    "title": "A strange answer from outside no longer does harm",
+    "changes": [
+      "Refreshing the installations of a **GitHub App** keeps them when something else than GitHub's list arrives, such as the sign-in page of a network. Before, every installation was marked as removed.",
+      "When Hetzner, Vultr, DigitalOcean, a DNS provider or a sign-in provider sends something unusable, the panel names it instead of \"Internal server error\".",
+      "The key of a cloud provider is stored only after the provider confirmed it.",
+      "Testing a Git source no longer succeeds for an empty answer, and a backup destination that cannot be listed no longer looks empty.",
+      "Git sources, backup destinations and single sign-on stop waiting for a silent provider after 15 to 20 seconds."
+    ]
+  },
+  {
     "version": "0.24.12",
     "date": "2026-12-28",
     "title": "What is missing or switched off is said plainly",
