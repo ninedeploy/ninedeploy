@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.24.11",
+    "date": "2026-12-28",
+    "title": "Failures say why, and a question before a service loses its database",
+    "changes": [
+      "About 70 failures showed \"Internal server error\" although their reason was known: a node that cannot be reached, what GitHub or a cloud provider answered. You see the reason now.",
+      "Detaching a database asks first and says that a running service loses its connection at once. The same goes for replacing a DSN, stopping a CI runner and replacing the enrolment token.",
+      "**Framework** on a service lists only the settings that differ from what suits the repository. What you chose yourself is not ticked.",
+      "**Manifest & Traefik** and **Files** say that a service has no container yet, instead of showing an error.",
+      "A few people opening the panel from one address at the same time no longer get a blank page.",
+      "**Activity** shows words for over a hundred more kinds of event, and members no longer see pages and tabs meant for operators."
+    ]
+  },
+  {
     "version": "0.24.10",
     "date": "2026-12-28",
     "title": "A manifest page that shows its file, and \"could not load\" instead of \"none\"",

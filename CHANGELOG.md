@@ -9,9 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.11] - 2026-12-28
+
 **Highlights**
 
-- **Framework** on a service says what the repository is and offers only the settings that differ from what suits it.
+- A failure says why: a node that cannot be reached, or what GitHub answered, instead of "Internal server error".
+- Detaching a database, replacing a DSN or stopping a runner asks first and says what stops working at once.
+- **Framework** on a service offers only the settings that differ from what suits its repository, with one button.
 
 **Action needed:** No.
 
