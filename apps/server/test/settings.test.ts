@@ -864,6 +864,7 @@ describe('Vault provider (Infisical / Doppler)', () => {
   });
 
   it('POST /vault/test returns the number of secrets the integration resolved', async () => {
+    vaultMock.getVaultConfig.mockResolvedValueOnce({ provider: 'infisical', token: 'opaque', projectId: 'ws', environment: 'prod' });
     vaultMock.testVault.mockResolvedValueOnce(7);
     const app = await buildTestApp({ db: createFakeDb() });
     await app.register(settingsRoutes);
