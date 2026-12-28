@@ -9,9 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.12] - 2026-12-28
+
 **Highlights**
 
 - Pending changes that could not be loaded say so. Before, the box vanished and looked as if nothing was waiting.
+- A server that is off is named as such, instead of "Internal server error" or the advice to upgrade its agent.
+- Taking a server out of the Swarm tries again while Docker is busy with the node.
 
 **Action needed:** No.
 

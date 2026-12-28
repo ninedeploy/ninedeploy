@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.24.12",
+    "date": "2026-12-28",
+    "title": "What is missing or switched off is said plainly",
+    "changes": [
+      "Pending changes, the GitHub App link, the DNS providers, uploads and the app catalog say when they could not be loaded, and offer to try again. Before, they vanished or looked empty.",
+      "A server that is off is named as such on its volumes, databases, files and terminals. Before, you saw \"Internal server error\" or were told to upgrade its agent.",
+      "**Files** of a stopped service say that it has to be started first.",
+      "Taking a server out of the Swarm tries again while Docker is busy with the node, and names the reason when it cannot.",
+      "**Activity** has words for 188 more kinds of event.",
+      "The picture of the status badge shows under every address of the panel."
+    ]
+  },
+  {
     "version": "0.24.11",
     "date": "2026-12-28",
     "title": "Failures say why, and a question before a service loses its database",
