@@ -11,17 +11,21 @@ const MAGENTA = '\x1b[35m';
 const CYAN = '\x1b[36m';
 const GRAY = '\x1b[90m';
 
+/** Colours are for a terminal: in a file or a pipe the codes are noise. NO_COLOR and FORCE_COLOR decide first. */
+const colours = (): boolean => (process.env['NO_COLOR'] ? false : process.env['FORCE_COLOR'] ? process.env['FORCE_COLOR'] !== '0' : process.stdout.isTTY === true);
+const paint = (code: string, s: string): string => (colours() ? `${code}${s}${RESET}` : s);
+
 export const c = {
-  reset: (s: string) => `${RESET}${s}${RESET}`,
-  bold: (s: string) => `${BOLD}${s}${RESET}`,
-  dim: (s: string) => `${DIM}${s}${RESET}`,
-  red: (s: string) => `${RED}${s}${RESET}`,
-  green: (s: string) => `${GREEN}${s}${RESET}`,
-  yellow: (s: string) => `${YELLOW}${s}${RESET}`,
-  blue: (s: string) => `${BLUE}${s}${RESET}`,
-  magenta: (s: string) => `${MAGENTA}${s}${RESET}`,
-  cyan: (s: string) => `${CYAN}${s}${RESET}`,
-  gray: (s: string) => `${GRAY}${s}${RESET}`,
+  reset: (s: string) => paint(RESET, s),
+  bold: (s: string) => paint(BOLD, s),
+  dim: (s: string) => paint(DIM, s),
+  red: (s: string) => paint(RED, s),
+  green: (s: string) => paint(GREEN, s),
+  yellow: (s: string) => paint(YELLOW, s),
+  blue: (s: string) => paint(BLUE, s),
+  magenta: (s: string) => paint(MAGENTA, s),
+  cyan: (s: string) => paint(CYAN, s),
+  gray: (s: string) => paint(GRAY, s),
 };
 
 const STATUS_COLORS: Record<string, (s: string) => string> = {
@@ -50,11 +54,12 @@ export function statusColor(status: string): string {
 }
 
 export function banner(): void {
-  const gradient = `${MAGENTA}╔${'═'.repeat(44)}╗${RESET}
-${MAGENTA}║${RESET}  ${BOLD}   9 NineDeploy${RESET}  ${DIM}Self-hosted PaaS${RESET}        ${MAGENTA}║${RESET}
-${MAGENTA}║${RESET}  ${GRAY}Deploy from Git or Docker in one click${RESET}   ${MAGENTA}║${RESET}
-${MAGENTA}╚${'═'.repeat(44)}╝${RESET}`;
-  console.log(gradient);
+  console.log([
+    c.magenta(`╔${'═'.repeat(44)}╗`),
+    `${c.magenta('║')}  ${c.bold('   9 NineDeploy')}  ${c.dim('Self-hosted PaaS')}        ${c.magenta('║')}`,
+    `${c.magenta('║')}  ${c.gray('Deploy from Git or Docker in one click')}   ${c.magenta('║')}`,
+    c.magenta(`╚${'═'.repeat(44)}╝`),
+  ].join('\n'));
   console.log();
 }
 

@@ -50,7 +50,13 @@ export const egressRoutes: FastifyPluginAsync = async (app) => {
     if (!d) {
       return { ok: false, error: `Egress IP driver "${driver ?? DEFAULT_DRIVER}" is not registered` };
     }
-    const rule = await d.attach(sourceCidr ? { projectId, sourceCidr } : { projectId }, ip);
+    let rule: Awaited<ReturnType<typeof d.attach>>;
+    try {
+      rule = await d.attach(sourceCidr ? { projectId, sourceCidr } : { projectId }, ip);
+    } catch (err) {
+      // A mistyped address, a project without a network, iptables itself: it was a bare 500.
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
     // r199: host-level SNAT changes were the one operator mutation with no
     // audit trail (and so no notification / live-feed event either).
     void audit(app.db, req.user?.id ?? null, 'egress.attach', `project:${projectId}`, { ip, driver: d.name }, {

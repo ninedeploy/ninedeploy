@@ -19,6 +19,9 @@ let errorSpy: ReturnType<typeof vi.spyOn>;
 let stdoutWrite: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  // The mocked stdout below is no terminal; these tests are about the colours themselves.
+  vi.stubEnv('NO_COLOR', '');
+  vi.stubEnv('FORCE_COLOR', '1');
   logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
   errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
   stdoutWrite = vi.fn();
@@ -28,6 +31,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -194,6 +198,23 @@ describe('table', () => {
     // rows[0] undefined takes the `?? {}` fallback, then the empty width
     // table cannot render.
     expect(() => table(new Array(1))).toThrow(RangeError);
+  });
+});
+
+describe('colours belong to a terminal', () => {
+  it('leaves the codes out of a file, a pipe and for NO_COLOR', () => {
+    vi.stubEnv('FORCE_COLOR', '');
+    expect(c.red('x')).toBe('x');
+    expect(statusColor('running')).toBe('running');
+    vi.stubEnv('FORCE_COLOR', '1');
+    vi.stubEnv('NO_COLOR', '1');
+    expect(c.bold('x')).toBe('x');
+  });
+
+  it('colours in a terminal without being asked', () => {
+    vi.stubEnv('FORCE_COLOR', '');
+    vi.spyOn(process, 'stdout', 'get').mockReturnValue({ write: stdoutWrite, isTTY: true } as unknown as NodeJS.WriteStream);
+    expect(c.red('x')).toBe('\u001b[31mx\u001b[0m');
   });
 });
 

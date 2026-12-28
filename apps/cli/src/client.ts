@@ -69,16 +69,30 @@ export async function refreshAccessToken(baseUrl: string = loadConfig().baseUrl)
   return refreshInflight;
 }
 
+/**
+ * "fetch failed" tells nobody that the panel is off or the saved address is wrong. The system's own
+ * words are in `cause`; a timeout keeps its error, which the SDK words itself.
+ */
+async function reach(baseUrl: string, input: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, init);
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err;
+    const cause = err.cause instanceof Error && err.cause.message ? err.cause.message : err.message;
+    throw new Error(`Could not reach the panel at ${baseUrl} (${cause}). Is it running? \`ninedeploy config --server <url>\` changes the address.`, { cause: err });
+  }
+}
+
 /** fetch() with the dashboard's 401 → refresh → retry-once semantics. */
 async function fetchWithRefresh(baseUrl: string, input: string, init?: RequestInit): Promise<Response> {
-  const res = await fetch(input, init);
+  const res = await reach(baseUrl, input, init);
   if (res.status !== 401) return res;
   if (NO_REFRESH_PATH.test(input)) return res;
   if (!(await refreshAccessToken(baseUrl))) return res;
   const headers = new Headers(init?.headers);
   const fresh = loadConfig().token;
   if (fresh) headers.set('Authorization', `Bearer ${fresh}`);
-  return fetch(input, { ...init, headers });
+  return reach(baseUrl, input, { ...init, headers });
 }
 
 /**

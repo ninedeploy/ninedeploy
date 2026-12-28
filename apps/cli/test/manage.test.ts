@@ -615,6 +615,14 @@ describe('system export/import', () => {
     expect(sys.fetch).toHaveBeenCalled();
   });
 
+  it('does not save a page that a proxy sent instead of the export', async () => {
+    sys.writeFileSync.mockClear();
+    sys.fetch.mockResolvedValueOnce({ ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode('<html>Sign in</html>').buffer });
+    await systemExport('out.tar.gz');
+    expect(sys.writeFileSync).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('the answer is not an archive'));
+  });
+
   it('derives a default export filename', async () => {
     sys.fetch.mockResolvedValueOnce(okRes());
     await systemExport();

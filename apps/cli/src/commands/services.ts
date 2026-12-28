@@ -331,7 +331,9 @@ export async function servicesExport(client: NineDeployClient, idStr: string): P
         // r550: refresh-aware and base-path preserving (was a bare fetch).
         const res = await authedFetch(`/v1/services/${id}/export`);
         if (!res.ok) throw new Error(`Export failed (HTTP ${res.status})`);
-        return res.text();
+        const text = await res.text();
+        try { JSON.parse(text); } catch { throw new Error('Export failed: the answer is not JSON. Is there a proxy or a sign-in page before the panel?'); }
+        return text;
       })(),
     );
     const filename = `${svc.slug}-export.json`;

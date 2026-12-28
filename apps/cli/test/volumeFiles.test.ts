@@ -13,6 +13,10 @@ beforeEach(()=>{vi.clearAllMocks();process.exitCode=0;h.prompt.mockResolvedValue
 afterEach(()=>{vi.restoreAllMocks();process.exitCode=0;});
 afterAll(()=>{const resolved=path.resolve(root);if(!resolved.startsWith(path.resolve(os.tmpdir())+path.sep)||!path.basename(resolved).startsWith('nd-cli-volume-files-'))throw Error('Unexpected owned test directory');for(const p of owned){if(!path.resolve(p).startsWith(resolved+path.sep))throw Error('Unsafe test path');if(existsSync(p))unlinkSync(p);}rmdirSync(resolved);});
 describe('volume CLI file operations',()=>{
+  it('explains a wrong volume name in a sentence',async()=>{
+    const c=makeClient();await volumeFilesList(c as never,'uploads');
+    expect(h.error).toHaveBeenCalledWith(expect.stringMatching(/^"uploads" is not a managed volume\. Use a name from/));expect(c.volumes.listFiles).not.toHaveBeenCalled();
+  });
   it('lists the selected host and preserves local argument compatibility',async()=>{
     const c=makeClient();await volumeFilesList(c as never,'nd-svc-data','dir',{server:'7'});expect(c.volumes.listFiles).toHaveBeenCalledWith('nd-svc-data','dir',{serverId:7});
     await volumeFilesList(c as never,'nd-svc-data');expect(c.volumes.listFiles).toHaveBeenLastCalledWith('nd-svc-data','');expect(h.info).toHaveBeenCalledWith('Empty directory.');

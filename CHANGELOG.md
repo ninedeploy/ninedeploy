@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- `ninedeploy system export` no longer saves the page of a proxy as an export and calls it done.
+- When the panel is off or its address is wrong, `ninedeploy` says which address it tried, instead of "fetch failed".
+
+**Action needed:** No. An export made through a proxy or a sign-in page is worth a look: a good one is a `.tar.gz` that opens.
+
+### Fixed
+
+- `ninedeploy system export` and `services export` saved whatever answered, also a sign-in page, and reported success. They check that it is an archive or JSON.
+- Every command of `ninedeploy` says "Could not reach the panel at …" with the reason and how to change the address. The tools of the **MCP** server do the same.
+- `ninedeploy volumes files`, `read`, `mkdir` and `delete-file` printed a validation dump for a wrong volume name.
+- `ninedeploy egress set` and the panel answered "Internal server error" for an address that the server cannot use.
+- Output of `ninedeploy` in a file or a pipe has no colour codes any more. `NO_COLOR` and `FORCE_COLOR` are respected.
+
 ## [0.24.13] - 2026-12-28
 
 **Highlights**

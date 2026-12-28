@@ -6,7 +6,7 @@ import { prompt } from '../prompts.js';
 
 export interface VolumeFileOptions { server?: string; json?: boolean; file?: string; output?: string; force?: boolean; yes?: boolean }
 function target(name: string, raw: string, options: VolumeFileOptions, root = false) {
-  managedVolumeName.parse(name);
+  if (!managedVolumeName.safeParse(name).success) throw Error(`"${name}" is not a managed volume. Use a name from \`ninedeploy volumes list\` (nd-svc-… or nd-db-…)`);
   if (options.server !== undefined && (!/^[1-9]\d*$/.test(options.server) || !Number.isSafeInteger(Number(options.server)))) throw Error('--server must be a positive decimal node id');
   if (raw.startsWith('/') || /[\0\r\n]/.test(raw) || raw.length > 2048) throw Error('Use a relative path inside the volume');
   const parts: string[] = [];

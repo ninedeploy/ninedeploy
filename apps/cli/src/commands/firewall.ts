@@ -1,32 +1,33 @@
 import type { NineDeployClient } from '@ninedeploy/sdk';
+import { c } from '../lib/format.js';
 
 export async function firewallStatus(client: NineDeployClient): Promise<void> {
   try {
     const status = await client.firewall.status();
     console.log();
-    console.log(`  \x1b[1mHost Firewall (UFW) Status:\x1b[0m ${status.active ? '\x1b[32mActive (Protecting)\x1b[0m' : '\x1b[33mInactive\x1b[0m'}`);
-    console.log(`  \x1b[90mInstalled:\x1b[0m         ${status.installed ? 'yes' : 'no'}`);
-    console.log(`  \x1b[90mDefault Policies:\x1b[0m  Incoming: ${status.defaultIncoming} | Outgoing: ${status.defaultOutgoing}`);
+    console.log(`  ${c.bold('Host Firewall (UFW) Status:')} ${status.active ? c.green('Active (Protecting)') : c.yellow('Inactive')}`);
+    console.log(`  ${c.gray('Installed:')}         ${status.installed ? 'yes' : 'no'}`);
+    console.log(`  ${c.gray('Default Policies:')}  Incoming: ${status.defaultIncoming} | Outgoing: ${status.defaultOutgoing}`);
     console.log();
 
     if (status.rules && status.rules.length > 0) {
-      console.log('  \x1b[1mActive Ingress & Port Rules:\x1b[0m');
+      console.log(`  ${c.bold('Active Ingress & Port Rules:')}`);
       console.log(`  ${'-'.repeat(70)}`);
       console.log(`  ${'ID'.padEnd(5)} ${'To (Port)'.padEnd(20)} ${'Action'.padEnd(12)} ${'From'.padEnd(20)} Comment`);
       console.log(`  ${'-'.repeat(70)}`);
       for (const r of status.rules) {
-        const actionColor = r.action.includes('ALLOW') ? '\x1b[32m' : '\x1b[31m';
+        const paint = r.action.includes('ALLOW') ? c.green : c.red;
         console.log(
-          `  ${String(r.id).padEnd(5)} ${r.to.padEnd(20)} ${actionColor}${r.action.padEnd(12)}\x1b[0m ${r.from.padEnd(20)} ${r.comment || ''}`
+          `  ${String(r.id).padEnd(5)} ${r.to.padEnd(20)} ${paint(r.action.padEnd(12))} ${r.from.padEnd(20)} ${r.comment || ''}`
         );
       }
       console.log(`  ${'-'.repeat(70)}`);
     } else {
-      console.log('  \x1b[90mNo active port rules configured.\x1b[0m');
+      console.log(`  ${c.gray('No active port rules configured.')}`);
     }
     console.log();
   } catch (err) {
-    console.error(`  \x1b[31m✗ Could not fetch firewall status:\x1b[0m ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`  ${c.red('✗ Could not fetch firewall status:')} ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);
   }
 }
@@ -34,9 +35,9 @@ export async function firewallStatus(client: NineDeployClient): Promise<void> {
 export async function firewallToggle(client: NineDeployClient, enable: boolean): Promise<void> {
   try {
     await client.firewall.toggle(enable);
-    console.log(`  \x1b[32m✓ Host firewall ${enable ? 'enabled' : 'disabled'}.\x1b[0m`);
+    console.log(`  ${c.green(`✓ Host firewall ${enable ? 'enabled' : 'disabled'}.`)}`);
   } catch (err) {
-    console.error(`  \x1b[31m✗ Failed to toggle firewall:\x1b[0m ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`  ${c.red('✗ Failed to toggle firewall:')} ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);
   }
 }
@@ -54,9 +55,9 @@ export async function firewallAddRule(
       from: opts.from,
       comment: opts.comment,
     });
-    console.log(`  \x1b[32m✓ Rule added: ${opts.action ?? 'allow'} port ${port}/${opts.proto ?? 'tcp'}\x1b[0m`);
+    console.log(`  ${c.green(`✓ Rule added: ${opts.action ?? 'allow'} port ${port}/${opts.proto ?? 'tcp'}`)}`);
   } catch (err) {
-    console.error(`  \x1b[31m✗ Failed to add firewall rule:\x1b[0m ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`  ${c.red('✗ Failed to add firewall rule:')} ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);
   }
 }
@@ -64,9 +65,9 @@ export async function firewallAddRule(
 export async function firewallDeleteRule(client: NineDeployClient, id: string): Promise<void> {
   try {
     await client.firewall.deleteRule(id);
-    console.log(`  \x1b[32m✓ Rule ${id} deleted.\x1b[0m`);
+    console.log(`  ${c.green(`✓ Rule ${id} deleted.`)}`);
   } catch (err) {
-    console.error(`  \x1b[31m✗ Failed to delete firewall rule:\x1b[0m ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`  ${c.red('✗ Failed to delete firewall rule:')} ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);
   }
 }
@@ -74,9 +75,9 @@ export async function firewallDeleteRule(client: NineDeployClient, id: string): 
 export async function firewallApplyRecommended(client: NineDeployClient): Promise<void> {
   try {
     await client.firewall.applyRecommended();
-    console.log('  \x1b[32m✓ Recommended VPS firewall profile applied (22 SSH, 80 HTTP, 443 HTTPS allowed; UFW enabled).\x1b[0m');
+    console.log(`  ${c.green('✓ Recommended VPS firewall profile applied (22 SSH, 80 HTTP, 443 HTTPS allowed; UFW enabled).')}`);
   } catch (err) {
-    console.error(`  \x1b[31m✗ Failed to apply recommended firewall profile:\x1b[0m ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`  ${c.red('✗ Failed to apply recommended firewall profile:')} ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);
   }
 }

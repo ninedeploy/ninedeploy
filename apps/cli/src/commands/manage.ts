@@ -585,7 +585,10 @@ export async function systemExport(file?: string): Promise<void> {
       // r550: refresh-aware and base-path preserving (was a bare fetch).
       const res = await authedFetch('/v1/system/export');
       if (!res.ok) throw new Error(`Export failed (${res.status})`);
-      return Buffer.from(await res.arrayBuffer());
+      const bytes = Buffer.from(await res.arrayBuffer());
+      // A proxy's page answers 200 too. Saved as the export, it would be found out on the day it is needed.
+      if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) throw new Error('Export failed: the answer is not an archive. Is there a proxy or a sign-in page before the panel?');
+      return bytes;
     });
     // It holds the database and the master key: for its owner only, also when it replaces a file.
     writeFileSync(filename, data, { mode: 0o600 });

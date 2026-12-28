@@ -23,6 +23,25 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('a panel that cannot be reached', () => {
+  const call = async (reject: Error) => {
+    h.loadConfig.mockReturnValue({ baseUrl: 'http://srv:3000', token: 't' });
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(reject));
+    getClient();
+    return (h.createClient.mock.calls.at(-1)![0] as { fetch: (i: string, init?: RequestInit) => Promise<Response> }).fetch('http://srv:3000/v1/services', {});
+  };
+
+  it('names the address, the reason and how to change it', async () => {
+    const failed = new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED 127.0.0.1:3000') });
+    await expect(call(failed)).rejects.toThrow('Could not reach the panel at http://srv:3000 (connect ECONNREFUSED 127.0.0.1:3000). Is it running? `ninedeploy config --server <url>` changes the address.');
+  });
+
+  it('leaves a timeout to the SDK', async () => {
+    const timeout = new DOMException('timed out', 'TimeoutError');
+    await expect(call(timeout as unknown as Error)).rejects.toBe(timeout);
+  });
+});
+
 describe('r193: 401 refresh scope', () => {
   const run = async (url: string) => {
     h.loadConfig.mockReturnValue({ baseUrl: 'http://srv', token: 'old', refreshToken: 'rt' });

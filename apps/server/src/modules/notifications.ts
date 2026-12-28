@@ -4,7 +4,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { notificationChannelCreate, notificationChannelPatch } from '@ninedeploy/schemas';
 import { decrypt, encrypt } from '../lib/crypto.js';
 import { channelConfigOf, dispatchChannel } from '../lib/notifier.js';
-import { badRequest, notFound, parseId } from '../lib/errors.js';
+import { badRequest, notFound, parseId, networkReason } from '../lib/errors.js';
 import { audit } from '../lib/audit.js';
 import { assertCallerPresent, PROOF_LIMIT } from '../lib/secondFactor.js';
 
@@ -146,7 +146,7 @@ export const notificationRoutes: FastifyPluginAsync = async (app) => {
       );
       return { ok: true };
     } catch (err) {
-      throw badRequest(`Test failed: ${err instanceof Error ? err.message : err}`);
+      throw badRequest(`Test failed: ${networkReason(err)}`);
     }
   });
 

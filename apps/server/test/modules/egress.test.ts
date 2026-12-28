@@ -105,6 +105,17 @@ describe('egress routes', () => {
   });
 
   describe('POST /', () => {
+    it('answers with the reason when the driver refuses the address', async () => {
+      const driver = mockDriver('iptables');
+      vi.mocked(driver.attach).mockRejectedValue(new Error('Egress IP "x" is not a valid IPv4 address'));
+      const app = await buildTestApp({ db: createFakeDb() });
+      app.kernel.registry.registerEgressIpDriver(driver);
+      await app.register(egressRoutes);
+      const res = await app.inject({ method: 'POST', url: '/', headers: asUser(), payload: { projectId: 1, ip: 'x' } });
+      expect([res.statusCode, res.json()]).toEqual([200, { ok: false, error: 'Egress IP "x" is not a valid IPv4 address' }]);
+      await app.close();
+    });
+
     it('attaches the IP to the named driver when ?driver= is supplied', async () => {
       const app = await buildTestApp({ db: createFakeDb() });
       const ipt = mockDriver('iptables');

@@ -141,7 +141,7 @@ export async function main(
     io.exit(1);
     return;
   }
-  const client = createClient({ baseUrl: url, getToken: staticToken(token) });
+  const client = createClient({ baseUrl: url, getToken: staticToken(token), fetch: reachPanel(url) });
   const readOnly = /^(?:1|true|yes)$/i.test(env.NINEDEPLOY_MCP_READONLY ?? '');
   // G-08: introspect the bearer token so the build
   // server can filter tools by the token's fine-grained
@@ -179,6 +179,19 @@ export const READ_ONLY_TOOL_NAMES = new Set([
   'search_api',
   ...SPEC_READ_ONLY_TOOL_NAMES,
 ]);
+
+/** "fetch failed" tells an assistant, and the person behind it, nothing: name the address and the system's own reason. */
+export function reachPanel(baseUrl: string): typeof fetch {
+  return async (input, init) => {
+    try {
+      return await fetch(input, init);
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err;
+      const cause = err.cause instanceof Error && err.cause.message ? err.cause.message : err.message;
+      throw new Error(`Could not reach the NineDeploy panel at ${baseUrl} (${cause}). Check that it runs and that NINEDEPLOY_URL is right.`, { cause: err });
+    }
+  };
+}
 
 /** A getToken closure that always returns the configured static token. */
 export function staticToken(token: string): () => string {
