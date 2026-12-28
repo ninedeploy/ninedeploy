@@ -25,6 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Framework** said that a repository was never analyzed, and **Notifications** that there were no channels, when they could not be loaded.
 - The check beside an attached database said "Connection verified" for a stopped database too, and it never tried the connection of the service. It says what it knows: the database runs and the panel reaches it.
+- A production panel hid the reason of about 70 failures behind "Internal server error", although each was written to be read: a node that cannot be reached, what GitHub or a cloud provider answered, why Traefik could not be recreated. They are shown now. Only an error nobody expected stays hidden.
+- The files of the web panel no longer count against the request limit. A few people opening the panel from one address within a minute could get a blank page.
+- Someone who is no operator no longer meets pages and tabs that the server refuses: **Networks** and **Tunnels** say who they are for, a service leaves out Terminal, Files and Manifest, and **About** no longer claims that GitHub could not be reached.
+- A second **Traefik** update while one runs is refused; the two removed each other's container half-way.
+- Requests that answered "Internal server error" now say what is wrong: an update that changes nothing, a restart of a stopped database, a vault test, a certificate backup before there is a certificate, a clone or a SCIM token with a malformed body.
+- **Manifest & Traefik** and **Files** of a service that was never deployed showed "Internal server error". They say that there is no container yet, and the API answers 404 for a container that does not exist.
+- **Activity** shows words instead of codes such as `label.create` for over a hundred more kinds of event.
 - The size of a database volume read "0 MB" when it could not be read; it reads "unknown".
 - **About**, the update channel and the route of a compose domain disappeared when they could not be loaded.
 

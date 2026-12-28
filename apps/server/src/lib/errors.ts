@@ -2,6 +2,8 @@
 export class HttpError extends Error {
   readonly statusCode: number;
   readonly code: string;
+  /** The message is written for the person at the screen, a 5xx one too. */
+  readonly expose = true;
   constructor(statusCode: number, code: string, message: string) {
     super(message);
     this.name = 'HttpError';
@@ -19,6 +21,9 @@ export const notFound = (message = 'Not found') => new HttpError(404, 'not_found
 export const conflict = (message = 'Conflict') => new HttpError(409, 'conflict', message);
 export const unprocessable = (message = 'Unprocessable entity', code = 'unprocessable_entity') =>
   new HttpError(422, code, message);
+
+/** drizzle-orm throws a plain Error for an update without a single column: the caller sent nothing to change. */
+export const isEmptyUpdate = (err: unknown): boolean => err instanceof Error && err.message === 'No values to set';
 
 /**
  * True when `err` is a SQLite unique-constraint violation whose text matches

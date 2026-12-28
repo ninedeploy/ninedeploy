@@ -281,6 +281,27 @@ describe('containerRoutes', () => {
     expect(resDeleteRoot.json().error.message).toContain('cannot delete root directory');
   });
 
+  it('answers 404 for a container that does not exist, and keeps a real failure a 500', async () => {
+    const app = await buildTestApp({ db: createFakeDb() }); await app.register(containerRoutes);
+    const gone = new Error('`docker inspect --type container nd-svc-web-1` exited 1: Error response from daemon: No such container: nd-svc-web-1');
+    try {
+      engineMocks.inspectContainer.mockRejectedValueOnce(gone);
+      engineMocks.getContainerComposeManifest.mockRejectedValueOnce(gone);
+      engineMocks.listContainerDir.mockRejectedValueOnce(gone);
+      for (const path of ['inspect', 'compose', 'files?path=/']) {
+        const response = await app.inject({ method: 'GET', url: `/nd-svc-web-1/${path}`, headers: asUser({ isOperator: true }) });
+        expect(response.statusCode, path).toBe(404);
+        expect(response.json().error.message).toBe('This container does not exist. Deploy the service to create it.');
+      }
+      engineMocks.inspectContainer.mockRejectedValueOnce(new Error('Cannot connect to the Docker daemon'));
+      const down = await app.inject({ method: 'GET', url: '/nd-svc-web-1/inspect', headers: asUser({ isOperator: true }) });
+      expect(down.statusCode).toBe(500);
+      // The words of a refusal of ours pass through unchanged.
+      const refused = await app.inject({ method: 'GET', url: '/nd-svc-web-1/inspect?serverId=7', headers: asUser({ isOperator: true }) });
+      expect(refused.statusCode).toBe(400);
+    } finally { await app.close(); }
+  });
+
   it('requires admin role for file operations', async () => {
     const app = await buildTestApp({ db: createFakeDb() });
     await app.register(containerRoutes);

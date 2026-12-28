@@ -614,6 +614,15 @@ describe('SCIM management API', () => {
     await app.close();
   });
 
+  it('answers 400 to an empty body and to an id that is no number', async () => {
+    const app = await buildTestApp({ db: createFakeDb() });
+    await app.register(scimManagementRoutes, { prefix: '/scim' });
+    const empty = await app.inject({ method: 'POST', url: '/scim/tokens', headers: { ...asUser(), 'content-type': 'application/json' }, payload: 'null' });
+    expect(empty.statusCode).toBe(400);
+    expect((await app.inject({ method: 'DELETE', url: '/scim/tokens/abc', headers: asUser() })).statusCode).toBe(400);
+    await app.close();
+  });
+
   it('refuses token minting without a workspace', async () => {
     const app = await buildTestApp({ db: createFakeDb() });
     await app.register(scimManagementRoutes, { prefix: '/scim' });

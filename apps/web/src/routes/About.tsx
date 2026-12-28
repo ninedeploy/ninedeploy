@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, GitBranch, Heart, Layers, Package, RefreshCw, Shield, Sparkles, Terminal } from 'lucide-react';
 import { api } from '../lib/api.js';
+import { useAuth } from '../lib/auth.js';
 import { usePanelUpdate } from '../lib/usePanelUpdate.js';
 import { Button, ConfirmDialog, Card, CardBody, ErrorCard, Skeleton } from '../components/ui.js';
 import { fill, useT } from '../lib/i18n.js';
@@ -13,9 +14,12 @@ import { AboutCompact } from './about/AboutCompact.js';
 export function About() {
   const t = useT();
   const { isCompact } = usePanelLayout();
+  // Releases are looked up and installed by operators; for a member the server refuses.
+  const { user } = useAuth();
+  const member = user?.isOperator === false;
   const about = useQuery({ queryKey: ['about'], queryFn: () => api.about.get(), staleTime: 60000 });
   const queryClient = useQueryClient();
-  const update = useQuery({ queryKey: ['update-check'], queryFn: () => api.system.updateCheck(), staleTime: 60000 });
+  const update = useQuery({ queryKey: ['update-check'], queryFn: () => api.system.updateCheck(), staleTime: 60000, enabled: !member });
   const upd = usePanelUpdate();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [rechecking, setRechecking] = useState(false);
@@ -83,7 +87,7 @@ export function About() {
   if (isCompact) {
     return (
       <>
-        <AboutCompact data={data} check={update.data} checking={update.isLoading} rechecking={rechecking} recheck={() => void recheck()} upd={upd} askUpdate={() => setConfirmOpen(true)} command={command} />
+        <AboutCompact member={member} data={data} check={update.data} checking={update.isLoading} rechecking={rechecking} recheck={() => void recheck()} upd={upd} askUpdate={() => setConfirmOpen(true)} command={command} />
         {confirm}
       </>
     );
@@ -189,7 +193,7 @@ export function About() {
       <Card>
         <CardBody>
           <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-500">{t('Updates')}</h2>
-          {update.isLoading ? (
+          {member ? <p className="text-sm text-slate-400">{t('An operator of this server installs new releases.')}</p> : update.isLoading ? (
             <Skeleton className="h-5 w-40" />
           ) : update.data ? (
             update.data.updateAvailable == null ? (

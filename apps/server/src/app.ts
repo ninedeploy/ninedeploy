@@ -54,6 +54,7 @@ import swarmRecoveryPlugin from './plugins/swarmRecovery.js';
 import securityHeadersPlugin from './plugins/securityHeaders.js';
 import staticFilesPlugin from './plugins/staticFiles.js';
 import traefikPlugin from './plugins/traefik.js';
+import { isEmptyUpdate } from './lib/errors.js';
 import publicDatabaseAccessPlugin from './plugins/publicDatabaseAccess.js';
 import databaseImportsPlugin from './plugins/databaseImports.js';
 import serviceMoveRecoveryPlugin from './plugins/serviceMoveRecovery.js';
@@ -138,13 +139,16 @@ export async function buildApp(): Promise<FastifyInstance> {
     if (err instanceof ZodError) {
       return reply.status(400).send(formatZodError(err));
     }
+    if (isEmptyUpdate(err)) return reply.status(400).send({ error: { code: 'nothing_to_change', message: 'The request has nothing to change' } });
     const status =
       err.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
     if (status >= 500) app.log.error({ err }, 'request error');
     return reply.status(status).send({
       error: {
         code: err.code ?? 'internal_error',
-        message: status >= 500 && config.isProd ? 'Internal server error' : err.message,
+        // An HttpError is written for the person at the screen ("The node could not be
+        // reached: …"). Only what nobody expected stays out of a production answer.
+        message: status >= 500 && config.isProd && (err as { expose?: boolean }).expose !== true ? 'Internal server error' : err.message,
       },
     });
   });

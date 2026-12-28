@@ -1086,7 +1086,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
   // ── OIDC & OAuth2 Login Callback ───────────────────────────────────────────
   const handleOidcCallback = async (req: any, reply: any, isPost: boolean) => {
     const { slug } = req.params as { slug: string };
-    const query = (isPost ? req.body : req.query) as { code?: string; state?: string; error?: string; error_description?: string };
+    const query = ((isPost ? req.body : req.query) ?? {}) as { code?: string; state?: string; error?: string; error_description?: string };
 
     if (query.error) {
       throw unauthorized(query.error_description || query.error);

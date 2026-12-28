@@ -447,6 +447,13 @@ describe('services routes', () => {
     });
   });
 
+  it('refuses a clone whose name is no text', async () => {
+    const app = await buildTestApp({ db: createFakeDb({ findFirst: { services: svcRow({ id: 1 }) } }) });
+    await app.register(servicesRoutes);
+    const res = await app.inject({ method: 'POST', url: '/1/clone', headers: asUser(), payload: { name: 123 } });
+    expect(res.statusCode).toBe(400);
+  });
+
   it('returns 409-style 400 for a duplicate slug (including project-less rows)', async () => {
     const app = await buildTestApp({
       db: createFakeDb({ findFirst: { services: svcRow({ id: 9, slug: 'my-app' }) } }),

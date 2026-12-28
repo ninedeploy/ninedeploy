@@ -1880,7 +1880,20 @@ describe('ServiceDetail', () => {
     expect(screen.getByText('Environment variables')).toBeInTheDocument();
   });
 
-  it('renders the Files tab with live container file browser and slug fallback', async () => {
+  it('does not offer a member the tabs that only an operator may open', async () => {
+    const before = authMock.user;
+    authMock.user = { ...before, isOperator: false } as never;
+    try {
+      renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1?tab=files' });
+      expect((await screen.findAllByRole('tab', { name: 'Overview' }))[0]).toHaveAttribute('aria-selected', 'true');
+      for (const name of ['Terminal & Exec', 'Manifest & Traefik', 'File Browser']) expect(screen.queryByRole('tab', { name })).not.toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: 'Environment' })).toBeInTheDocument();
+    } finally {
+      authMock.user = before;
+    }
+  });
+
+  it('renders the Files tab with live container file browser, and says when there is no container yet', async () => {
     mockOf(api.containers.listFiles).mockResolvedValue({
       path: '/',
       entries: [{ name: 'server.js', type: 'file', sizeBytes: 1024, mode: '0644', modifiedAt: null }],
@@ -1893,11 +1906,16 @@ describe('ServiceDetail', () => {
     expect(screen.getByText('nd-api')).toBeInTheDocument();
     unmount();
 
-    // Slug fallback when runtimeId is null
+    // Never deployed: no guessed container name is asked for, which the server answered with an error.
+    mockOf(api.containers.listFiles).mockClear();
     mockOf(api.services.get).mockResolvedValueOnce({ ...service, runtimeId: null } as never);
     renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1' });
     await openTab('File Browser');
-    expect(await screen.findByText('nd-svc-api')).toBeInTheDocument();
+    expect(await screen.findByText('Container is not deployed')).toBeInTheDocument();
+    expect(api.containers.listFiles).not.toHaveBeenCalled();
+    mockOf(api.services.get).mockResolvedValue({ ...service, runtimeId: null } as never);
+    await openTab('Manifest & Traefik');
+    expect(await screen.findByText(/reads what Docker really runs/)).toBeInTheDocument();
   });
 
   it('shows the live-following log header and ignores stage clicks without lines', async () => {

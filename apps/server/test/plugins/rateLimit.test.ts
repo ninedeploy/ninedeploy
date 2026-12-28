@@ -19,6 +19,20 @@ describe('rateLimitPlugin', () => {
     await app.close();
   });
 
+  it("does not count the panel's own hashed files", async () => {
+    const app = Fastify({ logger: false });
+    await app.register(rateLimitPlugin);
+    app.get('/assets/*', async () => 'x');
+    app.get('/page', async () => 'x');
+    for (let i = 0; i < 1005; i++) if ((await app.inject('/assets/index-COAZZaCH.css')).statusCode !== 200) throw new Error(`refused at ${i}`);
+    expect((await app.inject('/page')).statusCode).toBe(200);
+    // Everything else under the prefix keeps the limit.
+    let last = 0;
+    for (let i = 0; i < 1005; i++) last = (await app.inject('/assets/x?y=1')).statusCode;
+    expect(last).toBe(429);
+    await app.close();
+  });
+
   it('counts buckets independently per route', async () => {
     const app = Fastify({ logger: false });
     await app.register(rateLimitPlugin);

@@ -5,7 +5,7 @@ import { apiTokens, scimTokens, users, workspaces, workspaceMembers, workspaceRo
 import { audit } from '../lib/audit.js';
 import { deleteGrantsForMember, reinstateGrantsForMember, suspendGrantsForMember } from '../lib/accessGrants.js';
 import { randomToken, sha256 } from '../lib/crypto.js';
-import { unauthorized } from '../lib/errors.js';
+import { parseId, unauthorized } from '../lib/errors.js';
 import { setSettingJson, setSettingString } from '../lib/settings.js';
 import { STUDIO_EPOCH_KEY } from './studioProxy.js';
 import { rehomeOwnedResources } from './workspaces.js';
@@ -580,7 +580,8 @@ export const scimManagementRoutes: FastifyPluginAsync = async (app) => {
 
   // The plaintext token is returned EXACTLY once — only its sha256 persists.
   app.post<{ Body: { name?: string; workspaceId?: number } }>('/tokens', { preHandler: [app.requireAdmin] }, async (req, reply) => {
-    const workspaceId = Number((req.body as { workspaceId?: number }).workspaceId);
+    const body = (req.body ?? {}) as { name?: string; workspaceId?: number };
+    const workspaceId = Number(body.workspaceId);
     if (!Number.isInteger(workspaceId) || workspaceId <= 0) {
       return reply.code(400).send({ error: { message: 'workspaceId is required' } });
     }
@@ -590,7 +591,7 @@ export const scimManagementRoutes: FastifyPluginAsync = async (app) => {
     const [row] = await app.db
       .insert(scimTokens)
       .values({
-        name: str((req.body as { name?: string }).name) ?? 'IdP integration',
+        name: str(body.name) ?? 'IdP integration',
         tokenHash: sha256(token),
         workspaceId,
       })
@@ -600,7 +601,7 @@ export const scimManagementRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.delete<{ Params: { id: string } }>('/tokens/:id', { preHandler: [app.requireAdmin] }, async (req, reply) => {
-    const id = Number((req.params as { id: string }).id);
+    const id = parseId((req.params as { id: string }).id);
     const [row] = await app.db.update(scimTokens).set({ revokedAt: new Date() }).where(eq(scimTokens.id, id)).returning();
     if (!row) return reply.code(404).send({ error: { message: 'Token not found' } });
     void audit(app.db, req.user!.id, 'scim.token.revoke', `${row.name} (workspace #${row.workspaceId})`);

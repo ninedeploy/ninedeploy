@@ -2008,6 +2008,7 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
   app.post('/:id/clone', async (req) => {
     const id = num((req.params as { id: string }).id);
     const body = (req.body as { name?: string; slug?: string } | undefined) ?? {};
+    if ([body.name, body.slug].some((v) => v != null && typeof v !== 'string')) throw badRequest('name and slug are text');
     const svc = await loadServiceForUser(app.db, id, req.user!);
     // A clone copies encrypted environment variables and the full build
     // definition into a service the caller owns, so treat it as an admin-level

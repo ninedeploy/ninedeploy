@@ -789,6 +789,16 @@ describe('databases routes', () => {
     expect(notFoundRes.statusCode).toBe(404);
   });
 
+  it('says that a stopped database is to be started, not restarted', async () => {
+    const app = await buildTestApp({ db: createFakeDb({ findFirst: { databases: dbRow({ id: 3, name: 'pg-off', status: 'stopped' }) } }) });
+    await app.register(databasesRoutes);
+    engineMocks.restartDatabase.mockClear();
+    const res = await app.inject({ method: 'POST', url: '/3/restart', headers: asUser() });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.message).toBe('pg-off is stopped. Start it instead.');
+    expect(engineMocks.restartDatabase).not.toHaveBeenCalled();
+  });
+
   it('stops a database', async () => {
     const app = await buildTestApp({
       db: createFakeDb({

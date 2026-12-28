@@ -17,6 +17,8 @@ import { usePanelLayout } from '../lib/layout.js';
 export function Hub() {
   const t = useT();
   const { isCompact } = usePanelLayout();
+  const { user } = useAuth();
+  const isAdmin = user?.isOperator === true;
   const [activeTab, setActiveTab] = useState<'templates' | 'marketplace'>('templates');
   const list = useQuery({ queryKey: ['templates'], queryFn: () => api.templates.list() });
   const marketplace = useQuery({
@@ -26,7 +28,7 @@ export function Hub() {
   });
 
   // Surface when the registry comes from a custom source (Settings → Hub).
-  const settings = useQuery({ queryKey: ['instance-settings'], queryFn: () => api.settings.get(), staleTime: 60_000 });
+  const settings = useQuery({ queryKey: ['instance-settings'], queryFn: () => api.settings.get(), staleTime: 60_000, enabled: user?.isOperator !== false });
   const customSource = settings.data?.templatesSource ?? null;
 
   const [category, setCategory] = useState('All');
@@ -36,8 +38,6 @@ export function Hub() {
   const [wizardTpl, setWizardTpl] = useState<Template | null>(null);
 
   const queryClient = useQueryClient();
-  const { user } = useAuth();
-  const isAdmin = user?.isOperator === true;
 
   const [installingId, setInstallingId] = useState<string | null>(null);
 

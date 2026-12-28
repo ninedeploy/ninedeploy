@@ -18,7 +18,7 @@ import {
 import { activeKeyVersion, knownKeyVersions } from '../lib/crypto.js';
 import { rotateSecretsWithReport } from '../lib/keyRotation.js';
 import { joinPanelNetwork } from '../lib/panelUpstream.js';
-import { unprocessable } from '../lib/errors.js';
+import { badRequest, HttpError, unprocessable } from '../lib/errors.js';
 import {
   ensureVaultAllowlistInitialised,
   getVaultConfig,
@@ -346,8 +346,14 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.post('/vault/test', async () => {
-    const count = await testVault(app.db);
-    return { ok: true, secrets: count };
+    const { provider } = await getVaultConfig(app.db);
+    if (!provider) throw badRequest('No vault provider is set up', 'vault_not_configured');
+    try {
+      return { ok: true, secrets: await testVault(app.db) };
+    } catch (err) {
+      // The point of a test is the reason; a plain 500 says only "Internal server error".
+      throw new HttpError(502, 'vault_test_failed', err instanceof Error ? err.message : String(err));
+    }
   });
 
   // ── DNS records (Cloudflare auto-provisioning) ───────────────────────────

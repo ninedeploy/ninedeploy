@@ -508,7 +508,7 @@ export const traefikRoutes: FastifyPluginAsync = async (app) => {
       void audit(app.db, req.user!.id, 'traefik.restart');
       return { ok: true, message: 'Traefik restarted' };
     } catch (err) {
-      throw new Error(`Failed to restart Traefik: ${err}`);
+      throw new HttpError(502, 'traefik_restart_failed', `Failed to restart Traefik: ${err instanceof Error ? err.message : String(err)}`);
     }
   });
 
@@ -522,12 +522,13 @@ export const traefikRoutes: FastifyPluginAsync = async (app) => {
     const acmePath = `${dataDir}/traefik/acme.json`;
     const backupPath = `${dataDir}/traefik/acme-backup-${Date.now()}.json`;
     
+    if (!existsSync(acmePath)) throw new HttpError(409, 'no_certificates', 'Traefik has no certificates to back up yet');
     try {
       copyFileSync(acmePath, backupPath);
       void audit(app.db, req.user!.id, 'traefik.backup_certs', backupPath);
       return { ok: true, backupPath };
-    } catch {
-      throw new Error('Failed to backup certificates');
+    } catch (err) {
+      throw new HttpError(500, 'certificate_backup_failed', `Failed to backup certificates: ${err instanceof Error ? err.message : String(err)}`);
     }
   });
 
@@ -544,7 +545,7 @@ export const traefikRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // Update Traefik (pull the new image + restart)
-  app.post('/traefik/update', { onRequest: [app.authenticate], preHandler: [app.requireAdmin] }, async (req) => {
+  const updateTraefik = async () => {
     const log = (line: string) => app.log.info({ component: 'traefik-update' }, line);
     
     log('Starting Traefik update...');
@@ -577,8 +578,22 @@ export const traefikRoutes: FastifyPluginAsync = async (app) => {
     
     const newVersion = await getLatestTraefikVersion();
     log(`Traefik updated to ${newVersion}`);
-    void audit(app.db, req.user!.id, 'traefik.update', newVersion ?? 'latest');
     
     return { ok: true, newVersion };
+  };
+  let updating = false;
+  app.post('/traefik/update', { onRequest: [app.authenticate], preHandler: [app.requireAdmin] }, async (req) => {
+    // Two at once remove each other's container half-way.
+    if (updating) throw new HttpError(409, 'traefik_update_running', 'Traefik is already being updated');
+    updating = true;
+    try {
+      const updated = await updateTraefik();
+      void audit(app.db, req.user!.id, 'traefik.update', updated.newVersion ?? 'latest');
+      return updated;
+    } catch (err) {
+      throw new HttpError(502, 'traefik_update_failed', `Traefik could not be updated: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      updating = false;
+    }
   });
 };

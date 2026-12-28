@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Cable, Network, Plus, ShieldAlert, Trash2, Unplug, X } from 'lucide-react';
 import { api } from '../lib/api.js';
+import { useAuth } from '../lib/auth.js';
 import { useToast } from '../components/Toast.js';
 import { ActionMenu, PRIMARY_ACTION } from '../components/PageActions.js';
 import { CardFold } from '../components/CardFold.js';
@@ -25,7 +26,15 @@ const isLikelyManagedContainer = (name: string): boolean =>
   MANAGED_CONTAINER_PREFIXES.some((re) => re.test(name));
 
 /** Docker network management: list, create, delete, attach/detach containers. */
+/** The server gives this to operators only; a member is told so and asks for nothing. */
 export function Networks() {
+  const t = useT();
+  const { user } = useAuth();
+  if (user?.isOperator === false) return <PageHeader title={t('Docker Networks')} subtitle={t('The networks of the server — operators only.')} />;
+  return <NetworksPage />;
+}
+
+function NetworksPage() {
   const t = useT();
   const { isCompact } = usePanelLayout();
   const qc = useQueryClient();

@@ -528,11 +528,22 @@ tcp:
       headers: asUser(),
     });
 
-    expect(res.statusCode).toBe(500);
+    expect(res.statusCode).toBe(502);
+    expect(res.body).toContain('restart failed');
+  });
+
+  it('POST /traefik/backup-certs says when there is nothing to back up yet', async () => {
+    const app = await makeTraefikApp();
+    fsMocks.existsSync.mockReturnValueOnce(false);
+    fsMocks.copyFileSync.mockClear();
+    const res = await app.inject({ method: 'POST', url: '/traefik/backup-certs', headers: asUser() });
+    expect(res.statusCode).toBe(409);
+    expect(fsMocks.copyFileSync).not.toHaveBeenCalled();
   });
 
   it('POST /traefik/backup-certs copies acme.json file', async () => {
     const app = await makeTraefikApp();
+    fsMocks.existsSync.mockReturnValueOnce(true);
     fsMocks.copyFileSync.mockReturnValue(undefined);
 
     const res = await app.inject({
@@ -548,6 +559,7 @@ tcp:
 
   it('POST /traefik/backup-certs throws 500 when copy fails', async () => {
     const app = await makeTraefikApp();
+    fsMocks.existsSync.mockReturnValueOnce(true);
     fsMocks.copyFileSync.mockImplementation(() => {
       throw new Error('disk error');
     });
@@ -559,6 +571,20 @@ tcp:
     });
 
     expect(res.statusCode).toBe(500);
+  });
+
+  it('POST /traefik/update refuses a second one while the first runs, and says why one failed', async () => {
+    const app = await makeTraefikApp();
+    let fail: (e: Error) => void = () => {};
+    vi.mocked(exec.run).mockReset().mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }) as never);
+    const first = app.inject({ method: 'POST', url: '/traefik/update', headers: asUser() }).then((r) => r);
+    await vi.waitFor(() => expect(exec.run).toHaveBeenCalled());
+    const second = await app.inject({ method: 'POST', url: '/traefik/update', headers: asUser() });
+    expect(second.statusCode).toBe(409);
+    fail(new Error('no route to the registry'));
+    const done = await first;
+    expect(done.statusCode).toBe(502);
+    expect(done.body).toContain('no route to the registry');
   });
 
   it('POST /traefik/update pulls image and restarts container', async () => {

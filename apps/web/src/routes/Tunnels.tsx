@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
 import { Check, Cloud, Copy, ExternalLink, Info, Plus, ShieldAlert, Trash2 } from 'lucide-react';
 import { api } from '../lib/api.js';
+import { useAuth } from '../lib/auth.js';
 import { useToast } from '../components/Toast.js';
 import { Button, Card, ConfirmDialog, EmptyState, ErrorCard, Field, Input, PageHeader, Skeleton, StatusBadge } from '../components/ui.js';
 import { fill, useT } from '../lib/i18n.js';
@@ -124,7 +125,15 @@ function StepNumber({ value }: { value: number }) {
   return <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-cyan-500/20 bg-cyan-500/10 text-xs font-semibold text-cyan-300">{value}</span>;
 }
 
+/** The server gives this to operators only; a member is told so and asks for nothing. */
 export function Tunnels() {
+  const t = useT();
+  const { user } = useAuth();
+  if (user?.isOperator === false) return <PageHeader title={t('Tunnels')} subtitle={t('Cloudflare tunnels of the server — operators only.')} />;
+  return <TunnelsPage />;
+}
+
+function TunnelsPage() {
   const t = useT();
   const { isCompact } = usePanelLayout();
   const qc = useQueryClient();

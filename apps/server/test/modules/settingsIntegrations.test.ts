@@ -92,6 +92,16 @@ describe('settings integrations (vault + dns records)', () => {
     expect(res.statusCode).toBe(400);
   });
 
+  it('says why the vault test failed, and that none is set up', async () => {
+    vaultMocks.testVault.mockRejectedValueOnce(new Error('Infisical API 401: invalid token'));
+    const failed = await (await app()).inject({ method: 'POST', url: '/vault/test', headers: asUser() });
+    expect(failed.statusCode).toBe(502);
+    expect(failed.json().error).toMatchObject({ code: 'vault_test_failed', message: 'Infisical API 401: invalid token' });
+    vaultMocks.getVaultConfig.mockResolvedValueOnce({ provider: null } as never);
+    const none = await (await app()).inject({ method: 'POST', url: '/vault/test', headers: asUser() });
+    expect(none.statusCode).toBe(400);
+  });
+
   it('tests the vault connection', async () => {
     const res = await (await app()).inject({ method: 'POST', url: '/vault/test', headers: asUser() });
     expect(res.json()).toEqual({ ok: true, secrets: 7 });

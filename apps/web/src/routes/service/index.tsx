@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, authedFetch } from '../../lib/api.js';
+import { useAuth } from '../../lib/auth.js';
 import { ContainerTerminal } from '../../components/ContainerTerminal.js';
 import { useToast } from '../../components/Toast.js';
 import { Button, Card, CardBody, ConfirmDialog, ErrorCard, Skeleton, cn } from '../../components/ui.js';
@@ -87,6 +88,7 @@ export function ServiceDetail() {
   const params = useParams();
   const id = Number(params['id']);
   const qc = useQueryClient();
+  const { user } = useAuth();
   const { toast } = useToast();
   const [activeDeploy, setActiveDeploy] = useState<number | null>(null);
   const [searchParams] = useSearchParams();
@@ -114,6 +116,7 @@ export function ServiceDetail() {
   const service = useQuery({
     queryKey: ['service', id],
     queryFn: () => api.services.get(id),
+    enabled: Number.isInteger(id),
     refetchInterval: (q) => (q.state.data?.status === 'deploying' ? 2000 : false),
   });
   const lifecycleState = useQuery({
@@ -131,6 +134,7 @@ export function ServiceDetail() {
   const deploys = useQuery({
     queryKey: ['deploys', id],
     queryFn: () => api.deploys.list(id),
+    enabled: Number.isInteger(id),
     // 0.16.13: a deploy waiting for approval is not in flight, but it changes
     // when an admin decides — keep looking, more slowly.
     refetchInterval: (q) =>
@@ -257,7 +261,9 @@ export function ServiceDetail() {
   // the next checkout would overwrite anything typed here. Hidden — and not
   // reachable by `?tab=compose` either — for every other service.
   // Framework reads the repository, so compact leaves it out for a ready-made image.
-  const visibleTabs = SERVICE_TABS.filter((tabDef) => (
+  // These read the container itself, which the server lets operators do only.
+  const operatorTabs: TabId[] = user?.isOperator === false ? ['terminal', 'manifest', 'files'] : [];
+  const visibleTabs = SERVICE_TABS.filter((tabDef) => !operatorTabs.includes(tabDef.id) && (
     tabDef.id === 'compose' ? !!svc?.composeContent : tabDef.id !== 'framework' || !isCompact || !svc || !!svc.repoUrl
   ));
   const tab: TabId = visibleTabs.some((tabDef) => tabDef.id === tabParam) ? (tabParam as TabId) : 'overview';
@@ -556,18 +562,12 @@ export function ServiceDetail() {
                 <ContainerTerminal serviceId={id} serviceName={svc.name} />
               ) : (
               /* v8 ignore stop */
-                <Card>
-                  <CardBody className="py-8 text-center text-slate-400">
-                    <Terminal size={32} className="mx-auto mb-2 text-slate-600" />
-                    <p className="text-sm font-semibold text-slate-300">{t('Container is not deployed')}</p>
-                    <p className="text-xs text-slate-500 mt-1">{t('Deploy this service first to launch an interactive container shell.')}</p>
-                  </CardBody>
-                </Card>
+                <NotDeployed hint={t('Deploy this service first to launch an interactive container shell.')} />
               )}
             </div>
           )}
           {tab === 'architecture' && <ArchitectureTab service={svc} />}
-          {tab === 'manifest' && <ManifestTab service={svc} />}
+          {tab === 'manifest' && (svc.runtimeId ? <ManifestTab service={svc} /> : <NotDeployed hint={t('Deploy this service first: this page reads what Docker really runs.')} />)}
           {tab === 'compose' && svc.composeContent && <ComposeTab service={svc} />}
           {tab === 'deploys' && svc.type === 'docker' && !svc.repoUrl && !svc.image && !svc.composeContent && (
             // 0.16.1: a service built from uploaded archives takes new versions here.
@@ -590,8 +590,7 @@ export function ServiceDetail() {
           {tab === 'volumes' && <VolumesTab key={id} serviceId={id} svc={svc} />}
           {tab === 'files' && (
             <div>
-              {/* Both naming paths render across the files tests. */}
-              <ContainerFileBrowser serverId={svc.serverId} container={/* v8 ignore start */ svc.runtimeId || `nd-svc-${svc.slug}` /* v8 ignore stop */} />
+              {svc.runtimeId ? <ContainerFileBrowser serverId={svc.serverId} container={svc.runtimeId} /> : <NotDeployed hint={t('Deploy this service first to look at the files in its container.')} />}
             </div>
           )}
           {/* key={id}: navigating service→service keeps this route mounted
@@ -646,3 +645,16 @@ export function ServiceDetail() {
   );
 }
 
+/** A tab about the container of a service that has none yet. */
+function NotDeployed({ hint }: { hint: string }) {
+  const t = useT();
+  return (
+    <Card className="mt-5">
+      <CardBody className="py-8 text-center text-slate-400">
+        <Terminal size={32} className="mx-auto mb-2 text-slate-600" />
+        <p className="text-sm font-semibold text-slate-300">{t('Container is not deployed')}</p>
+        <p className="mt-1 text-xs text-slate-500">{hint}</p>
+      </CardBody>
+    </Card>
+  );
+}

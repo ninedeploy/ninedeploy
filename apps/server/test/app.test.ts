@@ -293,6 +293,28 @@ describe('buildApp', () => {
     await app.close();
   });
 
+  it('keeps the message of a deliberate 5xx in production', async () => {
+    const app = await buildApp({ NODE_ENV: 'production', NINEDEPLOY_JWT_SECRET: 'a-strong-production-secret-value' });
+    app.get('/node', async () => {
+      throw new HttpError(502, 'node_unreachable', 'The node could not be reached: timed out');
+    });
+    const res = await app.inject({ method: 'GET', url: '/node' });
+    expect(res.statusCode).toBe(502);
+    expect(res.json()).toEqual({ error: { code: 'node_unreachable', message: 'The node could not be reached: timed out' } });
+    await app.close();
+  });
+
+  it('answers 400, not 500, when an update changes nothing', async () => {
+    const app = await buildApp();
+    app.patch('/thing', async () => {
+      throw new Error('No values to set');
+    });
+    const res = await app.inject({ method: 'PATCH', url: '/thing' });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: { code: 'nothing_to_change', message: 'The request has nothing to change' } });
+    await app.close();
+  });
+
   it('exposes the real message on 500 errors outside production', async () => {
     const app = await buildApp();
     app.get('/boom', async () => {

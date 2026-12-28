@@ -17,7 +17,7 @@ type UpdateCheck = Awaited<ReturnType<typeof api.system.updateCheck>>;
 const FIRST_CHANGES = 3;
 
 /** About in the Compact layout: is this panel up to date comes first, then what is new; the rest is folded. */
-export function AboutCompact({ data, check, checking, rechecking, recheck, upd, askUpdate, command }: {
+export function AboutCompact({ member = false, data, check, checking, rechecking, recheck, upd, askUpdate, command }: {
   data: AboutData;
   check: UpdateCheck | undefined;
   checking: boolean;
@@ -25,6 +25,8 @@ export function AboutCompact({ data, check, checking, rechecking, recheck, upd, 
   recheck: () => void;
   upd: ReturnType<typeof usePanelUpdate>;
   askUpdate: () => void;
+  /** Not an operator: no look-up and no update. */
+  member?: boolean;
   /** The installer line for a server's own shell. */
   command: ReactNode;
 }) {
@@ -40,6 +42,8 @@ export function AboutCompact({ data, check, checking, rechecking, recheck, upd, 
       ? [LAMP.bad, t('The last attempt failed mid-way; the previous release keeps running.')]
       : out
         ? [LAMP.busy.split(' ')[0], t('{version} is out.', { version: out })]
+        : member
+          ? [LAMP.off, t('An operator of this server installs new releases.')]
         : known
           ? [LAMP.live, t('This is the latest release.')]
           : [LAMP.off, check?.reason === 'disabled'
@@ -65,9 +69,9 @@ export function AboutCompact({ data, check, checking, rechecking, recheck, upd, 
             {check?.detail && check.reason !== 'disabled' && <p className="mt-1.5 break-words font-mono text-xs text-dim">{check.detail}</p>}
             <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-dim">
               {known && <span>{t('Checked {time}', { time: formatDateTime(check.checkedAt) })}</span>}
-              <button type="button" onClick={recheck} disabled={rechecking} className="inline-flex min-h-6 items-center gap-1.5 font-medium text-ink underline-offset-4 hover:underline disabled:opacity-45">
+              {!member && <button type="button" onClick={recheck} disabled={rechecking} className="inline-flex min-h-6 items-center gap-1.5 font-medium text-ink underline-offset-4 hover:underline disabled:opacity-45">
                 <RefreshCw size={14} aria-hidden="true" className={cn(rechecking && 'animate-spin')} /> {t('Check now')}
-              </button>
+              </button>}
             </p>
           </div>
           {out && (

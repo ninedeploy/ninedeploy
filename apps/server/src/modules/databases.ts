@@ -838,6 +838,8 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
     const target = await loadDatabaseForUser(app.db, id, req.user!);
     await assertDatabaseRole(app.db, target, req.user!, 'member');
     return mutateDatabase(app.db, target, async (d) => {
+      // A stopped database has no container to restart: Docker's refusal came back as a 500.
+      if (d.status === 'stopped') throw conflict(`${d.name} is stopped. Start it instead.`);
       if (isNodeDatabase(d)) await clearNodeStudioForMutation(app.db, d);
       await databaseRuntime(app.db, d).restart((line) => app.log.info({ component: 'database' }, line));
       await app.db.update(databases).set({ status: 'running' }).where(eq(databases.id, d.id));

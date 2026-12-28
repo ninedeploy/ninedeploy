@@ -29,6 +29,9 @@ export default fp<{ rejectionCap?: number }>(
       max: 1000,
       timeWindow: '1 minute',
       hook: 'preHandler',
+      // The panel's own hashed files: one first visit loads dozens of them, so a
+      // few people behind one address used up the bucket and got a blank page.
+      allowList: (request) => request.method === 'GET' && /^\/assets\/[\w./-]+$/.test(request.url) && !request.url.includes('..'),
       keyGenerator: (request) => (request.user ? `user:${request.user.id}` : request.ip),
       // Don't leak rate-limit headers (reduces fingerprinting / probing surface).
       addHeadersOnExceeding: { 'x-ratelimit-remaining': false, 'x-ratelimit-limit': false },
