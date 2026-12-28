@@ -398,8 +398,8 @@ export const SERVICE_TAB_TOPICS: Record<string, HelpTopic> = {
       {
         heading: 'Using the detection',
         steps: [
-          'Review the detected stack (e.g. Next.js on Node 22, or a Python service). It is refreshed on every deploy; Re-analyze does it now.',
-          'Press Apply commands & port if the suggestions look right — they fill the same fields as the build configuration in Settings. Create selected variables adds the suggested environment variables.',
+          'Review the detected stack (e.g. Next.js on Node 22, or a Python service). It is refreshed on every deploy; Read it again (Re-analyze in the Classic layout) does it now.',
+          'The Compact layout lists only what differs from the service. A value you set yourself is not ticked; tick it to replace it. Apply fills the same fields as the build configuration in Settings and adds the ticked variables. The Classic layout has one button for the commands and port and one for the variables.',
           'Redeploy so the next release uses them; change anything in Settings when you need custom behaviour.',
         ],
       },

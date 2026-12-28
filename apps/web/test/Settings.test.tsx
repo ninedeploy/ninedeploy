@@ -436,7 +436,12 @@ describe('Settings', () => {
     fireEvent.click(testButtons[0]!);
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Test failed', 'error'));
 
+    // Removing asks first; Cancel leaves the channel alone.
     fireEvent.click(screen.getAllByTitle('Remove')[0]!);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(api.notifications.removeChannel).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByTitle('Remove')[0]!);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(api.notifications.removeChannel).toHaveBeenCalledWith(1));
   });
 

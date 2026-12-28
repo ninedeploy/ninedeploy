@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { BellRing, CirclePause, CirclePlay, Pencil, Send, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
-import { Button, Card, CardBody, EmptyState, Input, cn } from '../../components/ui.js';
+import { Button, Card, CardBody, ConfirmDialog, EmptyState, ErrorCard, Input, cn } from '../../components/ui.js';
 import { NotificationWizard } from '../../components/NotificationWizard.js';
 import { useT } from '../../lib/i18n.js';
 
@@ -51,6 +51,7 @@ export function NotificationsSection() {
   const t = useT();
   const channels = useQuery({ queryKey: ['notif-channels'], queryFn: () => api.notifications.listChannels() });
   const [showChannel, setShowChannel] = useState(false);
+  const [removing, setRemoving] = useState<{ id: number; name: string } | null>(null);
   const removeChannel = useMutation({ mutationFn: (id: number) => api.notifications.removeChannel(id), onSuccess: () => qc.invalidateQueries({ queryKey: ['notif-channels'] }) });
   const testChannel = useMutation({ mutationFn: (id: number) => api.notifications.testChannel(id), onSuccess: () => toast(t('Test sent!'), 'success'), onError: () => toast(t('Test failed'), 'error') });
   // Channel editing: toggle active / rename / adjust the event filter
@@ -88,6 +89,14 @@ export function NotificationsSection() {
           {t('Get notified on deploy, alert, database, domain, backup events via Telegram, Discord, Slack, Microsoft Teams, ntfy, Gotify, Pushover, Lark, email (SMTP or Resend), or any webhook.')}
         </p>
         {showChannel && <NotificationWizard onClose={() => setShowChannel(false)} />}
+        <ConfirmDialog
+          open={removing !== null}
+          title={t('Remove this channel?')}
+          message={t('{name} gets no more messages about deploys, alerts and backups. Its address and keys are deleted; to use it again you enter them anew.', { name: removing?.name ?? '' })}
+          confirmLabel={t('Remove')}
+          onConfirm={() => { removeChannel.mutate(removing!.id); setRemoving(null); }}
+          onClose={() => setRemoving(null)}
+        />
         <div className="space-y-1.5">
           {channels.data?.map((ch) => (
             <div key={ch.id}>
@@ -108,7 +117,7 @@ export function NotificationsSection() {
                   </button>
                   <button type="button" onClick={() => testChannel.mutate(ch.id)} className="rounded p-1.5 text-slate-500 hover:bg-white/5 hover:text-emerald-300" title={t('Send test')}><Send size={13} /></button>
                   <button type="button" onClick={() => setEditChannel({ id: ch.id, name: ch.name, eventFilter: ch.eventFilter ?? '', discord: parseDiscordConfig(ch.configJson) })} className="rounded p-1.5 text-slate-500 hover:bg-white/5 hover:text-indigo-300" title={t('Edit')}><Pencil size={13} /></button>
-                  <button type="button" onClick={() => removeChannel.mutate(ch.id)} className="rounded p-1.5 text-slate-500 hover:bg-white/5 hover:text-rose-400" title={t('Remove')}><Trash2 size={13} /></button>
+                  <button type="button" onClick={() => setRemoving({ id: ch.id, name: ch.name })} className="rounded p-1.5 text-slate-500 hover:bg-white/5 hover:text-rose-400" title={t('Remove')}><Trash2 size={13} /></button>
                 </div>
               </div>
               {editChannel !== null && editChannel.id === ch.id && (
@@ -186,7 +195,8 @@ export function NotificationsSection() {
               )}
             </div>
           ))}
-          {(!channels.data || channels.data.length === 0) && !showChannel && (
+          {channels.isError && !channels.data && <ErrorCard title={t('Could not load the channels')} error={channels.error} onRetry={() => void channels.refetch()} />}
+          {channels.data?.length === 0 && !showChannel && (
             <EmptyState
               icon={<BellRing size={22} />}
               title={t('No notification channels configured.')}

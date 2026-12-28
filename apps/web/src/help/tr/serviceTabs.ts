@@ -398,8 +398,8 @@ export const SERVICE_TAB_TOPICS_TR: Record<string, HelpTopic> = {
       {
         heading: 'Analiz sonucunu kullanma',
         steps: [
-          'Tanınan teknolojileri gözden geçirin (örneğin Node 22 üzerinde Next.js veya bir Python servisi). Sonuç her dağıtımda yenilenir; Yeniden analiz et bunu hemen yapar.',
-          'Öneriler doğru görünüyorsa Komutları ve portu uygula düğmesine basın; Ayarlar sekmesindeki derleme yapılandırmasıyla aynı alanları doldurur. Seçili değişkenleri oluştur, önerilen ortam değişkenlerini ekler.',
+          'Tanınan teknolojileri gözden geçirin (örneğin Node 22 üzerinde Next.js veya bir Python servisi). Sonuç her dağıtımda yenilenir; Yeniden oku (Klasik düzende Yeniden analiz et) bunu hemen yapar.',
+          'Kompakt düzen yalnızca servistekinden farklı olanları listeler. Kendi verdiğiniz değer işaretli gelmez; değiştirmek isterseniz işaretleyin. Uygula düğmesi Ayarlar sekmesindeki derleme yapılandırmasıyla aynı alanları doldurur ve işaretli değişkenleri ekler. Klasik düzende komutlar ve port için ayrı, değişkenler için ayrı düğme vardır.',
           'Sonraki sürümün bunları kullanması için yeniden dağıtın. Farklı bir davranış gerekiyorsa istediğiniz değeri Ayarlar sekmesinden değiştirin.',
         ],
       },

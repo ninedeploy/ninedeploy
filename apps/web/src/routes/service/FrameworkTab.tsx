@@ -6,7 +6,9 @@ import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
 import { fill, useT } from '../../lib/i18n.js';
 import { formatDateTime } from '../../lib/format.js';
-import { Button, Card, CardBody, Skeleton } from '../../components/ui.js';
+import { Button, Card, CardBody, ErrorCard, Skeleton } from '../../components/ui.js';
+import { usePanelLayout } from '../../lib/layout.js';
+import { FrameworkCompact } from './FrameworkCompact.js';
 
 /**
  * Framework tab: what the service's repository contains (full analysis) plus
@@ -17,6 +19,7 @@ export function FrameworkTab({ serviceId, svc }: { serviceId: number; svc: Servi
   const t = useT();
   const qc = useQueryClient();
   const { toast } = useToast();
+  const { isCompact } = usePanelLayout();
 
   const insights = useQuery({
     queryKey: ['service-insights', serviceId],
@@ -44,6 +47,11 @@ export function FrameworkTab({ serviceId, svc }: { serviceId: number; svc: Servi
     );
   }
 
+  // Not "never analyzed": that would send one off to analyze it again.
+  if (insights.isError && !insights.data) {
+    return <div className="mt-5"><ErrorCard title={t('Could not load what the repository contains')} error={insights.error} onRetry={() => void insights.refetch()} /></div>;
+  }
+
   if (insights.isLoading) {
     return <Card className="mt-5"><CardBody><Skeleton className="h-48 w-full" /></CardBody></Card>;
   }
@@ -66,6 +74,8 @@ export function FrameworkTab({ serviceId, svc }: { serviceId: number; svc: Servi
       </Card>
     );
   }
+
+  if (isCompact) return <FrameworkCompact serviceId={serviceId} svc={svc} insights={data} onRefresh={refresh.mutate} refreshing={refresh.isPending} />;
 
   return (
     <div className="mt-5 space-y-5">

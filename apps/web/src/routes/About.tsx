@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, GitBranch, Heart, Layers, Package, RefreshCw, Shield, Sparkles, Terminal } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { usePanelUpdate } from '../lib/usePanelUpdate.js';
-import { Button, ConfirmDialog, Card, CardBody, Skeleton } from '../components/ui.js';
+import { Button, ConfirmDialog, Card, CardBody, ErrorCard, Skeleton } from '../components/ui.js';
 import { fill, useT } from '../lib/i18n.js';
 import { formatDateTime } from '../lib/format.js';
 import { inlineMarkup } from '../lib/inlineMarkup.js';
@@ -43,7 +43,7 @@ export function About() {
   }
 
   const data = about.data;
-  if (!data) return null;
+  if (!data) return <ErrorCard title={t('Could not load this page')} error={about.error} onRetry={() => void about.refetch()} />;
   const latest = data.changelog[0];
   if (!latest) return null;
 

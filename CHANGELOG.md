@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- **Framework** on a service says what the repository is and offers only the settings that differ from what suits it.
+
+**Action needed:** No.
+
+### Changed
+
+- **Framework** in the Compact layout: one list of what differs, one button. A command or port somebody chose is offered but not ticked, so applying never takes it away unasked. Scripts, files and other apps in the repository are closed lines.
+- Removing a notification channel asks first and says that its address and keys are lost.
+
+### Fixed
+
+- **Framework** said that a repository was never analyzed, and **Notifications** that there were no channels, when they could not be loaded.
+- The size of a database volume read "0 MB" when it could not be read; it reads "unknown".
+- **About**, the update channel and the route of a compose domain disappeared when they could not be loaded.
+
 ## [0.24.10] - 2026-12-28
 
 **Highlights**

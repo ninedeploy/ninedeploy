@@ -3,7 +3,7 @@ import { GitBranch } from 'lucide-react';
 import type { UpdateChannel } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
-import { Card, CardBody, Field, Select } from '../../components/ui.js';
+import { Card, CardBody, ErrorCard, Field, Select } from '../../components/ui.js';
 import { useT } from '../../lib/i18n.js';
 
 /**
@@ -25,7 +25,7 @@ export function UpdateChannelCard() {
     },
     onError: (err: Error) => toast(err.message, 'error'),
   });
-  if (!q.data) return null;
+  if (!q.data) return q.isError ? <ErrorCard title={t('Could not load the update channel')} error={q.error} onRetry={() => void q.refetch()} /> : null;
   return (
     <Card className="mb-5">
       <CardBody>

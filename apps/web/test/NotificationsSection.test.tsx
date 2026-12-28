@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { NotificationsSection } from '../src/routes/settings/NotificationsSection.js';
 import { api } from '../src/lib/api.js';
 import { renderWithProviders, mockOf } from './helpers.js';
@@ -67,6 +67,9 @@ describe('NotificationsSection', () => {
     fireEvent.click(screen.getByTitle('Send test'));
     await waitFor(() => expect(api.notifications.testChannel).toHaveBeenCalledWith(1));
     fireEvent.click(screen.getByTitle('Remove'));
+    // It asks first: the address and keys are gone for good.
+    expect(screen.getByText('Remove this channel?')).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(api.notifications.removeChannel).toHaveBeenCalledWith(1));
   });
 

@@ -30,12 +30,12 @@ export function StorageGauge({ databaseId }: { databaseId: number }) {
         <span className="flex items-center gap-1">
           <HardDrive size={11} /> {t('Volume')}
         </span>
-        <span className="font-medium text-slate-300">{q.isLoading ? '…' : fmt(bytes)}</span>
+        <span className="font-medium text-slate-300">{q.data ? fmt(bytes) : q.isError ? t('unknown') : '…'}</span>
       </div>
       <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/5">
         {q.isLoading ? (
           <Skeleton className="h-full w-1/3" />
-        ) : (
+        ) : q.data && (
           <div
             className={cn('h-full rounded-full transition-all', bytes > 256 * 1024 ** 2 ? 'bg-amber-500' : 'bg-emerald-500')}
             style={{ width: `${pct}%` }}

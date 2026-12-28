@@ -70,11 +70,10 @@ describe('StorageGauge', () => {
     expect(fill?.className).toContain('bg-amber-500');
   });
 
-  it('treats a failed query as 0 bytes', async () => {
-    apiMock.api.backups.storage.mockRejectedValue(new Error('nope'));
-    renderWithProviders(<StorageGauge databaseId={3} />, {
-      queryClient: createQueryClient(),
-    });
-    await waitFor(() => expect(screen.getByText('0 MB')).toBeInTheDocument());
+  it('does not say 0 MB when the size could not be read', async () => {
+    apiMock.api.backups.storage.mockRejectedValue(new Error('HTTP 500'));
+    renderWithProviders(<StorageGauge databaseId={3} />, { queryClient: createQueryClient() });
+    expect(await screen.findByText('unknown')).toBeInTheDocument();
+    expect(document.querySelector('div.h-full')).toBeNull();
   });
 });

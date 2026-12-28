@@ -31,7 +31,14 @@ export function ComposeRouteRow({ domainId, hostname, mainService }: { domainId:
     },
     onError: (err: Error) => toast(err.message, 'error'),
   });
-  if (!q.data) return null;
+  if (!q.data) {
+    return q.isError ? (
+      <div className="flex flex-wrap items-center gap-2 border-t border-white/5 px-3 py-2 text-xs text-rose-300">
+        {t('Could not load where {host} routes to', { host: hostname })}
+        <Button size="sm" variant="secondary" onClick={() => void q.refetch()}>{t('Try again')}</Button>
+      </div>
+    ) : null;
+  }
   const valid = service === '' || (/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(service) && /^\d+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535);
   const saved = q.data.route ? `${q.data.route.service}:${q.data.route.port}` : '';
   const changed = (service === '' ? '' : `${service}:${port}`) !== saved;

@@ -1,4 +1,4 @@
-﻿import { beforeEach, describe, expect, it, vi } from 'vitest';
+﻿import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { FrameworkTab } from '../src/routes/service/FrameworkTab.js';
@@ -344,5 +344,66 @@ describe('FrameworkTab', () => {
 
     expect(await screen.findByText('Next.js')).toBeInTheDocument();
     expect(screen.queryByText(/Monorepo packages/)).not.toBeInTheDocument();
+  });
+
+  it('does not say "not analyzed" when the analysis could not be loaded', async () => {
+    mockOf(api.insights.get).mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue(richInsights);
+    renderWithProviders(<FrameworkTab serviceId={1} svc={svc()} />);
+    expect(await screen.findByText('Could not load what the repository contains')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect((await screen.findAllByText('Next.js')).length).toBeGreaterThan(0);
+  });
+
+  describe('in the Compact layout', () => {
+    beforeEach(() => {
+      localStorage.setItem('ninedeploy_layout', 'compact');
+      mockOf(api.insights.get).mockReset().mockResolvedValue(richInsights);
+      mockOf(api.env.list).mockReset().mockResolvedValue([{ id: 1, key: 'PORT', value: '3000' }] as never);
+      mockOf(api.env.create).mockReset().mockResolvedValue({} as never);
+      mockOf(api.services.update).mockReset().mockResolvedValue({} as never);
+    });
+    afterEach(() => localStorage.removeItem('ninedeploy_layout'));
+
+    it('offers only what differs, and does not tick what somebody set', async () => {
+      renderWithProviders(<FrameworkTab serviceId={1} svc={svc({ build: { installCmd: 'pnpm install', buildCmd: 'make web' } })} />);
+      expect(await screen.findByRole('heading', { name: 'This looks like Next.js 15.1.0' })).toBeInTheDocument();
+      // The same install command, the same port and a variable that exists: nothing to say about them.
+      expect(await screen.findByRole('checkbox', { name: /NODE_ENV/ })).toBeChecked();
+      expect(screen.queryByRole('checkbox', { name: /Install command|^Port|PORT/ })).not.toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: /Build command/ })).not.toBeChecked();
+      expect(screen.getByText('now make web')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Apply 2' }));
+      await waitFor(() => expect(api.env.create).toHaveBeenCalledWith(1, { key: 'NODE_ENV', value: 'production', isSecret: false }));
+      expect(api.services.update).toHaveBeenCalledWith(1, { build: { startCmd: 'pnpm start' } });
+      await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Framework settings applied — redeploy to take effect', 'success'));
+    });
+
+    it('applies what is ticked by hand, the port too, and says why it failed', async () => {
+      mockOf(api.services.update).mockRejectedValueOnce(new Error('Only members may change this'));
+      renderWithProviders(<FrameworkTab serviceId={1} svc={svc({ port: 8080, build: { installCmd: 'pnpm install', buildCmd: 'pnpm build', startCmd: 'pnpm start' } })} />);
+      fireEvent.click(await screen.findByRole('checkbox', { name: /^Port/ }));
+      fireEvent.click(await screen.findByRole('checkbox', { name: /NODE_ENV/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Apply 1' }));
+      await waitFor(() => expect(api.services.update).toHaveBeenCalledWith(1, { port: 3000 }));
+      await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Only members may change this', 'error'));
+      expect(api.env.create).not.toHaveBeenCalled();
+    });
+
+    it('says that nothing is to do, and keeps the details closed', async () => {
+      mockOf(api.env.list).mockResolvedValue([{ id: 1, key: 'PORT' }, { id: 2, key: 'NODE_ENV' }] as never);
+      renderWithProviders(<FrameworkTab serviceId={1} svc={svc({ build: { installCmd: 'pnpm install', buildCmd: 'pnpm build', startCmd: 'pnpm start' } })} />);
+      expect(await screen.findByText('The settings of this service already suit it.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^What is in it/ })).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.getByRole('button', { name: /^Other apps in it/ })).toHaveTextContent('apps/web, packages/ui');
+    });
+
+    it('says that the variables could not be loaded', async () => {
+      mockOf(api.env.list).mockReset().mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue([] as never);
+      renderWithProviders(<FrameworkTab serviceId={1} svc={svc()} />);
+      expect(await screen.findByText('Could not load the variables of this service')).toBeInTheDocument();
+      expect(screen.queryByRole('checkbox', { name: /NODE_ENV/ })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(await screen.findByRole('checkbox', { name: /NODE_ENV/ })).toBeInTheDocument();
+    });
   });
 });
