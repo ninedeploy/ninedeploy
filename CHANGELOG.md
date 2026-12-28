@@ -18,11 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Framework** in the Compact layout: one list of what differs, one button. A command or port somebody chose is offered but not ticked, so applying never takes it away unasked. Scripts, files and other apps in the repository are closed lines.
+- Detaching a database from a service asks first and says that a running service loses its connection at once. **Errors** asks before it stops collecting or replaces the DSN, a self-hosted runner before it is stopped, and the node enrolment token before a new one replaces it.
 - Removing a notification channel asks first and says that its address and keys are lost.
 
 ### Fixed
 
 - **Framework** said that a repository was never analyzed, and **Notifications** that there were no channels, when they could not be loaded.
+- The check beside an attached database said "Connection verified" for a stopped database too, and it never tried the connection of the service. It says what it knows: the database runs and the panel reaches it.
 - The size of a database volume read "0 MB" when it could not be read; it reads "unknown".
 - **About**, the update channel and the route of a compose domain disappeared when they could not be loaded.
 

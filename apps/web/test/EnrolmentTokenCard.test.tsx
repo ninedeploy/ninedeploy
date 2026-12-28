@@ -69,6 +69,7 @@ describe('EnrolmentTokenCard (r359)', () => {
     });
     renderWithProviders(<EnrolmentTokenCard />);
     fireEvent.click(await screen.findByRole('button', { name: /Rotate/ }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Make a new enrolment token?' })).getByRole('button', { name: 'Rotate' }));
     expect(await screen.findByText('enrol-secret-2')).toBeInTheDocument();
     expect(apiMock.enrolment.rotate).toHaveBeenCalled();
     expect(apiMock.authedFetch).not.toHaveBeenCalled();
@@ -109,6 +110,7 @@ describe('EnrolmentTokenCard (r359)', () => {
     });
     renderWithProviders(<EnrolmentTokenCard />);
     fireEvent.click(await screen.findByRole('button', { name: /Rotate/ }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Make a new enrolment token?' })).getByRole('button', { name: 'Rotate' }));
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('HTTP 500', 'error'));
     fireEvent.click(screen.getByRole('button', { name: 'Disable' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Disable' }));

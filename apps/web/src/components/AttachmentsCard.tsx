@@ -6,7 +6,7 @@ import { api } from '../lib/api.js';
 import { useToast } from './Toast.js';
 import { useT } from '../lib/i18n.js';
 import { usePanelLayout } from '../lib/layout.js';
-import { Button, Card, CardBody, ErrorCard, Input, Select, Skeleton, StatusBadge, Tooltip, cn } from './ui.js';
+import { Button, Card, CardBody, ConfirmDialog, ErrorCard, Input, Select, Skeleton, StatusBadge, Tooltip, cn } from './ui.js';
 
 function aliasFor(engine: string | undefined): string {
   if (!engine) return 'DATABASE_URL';
@@ -85,15 +85,20 @@ export function AttachmentsCard({ serviceId, isPreview = false }: { serviceId: n
     onSuccess: invalidate,
     onError: (err) => toast(err instanceof Error ? err.message : t('Could not detach the database'), 'error'),
   });
+  const [detaching, setDetaching] = useState<{ id: number; name: string; alias: string } | null>(null);
   const [testingDb, setTestingDb] = useState<number | null>(null);
 
-  // Real reachability probe: fetch the database's container logs via the API.
-  // Success means the control plane can reach the running DB container.
-  const testConnection = async (databaseId: number, name: string, alias: string) => {
+  // Reads the database's log: the panel reaches its container. That says nothing
+  // about the service's own connection, and a stopped container has a log too.
+  const checkDatabase = async (databaseId: number, name: string, status: string | undefined) => {
+    if (status !== undefined && status !== 'running') {
+      toast(t('{name} is not running', { name }), 'error');
+      return;
+    }
     setTestingDb(databaseId);
     try {
       await api.databases.logs(databaseId);
-      toast(t('Connection to {name} ({alias}) verified OK', { name, alias }), 'success');
+      toast(t('{name} runs and the panel reaches it. Whether this service connects shows in its own log.', { name }), 'success');
     } catch (err) {
       toast(err instanceof Error ? t('Could not reach {name}: {error}', { name, error: err.message }) : t('Could not reach {name}', { name }), 'error');
     } finally {
@@ -176,6 +181,15 @@ export function AttachmentsCard({ serviceId, isPreview = false }: { serviceId: n
           )}
         </div>}
 
+        <ConfirmDialog
+          open={detaching !== null}
+          title={t('Detach {name}?', { name: detaching?.name ?? '' })}
+          message={t('This service loses its connection to the database at once, also while it runs. {alias} is gone from the next deploy. The database and its data stay.', { alias: detaching?.alias ?? '' })}
+          confirmLabel={t('Detach')}
+          onConfirm={() => { detach.mutate(detaching!.id); setDetaching(null); }}
+          onClose={() => setDetaching(null)}
+        />
+
         {/* Attached databases list */}
         <div className="space-y-2">
           {attachments.isLoading ? (
@@ -239,11 +253,11 @@ export function AttachmentsCard({ serviceId, isPreview = false }: { serviceId: n
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => void testConnection(a.databaseId, a.database?.name ?? t('database'), a.envAlias)}
+                      onClick={() => void checkDatabase(a.databaseId, a.database?.name ?? t('database'), a.database?.status)}
                       disabled={testingDb === a.databaseId}
                       className="rounded-lg p-1.5 text-slate-400 hover:text-emerald-400 hover:bg-emerald-500/10 transition disabled:opacity-50"
-                      title={t('Test database connectivity')}
-                      aria-label={t('Test connection')}
+                      title={t('Check that the database runs')}
+                      aria-label={t('Check that the database runs')}
                     >
                       <Activity size={13} className={testingDb === a.databaseId ? 'animate-pulse' : ''} />
                     </button>
@@ -258,7 +272,7 @@ export function AttachmentsCard({ serviceId, isPreview = false }: { serviceId: n
                     )}
                     <button
                       type="button"
-                      onClick={() => detach.mutate(a.id)}
+                      onClick={() => setDetaching({ id: a.id, name: a.database?.name ?? t('database'), alias: a.envAlias })}
                       disabled={detach.isPending}
                       className="rounded-lg p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition"
                       title={t('Detach')}

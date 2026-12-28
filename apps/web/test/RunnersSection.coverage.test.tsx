@@ -123,6 +123,7 @@ describe('RunnersSection (coverage)', () => {
     expect(screen.getByText('node #99')).toBeInTheDocument();
     expect(screen.getByText('job #3')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Stop nd-4-2-bbb' }));
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Stop this runner?' })).getByRole('button', { name: 'Stop' }));
     expect(await screen.findByText('Could not stop the runner: container is gone')).toBeInTheDocument();
     expect(api.githubApps.stopRunner).toHaveBeenCalledWith(4, 'nd-4-2-bbb');
   });
@@ -134,6 +135,7 @@ describe('RunnersSection (coverage)', () => {
     mockOf(api.githubApps.stopRunner).mockResolvedValue(undefined as never);
     await openSection();
     await userEvent.click(await screen.findByRole('button', { name: 'Stop nd-4-1-aaa' }));
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Stop this runner?' })).getByRole('button', { name: 'Stop' }));
     expect(await screen.findByText('No runner is running and no job is waiting.')).toBeInTheDocument();
     expect(api.githubApps.runners).toHaveBeenCalledTimes(2);
   });

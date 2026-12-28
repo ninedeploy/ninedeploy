@@ -1,4 +1,4 @@
-﻿import { screen, waitFor } from '@testing-library/react';
+﻿import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../src/components/Toast.js';
@@ -182,7 +182,14 @@ describe('AttachmentsCard', () => {
     renderCard();
     await waitFor(() => expect(screen.getByText('pg-main')).toBeInTheDocument());
     const row = screen.getByText('pg-main').closest('div')?.parentElement as HTMLElement;
-    await user.click(row.querySelector('button[title="Detach"]') as HTMLButtonElement);
+    const trash = row.querySelector('button[title="Detach"]') as HTMLButtonElement;
+    await user.click(trash);
+    const dialog = () => within(screen.getByRole('dialog', { name: 'Detach pg-main?' }));
+    expect(dialog().getByText(/loses its connection to the database at once/)).toBeInTheDocument();
+    await user.click(dialog().getByRole('button', { name: 'Cancel' }));
+    expect(apiMock.api.attachments.remove).not.toHaveBeenCalled();
+    await user.click(trash);
+    await user.click(dialog().getByRole('button', { name: 'Detach' }));
     await waitFor(() => expect(apiMock.api.attachments.remove).toHaveBeenCalledWith(5, 10));
   });
 
@@ -193,20 +200,20 @@ describe('AttachmentsCard', () => {
     await waitFor(() => expect(screen.getByText('pg-main')).toBeInTheDocument());
 
     // Each attachment row has a probe: the linked db and the dangling one.
-    await user.click(screen.getAllByTitle('Test database connectivity')[0]!);
+    await user.click(screen.getAllByTitle('Check that the database runs')[0]!);
     await waitFor(() => expect(apiMock.api.databases.logs).toHaveBeenCalledWith(1));
-    await user.click(screen.getAllByTitle('Test database connectivity')[1]!);
+    await user.click(screen.getAllByTitle('Check that the database runs')[1]!);
     await waitFor(() => expect(apiMock.api.databases.logs).toHaveBeenCalledWith(4));
 
     // A failing probe is caught (no unhandled rejection) and falls back.
     apiMock.api.databases.logs.mockRejectedValueOnce('nope' as never);
-    await user.click(screen.getAllByTitle('Test database connectivity')[0]!);
+    await user.click(screen.getAllByTitle('Check that the database runs')[0]!);
     await waitFor(() =>
       expect(apiMock.api.databases.logs).toHaveBeenCalledTimes(3));
 
     // An Error rejection surfaces the message inside the failure toast.
     apiMock.api.databases.logs.mockRejectedValueOnce(new Error('container down'));
-    await user.click(screen.getAllByTitle('Test database connectivity')[0]!);
+    await user.click(screen.getAllByTitle('Check that the database runs')[0]!);
     await waitFor(() =>
       expect(screen.getByText(/Could not reach pg-main: container down/)).toBeInTheDocument());
   });

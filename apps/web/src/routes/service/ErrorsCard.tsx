@@ -6,7 +6,7 @@ import { api } from '../../lib/api.js';
 import { formatDateTime } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
 import { useT } from '../../lib/i18n.js';
-import { Badge, Button, Card, CardBody, Select, ErrorCard } from '../../components/ui.js';
+import { Badge, Button, Card, CardBody, Select, ConfirmDialog, ErrorCard } from '../../components/ui.js';
 
 type Status = ErrorIssueView['status'];
 
@@ -33,6 +33,7 @@ export function ErrorsCard({ serviceId }: { serviceId: number }) {
   const [status, setStatus] = useState<Status>('unresolved');
   const [open, setOpen] = useState<number | null>(null);
   const [dsn, setDsn] = useState<string | null>(null);
+  const [asking, setAsking] = useState<'replace' | 'stop' | null>(null);
   const ingest = useQuery({ queryKey: ['error-ingest', serviceId], queryFn: () => api.services.errors.ingest.get(serviceId), retry: false });
   const issues = useQuery({ queryKey: ['error-issues', serviceId, status], queryFn: () => api.services.errors.list(serviceId, status), retry: false });
   const detail = useQuery({ queryKey: ['error-issue', serviceId, open], queryFn: () => api.services.errors.get(serviceId, open!), enabled: open !== null, retry: false });
@@ -84,15 +85,26 @@ export function ErrorsCard({ serviceId }: { serviceId: number }) {
           </div>
         )}
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant={enabled ? 'ghost' : undefined} onClick={() => createKey.mutate()} disabled={createKey.isPending}>
+          <Button size="sm" variant={enabled ? 'ghost' : undefined} onClick={() => (enabled ? setAsking('replace') : createKey.mutate())} disabled={createKey.isPending}>
             {enabled ? t('Replace DSN') : t('Create DSN')}
           </Button>
           {enabled && (
-            <Button size="sm" variant="ghost" onClick={() => removeKey.mutate()} disabled={removeKey.isPending}>
+            <Button size="sm" variant="ghost" onClick={() => setAsking('stop')} disabled={removeKey.isPending}>
               {t('Stop collecting')}
             </Button>
           )}
         </div>
+
+        <ConfirmDialog
+          open={asking !== null}
+          title={asking === 'stop' ? t('Stop collecting errors?') : t('Replace the DSN?')}
+          message={asking === 'stop'
+            ? t('The panel refuses the errors of this app from now on. The issues so far are kept, but to collect again the app needs a new DSN.')
+            : t('The DSN in the app stops working at once. Its errors are lost until you put the new DSN in and deploy.')}
+          confirmLabel={asking === 'stop' ? t('Stop collecting') : t('Replace DSN')}
+          onConfirm={() => { (asking === 'stop' ? removeKey : createKey).mutate(); setAsking(null); }}
+          onClose={() => setAsking(null)}
+        />
 
         {enabled && issues.isError && !issues.data && <ErrorCard title={t('Could not load the issues')} error={issues.error} onRetry={() => void issues.refetch()} />}
         {enabled && issues.data && issues.data.length === 0 && <p className="text-xs text-slate-500">{t('No issues.')}</p>}

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ErrorsCard } from '../src/routes/service/ErrorsCard.js';
 import { api } from '../src/lib/api.js';
@@ -95,10 +95,25 @@ describe('ErrorsCard (G5.4)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Create DSN' }));
     expect(await screen.findByText('https://key@panel.test/5')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Stop collecting' }));
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Stop collecting errors?' })).getByRole('button', { name: 'Stop collecting' }));
     expect(await screen.findByText('stop denied')).toBeInTheDocument();
     expect(screen.getByText('https://key@panel.test/5')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Stop collecting' }));
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Stop collecting errors?' })).getByRole('button', { name: 'Stop collecting' }));
     await waitFor(() => expect(screen.queryByText('https://key@panel.test/5')).not.toBeInTheDocument());
     expect(screen.getByRole('button', { name: 'Create DSN' })).toBeInTheDocument();
+  });
+
+  it('asks before the DSN in the app stops working', async () => {
+    mockOf(api.services.errors.ingest.get).mockResolvedValue({ enabled: true, createdAt: 'x' } as never);
+    mockOf(api.services.errors.ingest.create).mockReset().mockResolvedValue({ enabled: true, createdAt: 'y', dsn: 'https://new@panel.test/5' } as never);
+    renderWithProviders(<ErrorsCard serviceId={5} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Replace DSN' }));
+    const dialog = () => within(screen.getByRole('dialog', { name: 'Replace the DSN?' }));
+    await userEvent.click(dialog().getByRole('button', { name: 'Cancel' }));
+    expect(api.services.errors.ingest.create).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Replace DSN' }));
+    await userEvent.click(dialog().getByRole('button', { name: 'Replace DSN' }));
+    expect(await screen.findByText('https://new@panel.test/5')).toBeInTheDocument();
   });
 });

@@ -81,6 +81,7 @@ describe('RunnersSection (G4.5)', () => {
     expect(screen.getByText('nd-4-77-abcdef')).toBeInTheDocument();
     expect(screen.getByText('test')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Stop nd-4-77-abcdef' }));
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Stop this runner?' })).getByRole('button', { name: 'Stop' }));
     await waitFor(() => expect(api.githubApps.stopRunner).toHaveBeenCalledWith(4, 'nd-4-77-abcdef'));
   });
 });

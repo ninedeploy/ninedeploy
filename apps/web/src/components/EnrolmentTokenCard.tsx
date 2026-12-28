@@ -45,6 +45,7 @@ export function EnrolmentTokenCard() {
   const { copied, copy } = useCopy();
   const [revealed, setRevealed] = useState(false);
   const [confirmDisable, setConfirmDisable] = useState(false);
+  const [confirmRotate, setConfirmRotate] = useState(false);
   const state = useEnrolmentToken(true);
 
   const rotate = useMutation({
@@ -93,7 +94,7 @@ export function EnrolmentTokenCard() {
           <Button
             size="sm"
             variant="secondary"
-            onClick={() => rotate.mutate()}
+            onClick={() => setConfirmRotate(true)}
             disabled={rotate.isPending}
             className="h-7 text-xs"
           >
@@ -113,6 +114,14 @@ export function EnrolmentTokenCard() {
           </Button>
         </div>
       )}
+      <ConfirmDialog
+        open={confirmRotate}
+        title={t('Make a new enrolment token?')}
+        message={t('The old token is refused at once: a script or command that still has it cannot add a node. Nodes that are already registered keep working.')}
+        confirmLabel={t('Rotate')}
+        onConfirm={() => { rotate.mutate(); setConfirmRotate(false); }}
+        onClose={() => setConfirmRotate(false)}
+      />
       <ConfirmDialog
         open={confirmDisable}
         title={t('Disable node enrolment?')}

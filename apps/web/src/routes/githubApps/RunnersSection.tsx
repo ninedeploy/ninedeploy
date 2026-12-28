@@ -6,7 +6,7 @@ import { api } from '../../lib/api.js';
 import { formatDateTime } from '../../lib/format.js';
 import { fill, useT } from '../../lib/i18n.js';
 import { useToast } from '../../components/Toast.js';
-import { Badge, Button, Field, Input, Select, Switch } from '../../components/ui.js';
+import { Badge, Button, ConfirmDialog, Field, Input, Select, Switch } from '../../components/ui.js';
 
 /**
  * G4.5: self-hosted GitHub Actions runners for one App. Collapsed by default,
@@ -95,6 +95,7 @@ function RunnersBody({ app }: { app: GithubApp }) {
     },
     onError: (err) => toast(t('Could not save the runner settings: {error}', { error: errorText(err) }), 'error'),
   });
+  const [stopping, setStopping] = useState<string | null>(null);
   const stop = useMutation({
     mutationFn: (name: string) => api.githubApps.stopRunner(app.id, name),
     onSuccess: () => qc.invalidateQueries({ queryKey: key }),
@@ -200,7 +201,7 @@ function RunnersBody({ app }: { app: GithubApp }) {
                 {r.serverId != null && <span className="text-slate-500">{servers.data?.find((s) => s.id === r.serverId)?.name ?? t('node #{id}', { id: r.serverId })}</span>}
                 {r.repo && <span className="text-slate-500">{r.repo}</span>}
                 {r.startedAt && <span className="text-slate-600">{formatDateTime(r.startedAt)}</span>}
-                <Button size="sm" variant="ghost" onClick={() => stop.mutate(r.name)} disabled={stop.isPending} aria-label={t('Stop {name}', { name: r.name })}>
+                <Button size="sm" variant="ghost" onClick={() => setStopping(r.name)} disabled={stop.isPending} aria-label={t('Stop {name}', { name: r.name })}>
                   <Square size={11} /> {t('Stop')}
                 </Button>
               </li>
@@ -215,6 +216,14 @@ function RunnersBody({ app }: { app: GithubApp }) {
           </ul>
         )}
       </div>
+      <ConfirmDialog
+        open={stopping !== null}
+        title={t('Stop this runner?')}
+        message={t('The job on {name} is cut off and fails on GitHub. It can be run again from there.', { name: stopping ?? '' })}
+        confirmLabel={t('Stop')}
+        onConfirm={() => { stop.mutate(stopping!); setStopping(null); }}
+        onClose={() => setStopping(null)}
+      />
       <div className="break-all font-mono text-[10px] text-slate-600" title={t('Runner image')}>
         {data.image}
       </div>
