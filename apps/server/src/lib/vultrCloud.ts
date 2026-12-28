@@ -5,7 +5,7 @@ import { type CloudServer, type VultrOptions, type VultrServerCreate, type Vultr
 import { generateAgentToken } from './agentClient.js';
 import { decrypt, encrypt } from './crypto.js';
 import { guardedFetch } from './egressGuard.js';
-import { HttpError } from './errors.js';
+import { HttpError, networkReason } from './errors.js';
 import {
   type CreatedCloudServer,
   assertCloudNodeRemovable,
@@ -17,6 +17,7 @@ import {
   recordCloudNode,
 } from './hetznerCloud.js';
 import { getSettingString, setSettingString } from './settings.js';
+import { answerList, answerObject, oddAnswer } from './upstreamAnswer.js';
 
 /**
  * Vultr instances (G4.3, the third provider). The flow is Hetzner's
@@ -59,7 +60,7 @@ export async function vultrStatus(db: DB): Promise<VultrStatus> {
 
 /** Prove the key (a read call) before storing it. */
 export async function saveVultrToken(db: DB, token: string): Promise<VultrStatus> {
-  await vultr(token, 'GET', '/account');
+  if (!(await vultr<{ account?: unknown }>(token, 'GET', '/account')).account) throw oddAnswer('Vultr', 'the account is missing');
   await setSettingString(db, TOKEN_KEY, encrypt(token));
   return vultrStatus(db);
 }
@@ -87,19 +88,20 @@ async function vultr<T>(token: string, method: string, path: string, body?: unkn
       signal: AbortSignal.timeout(30_000),
     });
   } catch (err) {
-    throw new HttpError(502, 'vultr_unreachable', `Vultr API unreachable: ${err instanceof Error ? err.message : String(err)}`);
+    throw new HttpError(502, 'vultr_unreachable', `Vultr API unreachable: ${networkReason(err)}`);
   }
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
     try {
       const data = (await res.json()) as { error?: string };
-      if (data.error) detail = `${res.status}: ${data.error}`.slice(0, 300);
+      if (typeof data.error === 'string' && data.error) detail = `${res.status}: ${data.error}`.slice(0, 300);
     } catch {
       /* not JSON */
     }
     throw new VultrApiError(res.status, `Vultr refused ${method} ${path.split('?')[0]}: ${detail}`);
   }
-  return (res.status === 204 ? undefined : await res.json()) as T;
+  // A deletion answers 204 without a body; where a list was asked for, the empty object says that it is missing.
+  return (res.status === 204 ? {} : await answerObject(res, 'Vultr')) as T;
 }
 
 // ── options ────────────────────────────────────────────────────────────────
@@ -123,8 +125,8 @@ export async function vultrOptions(db: DB): Promise<VultrOptions> {
     vultr<{ ssh_keys: Array<{ id: string; name: string }> }>(token, 'GET', '/ssh-keys?per_page=500'),
   ]);
   return {
-    regions: regions.regions.map((r) => ({ id: r.id, city: r.city, country: r.country })),
-    plans: plans.plans
+    regions: answerList(regions.regions, 'Vultr', 'regions').map((r) => ({ id: r.id, city: r.city, country: r.country })),
+    plans: answerList(plans.plans, 'Vultr', 'plans')
       // GPU plans need drivers the bootstrap does not install; a plan offered nowhere cannot be created.
       .filter((p) => !p.gpu_vram_gb && p.locations.length > 0)
       .map((p) => ({
@@ -135,11 +137,11 @@ export async function vultrOptions(db: DB): Promise<VultrOptions> {
         priceMonthly: p.monthly_cost,
         regions: [...p.locations].sort(),
       })),
-    images: os.os
+    images: answerList(os.os, 'Vultr', 'os')
       .filter((o) => o.arch === 'x64' && SUPPORTED_FAMILIES.has(o.family))
       .map((o) => ({ id: o.id, name: o.name, family: o.family }))
       .sort((a, b) => a.name.localeCompare(b.name)),
-    sshKeys: keys.ssh_keys.map((k) => ({ id: k.id, name: k.name })),
+    sshKeys: answerList(keys.ssh_keys, 'Vultr', 'ssh keys').map((k) => ({ id: k.id, name: k.name })),
   };
 }
 
@@ -180,6 +182,8 @@ export async function createVultrServer(db: DB, raw: VultrServerCreate, deps: Vu
     enable_ipv6: true,
     backups: 'disabled',
   });
+  // Without its id the machine can be neither linked nor deleted: say where to look for it.
+  if (!created?.instance?.id) throw oddAnswer('Vultr', 'the new server is missing. Look in its console whether one was created');
   const providerServerId = created.instance.id;
   const undo = () => vultr(token, 'DELETE', `/instances/${encodeURIComponent(providerServerId)}`).catch(() => undefined);
 
@@ -225,7 +229,7 @@ export async function listVultrServers(db: DB): Promise<CloudServer[]> {
   if (token) {
     try {
       const res = await vultr<{ instances: ApiInstance[] }>(token, 'GET', `/instances?per_page=500&tag=${VULTR_TAG}`);
-      remote = new Map(res.instances.map((i) => [i.id, i.status]));
+      remote = new Map(answerList(res.instances, 'Vultr', 'instances').map((i) => [i.id, i.status]));
     } catch {
       remote = null;
     }

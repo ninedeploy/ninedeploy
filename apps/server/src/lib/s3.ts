@@ -51,6 +51,8 @@ function canonicalQueryString(query?: URLSearchParams): string {
  */
 /** Per-request timeout; for streamed downloads, the no-progress (stall) limit. */
 const S3_TIMEOUT_MS = 120_000;
+/** For the connection test and a page of a listing. */
+const S3_PROBE_TIMEOUT_MS = 20_000;
 
 export async function s3Request(
   cfg: S3Config,
@@ -326,9 +328,11 @@ export async function s3List(cfg: S3Config, prefix: string): Promise<S3ObjectSum
   for (let page = 0; page < LIST_MAX_PAGES; page++) {
     const query = new URLSearchParams({ 'list-type': '2', prefix });
     if (token) query.set('continuation-token', token);
-    const res = await s3Request(cfg, 'GET', '', undefined, undefined, query);
+    const res = await s3Request(cfg, 'GET', '', undefined, undefined, query, AbortSignal.timeout(S3_PROBE_TIMEOUT_MS));
     const body = await res.text();
     if (!res.ok) throw new Error(`S3 list failed (${res.status}): ${body.slice(0, 200)}`);
+    // A page of something else has no objects either, and would read as "no backups".
+    if (!body.includes('<ListBucketResult')) throw new Error('S3 list failed: the answer is not a bucket listing');
     for (const m of body.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
       const block = m[1]!;
       out.push({ key: tag(block, 'Key'), sizeBytes: Number(tag(block, 'Size')) || 0, lastModified: tag(block, 'LastModified') });
@@ -343,6 +347,9 @@ export async function s3List(cfg: S3Config, prefix: string): Promise<S3ObjectSum
 /** Cheap connectivity/auth probe — PUT+DELETE a tiny marker object. */
 export async function s3Test(cfg: S3Config): Promise<void> {
   const marker = `.ninedeploy-test-${Date.now()}`;
-  await s3Put(cfg, marker, 'ok');
-  await s3Delete(cfg, marker);
+  // Two bytes, and somebody waits for the answer: not the two minutes a backup part may take.
+  const put = await s3Request(cfg, 'PUT', marker, 'ok', undefined, undefined, AbortSignal.timeout(S3_PROBE_TIMEOUT_MS));
+  if (!put.ok) throw new Error(`S3 upload failed (${put.status}): ${(await put.text()).slice(0, 200)}`);
+  const gone = await s3Request(cfg, 'DELETE', marker, undefined, undefined, undefined, AbortSignal.timeout(S3_PROBE_TIMEOUT_MS));
+  if (!gone.ok && gone.status !== 404) throw new Error(`S3 delete failed (${gone.status})`);
 }

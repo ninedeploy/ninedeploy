@@ -5,6 +5,7 @@ import { audit } from './audit.js';
 import { decrypt } from './crypto.js';
 import { guardedFetch, privateEgressAllowed } from './egressGuard.js';
 import { redactSecrets } from './redactSecret.js';
+import { answerList } from './upstreamAnswer.js';
 
 /**
  * GitHub App client (0.13): the App JWT, installation access tokens and a
@@ -249,7 +250,7 @@ export async function listInstallationRepositories(
     app,
     token,
     '/installation/repositories',
-    (data) => (Array.isArray(data?.repositories) ? data.repositories : []),
+    (data) => answerList(data?.repositories, 'GitHub', 'repositories'),
     { maxPages: opts.maxPages ?? 10 },
   );
   return { repositories: rows, truncated };

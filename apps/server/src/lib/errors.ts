@@ -30,6 +30,7 @@ export const unprocessable = (message = 'Unprocessable entity', code = 'unproces
 export const nodeUnreachable = (err: Error): Error => Object.assign(err, { nodeUnreachable: true });
 /** The system's own words (`connect ECONNREFUSED …`) hide in `cause`; Node's fetch says only "fetch failed". */
 export const networkReason = (err: unknown): string => {
+  if (err instanceof Error && err.name === 'TimeoutError') return 'no answer in time';
   const cause = err instanceof Error ? err.cause : undefined;
   return cause instanceof Error && cause.message ? cause.message : err instanceof Error ? err.message : String(err);
 };

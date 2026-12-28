@@ -164,7 +164,7 @@ describe('lib/vault', () => {
     expect(url).not.toContain('project=');
   });
 
-  it('treats a missing infisical secrets array as empty (then fails)', async () => {
+  it('refuses an infisical answer without a list of secrets, instead of calling the secret missing', async () => {
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({}) });
     await expect(
       resolveVaultRefs(
@@ -172,7 +172,7 @@ describe('lib/vault', () => {
         { KEY: INFISICAL_REF },
       OPERATOR_SUBJECT,
       ),
-    ).rejects.toThrow(/not found/);
+    ).rejects.toThrow(/Infisical sent an answer that the panel cannot use/);
   });
 
   it('defaults the infisical workspace/environment params', async () => {

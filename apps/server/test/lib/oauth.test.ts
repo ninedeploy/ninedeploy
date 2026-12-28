@@ -243,6 +243,15 @@ describe('oauth library', () => {
       });
     });
 
+    it('refuses a profile without an id: "undefined" would be one account for everybody', async () => {
+      for (const profile of [{}, { id: '7', login: 'x' }, { id: 7 }]) {
+        globalThis.fetch = vi.fn()
+          .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: F.ghoToken }) } as never)
+          .mockResolvedValueOnce({ ok: true, json: async () => profile } as never);
+        await expect(exchangeGitHubCode('cid', 'csec', 'code', 'http://localhost/callback')).rejects.toMatchObject({ statusCode: 502, code: 'upstream_answer_invalid' });
+      }
+    });
+
     it('fetches verified primary email when profile email is private', async () => {
       globalThis.fetch = vi
         .fn()

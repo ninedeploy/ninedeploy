@@ -2,7 +2,7 @@ import { isIP } from 'node:net';
 import { z } from 'zod';
 import { audit } from '../lib/audit.js';
 import { detectPublicIp } from '../lib/cloudflare.js';
-import { badRequest, notFound } from '../lib/errors.js';
+import { badRequest, notFound, HttpError, networkReason } from '../lib/errors.js';
 import { readSingletonSetting } from '../lib/singletonSettings.js';
 import type { FastifyPluginAsync } from 'fastify';
 
@@ -63,7 +63,11 @@ export const domainPresetsRoutes: FastifyPluginAsync = async (app) => {
     if (!provider) {
       throw badRequest(`No IDomainProvider registered for "${providerName}"`);
     }
-    const zone = await provider.findZoneForHost(input.hostname);
+    // The provider's refusal, or its silence, is the answer the operator needs.
+    const ask = async <T>(call: Promise<T>): Promise<T> => call.catch((err: unknown) => {
+      throw err instanceof HttpError ? err : new HttpError(502, 'dns_provider_failed', `${providerName}: ${networkReason(err)}`.slice(0, 500));
+    });
+    const zone = await ask(provider.findZoneForHost(input.hostname));
     if (!zone) {
       throw notFound(`No zone matches "${input.hostname}"`);
     }
@@ -75,12 +79,12 @@ export const domainPresetsRoutes: FastifyPluginAsync = async (app) => {
       : isIP(content) === 6
         ? 'AAAA'
         : 'CNAME';
-    const result = await provider.createRecord(zone.id, {
+    const result = await ask(provider.createRecord(zone.id, {
       hostname: input.hostname,
       type,
       content,
       ttl: 1,
-    });
+    }));
     void audit(app.db, req.user!.id, 'domain.preset.manual', input.hostname, {
       provider: provider.name,
       zone: zone.name,

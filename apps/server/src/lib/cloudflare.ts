@@ -4,6 +4,7 @@ import type { DomainZone } from '../kernel/types.js';
 import { decrypt, encrypt } from './crypto.js';
 import { setSettingString } from './settings.js';
 import { readSingletonSetting } from './singletonSettings.js';
+import { answerObject } from './upstreamAnswer.js';
 
 /**
  * Cloudflare DNS-record management (zero-dependency: plain fetch + Bearer).
@@ -30,7 +31,7 @@ async function cfEnvelope<T>(path: string, token: string, init?: RequestInit): P
     },
     signal: AbortSignal.timeout(15_000),
   });
-  const body = (await res.json()) as CfResponse<T>;
+  const body = await answerObject<CfResponse<T>>(res, 'Cloudflare');
   if (!res.ok || !body.success) {
     throw new Error(`Cloudflare API error: ${body.errors?.map((e) => e.message).join('; ') || res.status}`);
   }

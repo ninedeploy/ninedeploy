@@ -22,6 +22,7 @@ import { forgetPending, getRunnerConfig, listAllRunnerContainers, runnerStatus, 
 import { createKeyedOperationGuard } from '../lib/keyedOperationGuard.js';
 import { panelOrigin } from '../lib/panelOrigin.js';
 import { redactSecrets } from '../lib/redactSecret.js';
+import { answerList } from '../lib/upstreamAnswer.js';
 
 /**
  * GitHub App registration (0.13), mounted under /v1/github-apps. Operator-only:
@@ -426,7 +427,8 @@ async function syncInstallations(db: DB, row: GithubApp, actorId: number): Promi
     try {
       jwt = appJwt(row);
       listed = await githubApiPages<GithubInstallationPayload[], GithubInstallationPayload>(row, jwt, '/app/installations', (data) =>
-        Array.isArray(data) ? data : [],
+        // Below, an installation that is not in the list counts as removed: only a list may say so.
+        answerList(data, 'GitHub', 'installations'),
       );
     } catch (err) {
       throw githubFailure(err, [jwt]);

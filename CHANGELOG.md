@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- Refreshing a GitHub App keeps its installations when something else than GitHub's list arrives, such as the sign-in page of a network.
+- When a cloud, DNS or sign-in provider sends something unusable, the panel says who sent it instead of "Internal server error".
+
+**Action needed:** No.
+
+### Fixed
+
+- Refreshing the installations of a **GitHub App** took an answer without a list for an empty list and marked every installation as removed, so services lost their connection until the next refresh.
+- Sign-in with GitHub refuses a profile without an id. Such an answer would have led different people to one account.
+- The key of Hetzner Cloud, Vultr or DigitalOcean is stored only after the provider really confirmed it; any answer with status 200 was enough.
+- The options and tokens of a cloud provider, the test and creation of DNS records and the start of single sign-on answered "Internal server error" when the provider sent something else than expected. They name the provider and what is missing.
+- The test of a **Git source** reported success for an answer without an account, and lists of repositories and branches came back empty without a word. The list of a **backup destination** did the same.
+- The pages for Git sources, backup destinations and single sign-on waited for minutes, or without end, for a provider that never answers. They stop after 15 to 20 seconds and say so.
+
 ## [0.24.12] - 2026-12-28
 
 **Highlights**

@@ -563,6 +563,21 @@ describe('installations', () => {
     ]);
   });
 
+  it('keeps the installations when the answer is not the list of GitHub', async () => {
+    const row = await seedApp(db, key.privateKey);
+    await seedInstallation(db, row, { installationId: 21, accountLogin: 'acme', accountType: 'Organization' });
+    let answer: () => Response = () => new Response('<html>Sign in to the network</html>', { status: 200, headers: { 'content-type': 'text/html' } });
+    gh.on('GET', /^\/app\/installations$/, () => answer());
+    const app = await server();
+    for (const next of [answer, () => json(200, {}), () => json(200, null), () => json(200, [null])]) {
+      answer = next;
+      const res = await app.inject({ method: 'POST', url: `/${row.id}/installations/sync`, headers: asUser(1) });
+      expect(res.statusCode).toBe(502);
+      expect(res.json().error.code).toBe('upstream_answer_invalid');
+    }
+    expect((await db.query.githubAppInstallations.findFirst())!.removedAt).toBeNull();
+  });
+
   it('surfaces a GitHub failure without storing anything', async () => {
     const row = await seedApp(db, key.privateKey);
     gh.on('GET', /^\/app\/installations$/, () => json(401, { message: 'Bad credentials' }));

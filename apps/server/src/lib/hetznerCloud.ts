@@ -15,9 +15,10 @@ import { VERSION } from '../version.js';
 import { agentOp, agentPing, generateAgentToken } from './agentClient.js';
 import { decrypt, encrypt } from './crypto.js';
 import { guardedFetch } from './egressGuard.js';
-import { HttpError, conflict, notFound } from './errors.js';
+import { HttpError, conflict, notFound, networkReason } from './errors.js';
 import { serverDeleteBlockers } from './serverDependents.js';
 import { getSettingJson, getSettingString, setSettingJson, setSettingString } from './settings.js';
+import { answerList, answerObject, oddAnswer } from './upstreamAnswer.js';
 
 /**
  * Hetzner Cloud servers (G4.3).
@@ -78,7 +79,7 @@ export async function hetznerStatus(db: DB): Promise<HetznerStatus> {
 
 /** Prove the token (a read call) before storing it. */
 export async function saveHetznerToken(db: DB, token: string): Promise<HetznerStatus> {
-  await hetzner(token, 'GET', '/locations?per_page=1');
+  answerList((await hetzner<{ locations: object[] }>(token, 'GET', '/locations?per_page=1')).locations, 'Hetzner Cloud', 'locations');
   await setSettingString(db, TOKEN_KEY, encrypt(token));
   return hetznerStatus(db);
 }
@@ -108,7 +109,7 @@ async function hetzner<T>(token: string, method: string, path: string, body?: un
       signal: AbortSignal.timeout(30_000),
     });
   } catch (err) {
-    throw new HttpError(502, 'hetzner_unreachable', `Hetzner Cloud API unreachable: ${err instanceof Error ? err.message : String(err)}`);
+    throw new HttpError(502, 'hetzner_unreachable', `Hetzner Cloud API unreachable: ${networkReason(err)}`);
   }
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
@@ -120,7 +121,8 @@ async function hetzner<T>(token: string, method: string, path: string, body?: un
     }
     throw new HetznerApiError(res.status, `Hetzner Cloud refused ${method} ${path.split('?')[0]}: ${detail}`);
   }
-  return (res.status === 204 ? undefined : await res.json()) as T;
+  // A deletion answers 204 without a body; where a list was asked for, the empty object says that it is missing.
+  return (res.status === 204 ? {} : await answerObject(res, 'Hetzner Cloud')) as T;
 }
 
 // ── options ────────────────────────────────────────────────────────────────
@@ -151,8 +153,8 @@ export async function hetznerOptions(db: DB): Promise<HetznerOptions> {
     hetzner<{ ssh_keys: Array<{ id: number; name: string; fingerprint: string }> }>(token, 'GET', '/ssh_keys?per_page=50'),
   ]);
   return {
-    locations: locations.locations.map((l) => ({ name: l.name, city: l.city, country: l.country })),
-    serverTypes: types.server_types
+    locations: answerList(locations.locations, 'Hetzner Cloud', 'locations').map((l) => ({ name: l.name, city: l.city, country: l.country })),
+    serverTypes: answerList(types.server_types, 'Hetzner Cloud', 'server types')
       .filter((t) => !t.deprecated && !t.deprecation)
       .map((t) => ({
         name: t.name,
@@ -163,11 +165,11 @@ export async function hetznerOptions(db: DB): Promise<HetznerOptions> {
         architecture: t.architecture,
         locations: (t.locations?.filter((l) => !l.deprecation).map((l) => l.name) ?? t.prices?.map((p) => p.location) ?? []).sort(),
       })),
-    images: images.images
+    images: answerList(images.images, 'Hetzner Cloud', 'images')
       .filter((i) => i.name && SUPPORTED_FLAVORS.has(i.os_flavor) && !i.deprecated)
       .map((i) => ({ name: i.name as string, description: i.description, architecture: i.architecture }))
       .sort((a, b) => a.name.localeCompare(b.name)),
-    sshKeys: keys.ssh_keys.map((k) => ({ id: k.id, name: k.name, fingerprint: k.fingerprint })),
+    sshKeys: answerList(keys.ssh_keys, 'Hetzner Cloud', 'ssh keys').map((k) => ({ id: k.id, name: k.name, fingerprint: k.fingerprint })),
   };
 }
 
@@ -230,6 +232,8 @@ export async function createHetznerServer(
     start_after_create: true,
     public_net: { enable_ipv4: true, enable_ipv6: true },
   });
+  // Without its id the machine can be neither linked nor deleted: say where to look for it.
+  if (!created?.server?.id) throw oddAnswer('Hetzner Cloud', 'the new server is missing. Look in its console whether one was created');
   const providerServerId = created.server.id;
   const ipv4 = created.server.public_net?.ipv4?.ip;
   const undo = () => hetzner(token, 'DELETE', `/servers/${providerServerId}`).catch(() => undefined);
@@ -480,7 +484,7 @@ export async function listHetznerServers(db: DB): Promise<CloudServer[]> {
         'GET',
         `/servers?per_page=50&label_selector=${encodeURIComponent(`${MANAGED_LABEL}=${MANAGED_VALUE}`)}`,
       );
-      remote = new Map(res.servers.map((s) => [s.id, s.status]));
+      remote = new Map(answerList(res.servers, 'Hetzner Cloud', 'servers').map((s) => [s.id, s.status]));
     } catch {
       remote = null;
     }

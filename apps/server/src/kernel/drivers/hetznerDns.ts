@@ -1,6 +1,7 @@
 import { absoluteTarget, errorText, quotedTxt, relativeName, ttlOrDefault, zoneForHost } from '../../lib/dnsProviderCredentials.js';
 import { guardedFetch } from '../../lib/egressGuard.js';
 import type { DomainRecordResult, DomainRecordSpec, DomainZone, IDomainProvider } from '../types.js';
+import { answerList, answerObject } from '../../lib/upstreamAnswer.js';
 
 export type HetznerCredentialsProvider = () => Promise<{ token: string } | null>;
 
@@ -34,7 +35,7 @@ export class HetznerDnsProvider implements IDomainProvider {
       (err as Error & { status?: number }).status = res.status;
       throw err;
     }
-    return { status: res.status, data: res.status === 204 ? (undefined as T) : ((await res.json()) as T) };
+    return { status: res.status, data: res.status === 204 ? ({} as T) : ((await answerObject(res, 'Hetzner DNS')) as T) };
   }
 
   async listZones(): Promise<DomainZone[]> {
@@ -44,7 +45,7 @@ export class HetznerDnsProvider implements IDomainProvider {
         zones: Array<{ id: number | string; name: string }>;
         meta?: { pagination?: { next_page?: number | null } };
       }>('GET', `/zones?per_page=100&page=${page}`);
-      zones.push(...data.zones.map((z) => ({ id: String(z.id), name: z.name })));
+      zones.push(...answerList(data.zones, 'Hetzner DNS', 'zones').map((z) => ({ id: String(z.id), name: z.name })));
       page = data.meta?.pagination?.next_page ?? 0;
     }
     return zones;

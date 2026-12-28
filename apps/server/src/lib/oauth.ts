@@ -1,7 +1,14 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { config } from '../config.js';
 import { guardedFetch } from './egressGuard.js';
-import { forbidden } from './errors.js';
+import { forbidden, HttpError, networkReason } from './errors.js';
+import { answerObject, oddAnswer } from './upstreamAnswer.js';
+
+const SIGN_IN_TIMEOUT_MS = 15_000;
+/** Every call has a limit: the person signing in waits for it, and a silent provider held the request open. */
+const within = (init: RequestInit = {}): RequestInit => ({ ...init, signal: AbortSignal.timeout(SIGN_IN_TIMEOUT_MS) });
+/** The sign-in provider did not do its part. The reason reaches the sign-in page instead of a bare 500. */
+const providerFailed = (message: string): HttpError => new HttpError(502, 'sso_provider_failed', message);
 
 export interface OidcTokenResponse {
   access_token: string;
@@ -76,12 +83,14 @@ export function verifyOAuthState(state: string): { slug: string; returnTo: strin
 /** Fetch OIDC discovery document */
 export async function fetchOidcConfiguration(issuerUrl: string): Promise<{ authorization_endpoint: string; token_endpoint: string; userinfo_endpoint?: string }> {
   const cleanIssuer = issuerUrl.replace(/\/+$/, '');
-  const res = await guardedFetch(`${cleanIssuer}/.well-known/openid-configuration`);
+  const res = await guardedFetch(`${cleanIssuer}/.well-known/openid-configuration`, within()).catch((err: unknown) => {
+    throw providerFailed(`${cleanIssuer} could not be reached: ${networkReason(err)}`);
+  });
   if (!res.ok) {
     await res.body?.cancel().catch(() => undefined);
-    throw new Error(`Failed to fetch OIDC discovery configuration from ${cleanIssuer}: ${res.statusText}`);
+    throw providerFailed(`Failed to fetch OIDC discovery configuration from ${cleanIssuer}: ${res.statusText}`);
   }
-  const doc = (await res.json()) as { authorization_endpoint: string; token_endpoint: string; userinfo_endpoint?: string } | null;
+  const doc = (await res.json().catch(() => null)) as { authorization_endpoint: string; token_endpoint: string; userinfo_endpoint?: string } | null;
   // F816: a 200 that is not a discovery document must not be used, and the
   // authorization endpoint is handed to the browser (the link flow's SPA calls
   // location.assign on it) — http(s) only. The callback path needs only the
@@ -96,7 +105,7 @@ export async function fetchOidcConfiguration(issuerUrl: string): Promise<{ autho
     }
   };
   if (!isHttpUrl(doc?.token_endpoint) || (doc?.authorization_endpoint !== undefined && !isHttpUrl(doc.authorization_endpoint))) {
-    throw new Error(`OIDC discovery document from ${cleanIssuer} lacks a valid authorization_endpoint/token_endpoint`);
+    throw providerFailed(`OIDC discovery document from ${cleanIssuer} lacks a valid authorization_endpoint/token_endpoint`);
   }
   return doc!;
 }
@@ -117,46 +126,46 @@ export async function exchangeOidcCode(
     redirect_uri: redirectUri,
   });
 
-  const res = await guardedFetch(tokenEndpoint, {
+  const res = await guardedFetch(tokenEndpoint, within({
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
     body: body.toString(),
-  });
+  }));
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`OIDC token exchange failed (${res.status}): ${text}`);
+    throw providerFailed(`OIDC token exchange failed (${res.status}): ${text.slice(0, 300)}`);
   }
 
   // F817: some IdPs answer 200 with an OAuth error body; never treat a
   // response without an access token as success.
-  const tokens = (await res.json()) as (Partial<OidcTokenResponse> & { error?: unknown; error_description?: unknown }) | null;
+  const tokens = (await res.json().catch(() => null)) as (Partial<OidcTokenResponse> & { error?: unknown; error_description?: unknown }) | null;
   if (typeof tokens?.access_token !== 'string' || !tokens.access_token) {
     const reason = [tokens?.error_description, tokens?.error].find((v): v is string => typeof v === 'string' && v !== '');
-    throw new Error(`OIDC token exchange failed: ${reason ?? 'missing access_token'}`);
+    throw providerFailed(`OIDC token exchange failed: ${reason ?? 'missing access_token'}`);
   }
   return tokens as OidcTokenResponse;
 }
 
 /** Fetch user profile info from OIDC userinfo endpoint */
 export async function fetchOidcUserInfo(userinfoEndpoint: string, accessToken: string): Promise<OidcUserInfo> {
-  const res = await guardedFetch(userinfoEndpoint, {
+  const res = await guardedFetch(userinfoEndpoint, within({
     headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
-  });
+  }));
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Failed to fetch userinfo (${res.status}): ${text}`);
+    throw providerFailed(`Failed to fetch userinfo (${res.status}): ${text.slice(0, 300)}`);
   }
 
-  const json = (await res.json()) as Record<string, unknown>;
+  const json = await answerObject<Record<string, unknown>>(res, 'The sign-in provider');
   // Only a real `email` claim may identify the user. `preferred_username` is
   // typically a self-chosen handle — accepting it as an email lets an attacker
   // set it to a victim's address and log in as them.
   // F818: a non-string or blank claim is a missing email, not a TypeError.
   const email = typeof json['email'] === 'string' ? json['email'].trim() : '';
   if (!email) {
-    throw new Error('OIDC userinfo did not contain an email address');
+    throw providerFailed('OIDC userinfo did not contain an email address');
   }
   // An IdP-attested unverified address must never link to (or auto-enroll)
   // a local account — 403, not an opaque 500, so operators see the reason.
@@ -182,7 +191,7 @@ export async function exchangeGitHubCode(
   code: string,
   redirectUri: string,
 ): Promise<OidcUserInfo> {
-  const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
+  const tokenRes = await fetch('https://github.com/login/oauth/access_token', within({
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -194,44 +203,46 @@ export async function exchangeGitHubCode(
       code,
       redirect_uri: redirectUri,
     }),
-  });
+  }));
 
   if (!tokenRes.ok) {
     await tokenRes.body?.cancel().catch(() => undefined);
-    throw new Error(`GitHub token exchange failed: ${tokenRes.statusText}`);
+    throw providerFailed(`GitHub token exchange failed: ${tokenRes.statusText}`);
   }
 
-  const tokenData = (await tokenRes.json()) as { access_token?: string; error?: string; error_description?: string };
+  const tokenData = await answerObject<{ access_token?: string; error?: string; error_description?: string }>(tokenRes, 'GitHub');
   if (!tokenData.access_token) {
-    throw new Error(tokenData.error_description ?? tokenData.error ?? 'Missing GitHub access token');
+    throw providerFailed(tokenData.error_description ?? tokenData.error ?? 'Missing GitHub access token');
   }
 
-  const userRes = await fetch('https://api.github.com/user', {
+  const userRes = await fetch('https://api.github.com/user', within({
     headers: {
       Authorization: `Bearer ${tokenData.access_token}`,
       'User-Agent': 'NineDeploy',
       Accept: 'application/vnd.github+json',
     },
-  });
+  }));
 
   if (!userRes.ok) {
     await userRes.body?.cancel().catch(() => undefined);
-    throw new Error(`Failed to fetch GitHub profile: ${userRes.statusText}`);
+    throw providerFailed(`Failed to fetch GitHub profile: ${userRes.statusText}`);
   }
 
-  const userProfile = (await userRes.json()) as { id: number; login: string; name?: string | null; email?: string | null };
+  const userProfile = await answerObject<{ id: number; login: string; name?: string | null; email?: string | null }>(userRes, 'GitHub');
+  // The id is who signs in: "undefined" would be one account for everybody.
+  if (!Number.isInteger(userProfile.id) || typeof userProfile.login !== 'string' || !userProfile.login) throw oddAnswer('GitHub', 'the profile has no id');
   let email = userProfile.email;
   let emailVerified = Boolean(email);
 
   if (!email) {
     // Fetch user verified primary email
-    const emailsRes = await fetch('https://api.github.com/user/emails', {
+    const emailsRes = await fetch('https://api.github.com/user/emails', within({
       headers: {
         Authorization: `Bearer ${tokenData.access_token}`,
         'User-Agent': 'NineDeploy',
         Accept: 'application/vnd.github+json',
       },
-    });
+    }));
     if (emailsRes.ok) {
       const emailList = (await emailsRes.json()) as Array<{ email: string; primary: boolean; verified: boolean }>;
       const primary = emailList.find((e) => e.primary && e.verified) ?? emailList.find((e) => e.verified) ?? emailList[0];

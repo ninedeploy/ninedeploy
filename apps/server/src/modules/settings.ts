@@ -18,7 +18,7 @@ import {
 import { activeKeyVersion, knownKeyVersions } from '../lib/crypto.js';
 import { rotateSecretsWithReport } from '../lib/keyRotation.js';
 import { joinPanelNetwork } from '../lib/panelUpstream.js';
-import { badRequest, HttpError, unprocessable } from '../lib/errors.js';
+import { badRequest, HttpError, unprocessable, networkReason } from '../lib/errors.js';
 import {
   ensureVaultAllowlistInitialised,
   getVaultConfig,
@@ -352,7 +352,7 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
       return { ok: true, secrets: await testVault(app.db) };
     } catch (err) {
       // The point of a test is the reason; a plain 500 says only "Internal server error".
-      throw new HttpError(502, 'vault_test_failed', err instanceof Error ? err.message : String(err));
+      throw new HttpError(502, 'vault_test_failed', networkReason(err));
     }
   });
 
@@ -376,8 +376,11 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
   app.post('/dns-records/test', async () => {
     const cfg = await getDnsRecordsConfig(app.db);
     if (!cfg.token) return { ok: false, error: 'No Cloudflare token configured' };
-    const status = await testCloudflareToken(cfg.token);
-    return { ok: true, status };
+    try {
+      return { ok: true, status: await testCloudflareToken(cfg.token) };
+    } catch (err) {
+      return { ok: false, error: networkReason(err) };
+    }
   });
 
   // ── Namecheap DNS records (G-07 PR-A) ─────────────────────────────────

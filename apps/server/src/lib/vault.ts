@@ -15,6 +15,7 @@ import {
 } from './secretProviders/index.js';
 import { getSettingJson, setSettingJson, setSettingString } from './settings.js';
 import { readSingletonSetting } from './singletonSettings.js';
+import { answerList, answerObject } from './upstreamAnswer.js';
 
 /**
  * Vault-provider secret resolution (deploy-time). Env values may reference
@@ -92,9 +93,9 @@ async function fetchInfisicalSecrets(cfg: VaultConfig): Promise<Record<string, s
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error(`Infisical API ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  const body = (await res.json()) as { secrets?: Array<{ secretKey: string; secretValue: string }> };
+  const body = await answerObject<{ secrets?: Array<{ secretKey: string; secretValue: string }> }>(res, 'Infisical');
   const out: Record<string, string> = {};
-  for (const s of body.secrets ?? []) out[s.secretKey] = s.secretValue;
+  for (const s of answerList(body.secrets, 'Infisical', 'secrets')) out[s.secretKey] = s.secretValue;
   return out;
 }
 
@@ -109,7 +110,7 @@ async function fetchDopplerSecrets(cfg: VaultConfig): Promise<Record<string, str
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error(`Doppler API ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  return (await res.json()) as Record<string, string>;
+  return answerObject<Record<string, string>>(res, 'Doppler');
 }
 
 /** Fetch the provider's full secret set (used for both resolution and testing). */

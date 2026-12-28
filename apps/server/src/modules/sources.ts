@@ -20,6 +20,7 @@ import { assertStepUp } from '../lib/stepUp.js';
 import { hostKeyLines } from '../lib/git.js';
 import { newHostKeyGeneration } from '../lib/hostKeyPinning.js';
 import { sshKeyFingerprint } from '../engine/serverProvisioner.js';
+import { answerList, answerListBody, answerObject, oddAnswer } from '../lib/upstreamAnswer.js';
 
 /** The known_hosts lines a source pinned, as `{ host, type, fingerprint }` — no key material. */
 function pinnedHostKeys(hostKeys: string | null): Array<{ host: string; type: string; fingerprint: string | null }> {
@@ -126,6 +127,10 @@ function githubTokenDiagnostics(token: string, res: Response): { tokenKind: Gith
   return { tokenKind, scopes, warnings };
 }
 
+/** Somebody waits at the screen for these: a provider that never answers must not keep them there. */
+const PROVIDER_TIMEOUT_MS = 20_000;
+const askProvider = (url: string, init: RequestInit = {}): Promise<Response> => guardedFetch(url, { ...init, signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS) });
+
 async function listRepoPages(
   label: string,
   pageUrl: (page: number) => string,
@@ -137,7 +142,7 @@ async function listRepoPages(
   const partial = (page: number) => (page > 1 ? ` on page ${page}; showing the first ${rows.length} repositories` : '');
   for (let page = 1; page <= REPO_LIST_MAX_PAGES; page++) {
     try {
-      const res = await guardedFetch(pageUrl(page), init);
+      const res = await askProvider(pageUrl(page), init);
       // Surface the real failure to admins — "empty list" silently looked
       // like "no repos" and a stale PAT was the most common operator trap.
       if (!res.ok) return { rows, diag: `${label} API ${res.status}${partial(page)}` };
@@ -452,7 +457,7 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
               private: boolean;
             }>;
           };
-          const rows = (Array.isArray(data?.repositories) ? data.repositories : []).map((r) => ({
+          const rows = answerList(data?.repositories, 'GitHub', 'repositories').map((r) => ({
             name: r.name,
             fullName: r.full_name,
             url: r.clone_url,
@@ -486,13 +491,13 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
         },
         token,
         async (res) => {
-          const data = (await res.json()) as Array<{
+          const data = await answerListBody<{
             name: string;
             full_name: string;
             clone_url: string;
             default_branch: string;
             private: boolean;
-          }>;
+          }>(res, 'GitHub', 'repositories');
           const rows = data.map((r) => ({
             name: r.name,
             fullName: r.full_name,
@@ -521,13 +526,13 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
         { headers: { 'PRIVATE-TOKEN': token } },
         token,
         async (res) => {
-          const data = (await res.json()) as Array<{
+          const data = await answerListBody<{
             name: string;
             path_with_namespace: string;
             http_url_to_repo: string;
             default_branch: string;
             visibility: string;
-          }>;
+          }>(res, 'GitLab', 'projects');
           const rows = data.map((r) => ({
             name: r.name,
             fullName: r.path_with_namespace,
@@ -562,7 +567,7 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
               links?: { html?: { href?: string } };
             }>;
           };
-          const rows = (data.values ?? []).map((r) => ({
+          const rows = answerList(data?.values, 'Bitbucket', 'repositories').map((r) => ({
             name: r.name,
             fullName: r.full_name,
             url: `https://bitbucket.org/${r.full_name}.git`,
@@ -593,7 +598,7 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
             default_branch: string;
             private: boolean;
           }>;
-          const rows = (Array.isArray(data) ? data : []).map((r) => ({
+          const rows = answerList(data, 'Gitea', 'repositories').map((r) => ({
             name: r.name,
             fullName: r.full_name,
             url: r.clone_url,
@@ -639,7 +644,7 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
       try {
         appToken = await installationToken(app.db, ctx.ghApp, ctx.inst, { permissions: { contents: 'read' } });
         const res = await githubApi<Array<{ name: string }>>(ctx.ghApp, appToken, 'GET', `/repos/${encodeRepo(fullName)}/branches?per_page=100`);
-        return (Array.isArray(res.data) ? res.data : []).map((b) => b.name);
+        return answerList(res.data, 'GitHub', 'branches').map((b) => b.name);
       } catch (err) {
         reply.header(
           'x-nd-source-error',
@@ -662,7 +667,7 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
         return ['main', 'master'];
       }
       try {
-        const res = await guardedFetch(`https://api.github.com/repos/${encodeRepo(cleanRepo)}/branches?per_page=100`, {
+        const res = await askProvider(`https://api.github.com/repos/${encodeRepo(cleanRepo)}/branches?per_page=100`, {
           headers: {
             Authorization: `Bearer ${token}`,
             Accept: 'application/vnd.github+json',
@@ -675,8 +680,7 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
           reply.header('x-nd-source-error', `GitHub API ${res.status} on ${cleanRepo}`);
           return ['main', 'master'];
         }
-        const data = (await res.json()) as Array<{ name: string }>;
-        return data.map((b) => b.name);
+        return (await answerListBody<{ name: string }>(res, 'GitHub', 'branches')).map((b) => b.name);
       } catch (err) {
         reply.header('x-nd-source-error', `GitHub API unreachable: ${providerErrorText(err, token)}`);
         return ['main', 'master'];
@@ -689,7 +693,7 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
         return ['main', 'master'];
       }
       try {
-        const res = await guardedFetch(`https://api.bitbucket.org/2.0/repositories/${encodeRepo(cleanRepo)}/refs/branches?pagelen=100`, {
+        const res = await askProvider(`https://api.bitbucket.org/2.0/repositories/${encodeRepo(cleanRepo)}/refs/branches?pagelen=100`, {
           headers: {
             Authorization: `Bearer ${token}`,
             'User-Agent': 'NineDeploy',
@@ -700,7 +704,7 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
           return ['main', 'master'];
         }
         const data = (await res.json()) as { values?: Array<{ name: string }> };
-        return (data.values ?? []).map((b) => b.name);
+        return answerList(data?.values, 'Bitbucket', 'branches').map((b) => b.name);
       } catch (err) {
         reply.header('x-nd-source-error', `Bitbucket API unreachable: ${providerErrorText(err, token)}`);
         return ['main', 'master'];
@@ -719,15 +723,14 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
         return ['main', 'master'];
       }
       try {
-        const res = await guardedFetch(`${gitlab.base}/api/v4/projects/${encodeURIComponent(project)}/repository/branches?per_page=100`, {
+        const res = await askProvider(`${gitlab.base}/api/v4/projects/${encodeURIComponent(project)}/repository/branches?per_page=100`, {
           headers: { 'PRIVATE-TOKEN': token },
         });
         if (!res.ok) {
           reply.header('x-nd-source-error', `GitLab API ${res.status} on ${project}`);
           return ['main', 'master'];
         }
-        const data = (await res.json()) as Array<{ name: string }>;
-        return (Array.isArray(data) ? data : []).map((b) => b.name);
+        return (await answerListBody<{ name: string }>(res, 'GitLab', 'branches')).map((b) => b.name);
       } catch (err) {
         reply.header('x-nd-source-error', `GitLab API unreachable: ${providerErrorText(err, token)}`);
         return ['main', 'master'];
@@ -745,15 +748,14 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
         return ['main', 'master'];
       }
       try {
-        const res = await guardedFetch(`${gitea.base}/api/v1/repos/${encodeRepo(cleanRepo)}/branches?limit=50`, {
+        const res = await askProvider(`${gitea.base}/api/v1/repos/${encodeRepo(cleanRepo)}/branches?limit=50`, {
           headers: { Authorization: `token ${token}`, Accept: 'application/json', 'User-Agent': 'NineDeploy' },
         });
         if (!res.ok) {
           reply.header('x-nd-source-error', `Gitea API ${res.status} on ${cleanRepo}`);
           return ['main', 'master'];
         }
-        const data = (await res.json()) as Array<{ name: string }>;
-        return (Array.isArray(data) ? data : []).map((b) => b.name);
+        return (await answerListBody<{ name: string }>(res, 'Gitea', 'branches')).map((b) => b.name);
       } catch (err) {
         reply.header('x-nd-source-error', `Gitea API unreachable: ${providerErrorText(err, token)}`);
         return ['main', 'master'];
@@ -810,7 +812,7 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
     const token = decrypt(src.tokenEncrypted);
     try {
       if (src.type === 'github') {
-        const res = await guardedFetch('https://api.github.com/user', {
+        const res = await askProvider('https://api.github.com/user', {
           headers: {
             Authorization: `Bearer ${token}`,
             Accept: 'application/vnd.github+json',
@@ -818,7 +820,8 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
           },
         });
         if (res.ok) {
-          const data = (await res.json()) as { login: string; name?: string };
+          const data = await answerObject<{ login: string; name?: string }>(res, 'GitHub');
+          if (typeof data.login !== 'string') throw oddAnswer('GitHub', 'the account is missing');
           // F1008: additive token diagnostics (kind, classic scopes, warnings).
           return { ok: true, provider: 'github', login: data.login, name: data.name ?? null, ...githubTokenDiagnostics(token, res) };
         }
@@ -828,11 +831,12 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
       if (src.type === 'gitlab') {
         const gitlab = gitlabBase(src);
         if ('error' in gitlab) return { ok: false, provider: 'gitlab', error: gitlab.error };
-        const res = await guardedFetch(`${gitlab.base}/api/v4/user`, {
+        const res = await askProvider(`${gitlab.base}/api/v4/user`, {
           headers: { 'PRIVATE-TOKEN': token },
         });
         if (res.ok) {
-          const data = (await res.json()) as { username: string; name: string };
+          const data = await answerObject<{ username: string; name: string }>(res, 'GitLab');
+          if (typeof data.username !== 'string') throw oddAnswer('GitLab', 'the account is missing');
           return { ok: true, provider: 'gitlab', login: data.username, name: data.name };
         }
         const body = await res.text().catch(() => '');
@@ -842,14 +846,15 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
         // Bearer auth works with Bitbucket Cloud API tokens and repository
         // access tokens; legacy app passwords need Basic auth with the
         // account username, which the sources table does not store.
-        const res = await guardedFetch('https://api.bitbucket.org/2.0/user', {
+        const res = await askProvider('https://api.bitbucket.org/2.0/user', {
           headers: {
             Authorization: `Bearer ${token}`,
             'User-Agent': 'NineDeploy',
           },
         });
         if (res.ok) {
-          const data = (await res.json()) as { account_id: string; display_name?: string };
+          const data = await answerObject<{ account_id: string; display_name?: string }>(res, 'Bitbucket');
+          if (typeof data.account_id !== 'string') throw oddAnswer('Bitbucket', 'the account is missing');
           return { ok: true, provider: 'bitbucket', login: data.account_id, name: data.display_name ?? null };
         }
         const body = await res.text().catch(() => '');
@@ -859,11 +864,12 @@ export const sourcesRoutes: FastifyPluginAsync = async (app) => {
         // 0.13: a live test against the source's own Gitea; without a base URL, the old `{ ok:false, error }` shape.
         const gitea = giteaBase(src, 'Set the Gitea base URL to enable the live test');
         if ('error' in gitea) return { ok: false, error: gitea.error };
-        const res = await guardedFetch(`${gitea.base}/api/v1/user`, {
+        const res = await askProvider(`${gitea.base}/api/v1/user`, {
           headers: { Authorization: `token ${token}`, Accept: 'application/json', 'User-Agent': 'NineDeploy' },
         });
         if (res.ok) {
-          const data = (await res.json()) as { login: string; full_name?: string };
+          const data = await answerObject<{ login: string; full_name?: string }>(res, 'Gitea');
+          if (typeof data.login !== 'string') throw oddAnswer('Gitea', 'the account is missing');
           return { ok: true, provider: 'gitea', login: data.login, name: data.full_name || null };
         }
         const body = await res.text().catch(() => '');

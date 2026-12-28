@@ -118,6 +118,14 @@ describe('Domain Presets routes (G-07 PR-D)', () => {
     });
   });
 
+  it('POST /apply says what the DNS provider answered instead of a 500', async () => {
+    const provider = fakeProvider('cloudflare-zone', { findZoneForHost: vi.fn().mockRejectedValue(new Error('Cloudflare API error: Invalid API Token')) });
+    const kernel = { registry: { listDomainProviders: () => [provider], getDomainProvider: () => provider } };
+    const res = await (await appWith(kernel, settingsDb({ dns_records_provider: 'cloudflare-zone' }))).inject({ method: 'POST', url: '/apply', headers: asUser(), payload: { hostname: 'app.example.com', content: '203.0.113.9' } });
+    expect(res.statusCode).toBe(502);
+    expect(res.json().error).toMatchObject({ code: 'dns_provider_failed', message: 'cloudflare-zone: Cloudflare API error: Invalid API Token' });
+  });
+
   it('POST /apply accepts an explicit --content override and skips the settings lookup', async () => {
     const provider = fakeProvider('cloudflare-zone');
     const kernel = {

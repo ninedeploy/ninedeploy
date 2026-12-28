@@ -11,7 +11,7 @@ import {
 import { generateAgentToken } from './agentClient.js';
 import { decrypt, encrypt } from './crypto.js';
 import { guardedFetch } from './egressGuard.js';
-import { HttpError } from './errors.js';
+import { HttpError, networkReason } from './errors.js';
 import {
   type CreatedCloudServer,
   assertCloudNodeRemovable,
@@ -23,6 +23,7 @@ import {
   recordCloudNode,
 } from './hetznerCloud.js';
 import { getSettingString, setSettingString } from './settings.js';
+import { answerList, answerObject, oddAnswer } from './upstreamAnswer.js';
 
 /**
  * DigitalOcean droplets (G4.3, the second provider). The flow is Hetzner's
@@ -67,7 +68,7 @@ export async function digitalOceanStatus(db: DB): Promise<DigitalOceanStatus> {
 
 /** Prove the token (a read call) before storing it. */
 export async function saveDigitalOceanToken(db: DB, token: string): Promise<DigitalOceanStatus> {
-  await digitalocean(token, 'GET', '/account');
+  if (!(await digitalocean<{ account?: unknown }>(token, 'GET', '/account')).account) throw oddAnswer('DigitalOcean', 'the account is missing');
   await setSettingString(db, TOKEN_KEY, encrypt(token));
   return digitalOceanStatus(db);
 }
@@ -95,7 +96,7 @@ async function digitalocean<T>(token: string, method: string, path: string, body
       signal: AbortSignal.timeout(30_000),
     });
   } catch (err) {
-    throw new HttpError(502, 'digitalocean_unreachable', `DigitalOcean API unreachable: ${err instanceof Error ? err.message : String(err)}`);
+    throw new HttpError(502, 'digitalocean_unreachable', `DigitalOcean API unreachable: ${networkReason(err)}`);
   }
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
@@ -107,7 +108,8 @@ async function digitalocean<T>(token: string, method: string, path: string, body
     }
     throw new DigitalOceanApiError(res.status, `DigitalOcean refused ${method} ${path.split('?')[0]}: ${detail}`);
   }
-  return (res.status === 204 ? undefined : await res.json()) as T;
+  // A deletion answers 204 without a body; where a list was asked for, the empty object says that it is missing.
+  return (res.status === 204 ? {} : await answerObject(res, 'DigitalOcean')) as T;
 }
 
 // ── options ────────────────────────────────────────────────────────────────
@@ -136,8 +138,8 @@ export async function digitalOceanOptions(db: DB): Promise<DigitalOceanOptions> 
     digitalocean<{ ssh_keys: Array<{ id: number; name: string; fingerprint: string }> }>(token, 'GET', '/account/keys?per_page=200'),
   ]);
   return {
-    regions: regions.regions.filter((r) => r.available).map((r) => ({ slug: r.slug, name: r.name })),
-    sizes: sizes.sizes
+    regions: answerList(regions.regions, 'DigitalOcean', 'regions').filter((r) => r.available).map((r) => ({ slug: r.slug, name: r.name })),
+    sizes: answerList(sizes.sizes, 'DigitalOcean', 'sizes')
       .filter((s) => s.available)
       .map((s) => ({
         slug: s.slug,
@@ -148,11 +150,11 @@ export async function digitalOceanOptions(db: DB): Promise<DigitalOceanOptions> 
         priceMonthly: s.price_monthly,
         regions: [...s.regions].sort(),
       })),
-    images: images.images
+    images: answerList(images.images, 'DigitalOcean', 'images')
       .filter((i) => i.slug && SUPPORTED_DISTRIBUTION.test(i.distribution) && (i.status ?? 'available') === 'available')
       .map((i) => ({ slug: i.slug as string, description: `${i.distribution} ${i.name}`, regions: [...i.regions].sort() }))
       .sort((a, b) => a.slug.localeCompare(b.slug)),
-    sshKeys: keys.ssh_keys.map((k) => ({ id: k.id, name: k.name, fingerprint: k.fingerprint })),
+    sshKeys: answerList(keys.ssh_keys, 'DigitalOcean', 'ssh keys').map((k) => ({ id: k.id, name: k.name, fingerprint: k.fingerprint })),
   };
 }
 
@@ -190,6 +192,8 @@ export async function createDigitalOceanServer(db: DB, raw: DigitalOceanServerCr
     ipv6: true,
     monitoring: false,
   });
+  // Without its id the machine can be neither linked nor deleted: say where to look for it.
+  if (!created?.droplet?.id) throw oddAnswer('DigitalOcean', 'the new server is missing. Look in its console whether one was created');
   const providerServerId = created.droplet.id;
   const undo = () => digitalocean(token, 'DELETE', `/droplets/${providerServerId}`).catch(() => undefined);
 
@@ -227,7 +231,7 @@ export async function listDigitalOceanServers(db: DB): Promise<CloudServer[]> {
   if (token) {
     try {
       const res = await digitalocean<{ droplets: ApiDroplet[] }>(token, 'GET', `/droplets?per_page=200&tag_name=${DIGITALOCEAN_TAG}`);
-      remote = new Map(res.droplets.map((d) => [d.id, d.status]));
+      remote = new Map(answerList(res.droplets, 'DigitalOcean', 'droplets').map((d) => [d.id, d.status]));
     } catch {
       remote = null;
     }
