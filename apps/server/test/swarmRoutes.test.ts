@@ -31,6 +31,8 @@ const h = vi.hoisted(() => ({
   docker: [] as string[][],
   /** argv prefixes that fail. */
   failing: [] as string[],
+  /** argv prefix → what Docker says, one time each. */
+  failOnce: [] as Array<[string, string]>,
   nodePs: [] as string[],
   agentOps: [] as Array<{ op: string; params: Record<string, unknown> }>,
   ping: '',
@@ -45,6 +47,8 @@ vi.mock('../src/lib/exec.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/lib/exec.js')>()),
   capture: vi.fn(async (_cmd: string, args: string[]) => {
     h.docker.push(args);
+    const once = h.failOnce.findIndex(([p]) => args.join(' ').startsWith(p));
+    if (once >= 0) throw new Error(h.failOnce.splice(once, 1)[0]![1]);
     if (fails(args)) throw new Error(`docker ${args.slice(0, 2).join(' ')} failed: boom`);
     if (args[0] === 'info') return JSON.stringify(h.swarm);
     if (args[0] === 'swarm' && args[1] === 'init') {
@@ -407,6 +411,26 @@ describe('POST /v1/servers/:id/swarm/join and /leave', () => {
     expect(h.docker).toContainEqual(['swarm', 'join-token', '--rotate', '-q', 'worker']);
     expect(await db.query.servers.findFirst()).toMatchObject({ swarmNodeId: null, swarmRole: null });
     expect(h.audits).toEqual([{ action: 'server.swarm.leave', entity: 'edge-1', meta: { serverId, nodeId: WRK, drained: true, tokenRotated: true } }]);
+  });
+
+  it('leave tries the drain again when the manager changed the node in between', async () => {
+    await db.update(servers).set({ swarmNodeId: WRK, swarmRole: 'worker' });
+    const race: [string, string] = ['node update --availability', 'Error response from daemon: rpc error: code = Unknown desc = update out of sequence'];
+    h.failOnce = [race, race];
+    const res = await (await app()).inject({ method: 'POST', url: `/servers/${serverId}/swarm/leave`, headers: asUser() });
+    expect([res.statusCode, res.json().drained]).toEqual([200, true]);
+    expect(nodeCmds().filter((c) => c.startsWith('node update --availability'))).toHaveLength(3);
+  });
+
+  it('leave names the reason Docker gave when the node cannot be drained, and a node that is gone is no failure', async () => {
+    await db.update(servers).set({ swarmNodeId: WRK, swarmRole: 'worker' });
+    h.failOnce = [['node update --availability', 'Error response from daemon: the swarm has no leader']];
+    const res = await (await app()).inject({ method: 'POST', url: `/servers/${serverId}/swarm/leave`, headers: asUser() });
+    expect([res.statusCode, res.json().error.code]).toEqual([502, 'swarm_drain_failed']);
+    expect(res.json().error.message).toContain('the swarm has no leader');
+    expect(h.agentOps.map((o) => o.op)).not.toContain('swarm.leave');
+    h.failOnce = [['node update --availability', `Error: No such node: ${WRK}`]];
+    expect((await (await app()).inject({ method: 'POST', url: `/servers/${serverId}/swarm/leave`, headers: asUser() })).statusCode).toBe(200);
   });
 
   it('review M3: leave of a node the manager no longer knows by that id never touches the node that has it as a NAME', async () => {

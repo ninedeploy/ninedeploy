@@ -39,7 +39,7 @@ export function MonitorSpark({ monitor, width = 120, height = 28 }: { monitor: M
   });
   const points = sparklinePoints(checks.data ?? []);
   return (
-    <span className="inline-block shrink-0" title={points.length > 0 ? t('Response time, last 24 hours ({n} checks)', { n: points.length }) : t('No response times yet')}>
+    <span className="inline-block shrink-0" title={points.length > 0 ? t('Response time, last 24 hours ({n} checks)', { n: points.length }) : checks.isError ? t('The response times could not be loaded') : t('No response times yet')}>
       <Sparkline points={points} color={monitorStatusUi(monitor.status).spark} width={width} height={height} />
     </span>
   );

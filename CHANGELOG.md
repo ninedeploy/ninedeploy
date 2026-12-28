@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- Pending changes that could not be loaded say so. Before, the box vanished and looked as if nothing was waiting.
+
+**Action needed:** No.
+
+### Fixed
+
+- Pending changes, the GitHub App link and the DNS providers disappeared when they could not be loaded; they say so and offer to try again.
+- A service built from uploads said that nothing was uploaded, and **New** that no app matched, when the list could not be loaded.
+- The Danger zone, the build arguments and the response times say when something about them could not be loaded.
+- Taking a server out of the Swarm failed now and then with "exited with code 1", when Docker was still busy with the node. The panel tries again, and names the reason when it cannot.
+- **Activity** has words for the other 188 kinds of event too, instead of codes such as `scim.provision`.
+
 ## [0.24.11] - 2026-12-28
 
 **Highlights**

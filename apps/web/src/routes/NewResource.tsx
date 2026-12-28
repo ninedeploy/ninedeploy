@@ -13,7 +13,7 @@ import { DeployWizard } from '../components/DeployWizard.js';
 import { ImportPlanReview } from '../components/ImportPlanReview.js';
 import { UploadSourceModal } from '../components/UploadSource.js';
 import { useToast } from '../components/Toast.js';
-import { Button, Card, PageHeader, cn } from '../components/ui.js';
+import { Button, Card, ErrorCard, PageHeader, cn } from '../components/ui.js';
 import { fill, msg, useT } from '../lib/i18n.js';
 
 type Category = 'all' | 'apps' | 'databases' | 'services';
@@ -211,6 +211,8 @@ export function NewResource() {
           </div>
           {templates.isLoading ? (
             <p className="text-xs text-slate-500">{t('Loading the catalog…')}</p>
+          ) : templates.isError && !templates.data ? (
+            <ErrorCard title={t("Couldn't load the catalog")} error={templates.error} onRetry={() => void templates.refetch()} />
           ) : tplShown.length === 0 ? (
             !nothing && <p className="text-xs text-slate-500">{t('No one-click app matches “{query}”.', { query })}</p>
           ) : (

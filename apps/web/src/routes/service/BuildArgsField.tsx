@@ -69,6 +69,7 @@ export function BuildArgsField({
             ))}
           </div>
         )}
+        {env.isError && !env.data && <p className="mt-1 text-[11px] text-amber-300/90">{t('The variables of this service could not be loaded, so secrets among these names are not marked.')}</p>}
         {secretListed.length > 0 && (
           <p className="mt-1 text-[11px] text-amber-300/90">
             {secretListed.length === 1

@@ -9,7 +9,7 @@ import { type DB, servers } from '@ninedeploy/db';
 import type { ServiceSwarmStatus, SwarmNode, SwarmStatus } from '@ninedeploy/schemas';
 import { MAX_REPLICAS, TRAEFIK_CONTAINER } from '../engine/dockerNames.js';
 import { ENCRYPTED_OVERLAY_ARGS, ensureEncryptedOverlay, SwarmOrchestrator, swarmStackRoot } from '../kernel/drivers/swarmOrchestrator.js';
-import { capture, run } from './exec.js';
+import { capture, run, sleep } from './exec.js';
 import { setSetting, setSettingString } from './settings.js';
 import { readSingletonSetting } from './singletonSettings.js';
 import type { ContainerStat } from './stats.js';
@@ -210,10 +210,27 @@ export async function rotateWorkerJoinToken(): Promise<boolean> {
     .catch(() => false);
 }
 
-/** `docker node update <flag> <value> -- <node>`; best effort, true when Docker accepted it. */
+/**
+ * `docker node update <flag> <value> -- <node>`. Docker reads the node, then writes it, and refuses
+ * the write when the manager changed the node in between ("update out of sequence"): two updates in a
+ * row are enough for that, so this one is tried again. Throws with Docker's own reason.
+ */
+export async function updateSwarmNode(nodeId: string, flag: '--label-add' | '--label-rm' | '--availability', value: string): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await capture('docker', ['node', 'update', flag, value, '--', nodeId], { timeoutMs: READ_TIMEOUT_MS });
+      return;
+    } catch (err) {
+      if (attempt >= 5 || !/update out of sequence/i.test(err instanceof Error ? err.message : String(err))) throw err;
+      await sleep(500 * attempt);
+    }
+  }
+}
+
+/** A label on or off a node; best effort, true when Docker accepted it. */
 export async function updateNodeLabel(nodeId: string, flag: '--label-add' | '--label-rm', value: string): Promise<boolean> {
   if (!RE_SWARM_NODE_ID.test(nodeId)) return false;
-  return run('docker', ['node', 'update', flag, value, '--', nodeId], { timeoutMs: READ_TIMEOUT_MS }, () => undefined)
+  return updateSwarmNode(nodeId, flag, value)
     .then(() => true)
     .catch(() => false);
 }

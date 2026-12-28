@@ -6,7 +6,7 @@ import { api } from '../../lib/api.js';
 import { useAuth } from '../../lib/auth.js';
 import { useT } from '../../lib/i18n.js';
 import { useToast } from '../../components/Toast.js';
-import { Badge, Button, Card, CardBody, ConfirmDialog, Select, Switch } from '../../components/ui.js';
+import { Badge, Button, Card, CardBody, ConfirmDialog, ErrorCard, Select, Switch } from '../../components/ui.js';
 
 /**
  * 0.13: the service's GitHub App link. Everyone who can see the service sees
@@ -29,7 +29,8 @@ export function GithubCard({ svc }: { svc: Service }) {
   const appSources = (sources.data ?? []).filter((s) => s.type === 'github_app');
   const link = status.data?.link ?? null;
 
-  if (!eligible || !status.isSuccess) return null;
+  if (eligible && status.isError && !status.data) return <ErrorCard title={t("Couldn't load the GitHub App link")} error={status.error} onRetry={() => void status.refetch()} />;
+  if (!eligible || !status.data) return null;
   if (!link && !(isOperator && appSources.length > 0)) return null;
   return (
     <Card>

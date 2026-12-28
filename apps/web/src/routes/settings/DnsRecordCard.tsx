@@ -4,7 +4,7 @@ import { PlusCircle } from 'lucide-react';
 import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
 import { useT } from '../../lib/i18n.js';
-import { Button, Card, CardBody, Field, Input } from '../../components/ui.js';
+import { Button, Card, CardBody, ErrorCard, Field, Input } from '../../components/ui.js';
 
 /**
  * Settings → Integrations (G1.5 domain presets): create the DNS record for a
@@ -27,6 +27,7 @@ export function DnsRecordCard() {
     },
     onError: (err: Error) => toast(err.message, 'error'),
   });
+  if (providers.isError && !providers.data) return <ErrorCard title={t("Couldn't load the DNS providers")} error={providers.error} onRetry={() => void providers.refetch()} />;
   if (!providers.data?.providers.length) return null;
 
   return (

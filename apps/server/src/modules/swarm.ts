@@ -24,6 +24,7 @@ import {
   swarmManagerAddr,
   swarmStatusView,
   updateNodeLabel,
+  updateSwarmNode,
   verifyJoinedNode,
   workerJoinToken,
 } from '../lib/swarm.js';
@@ -300,7 +301,7 @@ export const serverSwarmRoutes: FastifyPluginAsync = async (app) => {
     if (known) {
       // Review M1c: no longer a member first (no new task lands there), then drain (design §7.2).
       await updateNodeLabel(nodeId, '--label-rm', SWARM_MEMBER_LABEL);
-      await run('docker', ['node', 'update', '--availability', 'drain', '--', nodeId], { timeoutMs: READ_TIMEOUT_MS }, () => undefined).catch((err: unknown) => {
+      await updateSwarmNode(nodeId, '--availability', 'drain').catch((err: unknown) => {
         if (!/not found|no such node/i.test(msg(err))) throw new HttpError(502, 'swarm_drain_failed', `Could not drain node ${nodeId}: ${msg(err)}`);
       });
     } else {

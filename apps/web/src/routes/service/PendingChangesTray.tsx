@@ -7,7 +7,7 @@ import { useAuth } from '../../lib/auth.js';
 import { onStaged, setServiceStaging } from '../../lib/pendingStaging.js';
 import { useToast } from '../../components/Toast.js';
 import { useT } from '../../lib/i18n.js';
-import { Button, Card, CardBody, Switch } from '../../components/ui.js';
+import { Button, Card, CardBody, ErrorCard, Switch } from '../../components/ui.js';
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 /** The whole value: a reviewer must see exactly what applies (security review). */
@@ -75,6 +75,8 @@ export function PendingChangesTray({ serviceId }: { serviceId: number }) {
     },
   });
 
+  // Edits may be waiting here: a tray that vanishes would read as "nothing is staged".
+  if (q.isError && !q.data) return <ErrorCard title={t("Couldn't load the pending changes")} error={q.error} onRetry={() => void q.refetch()} />;
   if (!q.data) return null;
   const changes: PendingChange[] = q.data.changes;
   const me = user?.id ?? null;

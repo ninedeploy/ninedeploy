@@ -45,6 +45,7 @@ export function DangerZone({
         <p className="mt-1 text-xs text-slate-500">
           {t('Deleting removes the container, domains, webhooks, env vars and deployment history. The data volume is retained (delete it separately under Volumes if you want it gone).')}
         </p>
+        {volumes.isError && <p className="mb-3 text-sm text-amber-300">{t('It could not be checked whether this service has a data volume.')}</p>}
         {dataVolume && (
           <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-400">
             <HardDrive size={12} className="text-slate-500" />

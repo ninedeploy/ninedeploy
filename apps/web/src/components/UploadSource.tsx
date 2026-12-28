@@ -6,7 +6,7 @@ import { api } from '../lib/api.js';
 import { formatRelative } from '../lib/format.js';
 import { useToast } from './Toast.js';
 import { type Translate, fill, translate, useT } from '../lib/i18n.js';
-import { Button, Card, CardBody, Field, Input, Modal, Skeleton } from './ui.js';
+import { Button, Card, CardBody, ErrorCard, Field, Input, Modal, Skeleton } from './ui.js';
 
 /** The panel's limit for one upload (POST /v1/services/:id/source). */
 export const UPLOAD_MAX_BYTES = 100 * 1024 * 1024;
@@ -168,6 +168,8 @@ export function UploadSourceCard({ serviceId }: { serviceId: number }) {
         {problem && <p className="mb-2 text-[11px] text-rose-300/90">{problem}</p>}
         {uploads.isLoading ? (
           <Skeleton className="h-8 w-full" />
+        ) : uploads.isError && !uploads.data ? (
+          <ErrorCard title={t("Couldn't load the uploads")} error={uploads.error} onRetry={() => void uploads.refetch()} />
         ) : (uploads.data?.uploads.length ?? 0) === 0 ? (
           <p className="text-xs text-amber-300/90">{t('Nothing uploaded yet — upload an archive to deploy this service.')}</p>
         ) : (
