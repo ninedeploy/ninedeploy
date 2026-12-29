@@ -365,6 +365,18 @@ describe('push routing by repository id', () => {
     expect(other.body).toEqual({ ok: 'ignored', reason: 'no_linked_service' });
   });
 
+  it('deploys the other services when one fails, and a redelivery reaches the one that failed', async () => {
+    const [second] = await db.insert(services).values({ name: 'api', slug: 'api', repoUrl: 'https://github.com/acme/app.git', branch: 'main' }).returning();
+    await db.insert(serviceGithubLinks).values({ serviceId: second!.id, installationRowId: inst.id, repoId: REPO_ID, repoFullName: 'acme/app' });
+    await db.run(`CREATE TRIGGER busy BEFORE INSERT ON deployments WHEN NEW.service_id = ${svcId} BEGIN SELECT RAISE(ABORT, 'busy'); END`);
+    const app = await server();
+    expect((await appHook(app, 'push', pushPayload())).status).toBe(500);
+    expect(await deploymentsOf(second!.id)).toHaveLength(1);
+    await db.run('DROP TRIGGER busy');
+    const again = await appHook(app, 'push', pushPayload());
+    expect(again.body).toMatchObject({ results: [{ serviceId: svcId, ok: true }, { serviceId: second!.id, ok: 'skipped', reason: 'duplicate' }] });
+  });
+
   it('applies the per-service gates: branch, skip marker, SHA dedup', async () => {
     const app = await server();
     const branch = await appHook(app, 'push', pushPayload({ ref: 'refs/heads/dev' }));

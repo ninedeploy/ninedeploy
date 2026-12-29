@@ -1,6 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { DB } from '@ninedeploy/db';
-import { forgetReplayKind, rememberReplayKeys } from './replayWindow.js';
+import { forgetReplayKeys, forgetReplayKind, rememberReplayKeys } from './replayWindow.js';
 
 export type Provider = 'github' | 'gitlab' | 'gitea' | 'bitbucket';
 
@@ -20,6 +20,15 @@ export interface PushEvent {
    *  watch-path filtering must fail open rather than silently skip. */
   commitsListed: number;
 }
+
+// A signed payload is the provider's, not a promise about its shape: a field of
+// another kind reads as absent, it never throws and never becomes "[object Object]".
+type Json = Record<string, unknown>;
+const rec = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {});
+const recs = (v: unknown): Json[] => (Array.isArray(v) ? v.filter((i) => i && typeof i === 'object' && !Array.isArray(i)) as Json[] : []);
+const text = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
+const url = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
+const count = (v: unknown): number => (Number.isSafeInteger(Number(text(v))) && Number(text(v)) > 0 ? Number(text(v)) : 0);
 
 /** Constant-time comparison of two hex/base64 strings. */
 function safeEqual(a: string, b: string): boolean {
@@ -159,13 +168,27 @@ export async function isReplayedDelivery(
   return replayed.length > 0;
 }
 
+/**
+ * A delivery that was accepted and then failed inside the panel never took
+ * effect. Forget it, or the provider's "Redeliver" is answered as a replay
+ * for a day and the push is lost.
+ */
+export async function forgetDelivery(
+  db: DB,
+  headers: Record<string, string | string[] | undefined>,
+  provider: Provider,
+  body: { rawBody: string; scope: string | number },
+): Promise<void> {
+  await forgetReplayKeys(db, 'webhook', deliveryReplayKeys(headers, provider, body));
+}
+
 /** Test hook: forget every remembered delivery. */
 export function resetReplayWindowForTests(db: DB): Promise<number> {
   return forgetReplayKind(db, 'webhook');
 }
 
 /** Collect added/modified/removed paths from a commits array. */
-function changedFilesFrom(commits: Array<Record<string, unknown>>): string[] {
+function changedFilesFrom(commits: Json[]): string[] {
   const out: string[] = [];
   for (const c of commits) {
     for (const key of ['added', 'modified', 'removed'] as const) {
@@ -178,9 +201,29 @@ function changedFilesFrom(commits: Array<Record<string, unknown>>): string[] {
   return out;
 }
 
-/** Parse a push payload into the fields the deploy pipeline needs. */
-export function parsePush(body: unknown, provider: Provider): PushEvent | null {
-  const b = body as Record<string, unknown>;
+/**
+ * Whether this event is a push. Others name a branch too (`create`,
+ * `delete`, `workflow_dispatch`, GitLab's jobs) and must not deploy it.
+ * A sender that names no event is judged by its payload alone.
+ */
+export function isPushEvent(headers: Record<string, string | string[] | undefined>, provider: Provider, body: unknown): boolean {
+  const h = (k: string) => (typeof headers[k] === 'string' ? headers[k] : undefined);
+  if (provider === 'bitbucket') return h('x-event-key') === 'repo:push';
+  if (provider === 'gitlab') {
+    const event = h('x-gitlab-event');
+    if (event === 'System Hook') return rec(body)['event_name'] === 'push' || rec(body)['object_kind'] === 'push';
+    return event === undefined || event === 'Push Hook';
+  }
+  const event = provider === 'gitea' ? h('x-gitea-event') : h('x-github-event');
+  return event === undefined || event === 'push';
+}
+
+/**
+ * Parse a push payload into the fields the deploy pipeline needs. `branch` is
+ * the one the caller deploys: Bitbucket reports several branches in one event.
+ */
+export function parsePush(body: unknown, provider: Provider, wanted?: string): PushEvent | null {
+  const b = body as Json;
   // A JSON body of literal `null` arrives here from the public receiver
   // (Fastify parses it to null); same contract as parsePullRequest below.
   if (!b) return null;
@@ -192,24 +235,20 @@ export function parsePush(body: unknown, provider: Provider): PushEvent | null {
     // lists — branch/hash live under push.changes[].new.target. An empty
     // changedFiles list is the documented contract for watch-path filtering
     // to FAIL OPEN (the pipeline deploys unfiltered).
-    const pushBb = b['push'] as Record<string, unknown> | undefined;
-    const changes = (pushBb?.['changes'] as Array<Record<string, unknown>> | undefined) ?? [];
-    const change = changes.find((c) => {
-      const created = c['new'] as Record<string, unknown> | undefined;
-      return created && typeof created === 'object' && created['type'] === 'branch';
-    });
-    const created = change?.['new'] as Record<string, unknown> | undefined;
-    const target = created?.['target'] as Record<string, unknown> | undefined;
-    const bbBranch = String(created?.['name'] ?? '');
-    const sha = String(target?.['hash'] ?? '');
+    const branches = recs(rec(b['push'])['changes'])
+      .map((c) => rec(c['new']))
+      .filter((n) => n['type'] === 'branch');
+    const created = branches.find((n) => n['name'] === wanted) ?? branches[0] ?? {};
+    const target = rec(created['target']);
+    const bbBranch = text(created['name']);
+    const sha = text(target['hash']);
     if (!bbBranch || !sha) return null;
-    const repo = b['repository'] as Record<string, unknown> | undefined;
-    const fullName = String(repo?.['full_name'] ?? '');
+    const fullName = text(rec(b['repository'])['full_name']);
     return {
       branch: bbBranch,
       sha,
-      message: String(target?.['message'] ?? '').trim(),
-      author: String((target?.['author'] as Record<string, unknown> | undefined)?.['raw'] ?? ''),
+      message: text(target['message']).trim(),
+      author: text(rec(target['author'])['raw']),
       repoUrl: fullName ? `https://bitbucket.org/${fullName}.git` : undefined,
       changedFiles: [],
       commitsListed: 0,
@@ -230,36 +269,34 @@ export function parsePush(body: unknown, provider: Provider): PushEvent | null {
   if (!branch) return null;
 
   if (provider === 'gitlab') {
-    const commits = (b['commits'] as Array<Record<string, unknown>> | undefined) ?? [];
-    const last = commits[commits.length - 1];
+    const commits = recs(b['commits']);
+    // A branch moved to a commit GitLab already knows (a reset, a new branch)
+    // lists none; `checkout_sha` says where it is now.
+    const last = commits[commits.length - 1] ?? (text(b['checkout_sha']) ? { id: b['checkout_sha'] } : undefined);
     if (!last) return null;
-    const author = (last['author'] as Record<string, unknown> | undefined)?.['name'];
-    const project = b['project'] as Record<string, unknown> | undefined;
     return {
       branch,
-      sha: String(last['id'] ?? ''),
-      message: String(last['message'] ?? ''),
-      author: String(author ?? ''),
-      repoUrl: typeof project?.['git_http_url'] === 'string' ? (project['git_http_url'] as string) : undefined,
+      sha: text(last['id']),
+      message: text(rec(last)['message']),
+      author: text(rec(rec(last)['author'])['name']),
+      repoUrl: url(rec(b['project'])['git_http_url']),
       changedFiles: changedFilesFrom(commits),
       commitsListed: commits.length,
     };
   }
 
   // GitHub & Gitea share the same shape.
-  const head = (b['head_commit'] as Record<string, unknown> | undefined) ?? {};
-  const author = (head['author'] as Record<string, unknown> | undefined);
-  const repo = (b['repository'] as Record<string, unknown> | undefined);
-  const commits = (b['commits'] as Array<Record<string, unknown>> | undefined) ?? [];
+  const head = rec(b['head_commit']);
+  const commits = recs(b['commits']);
   const withHead = [...commits, ...(Object.keys(head).length > 0 ? [head] : [])];
   // Gitea lists the first few commits and says how many there were: the file list is incomplete then.
   const truncated = Number(b['total_commits']) > commits.length;
   return {
     branch,
-    sha: String(head['id'] ?? ''),
-    message: String(head['message'] ?? ''),
-    author: String(author?.['username'] ?? ''),
-    repoUrl: typeof repo?.['clone_url'] === 'string' ? (repo['clone_url'] as string) : undefined,
+    sha: text(head['id']),
+    message: text(head['message']),
+    author: text(rec(head['author'])['username']),
+    repoUrl: url(rec(b['repository'])['clone_url']),
     changedFiles: changedFilesFrom(withHead),
     commitsListed: truncated ? COMMIT_LIST_CAP : withHead.length,
   };
@@ -292,82 +329,68 @@ export function parsePullRequest(
   provider: Provider,
   headers: Record<string, string | string[] | undefined> = {},
 ): PullRequestEvent | null {
-  const b = body as Record<string, unknown>;
+  const b = body as Json;
   if (!b) return null;
 
   if (provider === 'bitbucket') {
-    const pr = b['pullrequest'] as Record<string, unknown> | undefined;
-    if (!pr) return null;
+    const pr = rec(b['pullrequest']);
     // r187: Bitbucket sends the event key ONLY in the `X-Event-Key` header
     // (isPullRequest already reads it there). Reading `event_key` from the
     // body made every PR event "opened": a merged or declined PR redeployed
     // its preview instead of destroying it, and comment/approval events
     // redeployed too. Unknown pullrequest:* events are ignored.
     const header = headers['x-event-key'];
-    const key = String((typeof header === 'string' ? header : undefined) ?? b['event_key'] ?? '');
+    const key = typeof header === 'string' ? header : text(b['event_key']);
     const actions: Record<string, PullRequestEvent['action']> = {
       'pullrequest:created': 'opened',
       'pullrequest:updated': 'synchronize',
       'pullrequest:fulfilled': 'closed',
       'pullrequest:rejected': 'closed',
     };
-    const action = actions[key];
+    const action = Object.hasOwn(actions, key) ? actions[key] : undefined;
     if (!action) return null;
-    const source = pr['source'] as Record<string, unknown> | undefined;
-    const sourceBranch = source?.['branch'] as Record<string, unknown> | undefined;
-    const sourceCommit = source?.['commit'] as Record<string, unknown> | undefined;
-    const author = pr['author'] as Record<string, unknown> | undefined;
+    const source = rec(pr['source']);
     // 0.16.14: the SOURCE repository — a fork's PR read as the destination
     // repository and its preview cloned the wrong repository at the fork's
     // branch name. The top-level `repository` is the fallback.
-    const sourceRepo = source?.['repository'] as Record<string, unknown> | undefined;
-    const repo = b['repository'] as Record<string, unknown> | undefined;
-    const fullName = String(sourceRepo?.['full_name'] ?? repo?.['full_name'] ?? '');
-    const prNumber = Number(pr['id']) || 0;
-    const branch = String(sourceBranch?.['name'] ?? '');
+    const fullName = text(rec(source['repository'])['full_name']) || text(rec(b['repository'])['full_name']);
+    const prNumber = count(pr['id']);
+    const branch = text(rec(source['branch'])['name']);
     if (!prNumber || !branch) return null;
     return {
       action,
       prNumber,
       branch,
-      sha: String(sourceCommit?.['hash'] ?? ''),
-      title: String(pr['title'] ?? ''),
-      author: String(author?.['display_name'] ?? ''),
+      sha: text(rec(source['commit'])['hash']),
+      title: text(pr['title']),
+      author: text(rec(pr['author'])['display_name']),
       repoUrl: fullName ? `https://bitbucket.org/${fullName}.git` : undefined,
       merged: key === 'pullrequest:fulfilled',
     };
   }
 
   if (provider === 'gitlab') {
-    const attrs = b['object_attributes'] as Record<string, unknown> | undefined;
-    if (!attrs) return null;
-    const rawAction = String(attrs['action'] ?? '');
+    const attrs = rec(b['object_attributes']);
+    const rawAction = text(attrs['action']);
     let action: PullRequestEvent['action'] = 'opened';
     if (rawAction === 'close' || rawAction === 'merge') action = 'closed';
     else if (rawAction === 'update') {
       // A label or title edited after the end is not a new state of the branch.
-      if (['closed', 'merged', 'locked'].includes(String(attrs['state'] ?? ''))) return null;
+      if (['closed', 'merged', 'locked'].includes(text(attrs['state']))) return null;
       action = 'synchronize';
     } else if (rawAction === 'reopen') action = 'reopened';
     else if (rawAction === 'open') action = 'opened';
     else return null;
 
-    const prNumber = Number(attrs['iid']) || 0;
-    const branch = String(attrs['source_branch'] ?? '');
-    const lastCommit = attrs['last_commit'] as Record<string, unknown> | undefined;
-    const sha = String(lastCommit?.['id'] ?? attrs['last_commit_id'] ?? '');
-    const title = String(attrs['title'] ?? '');
-    const author = String((attrs['author'] as Record<string, unknown> | undefined)?.['name'] ?? (lastCommit?.['author'] as Record<string, unknown> | undefined)?.['name'] ?? '');
+    const prNumber = count(attrs['iid']);
+    const branch = text(attrs['source_branch']);
+    const lastCommit = rec(attrs['last_commit']);
+    const sha = text(lastCommit['id']) || text(attrs['last_commit_id']);
+    const title = text(attrs['title']);
+    const author = text(rec(attrs['author'])['name']) || text(rec(lastCommit['author'])['name']);
     // 0.16.14: the SOURCE project (`object_attributes.source`), which is the
     // fork for a fork's MR; the target `project` is the fallback.
-    const sourceProject = attrs['source'] as Record<string, unknown> | undefined;
-    const project = b['project'] as Record<string, unknown> | undefined;
-    const repoUrl =
-      typeof sourceProject?.['git_http_url'] === 'string'
-        ? (sourceProject['git_http_url'] as string)
-        : typeof project?.['git_http_url'] === 'string'
-          ? (project['git_http_url'] as string)
-          : undefined;
+    const repoUrl = url(rec(attrs['source'])['git_http_url']) ?? url(rec(b['project'])['git_http_url']);
     if (!prNumber || !branch) return null;
     return {
       action,
@@ -382,7 +405,7 @@ export function parsePullRequest(
   }
 
   // GitHub & Gitea
-  const rawAction = String(b['action'] ?? '');
+  const rawAction = text(b['action']);
   let action: PullRequestEvent['action'] = 'opened';
   if (rawAction === 'closed') action = 'closed';
   // Gitea and Forgejo say `synchronized`.
@@ -391,17 +414,14 @@ export function parsePullRequest(
   else if (rawAction === 'opened') action = 'opened';
   else return null;
 
-  const pr = b['pull_request'] as Record<string, unknown> | undefined;
-  if (!pr) return null;
-  const prNumber = Number(b['number'] || pr['number']) || 0;
-  const head = pr['head'] as Record<string, unknown> | undefined;
-  const branch = String(head?.['ref'] ?? '');
-  const sha = String(head?.['sha'] ?? '');
-  const title = String(pr['title'] ?? '');
-  const user = pr['user'] as Record<string, unknown> | undefined;
-  const author = String(user?.['login'] ?? '');
-  const headRepo = head?.['repo'] as Record<string, unknown> | undefined;
-  const repoUrl = typeof headRepo?.['clone_url'] === 'string' ? (headRepo['clone_url'] as string) : undefined;
+  const pr = rec(b['pull_request']);
+  const prNumber = count(b['number']) || count(pr['number']);
+  const head = rec(pr['head']);
+  const branch = text(head['ref']);
+  const sha = text(head['sha']);
+  const title = text(pr['title']);
+  const author = text(rec(pr['user'])['login']);
+  const repoUrl = url(rec(head['repo'])['clone_url']);
   const merged = Boolean(pr['merged']);
   if (!prNumber || !branch) return null;
 

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, gte, lt } from 'drizzle-orm';
+import { and, gte, inArray, lt } from 'drizzle-orm';
 import { replayWindow, type DB } from '@ninedeploy/db';
 
 /**
@@ -48,6 +48,12 @@ export async function rememberReplayKeys(db: DB, kind: ReplayKind, keys: string[
     .returning({ key: replayWindow.key });
   const live = new Set(accepted.map((row) => row.key));
   return unique.filter((key) => !live.has(rowKey(kind, key)));
+}
+
+/** Forgets keys that a request remembered and then could not use: it may be sent again. */
+export async function forgetReplayKeys(db: DB, kind: ReplayKind, keys: string[]): Promise<void> {
+  if (keys.length === 0) return;
+  await db.delete(replayWindow).where(inArray(replayWindow.key, keys.map((key) => rowKey(kind, key))));
 }
 
 /** Removes every row whose time has passed. The hourly sweep calls it. */

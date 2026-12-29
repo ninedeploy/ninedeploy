@@ -1,20 +1,48 @@
 import { and, eq } from 'drizzle-orm';
 import { services, webhooks, type DB } from '@ninedeploy/db';
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { webhookCreate } from '@ninedeploy/schemas';
 import { decrypt, encrypt, randomToken } from '../lib/crypto.js';
 import { parseId, notFound, unauthorized } from '../lib/errors.js';
 import { audit } from '../lib/audit.js';
-import { isPing, isPullRequest, isReplayedDelivery, parsePullRequest, parsePush, verifyWebhook } from '../lib/webhooks.js';
+import { forgetDelivery, isPing, isPullRequest, isPushEvent, isReplayedDelivery, parsePullRequest, parsePush, verifyWebhook, type Provider } from '../lib/webhooks.js';
+import { readWebhookForms, WEBHOOK_BODY_LIMIT } from '../lib/webhookBody.js';
 import { loadServiceForUser } from '../lib/serviceAccess.js';
 import { assertServiceRole } from '../lib/resourceAccess.js';
 import { panelOrigin } from '../lib/panelOrigin.js';
-import { handlePullRequest, handlePush, isGithubAppDriven } from '../lib/webhookDispatch.js';
+import { handlePullRequest, handlePush, isGithubAppDriven, type DispatchResult } from '../lib/webhookDispatch.js';
+
+/** What a verified, first-seen delivery does. */
+async function dispatch(db: DB, hook: typeof webhooks.$inferSelect, provider: Provider, req: FastifyRequest): Promise<DispatchResult> {
+  // 0.13 coexistence: a service the GitHub App drives (enabled link, live
+  // installation) receives the same events through the App receiver
+  // (`modules/githubAppHooks.ts`); answering both would deploy twice. A
+  // suspended or removed installation lets this hook take over again.
+  if (await isGithubAppDriven(db, hook.serviceId)) {
+    return { ok: 'skipped', reason: 'github_app_linked' };
+  }
+
+  // ── Ephemeral PR / MR Preview Deployments ──────────────────────────────────
+  if (isPullRequest(req.headers, provider)) {
+    const pr = parsePullRequest(req.body, provider, req.headers);
+    if (!pr) return { ok: 'ignored', reason: 'not_a_valid_pr' };
+
+    const parent = await db.query.services.findFirst({ where: eq(services.id, hook.serviceId) });
+    if (!parent) throw notFound('Parent service not found');
+    return handlePullRequest(db, parent, pr, provider, req.log);
+  }
+
+  // ── Standard Push Webhook ──────────────────────────────────────────────────
+  const push = isPushEvent(req.headers, provider, req.body) ? parsePush(req.body, provider, hook.branch) : null;
+  if (!push) return { ok: 'ignored', reason: 'not_a_push' };
+  return handlePush(db, hook.serviceId, push, { branch: hook.branch, watchPaths: hook.watchPaths, provider });
+}
 
 /** Public webhook receiver — auto-deploys on verified provider push & PR events. */
 export const hookReceiveRoutes: FastifyPluginAsync = async (app) => {
+  readWebhookForms(app);
   // Public endpoint (auth bypassed, verified by HMAC) — cap flood attempts.
-  app.post('/:id', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req) => {
+  app.post('/:id', { bodyLimit: WEBHOOK_BODY_LIMIT, config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req) => {
     // Public receiver: leave non-numeric ids as NaN so they 404 ("Unknown
     // webhook") rather than 400 — don't reveal param validation to probers.
     const id = Number((req.params as { id: string }).id);
@@ -36,32 +64,20 @@ export const hookReceiveRoutes: FastifyPluginAsync = async (app) => {
     // authenticated deliveries consume dedup slots. Absent delivery ids fail
     // open (isReplayedDelivery) — the signature remains authoritative.
     // r313: the body is the signed part — dedupe on it too (per service).
-    if (await isReplayedDelivery(app.db, req.headers, provider, { rawBody, scope: hook.serviceId })) {
+    // A push counts per branch: a service with a hook for `staging` and one for
+    // `main` gets the same body on both, and only one of them deploys it.
+    const scope = isPullRequest(req.headers, provider) ? hook.serviceId : `${hook.serviceId}:${hook.branch}`;
+    const delivery = { rawBody, scope };
+    if (await isReplayedDelivery(app.db, req.headers, provider, delivery)) {
       return { ok: 'ignored', reason: 'replayed_delivery' };
     }
 
-    // 0.13 coexistence: a service the GitHub App drives (enabled link, live
-    // installation) receives the same events through the App receiver
-    // (`modules/githubAppHooks.ts`); answering both would deploy twice. A
-    // suspended or removed installation lets this hook take over again.
-    if (await isGithubAppDriven(app.db, hook.serviceId)) {
-      return { ok: 'skipped', reason: 'github_app_linked' };
+    try {
+      return await dispatch(app.db, hook, provider, req);
+    } catch (err) {
+      await forgetDelivery(app.db, req.headers, provider, delivery).catch(() => undefined);
+      throw err;
     }
-
-    // ── Ephemeral PR / MR Preview Deployments ──────────────────────────────────
-    if (isPullRequest(req.headers, provider)) {
-      const pr = parsePullRequest(req.body, provider, req.headers);
-      if (!pr) return { ok: 'ignored', reason: 'not_a_valid_pr' };
-
-      const parent = await app.db.query.services.findFirst({ where: eq(services.id, hook.serviceId) });
-      if (!parent) throw notFound('Parent service not found');
-      return handlePullRequest(app.db, parent, pr, provider, req.log);
-    }
-
-    // ── Standard Push Webhook ──────────────────────────────────────────────────
-    const push = parsePush(req.body, provider);
-    if (!push) return { ok: 'ignored', reason: 'not_a_push' };
-    return handlePush(app.db, hook.serviceId, push, { branch: hook.branch, watchPaths: hook.watchPaths, provider });
   });
 };
 

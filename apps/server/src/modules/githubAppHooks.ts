@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm';
-import type { FastifyBaseLogger, FastifyPluginAsync } from 'fastify';
+import type { FastifyBaseLogger, FastifyPluginAsync, FastifyRequest } from 'fastify';
 import {
   githubAppInstallations,
   githubApps,
@@ -19,7 +19,8 @@ import { clearGithubAppCaches } from '../lib/githubApp.js';
 import { handleWorkflowJob } from '../lib/githubRunners.js';
 import { githubRepoFromUrl } from '../lib/sourceCreds.js';
 import { handlePullRequest, handlePush, repositoryIdentity, type DispatchResult } from '../lib/webhookDispatch.js';
-import { isPing, isReplayedDelivery, parsePullRequest, parsePush, verifyWebhook } from '../lib/webhooks.js';
+import { readWebhookForms, WEBHOOK_BODY_LIMIT } from '../lib/webhookBody.js';
+import { forgetDelivery, isPing, isReplayedDelivery, parsePullRequest, parsePush, verifyWebhook } from '../lib/webhooks.js';
 import { upsertInstallation, withInstallationSyncLock, type GithubInstallationPayload } from './githubApps.js';
 
 /**
@@ -261,31 +262,69 @@ async function routeRepositoryEvent(
   if (event === 'pull_request' && !pr) return { ok: 'ignored', reason: 'not_a_valid_pr' };
 
   const results: DispatchResult[] = [];
+  // One service that fails must not keep the push from the ones after it. The
+  // delivery still fails, so it can be sent again; who deployed skips it then.
+  const failures: unknown[] = [];
   for (const link of links.sort((a, b) => a.serviceId - b.serviceId)) {
-    const found = await db.query.services.findFirst({ where: eq(services.id, link.serviceId) });
-    // A preview never owns a link (it inherits its parent's).
-    if (!found || found.isEphemeralPreview) continue;
-    const svc = await followRename(db, ghApp, link, found, repo);
-    if (push) {
-      results.push(
-        await perService(svc.id, () =>
-          handlePush(db, svc.id, push, { branch: svc.branch, watchPaths: link.watchPaths, provider: 'github' }),
-        ),
-      );
-    } else if (pr) {
-      results.push(await perService(svc.id, () => handlePullRequest(db, svc, pr, 'github', log, { fromFork })));
+    try {
+      const found = await db.query.services.findFirst({ where: eq(services.id, link.serviceId) });
+      // A preview never owns a link (it inherits its parent's).
+      if (!found || found.isEphemeralPreview) continue;
+      const svc = await followRename(db, ghApp, link, found, repo);
+      if (push) {
+        results.push(
+          await perService(svc.id, () =>
+            handlePush(db, svc.id, push, { branch: svc.branch, watchPaths: link.watchPaths, provider: 'github' }),
+          ),
+        );
+      } else if (pr) {
+        results.push(await perService(svc.id, () => handlePullRequest(db, svc, pr, 'github', log, { fromFork })));
+      }
+    } catch (err) {
+      failures.push(err);
     }
   }
+  if (failures.length > 0) throw failures[0];
   return { ok: true, event, results };
 }
 
 // ── route ──────────────────────────────────────────────────────────────────
 
+/** What a verified, first-seen delivery does. */
+async function dispatch(db: DB, ghApp: GithubApp, req: FastifyRequest): Promise<DispatchResult> {
+  const event = typeof req.headers['x-github-event'] === 'string' ? req.headers['x-github-event'] : '';
+  const body = obj(req.body);
+  if (!body) return { ok: 'ignored', reason: 'empty_payload' };
+  const installationId = posInt(obj(body['installation'])?.['id']);
+  if (!installationId) return { ok: 'ignored', reason: 'no_installation' };
+  // The installation must be one of THIS App's. An id we have not seen is
+  // accepted only from `installation.created`; anything else is ignored.
+  const inst = await db.query.githubAppInstallations.findFirst({
+    where: and(eq(githubAppInstallations.githubAppId, ghApp.id), eq(githubAppInstallations.installationId, installationId)),
+  });
+
+  if (event === 'installation') {
+    const appId = obj(body['installation'])?.['app_id'];
+    if (appId !== undefined && appId !== ghApp.appId) return { ok: 'ignored', reason: 'foreign_installation' };
+    return installationEvent(db, ghApp, body, inst);
+  }
+  if (!inst) return { ok: 'ignored', reason: 'unknown_installation' };
+  if (event === 'installation_repositories') return repositoriesEvent(db, ghApp, body, inst);
+  if (inst.removedAt || inst.suspendedAt) return { ok: 'ignored', reason: 'installation_inactive' };
+  if (event === 'push' || event === 'pull_request') {
+    return routeRepositoryEvent(db, req.log, ghApp, inst, event, body, req.headers);
+  }
+  // G4.5: a queued Actions job may get a just-in-time runner on this host.
+  if (event === 'workflow_job') return { ...(await handleWorkflowJob(db, req.log, ghApp, inst, body)) };
+  return { ok: 'ignored', reason: 'event_not_handled', event: event.slice(0, 64) };
+}
+
 /** Public GitHub App webhook receiver. Mounted under /hooks/github-app. */
 export const githubAppHookRoutes: FastifyPluginAsync = async (app) => {
+  readWebhookForms(app);
   // Public endpoint (auth bypassed, verified by HMAC). One App serves many
   // repositories, so its budget is twice a per-service hook's.
-  app.post('/:hookKey', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req) => {
+  app.post('/:hookKey', { bodyLimit: WEBHOOK_BODY_LIMIT, config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req) => {
     const hookKey = String((req.params as { hookKey: string }).hookKey ?? '');
     const ghApp =
       hookKey.length > 0 && hookKey.length <= 128
@@ -302,34 +341,15 @@ export const githubAppHookRoutes: FastifyPluginAsync = async (app) => {
     if (isPing(req.headers, 'github')) return { ok: 'pong' };
 
     // Same replay window as the per-service hook, scoped to this App.
-    if (await isReplayedDelivery(app.db, req.headers, 'github', { rawBody, scope: `app:${ghApp.id}` })) {
+    const delivery = { rawBody, scope: `app:${ghApp.id}` };
+    if (await isReplayedDelivery(app.db, req.headers, 'github', delivery)) {
       return { ok: 'ignored', reason: 'replayed_delivery' };
     }
-
-    const event = typeof req.headers['x-github-event'] === 'string' ? req.headers['x-github-event'] : '';
-    const body = obj(req.body);
-    if (!body) return { ok: 'ignored', reason: 'empty_payload' };
-    const installationId = posInt(obj(body['installation'])?.['id']);
-    if (!installationId) return { ok: 'ignored', reason: 'no_installation' };
-    // The installation must be one of THIS App's. An id we have not seen is
-    // accepted only from `installation.created`; anything else is ignored.
-    const inst = await app.db.query.githubAppInstallations.findFirst({
-      where: and(eq(githubAppInstallations.githubAppId, ghApp.id), eq(githubAppInstallations.installationId, installationId)),
-    });
-
-    if (event === 'installation') {
-      const appId = obj(body['installation'])?.['app_id'];
-      if (appId !== undefined && appId !== ghApp.appId) return { ok: 'ignored', reason: 'foreign_installation' };
-      return installationEvent(app.db, ghApp, body, inst);
+    try {
+      return await dispatch(app.db, ghApp, req);
+    } catch (err) {
+      await forgetDelivery(app.db, req.headers, 'github', delivery).catch(() => undefined);
+      throw err;
     }
-    if (!inst) return { ok: 'ignored', reason: 'unknown_installation' };
-    if (event === 'installation_repositories') return repositoriesEvent(app.db, ghApp, body, inst);
-    if (inst.removedAt || inst.suspendedAt) return { ok: 'ignored', reason: 'installation_inactive' };
-    if (event === 'push' || event === 'pull_request') {
-      return routeRepositoryEvent(app.db, req.log, ghApp, inst, event, body, req.headers);
-    }
-    // G4.5: a queued Actions job may get a just-in-time runner on this host.
-    if (event === 'workflow_job') return handleWorkflowJob(app.db, req.log, ghApp, inst, body);
-    return { ok: 'ignored', reason: 'event_not_handled', event: event.slice(0, 64) };
   });
 };

@@ -11,13 +11,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Highlights**
 
+- Automatic deploys work with GitHub's default webhook setting, with very large pushes, and when one service has a webhook for each of two branches. All three were lost before.
+- Installed plugins that do not start can no longer keep the whole panel from starting.
 - `ninedeploy system export` no longer saves the page of a proxy as an export and calls it done.
-- When the panel is off or its address is wrong, `ninedeploy` says which address it tried, instead of "fetch failed".
 
 **Action needed:** No. An export made through a proxy or a sign-in page is worth a look: a good one is a `.tar.gz` that opens.
 
 ### Fixed
 
+- A GitHub webhook left at its default **Content type** (form) was refused, so a push never deployed. The panel reads both forms.
+- A push with more than 1 MB of details, such as a big merge, was refused. The limit for webhooks is 5 MB.
+- With one webhook per branch on the same service, a push could be taken for a repeat and not deploy.
+- When a delivery failed inside the panel, **Redeliver** on GitHub was ignored for a day. It works now, and one failing service no longer keeps a GitHub App's push from the others.
+- A Bitbucket push of several branches deployed only if the service's branch came first. A GitLab branch that was reset to an older commit did not deploy.
+- Creating a branch or starting a GitHub workflow by hand could deploy a service whose webhook receives every event. Only a push does.
+- Three installed plugins that did not start kept the panel from starting at all after a restart or an update. The panel waits 8 seconds for plugins at most, and starts.
+- A plugin whose code cannot start is refused at once with the plugin's own error, instead of "timed out" after 10 seconds.
+- **Settings → Plugins** showed "active" for a plugin that had crashed or was not loaded after a restart. It shows the reason, and **Reload** or **Enable** starts it again.
+- A plugin that declares a menu or a setting in a wrong form no longer breaks the pages that list it.
+- **Desktop client:** opening a panel that is off showed an empty window. It says why and offers to try again, and network errors are explained in words, in Turkish on a Turkish system.
 - `ninedeploy system export` and `services export` saved whatever answered, also a sign-in page, and reported success. They check that it is an archive or JSON.
 - Every command of `ninedeploy` says "Could not reach the panel at …" with the reason and how to change the address. The tools of the **MCP** server do the same.
 - `ninedeploy volumes files`, `read`, `mkdir` and `delete-file` printed a validation dump for a wrong volume name.

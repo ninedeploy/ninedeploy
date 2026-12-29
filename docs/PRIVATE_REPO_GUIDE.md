@@ -419,7 +419,7 @@ The same works in the UI under **Service → Webhooks → Add**. The secret is s
 
 1. Repo → **Settings → Webhooks → Add webhook**.
 2. **Payload URL**: the URL printed by NineDeploy.
-3. **Content type**: `application/json`.
+3. **Content type**: `application/json`. GitHub's own default, `application/x-www-form-urlencoded`, works too.
 4. **Secret**: the secret printed by NineDeploy.
 5. **SSL verification**: enabled (the panel sits behind Traefik with Let's Encrypt by default; if you run without TLS, set `NINEDEPLOY_PUBLIC_URL` to an `https://…` you terminate elsewhere and front the panel with that).
 6. **Which events**: "Just the push event." (PR events are also handled if you want preview environments — see [DEPLOYMENTS.md §4](./DEPLOYMENTS.md#-4-ephemeral-pr-preview-environments)).
