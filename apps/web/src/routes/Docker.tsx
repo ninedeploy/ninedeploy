@@ -126,11 +126,16 @@ export function DockerDashboard() {
                 placeholder={t('Inspect container name…')}
                 className="h-8 min-w-0 flex-1 text-xs font-mono sm:w-48 sm:flex-none"
               />
-              <Button type="submit" variant="secondary" size="sm" className="h-8 text-xs">
+              <Button type="submit" variant="secondary" size="sm" className="h-8 text-xs" disabled={!manualContainer.trim()}>
                 <Search size={13} className="mr-1" /> {t('Inspect')}
               </Button>
             </form>
   );
+  // Nothing to show yet, or nothing to show at all: each says which.
+  const empty = (query: { isError: boolean; isPending: boolean; error: unknown; refetch: () => unknown }) =>
+    query.isError
+      ? <ErrorCard title={t('Could not inspect {name}', { name: selectedContainer ?? '' })} error={query.error} onRetry={() => void query.refetch()} />
+      : query.isPending ? <Skeleton className="h-40" /> : <p className="p-4 text-center text-xs text-slate-500">{t('Docker gave no details for this container.')}</p>;
   const inspector = (
     <>
       <div className="flex items-center gap-2 border-b border-white/[0.08] pb-2">
@@ -177,15 +182,15 @@ export function DockerDashboard() {
                   {copiedYaml ? <><Check size={12} className="mr-1 text-emerald-400" /> {t('Copied')}</> : <><Copy size={12} className="mr-1" /> {t('Copy Compose')}</>}
                 </Button>
               </div>
-              <pre className="p-4 text-xs font-mono text-slate-300 overflow-x-auto leading-relaxed bg-black/50 rounded-xl border border-white/5 max-h-80 overflow-y-auto">
-                {composeData?.yaml || '# Loading or unavailable'}
-              </pre>
+              {composeData?.yaml ? (
+                <pre className="p-4 text-xs font-mono text-slate-300 overflow-x-auto leading-relaxed bg-black/50 rounded-xl border border-white/5 max-h-80 overflow-y-auto">{composeData.yaml}</pre>
+              ) : empty(composeQuery)}
             </div>
           )}
 
           {activeSubTab === 'traefik' && (
             <div className="space-y-2 max-h-80 overflow-y-auto">
-              {Object.keys(traefikTags).length === 0 ? (
+              {!inspectData ? empty(inspectQuery) : Object.keys(traefikTags).length === 0 ? (
                 <p className="text-xs text-slate-500 p-4 text-center">{t('No Traefik tags discovered on container labels.')}</p>
               ) : (
                 Object.entries(traefikTags).map(([key, value]) => (
@@ -206,9 +211,9 @@ export function DockerDashboard() {
                   {copiedJson ? <><Check size={12} className="mr-1 text-emerald-400" /> {t('Copied')}</> : <><Copy size={12} className="mr-1" /> {t('Copy JSON')}</>}
                 </Button>
               </div>
-              <pre className="p-4 text-xs font-mono text-slate-300 overflow-x-auto leading-relaxed bg-black/50 rounded-xl border border-white/5 max-h-80 overflow-y-auto">
-                {inspectData?.raw ? JSON.stringify(inspectData.raw, null, 2) : '// Loading or unavailable'}
-              </pre>
+              {inspectData?.raw ? (
+                <pre className="p-4 text-xs font-mono text-slate-300 overflow-x-auto leading-relaxed bg-black/50 rounded-xl border border-white/5 max-h-80 overflow-y-auto">{JSON.stringify(inspectData.raw, null, 2)}</pre>
+              ) : empty(inspectQuery)}
             </div>
           )}
     </>

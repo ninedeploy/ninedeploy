@@ -7,7 +7,7 @@ import { useAuth } from '../lib/auth.js';
 import { useWorkspace } from '../lib/workspace.js';
 import { useT } from '../lib/i18n.js';
 import { useToast } from './Toast.js';
-import { Badge, Button, cn } from './ui.js';
+import { Badge, Button, LoadNote, cn } from './ui.js';
 import type { LabelColor } from '@ninedeploy/sdk';
 
 const COLOR_HEX: Record<LabelColor, string> = {
@@ -39,18 +39,21 @@ export function TopBarFilters() {
   const isOperator = user?.isOperator === true;
 
   // ── Label create / chip wiring ────────────────────────────────────────
-  const { data: labels = [], refetch: refetchLabels } = useQuery({
+  const labelList = useQuery({
     queryKey: ['labels', currentWorkspace?.id ?? null],
     queryFn: async () => {
       return (await api.labels.list(currentWorkspace ? `?workspaceId=${currentWorkspace.id}` : '')) ?? [];
     },
   });
-  const { data: projects = [] } = useQuery({
+  const projectList = useQuery({
     queryKey: ['projects', currentWorkspace?.id ?? null],
     queryFn: async () => {
       return (await api.projects.list(currentWorkspace ? `?workspaceId=${currentWorkspace.id}` : '')) ?? [];
     },
   });
+
+  const labels = labelList.data ?? [];
+  const projects = projectList.data ?? [];
 
   const [openGroup, setOpenGroup] = useState<null | 'workspaces' | 'projects' | 'labels'>(null);
   const [newLabel, setNewLabel] = useState('');
@@ -85,7 +88,7 @@ export function TopBarFilters() {
       // Refresh BOTH label queries before selecting the new chip: the tag
       // scope prunes any id missing from its own (unscoped) `['labels']`
       // query, which would otherwise drop the chip the moment it is added.
-      await Promise.all([refetchLabels(), queryClient.invalidateQueries({ queryKey: ['labels'] })]);
+      await Promise.all([labelList.refetch(), queryClient.invalidateQueries({ queryKey: ['labels'] })]);
       scope.setLabelIds([...scope.labelIds, created.id]);
       setNewLabel('');
       toast(t('Label "{name}" created', { name: created.name }), 'success');
@@ -199,7 +202,7 @@ export function TopBarFilters() {
         {openGroup === 'projects' && (
           <Popover onClose={() => setOpenGroup(null)}>
             {projects.length === 0 ? (
-              <Empty>{t('No projects in this workspace')}</Empty>
+              <Empty>{projectList.isError ? <LoadNote onRetry={() => void projectList.refetch()}>{t('The list could not be loaded.')}</LoadNote> : t('No projects in this workspace')}</Empty>
             ) : (
               <ul className="max-h-72 overflow-auto py-1">
                 {projects.map((p) => {
@@ -278,7 +281,7 @@ export function TopBarFilters() {
         {openGroup === 'labels' && (
           <Popover onClose={() => setOpenGroup(null)} widthClass="w-72">
             {labels.length === 0 ? (
-              <Empty>{t('No labels yet')}</Empty>
+              <Empty>{labelList.isError ? <LoadNote onRetry={() => void labelList.refetch()}>{t('The list could not be loaded.')}</LoadNote> : t('No labels yet')}</Empty>
             ) : (
               <ul className="max-h-64 overflow-auto py-1">
                 {labels.map((l) => {

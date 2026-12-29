@@ -41,10 +41,12 @@ const SESSION = {
 };
 
 function Probe() {
-  const { user, loading, login, setup, logout, loginWithPasskey, ssoError, ssoReturnTo } = useAuth();
+  const { user, loading, askAgain, login, setup, logout, loginWithPasskey, ssoError, ssoReturnTo } = useAuth();
   return (
     <div>
       <span data-testid="loading">{String(loading)}</span>
+      <span data-testid="away">{String(Boolean(askAgain))}</span>
+      {askAgain && <button type="button" onClick={askAgain}>ask-again</button>}
       <span data-testid="sso-error">{ssoError ?? 'none'}</span>
       <span data-testid="sso-return">{ssoReturnTo ?? 'none'}</span>
       <span data-testid="email">{user?.email ?? 'none'}</span>
@@ -253,6 +255,55 @@ describe('AuthProvider', () => {
     await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'));
     // A server blip must not log the user out — tokens survive.
     expect(apiMock.clearTokens).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 429, 502])('says that the panel is away (%s), asks again by itself, and opens the session', async (status) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      apiMock.getToken.mockReturnValue('good');
+      apiMock.api.auth.me.mockRejectedValueOnce(Object.assign(new Error('away'), { status }));
+      renderAuth();
+      await waitFor(() => expect(screen.getByTestId('away')).toHaveTextContent('true'));
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(screen.getByTestId('email')).toHaveTextContent('a@b.c');
+      expect(screen.getByTestId('away')).toHaveTextContent('false');
+      expect(apiMock.api.auth.me).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('presses of "ask again" do not add up to more and more requests', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      apiMock.getToken.mockReturnValue('good');
+      apiMock.api.auth.me.mockRejectedValue(Object.assign(new Error('slow down'), { status: 429 }));
+      renderAuth();
+      const button = await screen.findByText('ask-again');
+      await act(async () => { button.click(); button.click(); button.click(); await vi.advanceTimersByTimeAsync(0); });
+      const asked = apiMock.api.auth.me.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      expect(apiMock.api.auth.me).toHaveBeenCalledTimes(asked + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a panel that is back and refuses the session leads to the sign-in page; so does signing out', async () => {
+    apiMock.getToken.mockReturnValue('good');
+    apiMock.api.auth.logout.mockResolvedValue({ ok: true });
+    apiMock.api.auth.me.mockRejectedValueOnce(new Error('away')).mockRejectedValueOnce(Object.assign(new Error('no'), { status: 401 }));
+    const first = renderAuth();
+    await userEvent.setup().click(await screen.findByText('ask-again'));
+    await waitFor(() => expect(screen.getByTestId('away')).toHaveTextContent('false'));
+    expect(apiMock.clearTokens).toHaveBeenCalledOnce();
+    first.unmount();
+
+    apiMock.api.auth.me.mockRejectedValueOnce(new Error('away'));
+    renderAuth();
+    await screen.findByText('ask-again');
+    await userEvent.setup().click(screen.getByText('logout'));
+    expect(screen.getByTestId('away')).toHaveTextContent('false');
   });
 
   it('logs in, stores the access token and sets the user', async () => {

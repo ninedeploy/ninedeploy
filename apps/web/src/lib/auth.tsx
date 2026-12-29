@@ -5,9 +5,17 @@ import { api, clearTokens, getToken, restoreDesktopSession, setSessionTokens } f
 import { desktopBridge } from './desktop.js';
 import { clearSsoFragmentResult, takeSsoFragment, type SsoFragmentResult } from './sso.js';
 
+/** How often the panel is asked again while it does not say who is signed in. */
+const ASK_AGAIN_MS = 5_000;
+
 interface AuthContextValue {
   user: PublicUser | null;
   loading: boolean;
+  /**
+   * Set while this browser holds a session that the panel could not check: it is restarting,
+   * updating, or refusing requests for a moment. Asks again now; it also asks by itself.
+   */
+  askAgain?: (() => void) | null;
   /** `recoveryCode` (0.16.3) stands in for `totpCode` when the authenticator is lost. */
   login: (email: string, password: string, totpCode?: string, recoveryCode?: string) => Promise<void>;
   /**
@@ -31,6 +39,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const sessionRevision = useRef(0);
   const [user, setUser] = useState<PublicUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [askAgain, setAskAgain] = useState<(() => void) | null>(null);
   // r505: SSO tokens arrive in the URL fragment. They are taken during the
   // FIRST render — before any child route can navigate and drop the hash —
   // and only on the callback route with this tab's nonce (see lib/sso.ts).
@@ -41,10 +50,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const revision = sessionRevision.current;
     let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     if (sso.kind === 'accepted') queryClient.clear();
     clearSsoFragmentResult();
 
     const loadUser = () => {
+      clearTimeout(timer);
       if (!getToken()) {
         setLoading(false);
         return;
@@ -52,7 +63,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       api.auth
         .me()
         .then((currentUser) => {
-          if (active && revision === sessionRevision.current) setUser(currentUser);
+          if (!active || revision !== sessionRevision.current) return;
+          setUser(currentUser);
+          setAskAgain(null);
         })
         .catch((err: unknown) => {
           if (!active || revision !== sessionRevision.current) return;
@@ -60,7 +73,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // (fetch failed, 502 from a restarting proxy) must NOT wipe the
           // stored tokens — that logged the user out because the server blinked.
           const status = (err as { status?: number } | null)?.status;
-          if (status === 401 || status === 403) clearTokens();
+          if (status === 401 || status === 403) {
+            clearTokens();
+            setAskAgain(null);
+            return;
+          }
+          // Nor may it look like one: the sign-in page would say that the session is gone.
+          // Two presses of "Try now" are two answers; one timer is enough.
+          clearTimeout(timer);
+          setAskAgain(() => loadUser);
+          timer = setTimeout(loadUser, ASK_AGAIN_MS);
         })
         .finally(() => { if (active) setLoading(false); });
     };
@@ -75,7 +97,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } else {
       loadUser();
     }
-    return () => { active = false; };
+    return () => { active = false; clearTimeout(timer); };
   }, [queryClient, sso]);
 
   useEffect(() => {
@@ -85,6 +107,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const onSessionExpired = () => {
       sessionRevision.current++;
       queryClient.clear();
+      setAskAgain(null);
       setUser(null);
     };
     window.addEventListener('ninedeploy:session-expired', onSessionExpired);
@@ -94,6 +117,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value: AuthContextValue = {
     user,
     loading,
+    askAgain,
     ssoError: sso.kind === 'refused' ? sso.message : null,
     ssoReturnTo: sso.kind === 'accepted' ? sso.returnTo : null,
     login: async (email, password, totpCode, recoveryCode) => {
@@ -130,6 +154,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       void api.auth.logout().catch(() => undefined);
       clearTokens();
       queryClient.clear();
+      setAskAgain(null);
       setUser(null);
     },
   };

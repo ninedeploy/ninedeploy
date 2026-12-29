@@ -2,9 +2,11 @@ import { lazy, Suspense, type ReactNode } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { Compass } from 'lucide-react';
 import { Layout } from './components/Layout.js';
+import { Logo } from './components/Logo.js';
 import { TwoFactorGate } from './components/TwoFactorGate.js';
 import { Button, Card, EmptyState, FullScreenSpinner } from './components/ui.js';
 import { useAuth } from './lib/auth.js';
+import { useT } from './lib/i18n.js';
 import { usePanelLayout } from './lib/layout.js';
 import { WorkspaceProvider } from './lib/workspace.js';
 import { TagScopeProvider } from './lib/projects.js';
@@ -89,20 +91,40 @@ function ByLayout({ compact, classic }: { compact: ReactNode; classic: ReactNode
 
 /** Wildcard fallback for unknown paths. */
 function NotFound() {
+  const t = useT();
   return (
     <Card>
       <EmptyState
         icon={<Compass size={26} />}
-        title="Not found"
-        hint="The page you are looking for does not exist."
-        action={<Link to="/"><Button size="sm">Back to dashboard</Button></Link>}
+        title={t('Page not found')}
+        hint={t('The page you are looking for does not exist.')}
+        action={<Link to="/"><Button size="sm">{t('Back to dashboard')}</Button></Link>}
       />
     </Card>
   );
 }
 
+/** Signed in, but the panel does not answer. The address stays, so the page opens where it was. */
+function PanelAway({ askAgain, signOut }: { askAgain: () => void; signOut: () => void }) {
+  const t = useT();
+  return (
+    <main className="grid min-h-dvh place-items-center bg-page px-6 text-ink">
+      <div role="status" className="flex max-w-md flex-col items-center text-center">
+        <Logo className="h-12 w-12 animate-pulse" />
+        <h1 className="mt-6 text-balance font-display text-2xl font-bold tracking-tight">{t('Waiting for the panel')}</h1>
+        <p className="mt-2 text-dim">{t('It is not answering right now. It may be restarting or updating. You are still signed in, and this page opens as soon as it is back.')}</p>
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          <Button onClick={askAgain}>{t('Try now')}</Button>
+          <Button variant="ghost" onClick={signOut}>{t('Sign out')}</Button>
+        </div>
+      </div>
+    </main>
+  );
+}
+
 export default function App() {
-  const { loading } = useAuth();
+  const { loading, askAgain, logout } = useAuth();
+  if (askAgain) return <PanelAway askAgain={askAgain} signOut={logout} />;
   if (loading) return <FullScreenSpinner />;
 
   return (

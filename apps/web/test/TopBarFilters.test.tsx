@@ -140,6 +140,19 @@ describe('TopBarFilters', () => {
     expect(screen.queryByText('Clear all')).not.toBeInTheDocument();
   });
 
+  it.each([['Project', '/v1/projects', /Acme/], ['Label', '/v1/labels', /production/]])('%s: says that the list did not load, and loads it again', async (group, path, entry) => {
+    const answer = globalThis.fetch;
+    let broken = true;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      broken && String(input).startsWith(path) ? jsonResponse(500, { error: { message: 'down' } }) : answer(input, init)));
+    renderFilters();
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(`${group}\\s*Any`) }));
+    expect(await screen.findByText('The list could not be loaded.')).toBeInTheDocument();
+    broken = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: entry })).toBeInTheDocument();
+  });
+
   it('switches the active workspace and records it in the scope', async () => {
     renderFilters();
     fireEvent.click(await screen.findByRole('button', { name: /Workspace\s*All/ }));

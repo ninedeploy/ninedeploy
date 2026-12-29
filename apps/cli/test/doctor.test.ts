@@ -30,6 +30,7 @@ describe('doctorAction', () => {
   });
 
   afterEach(() => {
+    process.exitCode = undefined;
     vi.restoreAllMocks();
   });
 
@@ -95,14 +96,46 @@ describe('doctorAction', () => {
     vi.mocked(serverRunner.getContainerState).mockResolvedValue({ exists: true, running: true, status: 'running' });
     vi.mocked(configMod.loadConfig).mockReturnValue({ baseUrl: 'http://localhost:3000', token: 'bad-tok' });
     vi.mocked(serverRunner.isServerReachable).mockResolvedValue(false);
-    (mockClient.auth.me as any).mockRejectedValue(new Error('unauthorized'));
 
     await doctorAction(mockClient);
 
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('unreachable'));
-    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('invalid or expired'));
-    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('Found 2 issue(s)'));
+    // A panel that gives no answer says nothing about the session.
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('not checked'));
+    expect(mockClient.auth.me).not.toHaveBeenCalled();
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('Found 1 issue(s)'));
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('Prescriptions & Solutions'));
+    expect(process.exitCode).toBe(1);
+  });
+
+  it.each([
+    [Object.assign(new Error('unauthorized'), { status: 401 }), 'invalid or expired'],
+    [Object.assign(new Error('Internal server error'), { status: 500 }), 'could not be checked: Internal server error'],
+    ['odd', 'could not be checked: odd'],
+  ])('tells a refused session from one it could not check', async (error, said) => {
+    vi.mocked(serverRunner.isDockerAvailable).mockResolvedValue(true);
+    vi.mocked(serverRunner.getContainerState).mockResolvedValue({ exists: true, running: true, status: 'running' });
+    vi.mocked(configMod.loadConfig).mockReturnValue({ baseUrl: 'http://localhost:3000', token: 'tok' });
+    vi.mocked(serverRunner.isServerReachable).mockResolvedValue(true);
+    (mockClient.auth.me as any).mockRejectedValue(error);
+
+    await doctorAction(mockClient);
+
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining(said));
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('does not ask for Docker on a laptop whose panel runs elsewhere', async () => {
+    vi.mocked(serverRunner.isDockerAvailable).mockResolvedValue(false);
+    vi.mocked(configMod.loadConfig).mockReturnValue({ baseUrl: 'https://panel.example.com', token: 'tok' });
+    vi.mocked(serverRunner.isServerReachable).mockResolvedValue(true);
+    (mockClient.auth.me as any).mockResolvedValue({ email: 'admin@nine.io', isOperator: true });
+
+    await doctorAction(mockClient);
+
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('only the machine that runs the panel needs it'));
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('All critical checks passed'));
+    expect(process.exitCode).toBeUndefined();
   });
 
   it('heals stopped container and missing data directory when --fix is provided', async () => {

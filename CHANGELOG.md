@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- A small backup is no longer recorded as stored when a proxy or a sign-in page answered in place of the S3 storage.
+- Reloading a page while the panel does not answer for a moment no longer shows the sign-in page. It waits and opens where you were.
+- The Add buttons beside Projects and Workspaces in a service's settings work, and an existing label can be added.
+
+**Action needed:** No. If a proxy is in front of your S3 storage, press Test on the backup destination once. A script that runs `ninedeploy doctor` now stops where a check fails.
+
+### Fixed
+
+- **Backups to S3:** an upload, and the test of a destination, took any answer with the status 200 for success, a web page too. They now fail and say what answered.
+- **Still signed in:** a page that was reloaded while the panel gave no usable answer (starting behind a proxy, or refusing requests for a moment) showed the sign-in page. It now waits, and opens where it was once the panel answers.
+- **Docker:** the window for one container says that it is loading, that Docker gave nothing, or why it failed. It said "Loading or unavailable" for all three.
+- **Page not found** is in Turkish too.
+- **Service tags:** Add opens a list of the projects, workspaces and labels the service is not in yet. Creating a label is in the same window.
+- **Load errors:** the domains of a service, the lists of the filters in the top bar, the host's addresses at the port mappings, the databases on the manifest page, and the current values beside an AI proposal.
+- **Reasons in plain words:** Git sources, GitHub App calls, secret stores, DNS warnings, the backup destination test and the update check say "no answer in time", or that the answer was not JSON, where they passed on "The operation was aborted due to timeout" and "Unexpected token '<'".
+- **`ninedeploy doctor`** exits with 1 when a check fails, and Docker is not a problem on a laptop whose panel is at another address. With the panel off, the session is "not checked", not "invalid or expired".
+
 ## [0.24.14] - 2026-12-29
 
 **Highlights**

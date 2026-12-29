@@ -531,6 +531,17 @@ export function ErrorCard({ title, error, onRetry }: { title?: string; error?: u
   );
 }
 
+/** One line for a part that could not be loaded, where the rest of the page still works without it. */
+export function LoadNote({ children, onRetry, className }: { children: ReactNode; onRetry: () => void; className?: string }) {
+  const t = useT();
+  return (
+    <p role="status" className={cn('flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-amber-300/90', className)}>
+      <span>{children}</span>
+      <button type="button" onClick={onRetry} className="font-medium underline underline-offset-2 hover:text-amber-200">{t('Try again')}</button>
+    </p>
+  );
+}
+
 // ── Modal ─────────────────────────────────────────────────────────────────
 /**
  * Escape-to-close for the few hand-rolled overlays that do not (yet) use

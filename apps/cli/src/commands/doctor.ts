@@ -11,10 +11,15 @@ export interface DoctorOptions {
   fix?: boolean;
 }
 
+/** The panel is on this machine for sure; behind a domain or an IP it may be on any. */
+const isLocal = (baseUrl: string): boolean => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)/i.test(baseUrl);
+
+/** Exits with 1 when a check failed, so a script can ask it too. */
 export async function doctorAction(client: NineDeployClient, opts: DoctorOptions = {}): Promise<void> {
   header('NineDeploy Doctor Diagnostics');
 
   let issues = 0;
+  const cfg = loadConfig();
   const prescriptions: string[] = [];
   const fixes: string[] = [];
 
@@ -71,6 +76,8 @@ export async function doctorAction(client: NineDeployClient, opts: DoctorOptions
     } else {
       kv('Docker Container', c.gray('not in use (baremetal / systemd mode)'));
     }
+  } else if (!isLocal(cfg.baseUrl)) {
+    kv('Docker CLI', c.gray('not found or daemon not running (only the machine that runs the panel needs it)'));
   } else {
     kv('Docker CLI', c.yellow('not found or daemon not running'));
     prescriptions.push('Install or start Docker Engine: sudo systemctl start docker (or https://docs.docker.com/engine/install/)');
@@ -113,7 +120,6 @@ export async function doctorAction(client: NineDeployClient, opts: DoctorOptions
   console.log();
 
   // 4. Server Reachability & API Health
-  const cfg = loadConfig();
   console.log(`  ${c.bold('4. NineDeploy Server:')}`);
   kv('Target URL', cfg.baseUrl);
   const start = Date.now();
@@ -132,14 +138,20 @@ export async function doctorAction(client: NineDeployClient, opts: DoctorOptions
   console.log(`  ${c.bold('5. Authentication & Credentials:')}`);
   if (!cfg.token) {
     kv('Session', c.yellow('not logged in (run `ninedeploy login` or `ninedeploy setup`)'));
+  } else if (!reachable) {
+    kv('Token Status', c.gray('not checked (the panel gave no answer)'));
   } else {
     try {
       const user = await client.auth.me();
       kv('Logged In User', `${user.email} (${user.isOperator ? 'operator' : 'member'})`);
       kv('Token Status', c.green('valid'));
-    } catch {
-      kv('Token Status', c.red('invalid or expired'));
-      prescriptions.push('Re-authenticate: ninedeploy login (or ninedeploy setup)');
+    } catch (err) {
+      if ((err as { status?: unknown } | null)?.status === 401) {
+        kv('Token Status', c.red('invalid or expired'));
+        prescriptions.push('Re-authenticate: ninedeploy login (or ninedeploy setup)');
+      } else {
+        kv('Token Status', c.red(`could not be checked: ${err instanceof Error ? err.message : String(err)}`));
+      }
       issues++;
     }
   }
@@ -165,6 +177,7 @@ export async function doctorAction(client: NineDeployClient, opts: DoctorOptions
   if (issues === 0) {
     console.log(`  ${c.green('✓ All critical checks passed. NineDeploy CLI is ready.')}\n`);
   } else {
-    console.log(`  ${c.yellow(`! Found ${issues} issue(s). Check the items marked in red above.`)}\n`);
+    console.log(`  ${c.yellow(`! Found ${issues} issue(s). Check the items marked above.`)}\n`);
+    process.exitCode = 1;
   }
 }

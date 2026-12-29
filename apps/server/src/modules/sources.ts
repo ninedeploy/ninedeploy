@@ -4,7 +4,7 @@ import { githubAppInstallations, githubApps, sources, users, type DB, type Githu
 import type { FastifyPluginAsync } from 'fastify';
 import { createSource, sourcePatch } from '@ninedeploy/schemas';
 import { decrypt, encrypt } from '../lib/crypto.js';
-import { badRequest, HttpError, notFound, parseId } from '../lib/errors.js';
+import { badRequest, HttpError, networkReason, notFound, parseId } from '../lib/errors.js';
 // Every outbound provider call below rides the egress SSRF guard like the
 // rest of the panel's webhooks/API clients. The github/bitbucket hosts are
 // hardcoded; since 0.13 a Gitea base URL and a GitHub App's (GHES) API base,
@@ -244,7 +244,7 @@ async function sourceInstallation(
 
 /** A GitHub App failure as text. `GithubAppError` messages are already redacted. */
 function githubAppErrorText(err: unknown, secrets: readonly string[] = []): string {
-  let text = err instanceof Error ? err.message : String(err);
+  let text = networkReason(err);
   for (const secret of secrets) if (secret) text = providerErrorText(text, secret);
   return text;
 }

@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router';
 import type { Service, StatsSnapshot } from '@ninedeploy/sdk';
 import { ActionMenu } from '../../components/PageActions.js';
 import { Row, RowList } from '../../components/RowList.js';
+import { LoadNote } from '../../components/ui.js';
 import { api } from '../../lib/api.js';
 import { useT } from '../../lib/i18n.js';
 import { lamp } from '../../scene/lamp.js';
@@ -17,6 +18,8 @@ export function ServiceRows({ services, stats, togglingId, onToggle }: {
   const navigate = useNavigate();
   const domains = useQuery({ queryKey: ['domains-all'], queryFn: () => api.domains.all(), staleTime: 15_000 });
   return (
+    <>
+    {domains.isError && !domains.data && <LoadNote className="mb-3" onRetry={() => void domains.refetch()}>{t('The domains could not be loaded.')}</LoadNote>}
     <RowList label={t('Services')}>
       {services.map((s) => {
         const live = stats.find((c) => c.kind === 'service' && c.refId === s.id);
@@ -62,5 +65,6 @@ export function ServiceRows({ services, stats, togglingId, onToggle }: {
         );
       })}
     </RowList>
+    </>
   );
 }

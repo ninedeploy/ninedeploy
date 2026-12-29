@@ -1,3 +1,5 @@
+import { networkReason } from './errors.js';
+
 /**
  * F568: a failed provider call as diagnostic text that never carries the
  * decrypted token. fetch's header validation rejects a token holding CR/LF/NUL
@@ -9,7 +11,7 @@
  * way.
  */
 export function providerErrorText(err: unknown, token: string): string {
-  let text = err instanceof Error ? err.message : String(err);
+  let text = networkReason(err);
   const lines = token.split(/[\r\n\0]+/).filter((p) => p.trim().length >= 4);
   const pieces = [token, token.trim(), ...lines].filter((p) => p.length > 0);
   for (const piece of pieces.sort((a, b) => b.length - a.length)) text = text.split(piece).join('[redacted]');
@@ -18,7 +20,7 @@ export function providerErrorText(err: unknown, token: string): string {
 
 /** `providerErrorText` for several secrets at once (a token AND the JWT that minted it). */
 export function redactSecrets(err: unknown, secrets: readonly (string | null | undefined)[]): string {
-  let text = err instanceof Error ? err.message : String(err);
+  let text = networkReason(err);
   for (const secret of secrets) {
     if (secret) text = providerErrorText(text, secret);
   }

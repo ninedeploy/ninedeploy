@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import type { Database } from '@ninedeploy/schemas';
 import { api } from '../../../lib/api.js';
-import { cn, Field, Input } from '../../../components/ui.js';
+import { cn, Field, Input, LoadNote } from '../../../components/ui.js';
 import { useT } from '../../../lib/i18n.js';
 
 export function DatabaseSection({
@@ -12,9 +12,8 @@ export function DatabaseSection({
   onChange: (next: Database | undefined) => void;
 }) {
   // Managed-DB slugs are the attach key, so offer the live list instead of
-  // making the operator type a slug from memory. The query failing (no
-  // permission, offline) just means no suggestions — manual entry keeps
-  // working either way.
+  // making the operator type a slug from memory. When the query
+  // fails, manual entry keeps working and a line says why no list is here.
   const t = useT();
   const databases = useQuery({
     queryKey: ['databases-for-manifest'],
@@ -50,6 +49,9 @@ export function DatabaseSection({
             );
           })}
         </div>
+      )}
+      {databases.isError && !databases.data && (
+        <LoadNote onRetry={() => void databases.refetch()}>{t('Your databases could not be listed. You can still type the slug.')}</LoadNote>
       )}
       <Field
         label={t('Managed DB slug')}

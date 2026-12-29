@@ -5,7 +5,7 @@ import { useAuth } from '../../lib/auth.js';
 import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
 import { useT } from '../../lib/i18n.js';
-import { Button, Field, Input, Modal, Select, cn } from '../../components/ui.js';
+import { Button, Field, Input, LoadNote, Modal, Select, Spinner, cn } from '../../components/ui.js';
 import type { Label, LabelColor, ProjectEntry, WorkspaceEntry } from '@ninedeploy/sdk';
 
 const COLOR_HEX: Record<LabelColor, string> = {
@@ -55,18 +55,21 @@ export function ServiceTagsCard({ serviceId, initial }: ServiceTagsCardProps) {
       : undefined,
   });
 
-  const { data: allProjects = [] } = useQuery({
+  const projectOptions = useQuery({
     queryKey: ['projects'],
     queryFn: () => api.projects.list() ?? [],
   });
-  const { data: allWorkspaces = [] } = useQuery({
+  const workspaceOptions = useQuery({
     queryKey: ['workspaces'],
     queryFn: () => api.workspaces.list() ?? [],
   });
-  const { data: allLabels = [], refetch: refetchLabels } = useQuery({
+  const labelOptions = useQuery({
     queryKey: ['labels'],
     queryFn: () => api.labels.list() ?? [],
   });
+  const allProjects = projectOptions.data ?? [];
+  const allWorkspaces = workspaceOptions.data ?? [];
+  const allLabels = labelOptions.data ?? [];
 
   // Every write sends the whole set, so the next one waits for what this one left. A ref: a second click may come before a render.
   const writing = useRef(false);
@@ -116,6 +119,11 @@ export function ServiceTagsCard({ serviceId, initial }: ServiceTagsCardProps) {
     setMutation.mutate(next);
   };
 
+  const add = (dimension: 'projectIds' | 'workspaceIds' | 'labelIds', id: number) => {
+    toggle(dimension, id);
+    setAdding(null);
+  };
+
   const createLabel = async () => {
     if (!newLabel.name.trim()) {
       toast(t('Label name is required'), 'error');
@@ -129,7 +137,7 @@ export function ServiceTagsCard({ serviceId, initial }: ServiceTagsCardProps) {
         color: newLabel.color,
         workspaceId: wsId,
       });
-      await refetchLabels();
+      await labelOptions.refetch();
       setNewLabel({ name: '', color: 'indigo', workspaceId: '' });
       // Add the freshly minted label to the service in a single write.
       setMutation.mutate({ ...current, labelIds: [...current.labelIds, created.id] });
@@ -184,8 +192,21 @@ export function ServiceTagsCard({ serviceId, initial }: ServiceTagsCardProps) {
         onAdd={() => setAdding('label')}
       />
 
+      {adding === 'project' && (
+        <Modal title={t('Add to a project')} onClose={() => setAdding(null)}>
+          <Options query={projectOptions} taken={current.projectIds} disabled={setMutation.isPending} none={t('There is no other project to add.')} onPick={(id) => add('projectIds', id)} />
+        </Modal>
+      )}
+      {adding === 'workspace' && (
+        <Modal title={t('Share with a workspace')} onClose={() => setAdding(null)}>
+          <p className="mb-3 text-xs text-slate-400">{t('Everyone in the workspace can then see this service, each with the rights of their own role.')}</p>
+          <Options query={workspaceOptions} taken={current.workspaceIds} disabled={setMutation.isPending} none={t('There is no other workspace to add.')} onPick={(id) => add('workspaceIds', id)} />
+        </Modal>
+      )}
       {adding === 'label' && (
-        <Modal title={t('Create label')} onClose={() => setAdding(null)}>
+        <Modal title={t('Add a label')} onClose={() => setAdding(null)}>
+          <Options query={labelOptions} taken={current.labelIds} disabled={setMutation.isPending} none={null} onPick={(id) => add('labelIds', id)} />
+          <h3 className="mb-3 mt-5 text-sm font-medium text-slate-200 first:mt-0">{t('Create label')}</h3>
           <div className="space-y-3">
             <Field label={t('Name')}>
               <Input
@@ -226,6 +247,34 @@ export function ServiceTagsCard({ serviceId, initial }: ServiceTagsCardProps) {
           </div>
         </Modal>
       )}
+    </div>
+  );
+}
+
+/** What the service can still be added to, one press each. */
+function Options({ query, taken, disabled, none, onPick }: {
+  query: { data?: Array<{ id: number; name: string }> | undefined; isError: boolean; refetch: () => unknown };
+  taken: number[];
+  disabled: boolean;
+  /** Said when nothing is left to add; null says nothing. */
+  none: string | null;
+  onPick: (id: number) => void;
+}) {
+  const t = useT();
+  if (!query.data) {
+    return query.isError
+      ? <LoadNote onRetry={() => void query.refetch()}>{t('The list could not be loaded.')}</LoadNote>
+      : <Spinner />;
+  }
+  const left = query.data.filter((o) => !taken.includes(o.id));
+  if (left.length === 0) return none ? <p className="text-sm text-slate-400">{none}</p> : null;
+  return (
+    <div className="flex max-h-64 flex-wrap gap-2 overflow-y-auto">
+      {left.map((o) => (
+        <Button key={o.id} variant="secondary" size="sm" disabled={disabled} onClick={() => onPick(o.id)}>
+          <Plus size={13} /> {o.name}
+        </Button>
+      ))}
     </div>
   );
 }

@@ -54,6 +54,19 @@ describe('App', () => {
     vi.clearAllMocks();
   });
 
+  it('waits for a panel that does not answer in place of asking to sign in', async () => {
+    const askAgain = vi.fn();
+    const logout = vi.fn();
+    mockOf(useAuth).mockReturnValue({ user: null, loading: false, askAgain, logout } as never);
+    renderWithProviders(<><App /><LocationProbe /></>, { route: '/services/4' });
+    expect(screen.getByText('Waiting for the panel')).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/services/4');
+    screen.getByRole('button', { name: 'Try now' }).click();
+    screen.getByRole('button', { name: 'Sign out' }).click();
+    expect(askAgain).toHaveBeenCalledOnce();
+    expect(logout).toHaveBeenCalledOnce();
+  });
+
   it('renders a full-screen spinner while auth is loading', () => {
     authState(null, true);
     renderWithProviders(<App />, { route: '/' });
@@ -101,7 +114,7 @@ describe('App', () => {
   it('renders the 404 page for unknown paths', async () => {
     authState({ id: 1, email: 'a@b.c' });
     renderWithProviders(<App />, { route: '/does-not-exist' });
-    expect(await screen.findByText('Not found')).toBeInTheDocument();
+    expect(await screen.findByText('Page not found')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Back to dashboard' })).toHaveAttribute('href', '/');
   });
 
@@ -197,7 +210,7 @@ describe('App', () => {
     renderWithProviders(<App />, { route: '/domains/transfers/tok123/accept' });
     await screen.findByTestId('layout', {}, { timeout: 15_000 });
     expect(await screen.findByText('Domain transfer: shop.example.com')).toBeInTheDocument();
-    expect(screen.queryByText('Not found')).toBeNull();
+    expect(screen.queryByText('Page not found')).toBeNull();
   });
 
   it('r358: sends a logged-out recipient to /login, remembering the accept link', async () => {

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { VERSION } from '../version.js';
 import { createLogger } from './log.js';
+import { networkReason } from './errors.js';
 
 const log = createLogger('update-check');
 
@@ -85,6 +86,7 @@ export function isNewer(a: string, b: string): boolean {
 export function describeError(err: unknown): string {
   const one = (e: unknown): string => {
     if (!(e instanceof Error)) return String(e);
+    if (e.name === 'TimeoutError' || e instanceof SyntaxError) return networkReason(e);
     const code = (e as { code?: unknown }).code;
     const msg = e.message || e.name;
     return typeof code === 'string' && !msg.includes(code) ? `${code}: ${msg}` : msg;

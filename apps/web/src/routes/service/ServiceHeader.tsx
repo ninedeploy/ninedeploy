@@ -5,6 +5,7 @@ import { Link } from 'react-router';
 import type { Service } from '@ninedeploy/sdk';
 import { ActionMenu, PRIMARY_ACTION, SECOND_ACTION } from '../../components/PageActions.js';
 import { ServiceDomainLauncher } from '../../components/ServiceDomainLauncher.js';
+import { LoadNote } from '../../components/ui.js';
 import { api } from '../../lib/api.js';
 import { useT } from '../../lib/i18n.js';
 import { NodeSleepState, ServiceStatusBadge } from './SleepState.js';
@@ -57,6 +58,7 @@ export function ServiceHeader({ svc, actions, sleep }: { svc: Service; actions: 
               </a>
             )}
             {!address && <ServiceDomainLauncher serviceId={svc.id} serviceName={svc.name} label />}
+            {domains.isError && !domains.data && <LoadNote onRetry={() => void domains.refetch()}>{t('The domains could not be loaded.')}</LoadNote>}
             {from && <span className="break-all text-sm text-dim">{svc.repoUrl ? t('{repo}, branch {branch}', { repo: from, branch: svc.branch }) : from}</span>}
           </div>
           <NodeSleepState svc={svc} />

@@ -4,7 +4,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { backupDestinationCreate, backupDestinationObjectsQuery, backupDestinationPatch } from '@ninedeploy/schemas';
 import { audit } from '../lib/audit.js';
 import { decrypt, encrypt } from '../lib/crypto.js';
-import { badRequest, HttpError, notFound, parseId } from '../lib/errors.js';
+import { badRequest, HttpError, networkReason, notFound, parseId } from '../lib/errors.js';
 import { s3List, s3Test } from '../lib/s3.js';
 
 /**
@@ -130,7 +130,7 @@ export const backupDestinationRoutes: FastifyPluginAsync = async (app) => {
         secretAccessKey: decrypt(row.secretKeyEncrypted),
       });
     } catch (err) {
-      throw badRequest(`Destination unreachable: ${err instanceof Error ? err.message : err}`);
+      throw badRequest(`Destination unreachable: ${networkReason(err)}`);
     }
     return { ok: true };
   });

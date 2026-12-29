@@ -184,6 +184,34 @@ describe('ServiceTagsCard', () => {
     await waitFor(() => expect(screen.queryByText('Create label')).not.toBeInTheDocument());
   });
 
+  it('adds the service to a project, a workspace and an existing label', async () => {
+    mockOf(api.workspaces.list).mockResolvedValue([workspace, { id: 8, name: 'Ops', slug: 'ops' }] as never);
+    mockOf(api.labels.list).mockResolvedValue([label, { id: 6, name: 'edge', color: 'sky' }] as never);
+    renderWithProviders(<ServiceTagsCard serviceId={4} initial={initial as never} />);
+    const pick = async (group: number, name: string, want: object, calls: number) => {
+      fireEvent.click((await screen.findAllByTitle('Add more'))[group]!);
+      fireEvent.click(await screen.findByRole('button', { name }));
+      await waitFor(() => expect(api.serviceTags.set).toHaveBeenCalledTimes(calls));
+      expect(api.serviceTags.set).toHaveBeenLastCalledWith(4, { projectIds: [1], workspaceIds: [2], labelIds: [3], ...want });
+      await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledTimes(calls));
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    };
+    await pick(0, 'Other', { projectIds: [1, 9] }, 1);
+    await pick(1, 'Ops', { workspaceIds: [2, 8] }, 2);
+    await pick(2, 'edge', { labelIds: [3, 6] }, 3);
+  });
+
+  it('says when nothing is left to add, and when the list did not load', async () => {
+    mockOf(api.projects.list).mockRejectedValueOnce(new Error('HTTP 500'));
+    renderWithProviders(<ServiceTagsCard serviceId={4} initial={initial as never} />);
+    fireEvent.click((await screen.findAllByTitle('Add more'))[0]!);
+    expect(await screen.findByText('The list could not be loaded.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'Other' })).toBeInTheDocument();
+    fireEvent.click((await screen.findAllByTitle('Add more'))[1]!);
+    expect(await screen.findByText('There is no other workspace to add.')).toBeInTheDocument();
+  });
+
   it('opens the project and workspace pickers without a create modal', async () => {
     renderWithProviders(<ServiceTagsCard serviceId={4} initial={initial as never} />);
 

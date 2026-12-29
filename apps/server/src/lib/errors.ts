@@ -31,7 +31,11 @@ export const nodeUnreachable = (err: Error): Error => Object.assign(err, { nodeU
 /** The system's own words (`connect ECONNREFUSED …`) hide in `cause`; Node's fetch says only "fetch failed". */
 export const networkReason = (err: unknown): string => {
   if (err instanceof Error && err.name === 'TimeoutError') return 'no answer in time';
+  // A proxy or a login page that answers in place of the service: "Unexpected token '<'" is about our parser.
+  if (err instanceof SyntaxError && /JSON/.test(err.message)) return 'the answer was not JSON (does a proxy or a sign-in page answer instead?)';
   const cause = err instanceof Error ? err.cause : undefined;
+  // A name with several addresses fails once for each, in an error without words of its own.
+  if (cause instanceof AggregateError && !cause.message && cause.errors.length > 0) return cause.errors.map((e: unknown) => networkReason(e)).join(', ');
   return cause instanceof Error && cause.message ? cause.message : err instanceof Error ? err.message : String(err);
 };
 export const isNodeUnreachable = (err: unknown): boolean => (err as { nodeUnreachable?: unknown } | null)?.nodeUnreachable === true;

@@ -6,7 +6,7 @@ import type { Service } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { fill, translate, type Translate, useT } from '../../lib/i18n.js';
 import { useToast } from '../../components/Toast.js';
-import { Button, Card, CardBody, Input, Select } from '../../components/ui.js';
+import { Button, Card, CardBody, Input, LoadNote, Select } from '../../components/ui.js';
 
 export interface PortRow {
   ip: string;
@@ -223,6 +223,9 @@ export function PortMappingsCard({ serviceId, svc }: { serviceId: number; svc?: 
               </option>
             ))}
           </datalist>
+        )}
+        {hostIps.isError && !hostIps.data && rows.length > 0 && (
+          <LoadNote className="mt-2" onRetry={() => void hostIps.refetch()}>{t("The host's addresses could not be listed. You can still type one.")}</LoadNote>
         )}
         {addresses.length > 0 && rows.length > 0 && (
           <p className="mt-2 text-[11px] text-slate-500">

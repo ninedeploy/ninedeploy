@@ -220,7 +220,24 @@ describe('DockerDashboard', () => {
     fireEvent.click(screen.getByRole('button', { name: /traefik tags/i }));
     expect(await screen.findByText(/No Traefik tags discovered/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /docker inspect/i }));
-    expect(await screen.findByText('// Loading or unavailable')).toBeInTheDocument();
+    expect(await screen.findByText('Docker gave no details for this container.')).toBeInTheDocument();
+  });
+
+  it('says that a container could not be inspected, on each tab, and asks again', async () => {
+    apiMock.api.containers.compose.mockRejectedValue(new Error('no such container') as never);
+    apiMock.api.containers.inspect.mockRejectedValue(new Error('no such container') as never);
+    renderDashboard();
+    fireEvent.change(screen.getByPlaceholderText('Inspect container name…'), { target: { value: 'gone' } });
+    fireEvent.click(screen.getAllByRole('button', { name: /inspect/i })[0]!);
+    const said = async () => expect(await screen.findByText('Could not inspect gone', undefined, { timeout: 5_000 })).toBeInTheDocument();
+    await said();
+    const asked = apiMock.api.containers.compose.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(apiMock.api.containers.compose.mock.calls.length).toBeGreaterThan(asked));
+    fireEvent.click(screen.getByRole('button', { name: /traefik tags/i }));
+    await said();
+    fireEvent.click(screen.getByRole('button', { name: /docker inspect/i }));
+    await said();
   });
 
   it('hides the inspector behind an admin gate for members', async () => {

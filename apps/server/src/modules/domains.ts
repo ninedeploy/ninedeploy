@@ -9,7 +9,7 @@ import { autoHostFor } from '../lib/autoUrl.js';
 import { createDnsRecord, deleteDnsRecord, detectPublicIp, getDnsRecordsConfig, listDnsRecordsByName } from '../lib/cloudflare.js';
 import { loadServiceForUser } from '../lib/serviceAccess.js';
 import { assertServiceRole, roleAtLeast, serviceRole } from '../lib/resourceAccess.js';
-import { badRequest, conflict, HttpError, isUniqueViolation, notFound, parseId as num } from '../lib/errors.js';
+import { badRequest, conflict, HttpError, isUniqueViolation, networkReason, notFound, parseId as num } from '../lib/errors.js';
 import { getSettingString } from '../lib/settings.js';
 import { deleteOwnedSettings } from '../lib/ownedSettings.js';
 import { allCutoverAddressesMatch, classifyResolution, resolveCutoverAddresses, resolveHostAddresses } from '../lib/dnsStatus.js';
@@ -367,7 +367,7 @@ export const domainsRoutes: FastifyPluginAsync = async (app) => {
         await app.db.update(domains).set({ dnsRecordId }).where(eq(domains.id, d.id));
         if (input.redirectWww) await ensureCompanionRecord(dnsCfg.token, hostname, content);
       } catch (err) {
-        dnsWarning = err instanceof Error ? err.message : String(err);
+        dnsWarning = networkReason(err);
       }
     }
     await writeDynamicConfig(app.db);
@@ -455,7 +455,7 @@ export const domainsRoutes: FastifyPluginAsync = async (app) => {
         // goes active, not only when the toggle is (re-)saved.
         if (updated.redirectWww) await ensureCompanionRecord(dnsCfg.token, updated.hostname, content);
       } catch (err) {
-        dnsWarning = err instanceof Error ? err.message : String(err);
+        dnsWarning = networkReason(err);
       }
     }
 
@@ -651,7 +651,7 @@ export const domainsRoutes: FastifyPluginAsync = async (app) => {
         try {
           await ensureCompanionRecord(dnsCfg.token, d.hostname, dnsCfg.content || (await detectPublicIp()));
         } catch (err) {
-          dnsWarning = err instanceof Error ? err.message : String(err);
+          dnsWarning = networkReason(err);
         }
       }
     }

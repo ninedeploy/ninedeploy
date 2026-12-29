@@ -3,7 +3,7 @@ import { Copy, FileDiff, Wand2 } from 'lucide-react';
 import type { AiFixProposal, AiSettingsChange, Service } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
-import { Button, Spinner } from '../../components/ui.js';
+import { Button, LoadNote, Spinner } from '../../components/ui.js';
 import { msg, useT } from '../../lib/i18n.js';
 
 /** The label of a proposed setting, as the Settings tab names it. */
@@ -22,10 +22,12 @@ const LABELS: Record<string, string> = {
 export function settingRows(settings: AiSettingsChange, svc: Service | undefined): Array<[string, string, string]> {
   const show = (v: unknown) => (v === null || v === undefined || v === '' ? '—' : String(v));
   const rows: Array<[string, string, string]> = [];
-  if (settings.port !== undefined) rows.push(['port', show(svc?.port), String(settings.port)]);
-  if (settings.healthPath !== undefined) rows.push(['healthPath', show(svc?.healthPath), settings.healthPath]);
+  // Not loaded (yet) is not the same as not set.
+  const now = (v: unknown) => (svc ? show(v) : '?');
+  if (settings.port !== undefined) rows.push(['port', now(svc?.port), String(settings.port)]);
+  if (settings.healthPath !== undefined) rows.push(['healthPath', now(svc?.healthPath), settings.healthPath]);
   for (const [key, value] of Object.entries(settings.build ?? {})) {
-    rows.push([key, show((svc?.build as Record<string, unknown> | undefined)?.[key]), show(value)]);
+    rows.push([key, now((svc?.build as Record<string, unknown> | undefined)?.[key]), show(value)]);
   }
   return rows;
 }
@@ -48,7 +50,7 @@ export function AiProposalCard({
   const t = useT();
   const qc = useQueryClient();
   const { toast } = useToast();
-  const service =useQuery({ queryKey: ['service', serviceId], queryFn: () => api.services.get(serviceId) });
+  const service = useQuery({ queryKey: ['service', serviceId], queryFn: () => api.services.get(serviceId) });
   const apply = useMutation({
     mutationFn: async () => {
       await api.services.update(serviceId, proposal.settings as Parameters<typeof api.services.update>[1]);
@@ -96,6 +98,9 @@ export function AiProposalCard({
               ))}
             </tbody>
           </table>
+          {service.isError && !service.data && (
+            <LoadNote className="mt-2" onRetry={() => void service.refetch()}>{t('The current settings could not be loaded, so “Now” is unknown.')}</LoadNote>
+          )}
           <div className="mt-3 flex items-center gap-2">
             <Button size="sm" onClick={() => apply.mutate()} disabled={apply.isPending}>
               {apply.isPending ? <Spinner className="h-3 w-3" /> : <Wand2 size={13} />} {t('Apply and redeploy')}

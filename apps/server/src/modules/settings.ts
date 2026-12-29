@@ -275,7 +275,7 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
       const ip = await detectPublicIp();
       return { ip, public: isPublicIpv4(ip) };
     } catch (err) {
-      throw unprocessable(`Could not detect the public IP: ${err instanceof Error ? err.message : String(err)}`);
+      throw unprocessable(`Could not detect the public IP: ${networkReason(err)}`);
     }
   });
 
@@ -440,7 +440,7 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
       const zones = await driver.listZones();
       return { ok: true, provider: configured, zones: zones.map((z) => z.name).slice(0, 50), zoneCount: zones.length };
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      return { ok: false, error: networkReason(err) };
     }
   });
 
