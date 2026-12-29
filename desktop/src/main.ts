@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   app,
   BrowserWindow,
+  dialog,
   type IpcMainInvokeEvent,
   ipcMain,
   Menu,
@@ -16,6 +17,7 @@ import {
 } from 'electron';
 import { type Cipher, CredentialVault } from './credentials.js';
 import { type Instance, InstanceStore, normalizeInstanceUrl } from './instances.js';
+import { languageOf, networkReason, type Say, say } from './messages.js';
 import { probeInstance, revokeDesktopSession } from './panelApi.js';
 import { NavigationGuard, permissionAllowed, sameOrigin, trustedPanelSender, windowOpenDecision } from './policy.js';
 
@@ -55,6 +57,8 @@ const panels = new Map<number, PanelWindow>();
 let launcher: BrowserWindow | null = null;
 let store: InstanceStore;
 let vault: CredentialVault;
+/** Set once the app is ready: the locale is not known before. */
+let tell: Say = say('en');
 
 const safeStorageCipher: Cipher = {
   available: () =>
@@ -182,10 +186,50 @@ function openPanel(instance: Instance): void {
     if (windowOpenDecision(url) === 'external') openExternal(url);
     return { action: 'deny' };
   });
+  // A page that does not load shows nothing at all in Electron: say why, and offer to try again.
+  let asking = false;
+  const load = (): void => {
+    // did-fail-load tells about a failure; the promise would only repeat it.
+    window.loadURL(`${instance.origin}/`).catch(() => undefined);
+  };
+  const askAgain = async (message: string, detail: string): Promise<void> => {
+    if (asking || window.isDestroyed()) return;
+    asking = true;
+    window.show();
+    const { response } = await dialog.showMessageBox(window, {
+      type: 'warning',
+      message,
+      detail,
+      buttons: [tell('Try again'), tell('Close window')],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    });
+    asking = false;
+    if (window.isDestroyed()) return;
+    if (response === 0) load();
+    else window.close();
+  };
+  contents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
+    // -3 is a load that another one replaced.
+    if (!isMainFrame || code === -3) return;
+    const origin = URL.canParse(url) ? new URL(url).origin : instance.origin;
+    const why = networkReason(description || String(code), tell);
+    void askAgain(tell('{name} could not be opened', { name: instance.name }), tell('Could not reach {origin}: {why}', { origin, why }));
+  });
+  contents.on('render-process-gone', (_event, details) => {
+    if (details.reason === 'clean-exit') return;
+    void askAgain(tell('{name} stopped working', { name: instance.name }), tell('The page ended unexpectedly.'));
+  });
   window.once('ready-to-show', () => window.show());
   window.on('closed', () => panels.delete(id));
-  store.markOpened(instance.id);
-  void window.loadURL(`${instance.origin}/`);
+  try {
+    store.markOpened(instance.id);
+  } catch (err) {
+    // Only the "last opened" time is lost; the panel must open all the same.
+    console.error('could not record the opening', err);
+  }
+  load();
 }
 
 function showLauncher(): void {
@@ -231,8 +275,11 @@ function registerIpc(): void {
   ipcMain.handle('launcher:add', async (event, name: unknown, address: unknown) => {
     assertLauncher(event);
     const normalized = normalizeInstanceUrl(String(address ?? ''));
-    if (!normalized.ok) return { ok: false, reason: normalized.reason };
-    const probe = await probeInstance(normalized.origin, (url, init) => net.fetch(url, init));
+    if (!normalized.ok) return { ok: false, reason: tell(normalized.reason) };
+    if (store.list().some((i) => i.origin === normalized.origin)) {
+      return { ok: false, reason: tell('{origin} is already in the list.', { origin: normalized.origin }) };
+    }
+    const probe = await probeInstance(normalized.origin, (url, init) => net.fetch(url, init), tell);
     if (!probe.ok) return { ok: false, reason: probe.reason };
     try {
       return { ok: true, instance: store.add(String(name ?? ''), normalized.origin), version: probe.version };
@@ -243,7 +290,7 @@ function registerIpc(): void {
   ipcMain.handle('launcher:open', (event, id: unknown) => {
     assertLauncher(event);
     const instance = store.get(String(id));
-    if (!instance) return { ok: false, reason: 'That instance is no longer in the list.' };
+    if (!instance) return { ok: false, reason: tell('That instance is no longer in the list.') };
     openPanel(instance);
     return { ok: true };
   });
@@ -335,6 +382,7 @@ if (!app.requestSingleInstanceLock()) {
     if (BrowserWindow.getAllWindows().length === 0) showLauncher();
   });
   void app.whenReady().then(() => {
+    tell = say(languageOf(app.getLocale()));
     const data = app.getPath('userData');
     store = new InstanceStore(path.join(data, 'instances.json'));
     vault = new CredentialVault(path.join(data, 'credentials.json'), safeStorageCipher);

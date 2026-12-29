@@ -1,5 +1,7 @@
 /** The few panel API calls the desktop shell makes itself, all on the instance's existing public API. */
 
+import { networkReason, type Say, say } from './messages.js';
+
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 const TIMEOUT_MS = 10_000;
@@ -11,16 +13,16 @@ export type ProbeResult = { ok: true; version: string } | { ok: false; reason: s
  * Redirects are not followed: a panel that answers from somewhere else is
  * that other address, and the user should add that one knowingly.
  */
-export async function probeInstance(origin: string, fetchImpl: Fetch): Promise<ProbeResult> {
+export async function probeInstance(origin: string, fetchImpl: Fetch, tell: Say = say('en')): Promise<ProbeResult> {
   let res: Response;
   try {
     res = await fetchImpl(`${origin}/health`, { redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS) });
   } catch (err) {
-    return { ok: false, reason: `Could not reach ${origin}: ${err instanceof Error ? err.message : String(err)}` };
+    return { ok: false, reason: tell('Could not reach {origin}: {why}', { origin, why: networkReason(err instanceof Error ? err.message : String(err), tell) }) };
   }
   if (res.status >= 300 && res.status < 400) {
     const location = res.headers.get('location');
-    return { ok: false, reason: location ? `${origin} redirects to ${location}. Add that address instead.` : `${origin} answers with a redirect.` };
+    return { ok: false, reason: location ? tell('{origin} redirects to {location}. Add that address instead.', { origin, location }) : tell('{origin} answers with a redirect.', { origin }) };
   }
   let body: unknown;
   try {
@@ -30,7 +32,11 @@ export async function probeInstance(origin: string, fetchImpl: Fetch): Promise<P
   }
   const health = body as { status?: unknown; version?: unknown } | null;
   if (!health || typeof health.version !== 'string' || (health.status !== 'ok' && health.status !== 'degraded')) {
-    return { ok: false, reason: `${origin} does not answer like a NineDeploy panel.` };
+    const reason =
+      res.status >= 500
+        ? tell('{origin} answers with error {status}. The panel behind it may not be running.', { origin, status: String(res.status) })
+        : tell('{origin} does not answer like a NineDeploy panel.', { origin });
+    return { ok: false, reason };
   }
   return { ok: true, version: health.version };
 }
