@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.24.15",
+    "date": "2026-12-29",
+    "title": "A backup that was not stored says so",
+    "changes": [
+      "A small backup is no longer listed as stored when a proxy or a sign-in page answered in place of the S3 storage. Press **Test** on the destination once if a proxy is in front of it.",
+      "Reloading a page while the panel does not answer for a moment no longer shows the sign-in page. It waits and opens where you were.",
+      "**Add** beside Projects and Workspaces in a service's settings works, and an existing label can be added.",
+      "Parts of a page that could not be loaded say so and offer to try again. A timeout is named in plain words.",
+      "`ninedeploy doctor` exits with 1 when a check fails."
+    ]
+  },
+  {
     "version": "0.24.14",
     "date": "2026-12-29",
     "title": "Pushes deploy, and plugins no longer hold the panel",

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.15] - 2026-12-29
+
 **Highlights**
 
 - A small backup is no longer recorded as stored when a proxy or a sign-in page answered in place of the S3 storage.
