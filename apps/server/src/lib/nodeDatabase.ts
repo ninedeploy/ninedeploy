@@ -72,7 +72,7 @@ export const nodeVolumeOf = (d: Pick<Database, 'slug' | 'nodeVolumeName'>): stri
 export type NodeDatabaseAgent = (
   op: string,
   params: Record<string, unknown>,
-  opts?: { tolerateExit?: boolean; timeoutMs?: number },
+  opts?: { tolerateExit?: boolean; timeoutMs?: number; onLine?: (line: string) => void },
 ) => Promise<{ exitCode: number; lines: string[] }>;
 
 export interface NodeDatabaseDeps {
@@ -197,7 +197,7 @@ async function writeEncrypted(readable: Readable, done: Promise<unknown>, destFi
 export function nodeDatabaseRuntime(db: DB, d: Database, deps: NodeDatabaseDeps = {}) {
   const serverId = d.serverId;
   if (serverId == null) throw new Error('not a node database');
-  const agent: NodeDatabaseAgent = deps.agent ?? ((op, params, opts) => agentOp(db, serverId, op, params, () => undefined, opts));
+  const agent: NodeDatabaseAgent = deps.agent ?? ((op, params, opts) => agentOp(db, serverId, op, params, opts?.onLine ?? (() => undefined), opts));
   const openStream = deps.openStream ?? ((dbArg, id, kind, params) => openAgentStream(dbArg, id, kind, params));
   const container = nodeContainerOf(d);
   const volume = nodeVolumeOf(d);
@@ -285,7 +285,7 @@ export function nodeDatabaseRuntime(db: DB, d: Database, deps: NodeDatabaseDeps 
       }
       const image = cfg.image(d.version ?? undefined);
       log(`Pulling database image ${image} on node #${serverId} …`);
-      await agent('docker.pull', { image });
+      await agent('docker.pull', { image }, { onLine: log });
       if (archiving) await archiveOp('prepare');
       // Remove a stale (stopped) container of the same name; the volume keeps the data.
       await agent('docker.rm', { name: container }).catch(() => undefined);
@@ -317,7 +317,7 @@ export function nodeDatabaseRuntime(db: DB, d: Database, deps: NodeDatabaseDeps 
       };
       log(`Starting ${d.engine} database ${d.name} (${container}) on node #${serverId} …`);
       try {
-        await agent('docker.runSpec', spec);
+        await agent('docker.runSpec', spec, { onLine: log });
       } catch (err) {
         if ((await nodeContainerState(agent, container).catch(() => 'missing')) === 'running') {
           log(`${container} is running despite the run failure — adopting it`);

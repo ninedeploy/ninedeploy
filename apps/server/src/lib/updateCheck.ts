@@ -185,8 +185,10 @@ function run(cmd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<stri
       { timeout: EXEC_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, windowsHide: true, ...(env ? { env } : {}) },
       (err, stdout, stderr) => {
         if (err) {
-          const tail = String(stderr ?? '').trim().split('\n').pop();
-          reject(new Error(tail ? `${cmd}: ${tail}` : `${cmd}: ${describeError(err)}`));
+          const lines = String(stderr ?? '').trim().split('\n');
+          // curl puts its reason first ("curl: (60) …") and a paragraph of advice after it; git ends with its own.
+          const tail = lines.find((line) => /^curl: \(\d+\)/.test(line)) ?? lines.pop();
+          reject(new Error(tail?.startsWith(`${cmd}: `) ? tail : tail ? `${cmd}: ${tail}` : `${cmd}: ${describeError(err)}`));
         } else resolve(String(stdout));
       },
     );

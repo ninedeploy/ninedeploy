@@ -7,7 +7,7 @@ import { describeError, isNewer } from '../../src/lib/updateCheck.js';
 // curl / git fallbacks go through execFile; never let a test reach the network.
 type ExecCb = (err: Error | null, stdout: string, stderr: string) => void;
 const exec = vi.hoisted(() => ({
-  impl: null as null | ((cmd: string, args: string[]) => { stdout?: string; error?: string }),
+  impl: null as null | ((cmd: string, args: string[]) => { stdout?: string; error?: string; stderr?: string }),
   calls: [] as Array<{ cmd: string; args: string[] }>,
 }));
 vi.mock('node:child_process', async (importOriginal) => ({
@@ -15,7 +15,7 @@ vi.mock('node:child_process', async (importOriginal) => ({
   execFile: (cmd: string, args: string[], _opts: unknown, cb: ExecCb) => {
     exec.calls.push({ cmd, args });
     const out = exec.impl?.(cmd, args) ?? { error: `spawn ${cmd} ENOENT` };
-    queueMicrotask(() => (out.error ? cb(new Error(out.error), '', '') : cb(null, out.stdout ?? '', '')));
+    queueMicrotask(() => (out.error ? cb(new Error(out.error), '', out.stderr ?? '') : cb(null, out.stdout ?? '', '')));
   },
 }));
 
@@ -147,6 +147,18 @@ describe('checkForUpdate', () => {
     expect(res.detail).toContain('release-page: fetch failed');
     expect(res.detail).toContain('github-api via curl: curl:');
     expect(res.detail).toContain('git: git:');
+  });
+
+  it("gives curl's reason, not the advice it prints after it", async () => {
+    vi.stubGlobal('fetch', unreachable());
+    exec.impl = (cmd) => cmd === 'curl'
+      ? { error: 'Command failed: curl', stderr: 'curl: (60) SSL certificate problem: unable to get local issuer certificate\nMore details here: https://curl.se/docs/sslcerts.html\n\nTo learn more about this situation and\nhow to fix it, please visit the webpage mentioned above.\n' }
+      : { error: 'spawn git ENOENT', stderr: 'Cloning\nfatal: unable to access the repository\n' };
+    const { checkForUpdate } = await import('../../src/lib/updateCheck.js');
+    const res = await checkForUpdate();
+    expect(res.detail).toContain('via curl: curl: (60) SSL certificate problem: unable to get local issuer certificate');
+    expect(res.detail).not.toContain('webpage mentioned above');
+    expect(res.detail).toContain('git: fatal: unable to access the repository');
   });
 
   it('flags a GitHub API rate limit in the detail', async () => {

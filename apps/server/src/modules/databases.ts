@@ -57,6 +57,7 @@ import {
 import { slugify } from '../lib/slug.js';
 import { authCredentialOf } from '../lib/authCredential.js';
 // ── 0.16 T6 node databases ──
+import { databaseLog } from '../lib/databaseFailure.js';
 import { databaseRuntime, isNodeDatabase } from '../lib/databaseRuntime.js';
 import { nodeAgentInfo } from '../lib/agentCapabilities.js';
 import { assertNodeAgentKnowsEngine, assertNodeDatabaseCapable, nodeDatabaseRuntime, nodeReachability } from '../lib/nodeDatabase.js';
@@ -303,7 +304,6 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
       await assertNodeDatabaseCapable(app.db, serverId);
       // 0.15.6: keydb / dragonfly need an agent that knows the engine (the ping above refreshed its version).
       assertNodeAgentKnowsEngine(input.engine, nodeAgentInfo(node)?.version ?? null, node.name);
-      const log = (line: string) => app.log.info({ component: 'database', serverId }, line);
       const existing = await app.db.query.databases.findFirst({ where: eq(databases.slug, slug) });
       let row: Database;
       if (existing) {
@@ -363,17 +363,17 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
         row = created;
       }
       const runtime = nodeDatabaseRuntime(app.db, row);
+      const said = databaseLog(app.log.child({ serverId }));
       try {
-        if (needsVolumeAdoption(row)) await runtime.adoptRetainedVolume(log);
-        await runtime.start(log);
+        if (needsVolumeAdoption(row)) await runtime.adoptRetainedVolume(said.log);
+        await runtime.start(said.log);
         await app.db
           .update(databases)
           .set({ status: 'running', internalHost: containerName, internalPort: defaultPort(input.engine), initializedAt: row.initializedAt ?? new Date() })
           .where(eq(databases.id, row.id));
       } catch (err) {
         await app.db.update(databases).set({ status: 'error' }).where(eq(databases.id, row.id));
-        if (err instanceof HttpError) throw err;
-        throw badRequest(`Failed to start database: ${err instanceof Error ? err.message : err}`);
+        throw said.failed('Failed to start database', err);
       }
       const placed = await app.db.query.databases.findFirst({
         where: eq(databases.id, row.id),
@@ -421,14 +421,15 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
           // O2: a retry must not start the container an upgrade stopped on purpose.
           await assertNoRunningUpgrade(app.db, existing.id);
 
+          const said = databaseLog(app.log);
           try {
             // A reused row whose adoption never completed (failed first attempt
             // left it 'error' with a NULL marker) must not boot the retained
             // volume's stale credentials — same gate the fresh-create path runs.
             if (needsVolumeAdoption(existing)) {
-              await adoptRetainedVolume(existing, (line) => app.log.info({ component: 'database' }, line));
+              await adoptRetainedVolume(existing, said.log);
             }
-            await startDatabase(existing, (line) => app.log.info({ component: 'database' }, line));
+            await startDatabase(existing, said.log);
             const resumed = {
               ...existing,
               status: 'running' as const,
@@ -452,7 +453,7 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
             };
           } catch (err) {
             await app.db.update(databases).set({ status: 'error' }).where(eq(databases.id, existing.id));
-            throw badRequest(`Failed to start database: ${err instanceof Error ? err.message : err}`);
+            throw said.failed('Failed to start database', err);
           }
         }
       }
@@ -505,13 +506,14 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
     });
     if (claimed.kind === 'reused') return claimed.payload;
     const created = claimed.created;
+    const said = databaseLog(app.log);
 
     try {
       // The fresh row's password is what apps will receive; a retained volume
       // under this name holds credentials from the database that created it.
       // Re-key (postgres) or refuse loudly (engines without a re-key) so a
       // remount never boots a server the credentials cannot reach.
-      const log = (line: string) => app.log.info({ component: 'database' }, line);
+      const log = said.log;
       if (requireFreshVolume) {
         await startDatabase(created, log, { requireFreshVolume: true });
       } else {
@@ -524,8 +526,7 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
         .where(eq(databases.id, created.id));
     } catch (err) {
       await app.db.update(databases).set({ status: 'error' }).where(eq(databases.id, created.id));
-      if (requireFreshVolume && err instanceof HttpError) throw err;
-      throw badRequest(`Failed to start database: ${err instanceof Error ? err.message : err}`);
+      throw said.failed('Failed to start database', err);
     }
 
     const updated = await app.db.query.databases.findFirst({
@@ -818,15 +819,16 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
       if (updated && updated.status === 'running') {
         // 0.16 T6: through the runtime (the engine functions on the panel host, the agent on a node).
         const runtime = databaseRuntime(app.db, updated);
+        const said = databaseLog(app.log);
         await runtime.stop(() => undefined);
         try {
-          await runtime.start((line) => app.log.info({ component: 'database' }, line));
+          await runtime.start(said.log);
         } catch (err) {
           // A failed restart must not leave the row claiming `running` with no
           // container — every attached service's healthcheck would then fail
           // against a database the panel insists is up.
           await app.db.update(databases).set({ status: 'error' }).where(eq(databases.id, d.id));
-          throw err;
+          throw said.failed('The limits are saved, but the database did not start again', err);
         }
       }
       return { cpuShares: updated!.cpuShares, cpuLimitMilli: updated!.cpuLimitMilli, memLimitMb: updated!.memLimitMb };
@@ -841,7 +843,13 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
       // A stopped database has no container to restart: Docker's refusal came back as a 500.
       if (d.status === 'stopped') throw conflict(`${d.name} is stopped. Start it instead.`);
       if (isNodeDatabase(d)) await clearNodeStudioForMutation(app.db, d);
-      await databaseRuntime(app.db, d).restart((line) => app.log.info({ component: 'database' }, line));
+      const said = databaseLog(app.log);
+      try {
+        await databaseRuntime(app.db, d).restart(said.log);
+      } catch (err) {
+        // One that never started has no container to restart.
+        throw said.failed(`${d.name} could not be restarted`, err, d.status === 'error' ? 'Start it instead.' : undefined);
+      }
       await app.db.update(databases).set({ status: 'running' }).where(eq(databases.id, d.id));
       void audit(app.db, req.user!.id, 'database.restart', d.name);
       return { ok: true };
@@ -854,7 +862,8 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
     await assertDatabaseRole(app.db, target, req.user!, 'member');
     return mutateDatabase(app.db, target, async (d) => {
       if (isNodeDatabase(d)) await clearNodeStudioForMutation(app.db, d);
-      await databaseRuntime(app.db, d).stop((line) => app.log.info({ component: 'database' }, line));
+      const said = databaseLog(app.log);
+      await databaseRuntime(app.db, d).stop(said.log).catch((err: unknown) => { throw said.failed(`${d.name} could not be stopped`, err); });
       await app.db.update(databases).set({ status: 'stopped' }).where(eq(databases.id, d.id));
       void audit(app.db, req.user!.id, 'database.stop', d.name);
       app.kernel?.events.emit('database.stopped', {
@@ -873,10 +882,13 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
       // A row can sit in 'error' with a NULL marker (failed first attempt) —
       // starting it must clear the same retained-volume gate as a create/retry.
       const runtime = databaseRuntime(app.db, d);
-      if (needsVolumeAdoption(d)) {
-        await runtime.adoptRetainedVolume((line) => app.log.info({ component: 'database' }, line));
+      const said = databaseLog(app.log);
+      try {
+        if (needsVolumeAdoption(d)) await runtime.adoptRetainedVolume(said.log);
+        await runtime.start(said.log);
+      } catch (err) {
+        throw said.failed('Failed to start database', err);
       }
-      await runtime.start((line) => app.log.info({ component: 'database' }, line));
       // N12: a release that was named, not read, is tried: one the server does
       // not stay up in is undone here (the container removed, the name still
       // open) and the start is refused with the reason.

@@ -38,6 +38,8 @@ const h = vi.hoisted(() => ({
   ops: [] as Array<{ op: string; params: Record<string, unknown> }>,
   unreachable: false,
   envReceipt: null as string[] | null,
+  /** What the node's `docker pull` prints when it fails. */
+  pullRefused: null as string | null,
   /** Containers on the fake node → state. */
   containers: new Map<string, string>(),
   volumes: new Map<string, Record<string, string>>(),
@@ -52,7 +54,7 @@ const h = vi.hoisted(() => ({
 vi.mock('../src/lib/agentClient.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/lib/agentClient.js')>()),
   agentTransportSealed: async () => true,
-  agentOp: async (_db: unknown, _id: number, op: string, params: Record<string, unknown>, _sink: unknown, opts?: { tolerateExit?: boolean }) => {
+  agentOp: async (_db: unknown, _id: number, op: string, params: Record<string, unknown>, sink: (line: string) => void, opts?: { tolerateExit?: boolean }) => {
     if (h.unreachable) throw new Error('connect ECONNREFUSED 10.0.0.5:4600');
     h.ops.push({ op, params });
     const answer = (exitCode: number, lines: string[] = []) => {
@@ -83,6 +85,11 @@ vi.mock('../src/lib/agentClient.js', async (importOriginal) => ({
       case 'docker.volumeList':
         return answer(0, [...h.volumes].map(([n, labels]) => JSON.stringify({ Name: n, Labels: Object.entries(labels).map(([k, v]) => `${k}=${v}`).join(',') })));
       case 'docker.pull':
+        if (h.pullRefused) {
+          sink(h.pullRefused);
+          throw new Error('agent docker.pull exited with 1');
+        }
+        return answer(0);
       case 'file.deleteEnv':
         return answer(0);
       case 'file.writeEnv':
@@ -231,6 +238,16 @@ describe('POST /v1/databases with serverId: the database runs on the node', () =
     const response = await createOnNode(app);
     expect(response.statusCode).not.toBe(200);
     expect(ops()).not.toContain('docker.runSpec');
+    await app.close();
+  });
+
+  it("names the reason the node's own Docker gave", async () => {
+    h.pullRefused = 'Error response from daemon: Get "https://registry-1.docker.io/v2/": no such host';
+    const app = await appWith([databasesRoutes, '/databases']);
+    const res = await createOnNode(app);
+    h.pullRefused = null;
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.message).toBe('Failed to start database: agent docker.pull exited with 1: Error response from daemon: Get "https://registry-1.docker.io/v2/": no such host');
     await app.close();
   });
 

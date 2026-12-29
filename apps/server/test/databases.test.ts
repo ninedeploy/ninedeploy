@@ -799,6 +799,22 @@ describe('databases routes', () => {
     expect(engineMocks.restartDatabase).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['restart', 'error', 'restartDatabase', 'pg-bad could not be restarted: `docker restart nd-db-x` exited with code 1: Error response from daemon: No such container: nd-db-x. Start it instead.'],
+    ['start', 'error', 'startDatabase', 'Failed to start database: `docker restart nd-db-x` exited with code 1: Error response from daemon: No such container: nd-db-x'],
+    ['stop', 'running', 'stopDatabase', 'pg-bad could not be stopped: `docker restart nd-db-x` exited with code 1: Error response from daemon: No such container: nd-db-x'],
+  ] as const)('says why a %s failed', async (action, status, engine, message) => {
+    const app = await buildTestApp({ db: createFakeDb({ findFirst: { databases: dbRow({ id: 3, name: 'pg-bad', status, initializedAt: new Date() }) } }) });
+    await app.register(databasesRoutes);
+    engineMocks[engine].mockImplementationOnce(async (_d: unknown, log: (l: string) => void) => {
+      log('Error response from daemon: No such container: nd-db-x');
+      throw new Error('`docker restart nd-db-x` exited with code 1');
+    });
+    const res = await app.inject({ method: 'POST', url: `/3/${action}`, headers: asUser() });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.message).toBe(message);
+  });
+
   it('stops a database', async () => {
     const app = await buildTestApp({
       db: createFakeDb({
