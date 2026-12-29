@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.16] - 2026-12-29
+
 **Highlights**
 
 - When the panel refuses something, the message now says why. About a hundred buttons said only "Could not save" and kept the server's reason to themselves.

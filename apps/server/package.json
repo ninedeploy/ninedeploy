@@ -1,6 +1,6 @@
 {
   "name": "@ninedeploy/server",
-  "version": "0.24.15",
+  "version": "0.24.16",
   "private": true,
   "type": "module",
   "engines": {

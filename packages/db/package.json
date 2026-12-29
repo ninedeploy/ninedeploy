@@ -1,6 +1,6 @@
 {
   "name": "@ninedeploy/db",
-  "version": "0.24.15",
+  "version": "0.24.16",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",

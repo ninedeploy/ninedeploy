@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.24.16",
+    "date": "2026-12-29",
+    "title": "A refused action says why",
+    "changes": [
+      "When the panel refuses something, the message now says why, for example which service already uses a port. About a hundred buttons said only \"Could not save\".",
+      "Starting or stopping a service from the list, plugins, notification channels and cloud tokens said nothing when they failed. They do now.",
+      "A message that appears while a window is open stands in front of it.",
+      "A database that could not be created, started or restarted names the cause, such as a registry that cannot be reached.",
+      "Roles, states and triggers are in Turkish on many more cards, and Escape closes the files window of a volume."
+    ]
+  },
+  {
     "version": "0.24.15",
     "date": "2026-12-29",
     "title": "A backup that was not stored says so",
