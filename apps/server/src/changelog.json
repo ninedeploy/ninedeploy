@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.24.14",
+    "date": "2026-12-29",
+    "title": "Pushes deploy, and plugins no longer hold the panel",
+    "changes": [
+      "A GitHub webhook left at its default setting works, and so does a very large push. Both were refused before, and nothing was deployed.",
+      "A service with a webhook for each of two branches no longer misses a push, and **Redeliver** on GitHub works after a failure.",
+      "Installed plugins that do not start can no longer keep the panel from starting. The list says why a plugin stopped.",
+      "The desktop client says why a panel does not open and offers to try again, instead of an empty window.",
+      "`ninedeploy system export` refuses the page of a proxy instead of saving it as an export. When the panel cannot be reached, the tool names the address."
+    ]
+  },
+  {
     "version": "0.24.13",
     "date": "2026-12-28",
     "title": "A strange answer from outside no longer does harm",

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.14] - 2026-12-29
+
 **Highlights**
 
 - Automatic deploys work with GitHub's default webhook setting, with very large pushes, and when one service has a webhook for each of two branches. All three were lost before.
