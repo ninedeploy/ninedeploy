@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import type { ProjectAccessVia } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
+import { stateWord } from '../../lib/stateWord.js';
 import { msg, useT } from '../../lib/i18n.js';
 import { Badge, Modal, Skeleton } from '../ui.js';
 
@@ -60,7 +61,7 @@ export function ProjectAccessModal({ project, onClose }: { project: { id: number
                   ))}
                 </div>
               </div>
-              <span className="text-xs font-semibold capitalize text-slate-300">{e.role}</span>
+              <span className="text-xs font-semibold capitalize text-slate-300">{stateWord(e.role, t)}</span>
             </div>
           ))}
         </div>

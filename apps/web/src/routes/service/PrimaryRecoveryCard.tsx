@@ -18,7 +18,7 @@ export function PrimaryRecoveryCard({ serviceId }: { serviceId: number }) {
     qc.setQueryData(queryKey, result.entry);
     void qc.invalidateQueries({ queryKey: ['service', serviceId] });
     toast(result.entry ? t('Recovery is still pending — see the reason below') : t('Primary runtime recovery completed'), result.entry ? 'info' : 'success');
-  }, onError: () => toast(t('Recovery could not be checked; retained runtimes remain protected'), 'error') });
+  }, onError: (err) => toast(t('Recovery could not be checked; retained runtimes remain protected'), 'error', err) });
   const pending = preparations.data ?? [];
   const preparationNotice = pending.length > 0 && <section aria-label={t('Node deployment preparation')} className="rounded-xl border border-amber-400/20 bg-amber-400/5 p-4">
     <h3 className="text-sm font-medium text-amber-200">{t('Node deployment preparation')}</h3>

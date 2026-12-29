@@ -10,6 +10,7 @@ import { CardFold } from '../../components/CardFold.js';
 import { useToast } from '../../components/Toast.js';
 import { StepUpModal } from '../../components/StepUpModal.js';
 import { Badge, Button, Card, CardBody, ErrorCard, Field, Input, Skeleton, Switch } from '../../components/ui.js';
+import { stateWord } from '../../lib/stateWord.js';
 import { fill, msg, useT } from '../../lib/i18n.js';
 
 /** A loose IPv4 / IPv6 check; the server validates the address exactly. */
@@ -213,9 +214,9 @@ export function SwarmSection() {
                             </div>
                           ))}
                         </td>
-                        <td className="py-1.5 pr-3">{n.role}</td>
+                        <td className="py-1.5 pr-3">{stateWord(n.role, t)}</td>
                         <td className="py-1.5 pr-3">{n.availability}</td>
-                        <td className="py-1.5">{n.state}</td>
+                        <td className="py-1.5">{stateWord(n.state, t)}</td>
                       </tr>
                     ))}
                   </tbody>

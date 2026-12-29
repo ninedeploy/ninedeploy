@@ -65,7 +65,7 @@ describe('LogPanel download (r561)', () => {
     apiMock.authedFetch.mockResolvedValueOnce({ ok: false, status: 404 } as Response);
     render(<LogPanel serviceId={4} deploymentId={9} deployStatus="failed" />);
     fireEvent.click(screen.getByRole('button', { name: /Download/ }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not download the build log', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not download the build log', 'error', expect.anything()));
     expect(formatMock.downloadBlob).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByRole('button', { name: /^Download$/ })).not.toBeDisabled());
   });

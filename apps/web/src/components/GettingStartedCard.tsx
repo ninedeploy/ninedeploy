@@ -9,6 +9,7 @@ import { api } from '../lib/api.js';
 import { useOpenDeploy } from '../lib/deployLauncher.js';
 import { msg, useT } from '../lib/i18n.js';
 import { usePanelLayout } from '../lib/layout.js';
+import { useToast } from './Toast.js';
 import { cn } from './ui.js';
 
 interface StepCopy {
@@ -87,6 +88,7 @@ const STEPS: Record<OnboardingStepId, StepCopy> = {
  */
 export function GettingStartedCard() {
   const t = useT();
+  const { toast } = useToast();
   const qc = useQueryClient();
   const openDeploy = useOpenDeploy();
   const { isCompact } = usePanelLayout();
@@ -95,6 +97,7 @@ export function GettingStartedCard() {
   const dismiss = useMutation({
     mutationFn: (dismissed: boolean) => api.onboarding.setDismissed(dismissed),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['onboarding'] }),
+    onError: (err) => toast(t('Could not save the setting'), 'error', err),
   });
 
   const data = q.data;

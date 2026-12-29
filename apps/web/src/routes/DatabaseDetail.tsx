@@ -75,6 +75,7 @@ import { useAuth } from '../lib/auth.js';
 import { ENGINE_LABEL } from '../lib/engines.js';
 import { databaseAddress } from '../lib/databaseAddress.js';
 import { coverPassword } from '../lib/coverPassword.js';
+import { answerError } from '../lib/failureReason.js';
 import { fill, msg, useT } from '../lib/i18n.js';
 import { useAgo } from '../lib/useAgo.js';
 
@@ -151,7 +152,7 @@ export function DatabaseDetail() {
       qc.invalidateQueries({ queryKey: ['database-detail', id] });
       toast(t('Database restarted'), 'success');
     },
-    onError: () => toast(t('Could not restart database'), 'error'),
+    onError: (err) => toast(t('Could not restart database'), 'error', err),
   });
 
   const stopMutation = useMutation({
@@ -160,7 +161,7 @@ export function DatabaseDetail() {
       qc.invalidateQueries({ queryKey: ['database-detail', id] });
       toast(t('Database stopped'), 'success');
     },
-    onError: () => toast(t('Could not stop database'), 'error'),
+    onError: (err) => toast(t('Could not stop database'), 'error', err),
   });
 
   const startMutation = useMutation({
@@ -169,7 +170,7 @@ export function DatabaseDetail() {
       qc.invalidateQueries({ queryKey: ['database-detail', id] });
       toast(t('Database started'), 'success');
     },
-    onError: () => toast(t('Could not start database'), 'error'),
+    onError: (err) => toast(t('Could not start database'), 'error', err),
   });
 
   const startStudioMutation = useMutation({
@@ -731,19 +732,19 @@ function BackupsPanel({ dbId, dbName, engine }: { dbId: number; dbName: string; 
       qc.invalidateQueries({ queryKey: ['backups'] });
       toast(t('Database restore started'), 'success');
     },
-    onError: () => toast(t('Restore failed'), 'error'),
+    onError: (err) => toast(t('Restore failed'), 'error', err),
   });
 
   const downloadBackup = async (id: number) => {
     try {
       const res = await authedFetch(`/v1/backups/${id}/download`);
       if (!res.ok) {
-        toast(t('Download failed'), 'error');
+        toast(t('Download failed'), 'error', await answerError(res));
         return;
       }
       downloadBlob(await res.blob(), `${dbName}-backup-${id}.dump`);
-    } catch {
-      toast(t('Download failed'), 'error');
+    } catch (err) {
+      toast(t('Download failed'), 'error', err);
     }
   };
 
@@ -973,7 +974,7 @@ function LogsPanel({ dbId, isRunning }: { dbId: number; isRunning: boolean }) {
         </div>
 
         <div className="flex items-center gap-2">
-          <select
+          <select aria-label={t('Lines to show')}
             value={lines}
             onChange={(e) => setLines(e.target.value)}
             className="rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-xs text-slate-300 outline-none"
@@ -1056,7 +1057,7 @@ function SettingsPanel({ db, onDeleted }: { db: IDatabaseDetail; onDeleted: () =
       qc.invalidateQueries({ queryKey: ['live-stats-snapshot'] });
       toast(t('Resource limits updated and applied'), 'success');
     },
-    onError: () => toast(t('Could not update limits'), 'error'),
+    onError: (err) => toast(t('Could not update limits'), 'error', err),
   });
 
   const deleteMutation = useMutation({

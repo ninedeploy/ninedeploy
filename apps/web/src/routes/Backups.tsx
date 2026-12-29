@@ -7,6 +7,7 @@ import { useAuth } from '../lib/auth.js';
 import { useToast } from '../components/Toast.js';
 import { Button, Card, ConfirmDialog, EmptyState, ErrorCard, Field, Input, PageHeader, Skeleton, StatusBadge, cn } from '../components/ui.js';
 import { downloadBlob, formatBytes, formatDateTime } from '../lib/format.js';
+import { answerError } from '../lib/failureReason.js';
 import { useT } from '../lib/i18n.js';
 import { usePanelLayout } from '../lib/layout.js';
 import { ActionMenu, SECOND_ACTION } from '../components/PageActions.js';
@@ -32,7 +33,7 @@ export function Backups() {
       qc.invalidateQueries({ queryKey: ['backups'] });
       toast(t('Restore started — the database will restart with the snapshot data'), 'success');
     },
-    onError: () => toast(t('Restore failed'), 'error'),
+    onError: (err) => toast(t('Restore failed'), 'error', err),
   });
   const remove = useMutation({
     mutationFn: (id: number) => api.backups.remove(id),
@@ -40,7 +41,7 @@ export function Backups() {
       qc.invalidateQueries({ queryKey: ['backups'] });
       toast(t('Backup deleted'), 'success');
     },
-    onError: () => toast(t('Could not delete the backup'), 'error'),
+    onError: (err) => toast(t('Could not delete the backup'), 'error', err),
   });
   const destRemove = useMutation({
     mutationFn: (id: number) => api.backupDestinations.remove(id),
@@ -48,19 +49,19 @@ export function Backups() {
       qc.invalidateQueries({ queryKey: ['backup-destinations'] });
       toast(t('Destination removed'), 'success');
     },
-    onError: () => toast(t('Could not remove the destination'), 'error'),
+    onError: (err) => toast(t('Could not remove the destination'), 'error', err),
   });
 
   const download = async (id: number) => {
     try {
       const res = await authedFetch(`/v1/backups/${id}/download`);
       if (!res.ok) {
-        toast(t('Download failed'), 'error');
+        toast(t('Download failed'), 'error', await answerError(res));
         return;
       }
       downloadBlob(await res.blob(), `backup-${id}.dump`);
-    } catch {
-      toast(t('Download failed'), 'error');
+    } catch (err) {
+      toast(t('Download failed'), 'error', err);
     }
   };
 
@@ -249,7 +250,7 @@ function DestinationsCard({ onRemove }: { onRemove: (id: number, name: string) =
       qc.invalidateQueries({ queryKey: ['backup-destinations'] });
       toast(t('Destination saved'), 'success');
     },
-    onError: () => toast(t('Could not save the destination'), 'error'),
+    onError: (err) => toast(t('Could not save the destination'), 'error', err),
   });
   const test = useMutation({
     mutationFn: (id: number) => api.backupDestinations.test(id),
@@ -259,7 +260,7 @@ function DestinationsCard({ onRemove }: { onRemove: (id: number, name: string) =
   const toggle = useMutation({
     mutationFn: (d: { id: number; active: boolean }) => api.backupDestinations.update(d.id, { active: !d.active }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['backup-destinations'] }),
-    onError: () => toast(t('Could not change the destination'), 'error'),
+    onError: (err) => toast(t('Could not change the destination'), 'error', err),
   });
   // The parent owns the destructive-confirm flow for removal (onRemove).
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });

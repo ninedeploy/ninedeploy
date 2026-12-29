@@ -140,7 +140,7 @@ describe('Servers', () => {
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Agent reachable — marked online', 'success'));
     mockOf(api.servers.test).mockRejectedValue(new Error('x') as never);
     fireEvent.click(screen.getAllByTitle('Test connectivity')[0]!);
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Agent unreachable', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Agent unreachable', 'error', expect.anything()));
     fireEvent.click(screen.getAllByTitle('Remove server')[0]!);
     // Removal goes through the shared confirm dialog.
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
@@ -165,7 +165,7 @@ describe('Servers', () => {
     fireEvent.change(screen.getByPlaceholderText('edge-1'), { target: { value: 'x' } });
     fireEvent.change(screen.getByPlaceholderText('10.0.0.5'), { target: { value: 'h' } });
     fireEvent.click(screen.getByRole('button', { name: 'Register server' }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not register the server', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not register the server', 'error', expect.anything()));
   });
 
   it('shows the pending label and the error status badge', async () => {

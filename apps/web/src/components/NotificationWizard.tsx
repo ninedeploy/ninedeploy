@@ -115,13 +115,13 @@ export function NotificationWizard({ onClose }: { onClose: () => void }) {
       toast(t('Notification channel created!'), 'success');
       onClose();
     },
-    onError: () => toast(t('Could not save the channel'), 'error'),
+    onError: (err) => toast(t('Could not save the channel'), 'error', err),
   });
 
   // The test makes the channel for real. Left without "Create channel", it would go on sending.
   const closed = useRef(false);
   const removeUnfinished = (id: number) => api.notifications.removeChannel(id)
-    .catch(() => toast(t('The channel made for the test could not be removed. Delete it from the list.'), 'error'))
+    .catch((err: unknown) => toast(t('The channel made for the test could not be removed. Delete it from the list.'), 'error', err))
     .finally(() => qc.invalidateQueries({ queryKey: ['notif-channels'] }));
   const cancel = () => {
     closed.current = true;

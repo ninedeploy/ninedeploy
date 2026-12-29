@@ -139,6 +139,7 @@ function ClassicLayout() {
           return (
             <button type="button"
               key={g.id}
+              aria-pressed={active}
               onClick={() => toggleGroup(g.id)}
               className={cn(
                 'group relative mb-1 grid h-10 w-10 place-items-center rounded-xl transition',

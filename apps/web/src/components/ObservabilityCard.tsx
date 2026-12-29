@@ -32,7 +32,7 @@ function ObservabilityForm({ value }: { value: ObservabilityResponse }) {
       qc.setQueryData(['observability'], data);
       toast(t('Monitoring settings saved'), 'success');
     },
-    onError: () => toast(t('Monitoring settings could not be saved'), 'error'),
+    onError: (err) => toast(t('Monitoring settings could not be saved'), 'error', err),
   });
   const test = useMutation({
     mutationFn: () => api.stats.observability.test(),
@@ -40,7 +40,7 @@ function ObservabilityForm({ value }: { value: ObservabilityResponse }) {
       toast(result.ok ? t('Collector accepted {n} metric samples', { n: String(result.samples) }) : t('Export failed: {error}', { error: String(result.error) }), result.ok ? 'success' : 'error');
       void qc.invalidateQueries({ queryKey: ['observability'] });
     },
-    onError: () => toast(t('Metrics export could not be tested'), 'error'),
+    onError: (err) => toast(t('Metrics export could not be tested'), 'error', err),
   });
   const valid = Number.isInteger(retentionDays) && retentionDays >= 1 && retentionDays <= 90
     && Number.isInteger(logQueueMaxMb) && logQueueMaxMb >= 1 && logQueueMaxMb <= 256;

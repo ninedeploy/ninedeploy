@@ -152,7 +152,7 @@ export function ManifestTab({
 
       {/* Subtabs Selector */}
       <div className={cn('flex items-center gap-2', isCompact ? 'flex-wrap' : 'border-b border-white/[0.08] pb-2')}>
-        <button
+        <button aria-pressed={activeSubTab === 'compose'}
           type="button"
           onClick={() => setActiveSubTab('compose')}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${pick} font-medium transition ${
@@ -163,7 +163,7 @@ export function ManifestTab({
         >
           <Code2 size={14} /> {t('Docker Compose Manifest')}
         </button>
-        <button
+        <button aria-pressed={activeSubTab === 'traefik'}
           type="button"
           onClick={() => setActiveSubTab('traefik')}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${pick} font-medium transition ${
@@ -174,7 +174,7 @@ export function ManifestTab({
         >
           <Shield size={14} /> {t('Traefik Dynamic Tags ({n})', { n: Object.keys(traefikTags).length })}
         </button>
-        <button
+        <button aria-pressed={activeSubTab === 'inspect'}
           type="button"
           onClick={() => setActiveSubTab('inspect')}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${pick} font-medium transition ${

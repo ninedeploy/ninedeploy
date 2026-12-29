@@ -52,7 +52,7 @@ export function Databases() {
       qc.invalidateQueries({ queryKey: ['databases'] });
       toast(t('Database deleted — its volume was kept (retained)'), 'success');
     },
-    onError: () => toast(t('Could not delete the database'), 'error'),
+    onError: (err) => toast(t('Could not delete the database'), 'error', err),
   });
   const backup = useMutation({
     mutationFn: (id: number) => api.backups.backupNow(id),

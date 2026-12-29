@@ -232,7 +232,7 @@ function SpecialSettingsCard({ serviceId, svc, insights }: { serviceId: number; 
       qc.invalidateQueries({ queryKey: ['services'] });
       toast(t('Framework settings applied — redeploy to take effect'), 'success');
     },
-    onError: () => toast(t('Could not apply framework settings'), 'error'),
+    onError: (err) => toast(t('Could not apply framework settings'), 'error', err),
   });
 
   const applyEnv = useMutation({
@@ -266,7 +266,7 @@ function SpecialSettingsCard({ serviceId, svc, insights }: { serviceId: number; 
         'success',
       );
     },
-    onError: () => toast(t('Could not apply environment suggestions'), 'error'),
+    onError: (err) => toast(t('Could not apply environment suggestions'), 'error', err),
   });
 
   const rows: Array<{ label: string; current: string; suggested: string | null }> = [

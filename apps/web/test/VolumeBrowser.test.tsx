@@ -181,15 +181,35 @@ describe('VolumeBrowser', () => {
     await waitFor(() => expect(screen.getByText('Saving…')).toBeInTheDocument());
   });
 
-  it('closes on Escape via the backdrop key handler', async () => {
+  it('closes on Escape and on a click beside it, from anywhere inside', async () => {
+    const onClose = vi.fn();
     mockOf(api.volumes.listFiles).mockResolvedValue(dir as never);
-    renderWithProviders(<VolumeBrowser volume="nd-svc-web-data" onClose={vi.fn()} />);
+    renderWithProviders(<VolumeBrowser volume="nd-svc-web-data" onClose={onClose} />);
     await screen.findByText('app.env');
-    fireEvent.keyDown(screen.getByRole('presentation'), { key: 'Escape' });
-    // non-Escape keys are ignored
-    fireEvent.keyDown(screen.getByRole('presentation'), { key: 'a' });
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Enter' });
-    expect(await screen.findByText('app.env')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('dialog'));
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByText('app.env'), { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('presentation'));
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the window when Escape answers the question about a file, or text is not saved', async () => {
+    const onClose = vi.fn();
+    mockOf(api.volumes.listFiles).mockResolvedValue(dir as never);
+    mockOf(api.volumes.readFile).mockResolvedValue({ encoding: 'utf8', content: 'A=1' } as never);
+    renderWithProviders(<VolumeBrowser volume="nd-svc-web-data" onClose={onClose} />);
+    await screen.findByText('app.env');
+    fireEvent.click(screen.getByLabelText('Delete app.env'));
+    expect(screen.getAllByRole('dialog')).toHaveLength(2);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1));
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('app.env'));
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'A=2' } });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('handles utf8-encoded reads', async () => {

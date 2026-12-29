@@ -15,7 +15,7 @@ export function SwarmRecoveryCard({ serviceId }: { serviceId: number }) {
   const retry = useMutation({ mutationFn: () => api.services.retrySwarmRecovery(serviceId), onSuccess: result => {
     qc.setQueryData(queryKey, result.entry); void qc.invalidateQueries({ queryKey: ['service', serviceId] });
     toast(result.entry ? t('Swarm recovery is still pending — see the reason below') : t('Swarm recovery completed'), result.entry ? 'info' : 'success');
-  }, onError: () => toast(t('Swarm recovery could not be confirmed; the service remains protected'), 'error') });
+  }, onError: (err) => toast(t('Swarm recovery could not be confirmed; the service remains protected'), 'error', err) });
   if (state.isError) return <ErrorCard title={t('Could not load Swarm recovery')} error={state.error} onRetry={() => void state.refetch()} />;
   if (!state.data) return null;
   const entry = state.data;

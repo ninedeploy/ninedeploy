@@ -21,7 +21,7 @@ export function AppearanceSection() {
           <span className="mb-2 block text-xs text-slate-500">{t('Theme')}</span>
           <div className="flex gap-2">
             {(['dark', 'light'] as const).map((th) => (
-              <button type="button"
+              <button aria-pressed={theme === th} type="button"
                 key={th}
                 onClick={() => setTheme(th)}
                 className={cn(
@@ -63,7 +63,7 @@ export function AppearanceSection() {
           <span className="mb-2 block text-xs text-slate-500">{t('Accent color')}</span>
           <div className="flex flex-wrap gap-2">
             {ACCENTS.map((a) => (
-              <button type="button"
+              <button aria-pressed={accent === a.id} type="button"
                 key={a.id}
                 onClick={() => setAccent(a.id)}
                 className={cn(

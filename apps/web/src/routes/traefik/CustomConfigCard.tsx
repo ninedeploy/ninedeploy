@@ -6,6 +6,7 @@ import { api } from '../../lib/api.js';
 import { formatDateTime } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
 import { Badge, Button, Card, CardBody, ConfirmDialog, ErrorCard, Skeleton, Textarea } from '../../components/ui.js';
+import { stateWord } from '../../lib/stateWord.js';
 import { fill, useT, type Translate } from '../../lib/i18n.js';
 
 const EXAMPLE = `http:
@@ -122,7 +123,7 @@ export function CustomConfigCard() {
           <FileCode2 size={14} /> {t('Custom dynamic config')}
         </h2>
         <div className="flex items-center gap-2 text-xs text-slate-500" data-testid="custom-config-status">
-          <Badge tone={STATUS_TONE[current.status]}>{current.status}</Badge>
+          <Badge tone={STATUS_TONE[current.status]}>{stateWord(current.status, t)}</Badge>
           {current.updatedAt && <span>{t('saved {date}', { date: formatDateTime(current.updatedAt) })}</span>}
           {current.sha256 && <span className="font-mono">{current.sha256.slice(0, 12)}</span>}
         </div>

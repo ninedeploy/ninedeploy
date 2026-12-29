@@ -332,7 +332,7 @@ describe('ContainerFileBrowser', () => {
       // Upload error handling
       mockOf(api.containers.writeFile).mockRejectedValueOnce(new Error('upload failed'));
       fireEvent.change(nestedInput, { target: { files: [fakeFile] } });
-      await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Upload failed', 'error'));
+      await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Upload failed', 'error', expect.anything()));
 
       // Raw base64 result without comma and null reader result
       class RawFileReader {
@@ -396,7 +396,7 @@ describe('ContainerFileBrowser', () => {
     const editor = await screen.findByLabelText('Container file editor');
     fireEvent.change(editor, { target: { value: 'modified' } });
     await user.click(screen.getByRole('button', { name: /Save/ }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Save failed', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Save failed', 'error', expect.anything()));
 
     // Back to listing
     fireEvent.click(screen.getByRole('button', { name: /Back/ }));
@@ -406,20 +406,20 @@ describe('ContainerFileBrowser', () => {
     mockOf(api.containers.readFile).mockRejectedValueOnce(new Error('err'));
     fireEvent.click(screen.getByText('package.json'));
     await waitFor(() =>
-      expect(toastSpy.toast).toHaveBeenCalledWith('Could not read file (binary or >1 MB)', 'error'),
+      expect(toastSpy.toast).toHaveBeenCalledWith('Could not read file (binary or >1 MB)', 'error', expect.anything()),
     );
 
     // Mkdir error
     fireEvent.click(screen.getByRole('button', { name: /Folder/ }));
     await waitFor(() =>
-      expect(toastSpy.toast).toHaveBeenCalledWith('Could not create folder', 'error'),
+      expect(toastSpy.toast).toHaveBeenCalledWith('Could not create folder', 'error', expect.anything()),
     );
 
     // Delete error
     fireEvent.click(screen.getByLabelText('Delete package.json'));
     fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
     await waitFor(() =>
-      expect(toastSpy.toast).toHaveBeenCalledWith('Delete failed', 'error'),
+      expect(toastSpy.toast).toHaveBeenCalledWith('Delete failed', 'error', expect.anything()),
     );
   });
 

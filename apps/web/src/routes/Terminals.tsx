@@ -8,6 +8,7 @@ import { useAuth } from '../lib/auth.js';
 import { formatBytes, formatDateTime } from '../lib/format.js';
 import { useToast } from '../components/Toast.js';
 import { Badge, Button, Card, ConfirmDialog, EmptyState, ErrorCard, PageHeader, Select, Skeleton } from '../components/ui.js';
+import { stateWord } from '../lib/stateWord.js';
 import { msg, useT } from '../lib/i18n.js';
 import { usePanelLayout } from '../lib/layout.js';
 import { SECOND_ACTION } from '../components/PageActions.js';
@@ -243,7 +244,7 @@ export function Terminals() {
                     {s.clientIp && <div className="text-[11px] text-slate-600">{s.clientIp}</div>}
                   </td>
                   <td className="px-4 py-3">
-                    <Badge tone={STATUS_TONE[s.status]}>{s.status}</Badge>
+                    <Badge tone={STATUS_TONE[s.status]}>{stateWord(s.status, t)}</Badge>
                     {s.endReason && <div className="mt-0.5 text-[11px] text-slate-500">{t(endReasonLabel(s.endReason))}</div>}
                     {s.exitCode !== null && <div className="text-[11px] text-slate-600">{t('exit {code}', { code: s.exitCode })}</div>}
                   </td>

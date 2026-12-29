@@ -55,7 +55,7 @@ export function Dashboard() {
       const demo = res.services[0];
       toast(t('Next.js Demo created — first build queued for {name}', { name: demo?.name ?? t('the demo service') }), 'success');
     },
-    onError: () => toast(t('Could not create the demo'), 'error'),
+    onError: (err) => toast(t('Could not create the demo'), 'error', err),
   });
 
   const doImport = async (file: File) => {

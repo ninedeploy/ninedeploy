@@ -222,7 +222,7 @@ export function ServiceDetail() {
       toast(t('Service deleted'), 'success');
       navigate('/services');
     },
-    onError: () => toast(t('Delete failed'), 'error'),
+    onError: (err) => toast(t('Delete failed'), 'error', err),
   });
 
   const cloneMutation = useMutation({
@@ -232,7 +232,7 @@ export function ServiceDetail() {
       toast(t('Service cloned: {name}', { name: cloned.name }), 'success');
       navigate(`/services/${cloned.id}`);
     },
-    onError: () => toast(t('Clone failed'), 'error'),
+    onError: (err) => toast(t('Clone failed'), 'error', err),
   });
 
   const [showRuntimeLogs, setShowRuntimeLogs] = useState(false);
@@ -248,8 +248,8 @@ export function ServiceDetail() {
       if (!res.ok) throw new Error('Export failed');
       downloadBlob(await res.blob(), `${svc?.slug ?? 'service'}-export.json`);
       toast(t('Service exported'), 'success');
-    } catch {
-      toast(t('Export failed'), 'error');
+    } catch (err) {
+      toast(t('Export failed'), 'error', err);
     }
   };
   const svc = service.data;

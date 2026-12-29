@@ -90,7 +90,7 @@ function ContainerFileBrowserState({
       refresh();
       toast(t('Deleted {name}', { name: path.split('/').pop() ?? '' }), 'success');
     },
-    onError: () => toast(t('Delete failed'), 'error'),
+    onError: (err) => toast(t('Delete failed'), 'error', err),
   });
 
   const mkdir = useMutation({
@@ -99,7 +99,7 @@ function ContainerFileBrowserState({
       refresh();
       toast(t('Folder created'), 'success');
     },
-    onError: () => toast(t('Could not create folder'), 'error'),
+    onError: (err) => toast(t('Could not create folder'), 'error', err),
   });
 
   const open = useMutation({
@@ -121,7 +121,7 @@ function ContainerFileBrowserState({
         dirty: false,
       });
     },
-    onError: () => toast(t('Could not read file (binary or >1 MB)'), 'error'),
+    onError: (err) => toast(t('Could not read file (binary or >1 MB)'), 'error', err),
   });
 
   // r251: the save carries the exact (path, text) it writes, and only marks
@@ -139,7 +139,7 @@ function ContainerFileBrowserState({
       refresh();
       toast(t('File saved'), 'success');
     },
-    onError: () => toast(t('Save failed'), 'error'),
+    onError: (err) => toast(t('Save failed'), 'error', err),
   });
 
   const handleUpload = (file: File) => {
@@ -154,7 +154,7 @@ function ContainerFileBrowserState({
           refresh();
           toast(t('Uploaded {name}', { name: file.name }), 'success');
         })
-        .catch(() => toast(t('Upload failed'), 'error'));
+        .catch((err: unknown) => toast(t('Upload failed'), 'error', err));
     };
     reader.readAsDataURL(file);
   };

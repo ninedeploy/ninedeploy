@@ -428,7 +428,7 @@ function DockerResources() {
       qc.invalidateQueries({ queryKey: ['docker-resources'] });
       toast(t('Image prune finished'), 'success');
     },
-    onError: () => toast(t('Prune failed'), 'error'),
+    onError: (err) => toast(t('Prune failed'), 'error', err),
   });
   const s = res.data?.imagesSummary;
 

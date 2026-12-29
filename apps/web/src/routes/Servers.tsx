@@ -32,6 +32,7 @@ import { useAuth } from '../lib/auth.js';
 import { EnrolmentTokenCard, useEnrolmentToken } from '../components/EnrolmentTokenCard.js';
 import { ServerNodePanel, hasNodeDetails, isSwarmMember } from '../components/ServerNodePanel.js';
 import { errorCode, errorMessage } from '../lib/multiNode.js';
+import { stateWord } from '../lib/stateWord.js';
 import { fill, useT } from '../lib/i18n.js';
 import { usePanelLayout } from '../lib/layout.js';
 import { CardFold } from '../components/CardFold.js';
@@ -143,7 +144,7 @@ export function Servers() {
       qc.invalidateQueries({ queryKey: ['servers'] });
       toast(t('Server registered — copy the agent token now'), 'success');
     },
-    onError: () => toast(t('Could not register the server'), 'error'),
+    onError: (err) => toast(t('Could not register the server'), 'error', err),
   });
 
   const sshTestMutation = useMutation({
@@ -242,7 +243,7 @@ export function Servers() {
       qc.invalidateQueries({ queryKey: ['servers'] });
       toast(t('Agent reachable — marked online'), 'success');
     },
-    onError: () => toast(t('Agent unreachable'), 'error'),
+    onError: (err) => toast(t('Agent unreachable'), 'error', err),
   });
 
   const approve = useMutation({
@@ -260,7 +261,7 @@ export function Servers() {
       qc.invalidateQueries({ queryKey: ['servers'] });
       toast(t('Server rejected'), 'success');
     },
-    onError: () => toast(t('Could not reject server'), 'error'),
+    onError: (err) => toast(t('Could not reject server'), 'error', err),
   });
 
   const serverLogsQuery = useQuery({
@@ -487,14 +488,14 @@ export function Servers() {
                 {t('Copy these now — the agent token is shown only once. Run this on the target host:')}
               </p>
               <div className="flex rounded-lg bg-black/40 p-0.5 text-xs">
-                <button
+                <button aria-pressed={cmdTab === 'docker'}
                   type="button"
                   onClick={() => setCmdTab('docker')}
                   className={cn('rounded px-2.5 py-1 transition', cmdTab === 'docker' ? 'bg-indigo-500 text-white font-medium' : 'text-slate-400 hover:text-slate-200')}
                 >
                   {t('Docker (Recommended)')}
                 </button>
-                <button
+                <button aria-pressed={cmdTab === 'npx'}
                   type="button"
                   onClick={() => setCmdTab('npx')}
                   className={cn('rounded px-2.5 py-1 transition', cmdTab === 'npx' ? 'bg-indigo-500 text-white font-medium' : 'text-slate-400 hover:text-slate-200')}
@@ -525,7 +526,7 @@ export function Servers() {
         <Card className="p-5">
           <div className="flex items-center justify-between border-b border-white/10 pb-3 mb-4">
             <div className="flex gap-2">
-              <button
+              <button aria-pressed={addMode === 'ssh'}
                 type="button"
                 onClick={() => setAddMode('ssh')}
                 className={cn(
@@ -536,7 +537,7 @@ export function Servers() {
                 <Terminal size={14} />
                 {t('SSH Zero-Touch Onboarding')}
               </button>
-              <button
+              <button aria-pressed={addMode === 'manual'}
                 type="button"
                 onClick={() => setAddMode('manual')}
                 className={cn(
@@ -608,7 +609,7 @@ export function Servers() {
               <div className="space-y-2">
                 <label className="block text-xs font-medium text-slate-300">{t('Authentication Method')}</label>
                 <div className="grid grid-cols-2 gap-2">
-                  <button
+                  <button aria-pressed={authType === 'key'}
                     type="button"
                     onClick={() => setAuthType('key')}
                     className={cn(
@@ -621,7 +622,7 @@ export function Servers() {
                     <Key size={14} />
                     {t('SSH Private Key')}
                   </button>
-                  <button
+                  <button aria-pressed={authType === 'password'}
                     type="button"
                     onClick={() => setAuthType('password')}
                     className={cn(
@@ -925,7 +926,7 @@ export function Servers() {
                     'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs ring-1 ring-inset',
                     s.status === 'online' ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/20' : s.status === 'error' ? 'bg-rose-500/15 text-rose-300 ring-rose-500/20' : 'bg-slate-500/15 text-slate-400 ring-slate-500/20',
                   )}>
-                    {s.status}
+                    {stateWord(s.status, t)}
                     {s.lastSeenAt && <span className="text-[10px] opacity-70">· {formatRelative(s.lastSeenAt)}</span>}
                   </span>
                 </td>

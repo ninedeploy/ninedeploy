@@ -61,6 +61,15 @@ describe('HetznerCloudCard error paths and token removal', () => {
     expect(screen.queryByText('Token …wxyz')).not.toBeInTheDocument();
   });
 
+  it('says so when the token could not be forgotten', async () => {
+    mockOf(h().status).mockResolvedValue({ configured: true, tokenHint: '…wxyz' } as never);
+    mockOf(h().deleteToken).mockRejectedValue(new Error('Servers still use it') as never);
+    renderWithProviders(<HetznerCloudCard />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Forget token' }));
+    expect(await screen.findByText('Could not remove the token')).toBeInTheDocument();
+    expect(screen.getByText('Servers still use it')).toBeInTheDocument();
+  });
+
   it('shows why a server could not be deleted', async () => {
     mockOf(h().status).mockResolvedValue({ configured: true, tokenHint: '…wxyz' } as never);
     mockOf(h().servers).mockResolvedValue([SERVER] as never);

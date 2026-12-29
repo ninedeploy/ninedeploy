@@ -6,6 +6,7 @@ import { api } from '../../lib/api.js';
 import { formatDateTime } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
 import { Badge, Button, Card, CardBody, ConfirmDialog, Select, Skeleton } from '../../components/ui.js';
+import { stateWord } from '../../lib/stateWord.js';
 import { useT } from '../../lib/i18n.js';
 
 const message = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
@@ -160,7 +161,7 @@ export function UpgradeCard({ db }: { db: DatabaseDetail }) {
             {history.data.map((u) => (
               <li key={u.id} className="flex flex-wrap items-center gap-2">
                 <span className="font-mono">{fromOf(u)} → {toOf(u)}</span>
-                <Badge tone={u.status === 'completed' || u.status === 'finalized' ? 'emerald' : u.status === 'failed' ? 'rose' : u.status === 'running' ? 'sky' : 'amber'}>{u.status}</Badge>
+                <Badge tone={u.status === 'completed' || u.status === 'finalized' ? 'emerald' : u.status === 'failed' ? 'rose' : u.status === 'running' ? 'sky' : 'amber'}>{stateWord(u.status, t)}</Badge>
                 <span>{formatDateTime(u.createdAt)}</span>
               </li>
             ))}

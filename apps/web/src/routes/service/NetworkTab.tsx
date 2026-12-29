@@ -66,7 +66,7 @@ function ContainerPortCard({ serviceId, svc }: { serviceId: number; svc?: Servic
       qc.invalidateQueries({ queryKey: ['services'] });
       toast(t('Container port :{port} saved — Traefik routing updated', { port }), 'success');
     },
-    onError: () => toast(t('Could not update the container port'), 'error'),
+    onError: (err) => toast(t('Could not update the container port'), 'error', err),
   });
 
   const parsed = Number(portInput);
@@ -132,7 +132,7 @@ function DirectPortCard({ serviceId, svc }: { serviceId: number; svc?: Service |
       setEditing(false);
       toast(publishedPort ? t('Host port :{port} exposed', { port: publishedPort }) : t('Direct host port disabled'), 'success');
     },
-    onError: () => toast(t('Could not update host port mapping'), 'error'),
+    onError: (err) => toast(t('Could not update host port mapping'), 'error', err),
   });
 
   const currentPublished = svc?.publishedPort ?? null;
@@ -240,7 +240,7 @@ function DirectPortCard({ serviceId, svc }: { serviceId: number; svc?: Service |
             className="flex items-center gap-2"
           >
             <div className="relative flex-1">
-              <Input
+              <Input aria-label={t('Container port')}
                 type="number"
                 min={1}
                 max={65535}
@@ -581,7 +581,7 @@ export function DomainItemRow({
       qc.invalidateQueries({ queryKey: ['domains', serviceId] });
       setDnsResult(res);
     },
-    onError: () => toast(t('Could not run the DNS check'), 'error'),
+    onError: (err) => toast(t('Could not run the DNS check'), 'error', err),
   });
   const [dnsResult, setDnsResult] = useState<{ status: 'ok' | 'mismatch' | 'unresolved'; addresses: { a: string[]; aaaa: string[] }; expected: string[] } | null>(null);
 
@@ -591,7 +591,7 @@ export function DomainItemRow({
       qc.invalidateQueries({ queryKey: ['domains', serviceId] });
       qc.invalidateQueries({ queryKey: ['domains-all'] });
     },
-    onError: () => toast(t('Could not remove the domain'), 'error'),
+    onError: (err) => toast(t('Could not remove the domain'), 'error', err),
   });
   // Removing a domain instantly unroutes production traffic for that host —
   // confirm it, like every other destructive action in the app.
@@ -603,7 +603,7 @@ export function DomainItemRow({
       qc.invalidateQueries({ queryKey: ['domains', serviceId] });
       qc.invalidateQueries({ queryKey: ['domains-all'] });
     },
-    onError: () => toast(t('Could not toggle SSL'), 'error'),
+    onError: (err) => toast(t('Could not toggle SSL'), 'error', err),
   });
 
   const toggleWww = useMutation({
@@ -612,7 +612,7 @@ export function DomainItemRow({
       qc.invalidateQueries({ queryKey: ['domains', serviceId] });
       qc.invalidateQueries({ queryKey: ['domains-all'] });
     },
-    onError: () => toast(t('Could not toggle the www redirect'), 'error'),
+    onError: (err) => toast(t('Could not toggle the www redirect'), 'error', err),
   });
 
   const updateMiddlewares = useMutation({
@@ -629,7 +629,7 @@ export function DomainItemRow({
       toast(t('Domain security settings updated'), 'success');
       setExpanded(false);
     },
-    onError: () => toast(t('Could not update domain security settings'), 'error'),
+    onError: (err) => toast(t('Could not update domain security settings'), 'error', err),
   });
 
   const hasActiveSecurity = !!(d.basicAuth || d.ipAllowlist || d.rateLimitAverage);
@@ -818,7 +818,7 @@ export function DomainItemRow({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
             <div>
               <label className="block text-slate-400 font-medium mb-1">{t('Basic Auth (user:pass or htpasswd)')}</label>
-              <Input
+              <Input aria-label={t('Basic Auth (user:pass or htpasswd)')}
                 value={basicAuth}
                 onChange={(e) => setBasicAuth(e.target.value)}
                 placeholder={t("admin:password or ['user:hash']")}
@@ -827,7 +827,7 @@ export function DomainItemRow({
             </div>
             <div>
               <label className="block text-slate-400 font-medium mb-1">{t('IP Allowlist (CIDR comma-separated)')}</label>
-              <Input
+              <Input aria-label={t('IP Allowlist (CIDR comma-separated)')}
                 value={ipAllowlist}
                 onChange={(e) => setIpAllowlist(e.target.value)}
                 placeholder="192.168.1.0/24, 10.0.0.1"
@@ -836,7 +836,7 @@ export function DomainItemRow({
             </div>
             <div>
               <label className="block text-slate-400 font-medium mb-1">{t('Rate Limit (Average req/sec)')}</label>
-              <Input
+              <Input aria-label={t('Rate Limit (Average req/sec)')}
                 type="number"
                 min={0}
                 value={rateLimitAvg}
@@ -847,7 +847,7 @@ export function DomainItemRow({
             </div>
             <div>
               <label className="block text-slate-400 font-medium mb-1">{t('Rate Limit (Burst peak)')}</label>
-              <Input
+              <Input aria-label={t('Rate Limit (Burst peak)')}
                 type="number"
                 min={0}
                 value={rateLimitBurst}

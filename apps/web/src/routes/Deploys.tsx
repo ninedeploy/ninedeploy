@@ -15,6 +15,7 @@ import {
   Skeleton,
 } from '../components/ui.js';
 import { useToast } from '../components/Toast.js';
+import { stateWord } from '../lib/stateWord.js';
 import { type Translate, msg, useT } from '../lib/i18n.js';
 import { usePanelLayout } from '../lib/layout.js';
 import { Lamp, PlainRow, RowList } from '../components/RowList.js';
@@ -170,7 +171,7 @@ export function Deploys() {
       toast(t('Cancelled #{id}', { id: item.id }), 'info');
       qc.invalidateQueries({ queryKey: ['deploys-queue'] });
     },
-    onError: () => toast(t('Cancel failed'), 'error'),
+    onError: (err) => toast(t('Cancel failed'), 'error', err),
   });
 
   const remove = useMutation({
@@ -342,7 +343,7 @@ export function Deploys() {
                           {item.message ?? '—'}
                         </td>
                         <td className="py-3 pr-4 text-[11px] uppercase tracking-wider text-slate-500">
-                          {item.trigger}
+                          {stateWord(item.trigger, t)}
                         </td>
                         <td className="py-3 pr-4 text-slate-400">
                           {item.startedAt

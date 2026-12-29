@@ -16,7 +16,7 @@ export function FanoutRecoveryCard({ serviceId }: { serviceId: number }) {
     qc.setQueryData(queryKey, result.entries);
     void qc.invalidateQueries({ queryKey: ['fanout-targets', serviceId] });
     toast(result.entries.length ? t('Recovery is still pending — see the reason below') : t('Fan-out recovery completed'), result.entries.length ? 'info' : 'success');
-  }, onError: () => toast(t('Recovery could not be checked; retained runtimes remain protected'), 'error') });
+  }, onError: (err) => toast(t('Recovery could not be checked; retained runtimes remain protected'), 'error', err) });
   if (state.isError) return <ErrorCard title={t('Could not load fan-out recovery')} error={state.error} onRetry={() => void state.refetch()} />;
   if (!state.data?.length) return null;
   return <section aria-label={t('Fan-out recovery')} className="rounded-xl border border-amber-400/20 bg-amber-400/5 p-4">

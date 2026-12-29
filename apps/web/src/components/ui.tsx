@@ -263,7 +263,8 @@ export function Field({
   // whole text into every descendant button's accessible name.
   const control =
     isValidElement(children) &&
-    (children.type === Input || children.type === Textarea || children.type === Select)
+    (children.type === Input || children.type === Textarea || children.type === Select ||
+      children.type === 'input' || children.type === 'textarea' || children.type === 'select')
       ? children
       : null;
   const { isCompact } = usePanelLayout();
@@ -1107,7 +1108,7 @@ export function KeyValueEditor({
         // input is identified by `kv-row-{i}-value` for test stability.
         <div key={`${k}:${i}`} className="flex items-center gap-1.5">
           <Input
-            aria-label={`key ${k || '(empty)'}`}
+            aria-label={t('key {name}', { name: k || t('(empty)') })}
             defaultValue={k}
             placeholder={keyPlaceholder ?? t('key')}
             className="h-8 flex-1 font-mono text-xs"
@@ -1119,7 +1120,7 @@ export function KeyValueEditor({
           />
           <span className="text-slate-500">=</span>
           <Input
-            aria-label={`value for ${k || '(empty)'}`}
+            aria-label={t('value for {name}', { name: k || t('(empty)') })}
             defaultValue={v}
             placeholder={valuePlaceholder ?? t('value')}
             className="h-8 flex-1 font-mono text-xs"

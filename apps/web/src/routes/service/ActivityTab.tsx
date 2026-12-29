@@ -42,7 +42,7 @@ export function ActivityTab({ serviceId, name }: { serviceId: number; name: stri
       downloadBlob(await res.blob(), `${name}-export.json`);
     },
     onSuccess: () => toast(t('Service exported'), 'success'),
-    onError: () => toast(t('Export failed'), 'error'),
+    onError: (err) => toast(t('Export failed'), 'error', err),
   });
 
   return (

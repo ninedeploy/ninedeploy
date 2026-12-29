@@ -34,13 +34,13 @@ export function ScimTokensCard() {
       setName('');
       qc.invalidateQueries({ queryKey: ['scim-tokens'] });
     },
-    onError: () => toast(t('Could not create the SCIM token'), 'error'),
+    onError: (err) => toast(t('Could not create the SCIM token'), 'error', err),
   });
 
   const revoke = useMutation({
     mutationFn: (id: number) => api.scim.revokeToken(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['scim-tokens'] }),
-    onError: () => toast(t('Could not revoke the token'), 'error'),
+    onError: (err) => toast(t('Could not revoke the token'), 'error', err),
   });
 
   return (

@@ -6,6 +6,7 @@ import { useAuth } from '../lib/auth.js';
 import { rememberWorkspace } from '../lib/workspace.js';
 import { AUTH_BUTTON, AuthFrame, Notice } from '../components/AuthFrame.js';
 import { Spinner } from '../components/ui.js';
+import { stateWord } from '../lib/stateWord.js';
 import { fill, useT } from '../lib/i18n.js';
 import type { WorkspaceInvitationPublic } from '@ninedeploy/sdk';
 
@@ -130,7 +131,7 @@ export function AcceptInvite() {
         title={t('Join {workspace}', { workspace: preview.workspaceName })}
         subtitle={fill(t('{inviter} invited you to join as {role}.'), {
           inviter: preview.invitedByName ?? t('A workspace owner'),
-          role: <strong className="font-semibold text-ink">{preview.role}</strong>,
+          role: <strong className="font-semibold text-ink">{stateWord(preview.role, t)}</strong>,
         })}
       >
         <p className="mb-6 text-dim">
@@ -166,7 +167,7 @@ export function AcceptInvite() {
       <AuthFrame
         progress={1}
         title={t('Welcome aboard')}
-        subtitle={t('You have joined {workspace} as a {role}. Redirecting to your dashboard…', { workspace: preview.workspaceName, role: preview.role })}
+        subtitle={t('You have joined {workspace} as a {role}. Redirecting to your dashboard…', { workspace: preview.workspaceName, role: stateWord(preview.role, t) })}
       />
     );
   }
@@ -194,7 +195,7 @@ export function AcceptInvite() {
       subtitle={fill(t('{inviter} invited {email} as {role}.'), {
         inviter: preview?.invitedByName ?? t('A workspace owner'),
         email: <strong className="font-semibold text-ink">{preview?.email}</strong>,
-        role: <strong className="font-semibold text-ink">{preview?.role}</strong>,
+        role: <strong className="font-semibold text-ink">{preview && stateWord(preview.role, t)}</strong>,
       })}
     >
       <p className="mb-6 text-dim">{t('Accepting will add you to the workspace immediately. You can leave at any time from the workspace settings.')}</p>

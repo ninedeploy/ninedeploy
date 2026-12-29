@@ -41,8 +41,8 @@ export function LogPanel({
       // downloadBlob delays the URL revoke — a synchronous revoke cancels the
       // download in Safari (r409).
       downloadBlob(await res.blob(), `deploy-${deploymentId}.log`, 'text/plain');
-    } catch {
-      toast(t('Could not download the build log'), 'error');
+    } catch (err) {
+      toast(t('Could not download the build log'), 'error', err);
     } finally {
       setDownloading(false);
     }

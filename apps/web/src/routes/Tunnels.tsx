@@ -162,7 +162,7 @@ function TunnelsPage() {
       qc.invalidateQueries({ queryKey: ['tunnels'] });
       toast(t('Tunnel started'), 'success');
     },
-    onError: () => toast(t('Could not start the tunnel'), 'error'),
+    onError: (err) => toast(t('Could not start the tunnel'), 'error', err),
   });
   const remove = useMutation({
     mutationFn: (id: number) => api.tunnels.remove(id),
@@ -170,7 +170,7 @@ function TunnelsPage() {
       qc.invalidateQueries({ queryKey: ['tunnels'] });
       toast(t('Tunnel deleted'), 'success');
     },
-    onError: () => toast(t('Could not delete the tunnel'), 'error'),
+    onError: (err) => toast(t('Could not delete the tunnel'), 'error', err),
   });
 
   return (

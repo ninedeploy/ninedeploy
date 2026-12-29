@@ -74,7 +74,7 @@ describe('Backups', () => {
     await waitFor(() => expect(mockOf(api.backupDestinations.list).mock.calls.length).toBeGreaterThan(1));
     await menu('orders');
     press('Download');
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Download failed', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Download failed', 'error', expect.anything()));
     expect(String(fetched.mock.calls[0]![0])).toContain('/v1/backups/4/download');
     vi.unstubAllGlobals();
   });
@@ -190,7 +190,7 @@ describe('Queue', () => {
     mockOf(api.deploys.cancel).mockRejectedValue(new Error('too late'));
     renderWithProviders(<Deploys />);
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel the deploy of shop' }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Cancel failed', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Cancel failed', 'error', expect.anything()));
   });
 });
 

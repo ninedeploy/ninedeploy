@@ -24,6 +24,7 @@ import { usePanelLayout } from '../../lib/layout.js';
 import { api } from '../../lib/api.js';
 import { useAuth } from '../../lib/auth.js';
 import { fill, useT } from '../../lib/i18n.js';
+import { useToast } from '../../components/Toast.js';
 import { useExperienceMode } from '../../lib/mode.js';
 
 // F969: the server's compiled-in plugins (BUILT_IN_PLUGIN_IDS in
@@ -46,6 +47,7 @@ const BUILT_IN_PLUGIN_IDS: ReadonlySet<string> = new Set([
 
 export function PluginsSection() {
   const t = useT();
+  const { toast } = useToast();
   const { user } = useAuth();
   const { isSimple } = useExperienceMode();
   const { isCompact } = usePanelLayout();
@@ -90,6 +92,7 @@ export function PluginsSection() {
       queryClient.invalidateQueries({ queryKey: ['plugins'] }); // command palette
       queryClient.invalidateQueries({ queryKey: ['menus'] });
     },
+    onError: (err, { enabled }) => toast(enabled ? t('Could not turn the plugin on') : t('Could not turn the plugin off'), 'error', err),
   });
 
   const reloadMutation = useMutation({
@@ -102,6 +105,7 @@ export function PluginsSection() {
       queryClient.invalidateQueries({ queryKey: ['plugin-inspect', inspectPluginId] });
       queryClient.invalidateQueries({ queryKey: ['menus'] });
     },
+    onError: (err) => toast(t('Could not reload the plugin'), 'error', err),
   });
 
   const installMutation = useMutation({
@@ -120,6 +124,7 @@ export function PluginsSection() {
       setMarketplaceSearch('');
       setMarketplaceCategory('all');
     },
+    onError: (err) => toast(t('Could not install the plugin'), 'error', err),
   });
 
   const uninstallMutation = useMutation({
@@ -132,6 +137,7 @@ export function PluginsSection() {
       queryClient.invalidateQueries({ queryKey: ['plugins-marketplace'] });
       queryClient.invalidateQueries({ queryKey: ['menus'] });
     },
+    onError: (err) => toast(t('Could not remove the plugin'), 'error', err),
   });
 
   const plugins = pluginsQuery.data?.plugins ?? [];
@@ -331,7 +337,7 @@ export function PluginsSection() {
           <div className="space-y-4">
             {/* Tabs */}
             <div className="flex border-b border-white/[0.08] gap-4">
-              <button
+              <button aria-pressed={activeTab === 'marketplace'}
                 type="button"
                 className={`pb-2 text-xs font-medium border-b-2 transition-colors flex items-center gap-1.5 ${
                   activeTab === 'marketplace'
@@ -343,7 +349,7 @@ export function PluginsSection() {
                 <Store size={14} />
                 {t('Marketplace Catalog')}
               </button>
-              <button
+              <button aria-pressed={activeTab === 'custom'}
                 type="button"
                 className={`pb-2 text-xs font-medium border-b-2 transition-colors flex items-center gap-1.5 ${
                   activeTab === 'custom'
@@ -374,7 +380,7 @@ export function PluginsSection() {
                   {categories.length > 1 && (
                     <div className="flex flex-wrap gap-1.5 pt-0.5">
                       {categories.map((cat) => (
-                        <button
+                        <button aria-pressed={marketplaceCategory === cat}
                           key={cat}
                           type="button"
                           onClick={() => setMarketplaceCategory(cat)}
@@ -496,7 +502,7 @@ export function PluginsSection() {
                   <label className="mb-1 block text-xs font-medium text-slate-400">{t('Source Type')}</label>
                   <div className="flex gap-2">
                     {(['npm', 'git', 'local'] as const).map((s) => (
-                      <button
+                      <button aria-pressed={customSource === s}
                         key={s}
                         type="button"
                         className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
@@ -520,7 +526,7 @@ export function PluginsSection() {
                       ? t('Git Repository URL')
                       : t('Local Directory Path')}
                   </label>
-                  <Input
+                  <Input aria-label={customSource === 'npm' ? t('NPM Package Name') : customSource === 'git' ? t('Git Repository URL') : t('Local Directory Path')}
                     type="text"
                     placeholder={
                       customSource === 'npm'
@@ -537,7 +543,7 @@ export function PluginsSection() {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-400">{t('Display Name (Optional)')}</label>
-                    <Input
+                    <Input aria-label={t('Display Name (Optional)')}
                       type="text"
                       placeholder={t('My Custom Plugin')}
                       value={customName}
@@ -546,7 +552,7 @@ export function PluginsSection() {
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-400">{t('Version')}</label>
-                    <Input
+                    <Input aria-label={t('Version')}
                       type="text"
                       placeholder="1.0.0"
                       value={customVersion}
@@ -557,7 +563,7 @@ export function PluginsSection() {
 
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-400">{t('Description (Optional)')}</label>
-                  <Input
+                  <Input aria-label={t('Description (Optional)')}
                     type="text"
                     placeholder={t('Brief description of this extension')}
                     value={customDescription}

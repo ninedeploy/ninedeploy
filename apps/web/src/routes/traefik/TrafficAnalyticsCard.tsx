@@ -7,6 +7,7 @@ import { formatBytes, formatRelative } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
 import { Badge, Button, Card, CardBody, ErrorCard, Field, Input, Modal, Skeleton, Switch } from '../../components/ui.js';
 import { TrafficChart, TrafficRangePicker, TrafficScopeTable, TrafficTotals } from '../../components/traffic/TrafficChart.js';
+import { stateWord } from '../../lib/stateWord.js';
 import { fill, useT } from '../../lib/i18n.js';
 
 const STATUS_TONE: Record<TrafficSettingsView['status'], 'neutral' | 'amber' | 'emerald' | 'rose'> = {
@@ -74,7 +75,7 @@ export function TrafficAnalyticsCard() {
             <div>
               <div className="flex items-center gap-2 text-sm font-medium text-slate-200">
                 <BarChart3 size={15} className="text-slate-500" /> {t('Traffic analytics')}
-                {view && <Badge tone={STATUS_TONE[view.status]}>{view.status}</Badge>}
+                {view && <Badge tone={STATUS_TONE[view.status]}>{stateWord(view.status, t)}</Badge>}
               </div>
               <p className="mt-1 max-w-2xl text-xs text-slate-500">
                 {t("Counts requests per domain from Traefik's access log: status classes, latency and bytes. No client IP, path, query string or header is ever written. Off by default.")}

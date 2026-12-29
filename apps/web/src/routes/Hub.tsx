@@ -12,10 +12,12 @@ import { openFirstRunWarning } from '../lib/openFirstRun.js';
 import { Button, Card, EmptyState, ErrorCard, Input, PageHeader, Select, Skeleton, cn, useEscapeToClose } from '../components/ui.js';
 import { DeployWizard } from '../components/DeployWizard.js';
 import { useT } from '../lib/i18n.js';
+import { useToast } from '../components/Toast.js';
 import { usePanelLayout } from '../lib/layout.js';
 
 export function Hub() {
   const t = useT();
+  const { toast } = useToast();
   const { isCompact } = usePanelLayout();
   const { user } = useAuth();
   const isAdmin = user?.isOperator === true;
@@ -58,8 +60,9 @@ export function Hub() {
       queryClient.invalidateQueries({ queryKey: ['menus'] });
       setInstallingId(null);
     },
-    onError: () => {
+    onError: (err) => {
       setInstallingId(null);
+      toast(t('Could not install the plugin'), 'error', err);
     },
   });
 
@@ -107,7 +110,7 @@ export function Hub() {
 
       {/* Main Tab Switcher */}
       <div className="mb-6 flex border-b border-white/[0.08]">
-        <button
+        <button aria-pressed={activeTab === 'templates'}
           type="button"
           onClick={() => {
             setActiveTab('templates');
@@ -127,7 +130,7 @@ export function Hub() {
           </span>
         </button>
 
-        <button
+        <button aria-pressed={activeTab === 'marketplace'}
           type="button"
           onClick={() => {
             setActiveTab('marketplace');
@@ -180,7 +183,7 @@ export function Hub() {
               ['verified', t('Verified {n}', { n: verifiedCount })],
               ['community', t('Community {n}', { n: communityCount })],
             ] as const).map(([value, label]) => (
-              <button
+              <button aria-pressed={verification === value}
                 type="button"
                 key={value}
                 onClick={() => setVerification(value)}
@@ -196,7 +199,7 @@ export function Hub() {
             ))}
             <span className="mx-1 h-4 w-px bg-white/10" />
             {categories.map((c) => (
-              <button
+              <button aria-pressed={category === c}
                 type="button"
                 key={c}
                 onClick={() => setCategory(c)}
@@ -505,7 +508,7 @@ function TemplateDetail({
 
             {/* Modal Subtabs */}
             <div className="flex border-b border-white/5 px-5 pt-2">
-              <button
+              <button aria-pressed={subTab === 'overview'}
                 type="button"
                 onClick={() => setSubTab('overview')}
                 className={cn(
@@ -517,7 +520,7 @@ function TemplateDetail({
               >
                 {t('Overview')}
               </button>
-              <button
+              <button aria-pressed={subTab === 'compose'}
                 type="button"
                 onClick={() => setSubTab('compose')}
                 className={cn(

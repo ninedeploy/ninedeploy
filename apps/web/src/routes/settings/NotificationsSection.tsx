@@ -52,8 +52,8 @@ export function NotificationsSection() {
   const channels = useQuery({ queryKey: ['notif-channels'], queryFn: () => api.notifications.listChannels() });
   const [showChannel, setShowChannel] = useState(false);
   const [removing, setRemoving] = useState<{ id: number; name: string } | null>(null);
-  const removeChannel = useMutation({ mutationFn: (id: number) => api.notifications.removeChannel(id), onSuccess: () => qc.invalidateQueries({ queryKey: ['notif-channels'] }) });
-  const testChannel = useMutation({ mutationFn: (id: number) => api.notifications.testChannel(id), onSuccess: () => toast(t('Test sent!'), 'success'), onError: () => toast(t('Test failed'), 'error') });
+  const removeChannel = useMutation({ mutationFn: (id: number) => api.notifications.removeChannel(id), onSuccess: () => qc.invalidateQueries({ queryKey: ['notif-channels'] }), onError: (err) => toast(t('Could not remove the channel'), 'error', err) });
+  const testChannel = useMutation({ mutationFn: (id: number) => api.notifications.testChannel(id), onSuccess: () => toast(t('Test sent!'), 'success'), onError: (err) => toast(t('Test failed'), 'error', err) });
   // Channel editing: toggle active / rename / adjust the event filter
   // and, for Discord channels, edit the embed options (username,
   // avatar URL, title, color). The embed fields live inside the
@@ -75,7 +75,7 @@ export function NotificationsSection() {
       qc.invalidateQueries({ queryKey: ['notif-channels'] });
       setEditChannel(null);
     },
-    onError: () => toast(t('Could not update the channel'), 'error'),
+    onError: (err) => toast(t('Could not update the channel'), 'error', err),
   });
 
   return (

@@ -125,7 +125,7 @@ export function Sources() {
       qc.invalidateQueries({ queryKey: ['sources'] });
       toast(t('Source saved'), 'success');
     },
-    onError: () => toast(t('Could not save the source'), 'error'),
+    onError: (err) => toast(t('Could not save the source'), 'error', err),
   });
   const saveBaseUrl = useMutation({
     mutationFn: ({ id, value }: { id: number; value: string }) => api.sources.update(id, { baseUrl: value.trim() || null }),
@@ -142,7 +142,7 @@ export function Sources() {
       qc.invalidateQueries({ queryKey: ['sources'] });
       toast(t('Source deleted'), 'success');
     },
-    onError: () => toast(t('Could not delete the source'), 'error'),
+    onError: (err) => toast(t('Could not delete the source'), 'error', err),
   });
   const keygen = useMutation({
     mutationFn: (id: number) => api.sources.generateDeployKey(id),
@@ -248,7 +248,7 @@ export function Sources() {
             <Field label={t('Auth method')}>
               <div className="flex h-10 items-center gap-1 rounded-lg bg-black/30 p-1 ring-1 ring-inset ring-white/10">
                 {(['token', 'ssh'] as const).map((k) => (
-                  <button
+                  <button aria-pressed={authKind === k}
                     key={k}
                     type="button"
                     onClick={() => setAuthKind(k)}

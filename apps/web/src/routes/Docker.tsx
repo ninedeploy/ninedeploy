@@ -139,7 +139,7 @@ export function DockerDashboard() {
   const inspector = (
     <>
       <div className="flex items-center gap-2 border-b border-white/[0.08] pb-2">
-            <button
+            <button aria-pressed={activeSubTab === 'compose'}
               type="button"
               onClick={() => setActiveSubTab('compose')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
@@ -150,7 +150,7 @@ export function DockerDashboard() {
             >
               <Code2 size={13} /> {t('Compose Manifest')}
             </button>
-            <button
+            <button aria-pressed={activeSubTab === 'traefik'}
               type="button"
               onClick={() => setActiveSubTab('traefik')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
@@ -161,7 +161,7 @@ export function DockerDashboard() {
             >
               <Shield size={13} /> {t('Traefik Tags ({n})', { n: Object.keys(traefikTags).length })}
             </button>
-            <button
+            <button aria-pressed={activeSubTab === 'inspect'}
               type="button"
               onClick={() => setActiveSubTab('inspect')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
@@ -384,7 +384,7 @@ export function DockerDashboard() {
                     <span>RAM: {Math.round(c.memMb)}MB</span>
                   </div>
                 </div>
-                <Button
+                <Button aria-pressed={selectedContainer === c.name}
                   variant={selectedContainer === c.name ? 'primary' : 'secondary'}
                   size="sm"
                   disabled={!canInspect}

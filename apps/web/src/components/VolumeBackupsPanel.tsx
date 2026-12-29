@@ -6,6 +6,7 @@ import { api, authedFetch } from '../lib/api.js';
 import { Button, Card, Input } from './ui.js';
 import { downloadBlob, formatBytes, formatDateTime } from '../lib/format.js';
 import { useToast } from './Toast.js';
+import { answerError } from '../lib/failureReason.js';
 import { fill, useT } from '../lib/i18n.js';
 
 export function VolumeBackupsPanel({ volumeName }: { volumeName: string }) {
@@ -142,12 +143,12 @@ function BackupRow({
     try {
       const res = await authedFetch(api.volumeBackups.downloadUrl(volumeName, backup.id));
       if (!res.ok) {
-        toast(t('Download failed'), 'error');
+        toast(t('Download failed'), 'error', await answerError(res));
         return;
       }
       downloadBlob(await res.blob(), `${volumeName}-backup-${backup.id}.tar.gz`, 'application/gzip');
-    } catch {
-      toast(t('Download failed'), 'error');
+    } catch (err) {
+      toast(t('Download failed'), 'error', err);
     }
   };
   return (

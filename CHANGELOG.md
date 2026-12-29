@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- When the panel refuses something, the message now says why. About a hundred buttons said only "Could not save" and kept the server's reason to themselves.
+- A message that appears while a window is open stands in front of it. It was hidden, blurred, behind the window.
+- A database that could not be created, started or restarted names the cause, such as a registry that cannot be reached.
+
+**Action needed:** No.
+
+### Fixed
+
+- **Reasons in messages:** the server's own words stand under the message, for example which service already uses a port. When no answer came at all, it says so. A message with a reason stays longer, and its close button has a name for screen readers.
+- **Buttons that said nothing when they failed:** Start and Stop in the list of services; turning a plugin on or off, reloading, installing and removing it; removing a notification channel; forgetting a cloud token; hiding the getting-started list.
+- **Databases:** restarting one that never started answered "Internal server error". It now says that it is to be started instead. A failed start, stop or change of limits says what Docker or the server printed, instead of only "exited with code 1".
+- **Update check:** a failure through curl shows curl's reason. It showed the last line of its advice, "please visit the webpage mentioned above".
+- **Deploy steps** that a deploy has not reached can no longer be pressed. Nothing happened when they were.
+- **Files in a volume:** Escape closes the window from anywhere in it, and focus returns to where you were. It stays open while text is not saved.
+- **Turkish:** roles, states, triggers and severities on about 25 cards, and "Choose…" in the project access form.
+- **Screen readers:** filters, tabs and choices say which one is selected, and about 40 form fields are named by their own label instead of their example text.
+
 ## [0.24.15] - 2026-12-29
 
 **Highlights**

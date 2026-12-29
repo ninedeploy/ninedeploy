@@ -5,6 +5,7 @@ import type { ImageScanFinding, ImageScanResult } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { formatDateTime } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
+import { stateWord } from '../../lib/stateWord.js';
 import { msg, useT } from '../../lib/i18n.js';
 import { Badge, Button, Card, CardBody } from '../../components/ui.js';
 
@@ -96,7 +97,7 @@ export function ImageScanCard({ serviceId }: { serviceId: number }) {
                         {findings.map((f) => (
                           <tr key={`${f.id}|${f.pkg}|${f.installed}|${f.target}`} className="border-t border-white/[0.05] align-top">
                             <td className="py-1 pr-3">
-                              <Badge tone={TONE[f.severity]}>{f.severity}</Badge>
+                              <Badge tone={TONE[f.severity]}>{stateWord(f.severity, t)}</Badge>
                             </td>
                             <td className="py-1 pr-3">
                               {f.url ? (

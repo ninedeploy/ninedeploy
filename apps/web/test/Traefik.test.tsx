@@ -242,7 +242,7 @@ describe('Traefik route', () => {
     renderWithProviders(<Traefik />);
     expect(await screen.findByText('Traefik Running')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Restart/ }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Failed to restart Traefik', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Failed to restart Traefik', 'error', expect.anything()));
   });
 
   it('backs up certificates via backup button mutation', async () => {
@@ -266,7 +266,7 @@ describe('Traefik route', () => {
     renderWithProviders(<Traefik />);
     expect(await screen.findByText('Traefik Running')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Backup Certs/ }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Failed to backup certificates', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Failed to backup certificates', 'error', expect.anything()));
   });
 
   it('shows pending labels when restart and backup are in flight', async () => {

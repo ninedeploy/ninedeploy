@@ -5,6 +5,7 @@ import { authedFetch } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
 import { downloadBlob } from '../../lib/format.js';
 import { Card, CardBody, ConfirmDialog } from '../../components/ui.js';
+import { answerError } from '../../lib/failureReason.js';
 import { useT } from '../../lib/i18n.js';
 import { usePanelLayout } from '../../lib/layout.js';
 
@@ -22,11 +23,11 @@ export function MigrationSection() {
     try {
       toast(t('Preparing export…'), 'info');
       const res = await authedFetch('/v1/system/export');
-      if (!res.ok) throw new Error(t('Export failed'));
+      if (!res.ok) throw await answerError(res);
       downloadBlob(await res.blob(), `ninedeploy-backup-${new Date().toISOString().slice(0, 10)}.tar.gz`);
       toast(t('Export downloaded'), 'success');
-    } catch {
-      toast(t('Export failed'), 'error');
+    } catch (err) {
+      toast(t('Export failed'), 'error', err);
     }
   };
 

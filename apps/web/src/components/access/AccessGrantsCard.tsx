@@ -3,6 +3,7 @@ import { type FormEvent, useState } from 'react';
 import { KeyRound, Pause, Play, Trash2 } from 'lucide-react';
 import type { AccessGrant, AccessGrantCreate, AccessGrantRole } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
+import { stateWord } from '../../lib/stateWord.js';
 import { type Translate, translate, useT } from '../../lib/i18n.js';
 import { useToast } from '../Toast.js';
 import { Badge, Button, Card, ConfirmDialog, ErrorCard, Field, Input, Select } from '../ui.js';
@@ -128,7 +129,7 @@ export function AccessGrantsCard({ workspaceId, cap }: { workspaceId: number; ca
         {needsProject && (
           <Field label={t('Project')}>
             <Select aria-label={t('Grant project')} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-              <option value="">Choose…</option>
+              <option value="">{t('Choose…')}</option>
               {(projects.data ?? []).map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -140,7 +141,7 @@ export function AccessGrantsCard({ workspaceId, cap }: { workspaceId: number; ca
         {needsEnv && (
           <Field label={t('Environment')}>
             <Select aria-label={t('Grant environment')} value={environmentId} onChange={(e) => setEnvironmentId(e.target.value)}>
-              <option value="">Choose…</option>
+              <option value="">{t('Choose…')}</option>
               {workspaceEnvs.map((env) => (
                 <option key={env.id} value={env.id}>
                   {env.name}
@@ -153,7 +154,7 @@ export function AccessGrantsCard({ workspaceId, cap }: { workspaceId: number; ca
           <Select aria-label={t('Grant role')} value={role} onChange={(e) => setRole(e.target.value as AccessGrantRole)}>
             {grantable.map((r) => (
               <option key={r} value={r}>
-                {r}
+                {stateWord(r, t)}
               </option>
             ))}
           </Select>
@@ -195,7 +196,7 @@ export function AccessGrantsCard({ workspaceId, cap }: { workspaceId: number; ca
                 >
                   {ROLES.map((r) => (
                     <option key={r} value={r} disabled={RANK[r] > RANK[cap]}>
-                      {r}
+                      {stateWord(r, t)}
                     </option>
                   ))}
                 </Select>
@@ -227,7 +228,7 @@ export function AccessGrantsCard({ workspaceId, cap }: { workspaceId: number; ca
       <ConfirmDialog
         open={pendingDelete !== null}
         title={t('Revoke this grant?')}
-        message={pendingDelete ? t('{email} loses the {role} role on {target}.', { email: pendingDelete.user.email, role: pendingDelete.role, target: grantTargetLabel(pendingDelete, t) }) : ''}
+        message={pendingDelete ? t('{email} loses the {role} role on {target}.', { email: pendingDelete.user.email, role: stateWord(pendingDelete.role, t), target: grantTargetLabel(pendingDelete, t) }) : ''}
         confirmLabel={t('Revoke')}
         onConfirm={() => {
           if (pendingDelete) revoke.mutate(pendingDelete.id);

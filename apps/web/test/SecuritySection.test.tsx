@@ -113,7 +113,7 @@ describe('SecuritySection in the Compact layout', () => {
     await waitFor(() => expect(saveButtons()[0]).toBeEnabled());
     fireEvent.change(field, { target: { value: 'panel.example.com' } });
     fireEvent.click(saveButtons()[0]!);
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not save the panel domain', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not save the panel domain', 'error', expect.anything()));
     expect(field).toHaveValue('panel.example.com');
     fireEvent.change(screen.getByLabelText('Email for certificates'), { target: { value: 'me@example.com' } });
     fireEvent.click(saveButtons()[1]!);

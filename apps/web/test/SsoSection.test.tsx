@@ -198,7 +198,7 @@ describe('SsoSection', () => {
     fireEvent.click(await screen.findByTitle('Delete Provider'));
     fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
 
-    expect(await screen.findByText(/Could not delete the provider/)).toBeInTheDocument();
+    expect(await screen.findByText('boom')).toBeInTheDocument();
   });
 
   it('shows the empty state when no providers are configured', async () => {
@@ -348,7 +348,7 @@ describe('SsoSection', () => {
     it('lists the domains and drops the warning once a provider is restricted', async () => {
       mockOf(api.auth.oidc.list).mockResolvedValue([{ ...mockProviders[0], allowedDomains: ['corp.com', 'corp.io'] }] as never);
       renderWithProviders(<SsoSection />);
-      expect(await screen.findByText(/domains: corp.com, corp.io/)).toBeInTheDocument();
+      expect(await screen.findByText(/Domains: corp.com, corp.io/)).toBeInTheDocument();
       expect(screen.queryByText('Any domain')).not.toBeInTheDocument();
       expect(screen.queryByText(/Auto-enroll is on with no domain restriction/)).not.toBeInTheDocument();
     });

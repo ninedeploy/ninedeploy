@@ -6,6 +6,7 @@ import { api } from '../../lib/api.js';
 import { formatBytes, formatDateTime, formatWait } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
 import { Badge, Button, Card, CardBody, ConfirmDialog, Input, Skeleton } from '../../components/ui.js';
+import { stateWord } from '../../lib/stateWord.js';
 import { useT } from '../../lib/i18n.js';
 
 const message = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
@@ -144,7 +145,7 @@ export function StandbyCard({ db }: { db: DatabaseDetail }) {
         </h2>
         {s && (
           <Badge tone={s.status === 'ready' || s.status === 'promoted' ? 'emerald' : s.status === 'failed' ? 'rose' : LIVE.includes(s.status) ? 'sky' : 'neutral'}>
-            {s.status}
+            {stateWord(s.status, t)}
           </Badge>
         )}
       </div>

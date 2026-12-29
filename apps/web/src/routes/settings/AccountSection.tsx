@@ -35,7 +35,7 @@ export function AccountSection() {
       setPasskeysLeft(session.passkeysRemaining ?? 0);
       toast(t('Password changed — other sessions signed out'), 'success');
     },
-    onError: () => toast(t('Password change failed'), 'error'),
+    onError: (err) => toast(t('Password change failed'), 'error', err),
   });
 
   const submitPassword = () => {
@@ -270,7 +270,7 @@ export function PasskeyCard() {
       void queryClient.invalidateQueries({ queryKey: ['passkeys'] });
       toast(t('Passkey removed'), 'success');
     },
-    onError: () => toast(t('Could not remove passkey'), 'error'),
+    onError: (err) => toast(t('Could not remove passkey'), 'error', err),
   });
 
   return (
@@ -356,7 +356,7 @@ function SessionsCard() {
       void queryClient.invalidateQueries({ queryKey: ['sessions'] });
       toast(t('Session revoked'), 'success');
     },
-    onError: () => toast(t('Could not revoke session'), 'error'),
+    onError: (err) => toast(t('Could not revoke session'), 'error', err),
   });
 
   return (
@@ -444,7 +444,7 @@ export function TwoFactorCard() {
       void qc.invalidateQueries({ queryKey: ['2fa-requirement'] });
     },
     onError: (err) => {
-      if (!proof.refused(err)) toast(showSetupPassword ? t('Could not start 2FA setup — check your password') : t('Could not start 2FA setup'), 'error');
+      if (!proof.refused(err)) toast(showSetupPassword ? t('Could not start 2FA setup — check your password') : t('Could not start 2FA setup'), 'error', err);
     },
   });
   const enable = useMutation({

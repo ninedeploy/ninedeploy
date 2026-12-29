@@ -4,6 +4,7 @@ import { Cloud, Plus, Trash2 } from 'lucide-react';
 import type { CloudServer } from '@ninedeploy/sdk';
 import { api } from '../lib/api.js';
 import { formatDateTime } from '../lib/format.js';
+import { stateWord } from '../lib/stateWord.js';
 import { useT } from '../lib/i18n.js';
 import { useToast } from './Toast.js';
 import { Badge, Button, Card, ConfirmDialog, Field, Input, Select } from './ui.js';
@@ -43,6 +44,7 @@ export function HetznerCloudCard() {
   const forgetToken = useMutation({
     mutationFn: () => api.cloud.hetzner.deleteToken(),
     onSuccess: (res) => qc.setQueryData(['hetzner-status'], res),
+    onError: (err) => toast(t('Could not remove the token'), 'error', err),
   });
   const remove = useMutation({
     mutationFn: (serverId: number) => api.cloud.hetzner.deleteServer(serverId),
@@ -122,7 +124,7 @@ export function HetznerCloudCard() {
                   <Badge tone={s.providerStatus === 'running' ? 'emerald' : s.providerStatus === 'deleted' ? 'rose' : 'neutral'}>
                     {t('VM: {status}', { status: s.providerStatus ?? '—' })}
                   </Badge>
-                  <Badge tone={s.nodeStatus === 'online' ? 'emerald' : 'amber'}>{t('node: {status}', { status: s.nodeStatus })}</Badge>
+                  <Badge tone={s.nodeStatus === 'online' ? 'emerald' : 'amber'}>{t('node: {status}', { status: stateWord(s.nodeStatus, t) })}</Badge>
                   {s.nodeStatus !== 'online' && <span className="text-slate-500">{t('waiting for the agent to answer (a few minutes after creation)')}</span>}
                   <span className="text-slate-600">{formatDateTime(s.createdAt)}</span>
                   <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setDeleting(s)} aria-label={t('Delete {name}', { name: s.name })}>

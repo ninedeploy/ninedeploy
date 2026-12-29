@@ -54,7 +54,7 @@ export function Users() {
       setAddPassword('');
       toast(t('User {email} created — invite them into a workspace from /workspaces', { email: u.email }), 'success');
     },
-    onError: () => toast(t('Could not create the user (email taken?)'), 'error'),
+    onError: (err) => toast(t('Could not create the user'), 'error', err),
   });
   const submitCreate = () => {
     if (!/^\S+@\S+\.\S+$/.test(addEmail.trim())) {
@@ -74,7 +74,7 @@ export function Users() {
       qc.invalidateQueries({ queryKey: ['users'] });
       toast(t('User deleted'), 'success');
     },
-    onError: () => toast(t('Could not delete the user'), 'error'),
+    onError: (err) => toast(t('Could not delete the user'), 'error', err),
   });
 
   // ── Operator password reset ────────────────────────────────────────────
@@ -88,7 +88,7 @@ export function Users() {
   const resetPassword = useMutation({
     mutationFn: ({ id, newPassword }: { id: number; newPassword: string }) => api.users.resetPassword(id, { newPassword }),
     onSuccess: passwordSet,
-    onError: () => toast(t('Password reset failed'), 'error'),
+    onError: (err) => toast(t('Password reset failed'), 'error', err),
   });
   const submitReset = () => {
     if (resetPw.length < 8) {
@@ -135,7 +135,7 @@ export function Users() {
   const resetLink = useMutation({
     mutationFn: (id: number) => api.users.resetLink(id),
     onSuccess: (res) => setRevealedLink(res),
-    onError: () => toast(t('Could not generate the reset link'), 'error'),
+    onError: (err) => toast(t('Could not generate the reset link'), 'error', err),
   });
   const copyLink = async (url: string) => {
     const ok = await copy(url);
@@ -413,7 +413,7 @@ export function Users() {
                           <>
                             {resetFor === u.id ? (
                               <span className="inline-flex items-center gap-1.5">
-                                <input
+                                <input aria-label={t('New password for {name}', { name: u.email })}
                                   type="password"
                                   value={resetPw}
                                   onChange={(e) => setResetPw(e.target.value)}

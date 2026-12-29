@@ -3,6 +3,7 @@ import { ArrowRight, Loader2, RefreshCw, Route } from 'lucide-react';
 import type { RoutingHopVerdict, ServicePortRoute } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { Badge, Button, Card, CardBody, Skeleton } from '../../components/ui.js';
+import { stateWord } from '../../lib/stateWord.js';
 import { msg, useT } from '../../lib/i18n.js';
 
 const TONE: Record<RoutingHopVerdict, 'emerald' | 'amber' | 'rose' | 'neutral'> = {
@@ -64,7 +65,7 @@ export function RoutingCard({ serviceId }: { serviceId: number }) {
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
                 <span>{t('Container')}</span>
                 <span className="font-mono text-slate-200">{data.container.name}</span>
-                <Badge tone={data.container.state === 'running' ? 'emerald' : 'rose'}>{data.container.state}</Badge>
+                <Badge tone={data.container.state === 'running' ? 'emerald' : 'rose'}>{stateWord(data.container.state, t)}</Badge>
                 {data.container.health && <Badge tone={data.container.health === 'healthy' ? 'emerald' : 'amber'}>{data.container.health}</Badge>}
                 {data.container.ip && <span className="font-mono">{data.container.ip}</span>}
               </div>

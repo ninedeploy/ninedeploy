@@ -17,10 +17,10 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { useToast } from './Toast.js';
-import { Button, Card, ConfirmDialog, ErrorCard, Skeleton, cn } from './ui.js';
+import { Button, Card, ConfirmDialog, ErrorCard, Skeleton, cn, useDialogFocus } from './ui.js';
 import { decodeTextFile, formatBytes } from '../lib/format.js';
 import { useT } from '../lib/i18n.js';
 
@@ -118,6 +118,7 @@ function VolumeBrowserSession({ volume, serverId, onClose }: VolumeBrowserProps)
   const [cwd, setCwd] = useState('');
   const [editing, setEditing] = useState<OpenFileState | null>(null);
   const [removing, setRemoving] = useState<{ path: string; name: string; dir: boolean } | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   const dir = useQuery({
     queryKey: [...fileKey, cwd],
@@ -135,7 +136,7 @@ function VolumeBrowserSession({ volume, serverId, onClose }: VolumeBrowserProps)
       refresh();
       toast(t('Deleted {name}', { name: path.split('/').pop() ?? '' }), 'success');
     },
-    onError: () => toast(t('Delete failed'), 'error'),
+    onError: (err) => toast(t('Delete failed'), 'error', err),
   });
 
   const mkdir = useMutation({
@@ -144,7 +145,7 @@ function VolumeBrowserSession({ volume, serverId, onClose }: VolumeBrowserProps)
       refresh();
       toast(t('Folder created'), 'success');
     },
-    onError: () => toast(t('Could not create the folder'), 'error'),
+    onError: (err) => toast(t('Could not create the folder'), 'error', err),
   });
 
   const open = useMutation({
@@ -166,7 +167,7 @@ function VolumeBrowserSession({ volume, serverId, onClose }: VolumeBrowserProps)
         dirty: false,
       });
     },
-    onError: () => toast(t('Could not read the file (binary or >1 MB?)'), 'error'),
+    onError: (err) => toast(t('Could not read the file (binary or >1 MB?)'), 'error', err),
   });
 
   // r251: the save carries the exact (path, text) it writes, and only marks
@@ -184,29 +185,27 @@ function VolumeBrowserSession({ volume, serverId, onClose }: VolumeBrowserProps)
       refresh();
       toast(t('Saved'), 'success');
     },
-    onError: () => toast(t('Save failed'), 'error'),
+    onError: (err) => toast(t('Save failed'), 'error', err),
   });
 
   const crumbs = cwd ? cwd.split('/') : [];
   const entriesEmpty = (dir.data?.entries ?? []).length === 0;
 
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') onClose();
+  // Escape and a click beside the window: not over the question about a file, and never over text that is not saved.
+  const dismiss = () => {
+    if (!removing && !editing?.dirty) onClose();
   };
-  const backdropProps = {
-    onClick: onClose,
-    onKeyDown,
-    role: 'presentation' as const,
-  };
+  useDialogFocus(panelRef, true, dismiss);
 
   return createPortal(
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-sm" {...backdropProps}>
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-sm" role="presentation" onClick={dismiss}>
       <div
+        ref={panelRef}
         role="dialog"
+        aria-modal="true"
         aria-label={t('Files in {volume}', { volume })}
         className="flex h-[80vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-slate-950/95"
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => e.stopPropagation()}
       >
         {/* header */}
         <div className="flex flex-wrap items-center gap-3 border-b border-white/[0.06] px-4 py-3">
@@ -274,7 +273,7 @@ function VolumeBrowserSession({ volume, serverId, onClose }: VolumeBrowserProps)
                         api.volumes.writeFile(volume, { path, contentBase64: base64 }, ...hostArgs).then(() => {
                           refresh();
                           toast(t('Uploaded {name}', { name: file.name }), 'success');
-                        }).catch(() => toast(t('Upload failed'), 'error'));
+                        }).catch((err: unknown) => toast(t('Upload failed'), 'error', err));
                       };
                       reader.readAsDataURL(file);
                     }}

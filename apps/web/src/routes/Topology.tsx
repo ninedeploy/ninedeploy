@@ -839,7 +839,7 @@ function ClassicTopology() {
         <div className="flex flex-wrap items-center gap-2">
           {/* Layer Filter Pills */}
           <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-white/[0.03] p-1 text-xs">
-            <button
+            <button aria-pressed={layerFilter === 'all'}
               type="button"
               onClick={() => setLayerFilter('all')}
               className={cn(
@@ -849,7 +849,7 @@ function ClassicTopology() {
             >
               {t('All Layers')}
             </button>
-            <button
+            <button aria-pressed={layerFilter === 'compute'}
               type="button"
               onClick={() => setLayerFilter('compute')}
               className={cn(
@@ -859,7 +859,7 @@ function ClassicTopology() {
             >
               {t('Compute & DBs')}
             </button>
-            <button
+            <button aria-pressed={layerFilter === 'storage'}
               type="button"
               onClick={() => setLayerFilter('storage')}
               className={cn(
@@ -869,7 +869,7 @@ function ClassicTopology() {
             >
               {t('Storage')}
             </button>
-            <button
+            <button aria-pressed={layerFilter === 'network'}
               type="button"
               onClick={() => setLayerFilter('network')}
               className={cn(

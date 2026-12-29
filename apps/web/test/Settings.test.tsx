@@ -267,7 +267,7 @@ describe('Settings', () => {
 
     fetchMock.mockResolvedValueOnce({ ok: false } as Response);
     fireEvent.click(screen.getByRole('button', { name: /Export backup/ }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Export failed', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Export failed', 'error', expect.anything()));
   });
 
   it('exports without an authorization header when no token is set', async () => {
@@ -434,7 +434,7 @@ describe('Settings', () => {
     // A failing test send surfaces a generic error toast.
     mockOf(api.notifications.testChannel).mockRejectedValueOnce(new Error('relay down') as never);
     fireEvent.click(testButtons[0]!);
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Test failed', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Test failed', 'error', expect.anything()));
 
     // Removing asks first; Cancel leaves the channel alone.
     fireEvent.click(screen.getAllByTitle('Remove')[0]!);
@@ -582,7 +582,7 @@ describe('Settings', () => {
     await openSection('Notifications');
     fireEvent.click((await screen.findAllByTitle('Edit'))[0]!);
     fireEvent.submit((screen.getByLabelText('Channel name') as HTMLInputElement).closest('form')!);
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not update the channel', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not update the channel', 'error', expect.anything()));
   });
 
   it('reports a failed test notification', async () => {
@@ -591,7 +591,7 @@ describe('Settings', () => {
     await openSection('Notifications');
     const testButtons = await screen.findAllByTitle('Send test');
     fireEvent.click(testButtons[0]!);
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Test failed', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Test failed', 'error', expect.anything()));
   });
 
   it('opens and closes the notification wizard', async () => {
@@ -651,7 +651,7 @@ describe('Settings', () => {
     await user.clear(input2);
     await user.type(input2, 'fail.com');
     await user.click(saveButtonNextTo('NineDeploy Panel domain'));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not save the panel domain', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not save the panel domain', 'error', expect.anything()));
   });
 
   it('shows the saving label while a panel-domain update is in flight', async () => {
@@ -718,7 +718,7 @@ describe('Settings', () => {
     await waitFor(() =>
       expect(api.settings.setDns).toHaveBeenCalledWith({ provider: '', token: undefined, wildcardApex: '' }),
     );
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not save the DNS challenge settings', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not save the DNS challenge settings', 'error', expect.anything()));
   });
 
   it('shows the saving state while the DNS config is in flight', async () => {
@@ -753,7 +753,7 @@ describe('Settings', () => {
     await waitFor(() => expect(input.value).toBe('/etc/ninedeploy/registry.json'));
     expect(screen.getByText(/custom \(\/etc\/ninedeploy\/registry\.json\)/)).toBeInTheDocument();
     fireEvent.click(saveButtonNextTo('Template registry source'));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not save the template source', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not save the template source', 'error', expect.anything()));
   });
 
   it('shows the saving state while the ACME email is in flight', async () => {
@@ -777,7 +777,7 @@ describe('Settings', () => {
     expect(input.value).toBe('');
     expect(screen.getByText(/Not configured/)).toBeInTheDocument();
     fireEvent.click(saveButtonNextTo('ACME account email'));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not save the ACME email', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not save the ACME email', 'error', expect.anything()));
   });
 
   it('renders and toggles the open-registration switch', async () => {
@@ -809,7 +809,7 @@ describe('Settings', () => {
     expect(sw).toHaveAttribute('aria-checked', 'true'); // optimistic default
     resolveGet({ allowRegistration: true });
     await user.click(sw);
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not update the setting', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not update the setting', 'error', expect.anything()));
   });
 
   it('disables the switch while the toggle is in flight', async () => {
@@ -986,7 +986,7 @@ describe('Settings', () => {
     await user.click(screen.getByRole('button', { name: 'Change password' }));
 
     await waitFor(() =>
-      expect(toastSpy.toast).toHaveBeenCalledWith('Password change failed', 'error'),
+      expect(toastSpy.toast).toHaveBeenCalledWith('Password change failed', 'error', expect.anything()),
     );
   });
 
@@ -1231,7 +1231,7 @@ describe('Settings', () => {
     // New flow: confirm the account password first (required when 2FA is enabled).
     fireEvent.change(await screen.findByPlaceholderText('Password'), { target: { value: PW } });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not start 2FA setup — check your password', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not start 2FA setup — check your password', 'error', expect.anything()));
   });
 
   it('disables 2FA with password + code and signs out', async () => {
@@ -1413,7 +1413,7 @@ describe('Settings', () => {
     // showSetupPassword has been reset, so the generic message is used.
     fireEvent.click(screen.getByText('Cancel'));
     rejectSetup(new Error('late failure'));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not start 2FA setup', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not start 2FA setup', 'error', expect.anything()));
   });
 
   it('registers, lists and removes passkeys', async () => {
@@ -1516,7 +1516,7 @@ describe('Settings', () => {
     mockOf(api.auth.passkeys.remove).mockRejectedValueOnce(new Error('500') as never);
     const first = renderWithProviders(<Settings />);
     fireEvent.click(await screen.findByText('Remove'));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not remove passkey', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not remove passkey', 'error', expect.anything()));
     first.unmount();
 
     mockOf(api.auth.passkeys.list).mockResolvedValue([] as never);
@@ -1543,7 +1543,7 @@ describe('Settings', () => {
     mockOf(api.auth.sessions.revoke).mockRejectedValueOnce(new Error('x') as never);
     const first = renderWithProviders(<Settings />);
     fireEvent.click(await screen.findByText('Revoke'));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not revoke session', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not revoke session', 'error', expect.anything()));
     first.unmount();
 
     mockOf(api.auth.sessions.list).mockResolvedValue([] as never);

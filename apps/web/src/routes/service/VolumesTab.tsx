@@ -703,7 +703,7 @@ function AttachVolumeModal({
 
         <div className="flex items-center gap-2 mb-4 border-b border-white/[0.06]">
           {isOperator && (
-            <button
+            <button aria-pressed={mode === 'existing'}
               type="button"
               onClick={() => setMode('existing')}
               className={cn('px-3 py-1.5 text-xs font-medium', mode === 'existing' ? 'text-indigo-300 border-b-2 border-indigo-400' : 'text-slate-400')}
@@ -711,7 +711,7 @@ function AttachVolumeModal({
               {t('Existing Volume')}
             </button>
           )}
-          <button
+          <button aria-pressed={mode === 'create'}
             type="button"
             onClick={() => setMode('create')}
             className={cn('px-3 py-1.5 text-xs font-medium', mode === 'create' ? 'text-indigo-300 border-b-2 border-indigo-400' : 'text-slate-400')}

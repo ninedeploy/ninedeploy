@@ -59,12 +59,12 @@ export function LogDrainQueue({ id, enabled }: { id: number; enabled: boolean })
   const retry = useMutation({
     mutationFn: () => api.logDrains.retryQueue(id),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: key }); toast(t('Delivery will retry on the next cycle'), 'success'); },
-    onError: () => toast(t('Could not schedule delivery retry'), 'error'),
+    onError: (err) => toast(t('Could not schedule delivery retry'), 'error', err),
   });
   const discard = useMutation({
     mutationFn: () => api.logDrains.discardQueue(id),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: key }); toast(t('Queued log batches discarded'), 'success'); },
-    onError: () => toast(t('Could not discard queued logs'), 'error'),
+    onError: (err) => toast(t('Could not discard queued logs'), 'error', err),
   });
   if (queue.isError) return <p className="border-t border-white/5 px-4 py-3 text-xs text-amber-300">{t('Delivery queue unavailable')}</p>;
   if (!queue.data) return null;

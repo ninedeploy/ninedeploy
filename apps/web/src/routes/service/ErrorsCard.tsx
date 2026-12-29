@@ -5,6 +5,7 @@ import type { ErrorEventView, ErrorIssueView } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { formatDateTime } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
+import { stateWord } from '../../lib/stateWord.js';
 import { useT } from '../../lib/i18n.js';
 import { Badge, Button, Card, CardBody, Select, ConfirmDialog, ErrorCard } from '../../components/ui.js';
 
@@ -115,7 +116,7 @@ export function ErrorsCard({ serviceId }: { serviceId: number }) {
                 <button type="button" className="w-full text-left" onClick={() => setOpen(open === i.id ? null : i.id)} aria-expanded={open === i.id}>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-slate-200">{i.title}</span>
-                    <Badge tone={i.level === 'fatal' || i.level === 'error' ? 'rose' : 'amber'}>{i.level}</Badge>
+                    <Badge tone={i.level === 'fatal' || i.level === 'error' ? 'rose' : 'amber'}>{stateWord(i.level, t)}</Badge>
                     <span className="text-xs text-slate-500">{t('{n} events', { n: i.count })}</span>
                   </div>
                   <div className="text-xs text-slate-500">

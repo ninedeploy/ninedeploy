@@ -78,7 +78,7 @@ export function StorageSection() {
       qc.invalidateQueries({ queryKey: ['auto-prune-status'] });
       toast(updated.enabled ? t('Saved: cleans up when the disk is {percent}% full', { percent: updated.thresholdPercent }) : t('Saved: the panel does not clean up by itself'), 'success');
     },
-    onError: () => toast(t('Could not save the cleanup settings'), 'error'),
+    onError: (err) => toast(t('Could not save the cleanup settings'), 'error', err),
   });
 
   const runPrune = useMutation({
@@ -91,9 +91,9 @@ export function StorageSection() {
       if (Object.values(res.details).some((line) => line?.endsWith('failed or skipped'))) toast(t('Cleaned up {freed}, but not everything could be cleaned', { freed }), 'error');
       else toast(t('Cleaned up {freed}', { freed }), 'success');
     },
-    onError: () => {
+    onError: (err) => {
       setAsking(false);
-      toast(t('Failed to execute disk cleanup'), 'error');
+      toast(t('Failed to execute disk cleanup'), 'error', err);
     },
   });
 

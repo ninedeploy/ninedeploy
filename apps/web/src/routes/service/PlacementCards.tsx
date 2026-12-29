@@ -8,6 +8,7 @@ import { useAuth } from '../../lib/auth.js';
 import { formatBytes, formatRelative } from '../../lib/format.js';
 import { errorCode, errorMessage, formatMs, registeredNodes } from '../../lib/multiNode.js';
 import { useToast } from '../../components/Toast.js';
+import { stateWord } from '../../lib/stateWord.js';
 import { type Translate, fill, msg, useT } from '../../lib/i18n.js';
 import { Badge, Button, Card, CardBody, ErrorCard, Field, Input, Select, Skeleton, Switch, cn } from '../../components/ui.js';
 
@@ -272,7 +273,7 @@ function TransferRow({ transfer: tf, servers }: { transfer: ImageTransfer; serve
       <td className="py-1.5 pr-3 font-mono">{formatBytes(tf.bytes)}</td>
       <td className="py-1.5 pr-3 font-mono">{formatMs(tf.durationMs)}</td>
       <td className="py-1.5">
-        <Badge tone={tone}>{tf.status}</Badge>
+        <Badge tone={tone}>{stateWord(tf.status, t)}</Badge>
         {tf.error && <div className="mt-1 max-w-[18rem] break-words text-[11px] text-rose-300">{tf.error}</div>}
       </td>
     </tr>
@@ -384,7 +385,7 @@ function SwarmTasks({ serviceId }: { serviceId: number }) {
             <li key={`${task.node}-${i}`} className="rounded-lg border border-white/[0.05] px-3 py-1.5 text-xs text-slate-300">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-medium">{task.node || t('unassigned')}</span>
-                <span className="text-slate-400">{task.state}</span>
+                <span className="text-slate-400">{stateWord(task.state, t)}</span>
               </div>
               <div className="truncate font-mono text-[10px] text-slate-500">{task.image}</div>
               {task.error && <div className="text-[11px] text-rose-300">{task.error}</div>}

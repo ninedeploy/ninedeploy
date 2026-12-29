@@ -43,6 +43,7 @@ import { UptimeSection } from '../components/uptime/UptimeSection.js';
 import { UsageCostCard } from '../components/UsageCostCard.js';
 import { ObservabilityCard } from '../components/ObservabilityCard.js';
 import { formatBytes, formatRelative, parseLimit, toInt, truncated } from '../lib/format.js';
+import { stateWord } from '../lib/stateWord.js';
 import { fill, msg, useT } from '../lib/i18n.js';
 import { usePanelLayout } from '../lib/layout.js';
 
@@ -163,7 +164,7 @@ export function Monitoring() {
 
           <div className="nd-stagger grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {/* Primary Local Host Node */}
-            <button
+            <button aria-pressed={selectedServerId === 'local'}
               type="button"
               onClick={() => setSelectedServerId('local')}
               className={cn(
@@ -206,6 +207,7 @@ export function Monitoring() {
                 <button
                   key={s.id}
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => setSelectedServerId(String(s.id))}
                   className={cn(
                     'flex flex-col justify-between rounded-xl p-3.5 text-left transition ring-1 ring-inset',
@@ -229,7 +231,7 @@ export function Monitoring() {
                       isOnline ? 'bg-emerald-500/15 text-emerald-400 ring-emerald-500/20' : 'bg-rose-500/15 text-rose-400 ring-rose-500/20',
                     )}>
                       <span className={cn('h-1.5 w-1.5 rounded-full', isOnline ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400')} />
-                      {s.status}
+                      {stateWord(s.status, t)}
                     </span>
                   </div>
                   <div className="mt-3 flex items-center justify-between border-t border-white/[0.06] pt-2 text-[11px] text-slate-400 font-mono">
@@ -401,28 +403,28 @@ export function Monitoring() {
 
             {/* Filter Selector */}
             <div className="flex items-center rounded-lg bg-white/[0.03] p-0.5 ring-1 ring-inset ring-white/10 text-xs">
-              <button
+              <button aria-pressed={filterType === 'all'}
                 type="button"
                 onClick={() => setFilterType('all')}
                 className={cn('rounded px-2 py-1 transition font-medium', filterType === 'all' ? 'bg-indigo-500/20 text-indigo-300' : 'text-slate-400 hover:text-slate-200')}
               >
                 {t('All')}
               </button>
-              <button
+              <button aria-pressed={filterType === 'service'}
                 type="button"
                 onClick={() => setFilterType('service')}
                 className={cn('rounded px-2 py-1 transition font-medium', filterType === 'service' ? 'bg-indigo-500/20 text-indigo-300' : 'text-slate-400 hover:text-slate-200')}
               >
                 {t('Services')}
               </button>
-              <button
+              <button aria-pressed={filterType === 'database'}
                 type="button"
                 onClick={() => setFilterType('database')}
                 className={cn('rounded px-2 py-1 transition font-medium', filterType === 'database' ? 'bg-indigo-500/20 text-indigo-300' : 'text-slate-400 hover:text-slate-200')}
               >
                 {t('Databases')}
               </button>
-              <button
+              <button aria-pressed={filterType === 'high-usage'}
                 type="button"
                 onClick={() => setFilterType('high-usage')}
                 className={cn('rounded px-2 py-1 transition font-medium flex items-center gap-1', filterType === 'high-usage' ? 'bg-amber-500/20 text-amber-300' : 'text-slate-400 hover:text-slate-200')}
@@ -433,7 +435,7 @@ export function Monitoring() {
 
             {/* View Mode Toggle */}
             <div className="flex items-center rounded-lg bg-white/[0.03] p-0.5 ring-1 ring-inset ring-white/10 text-xs">
-              <button
+              <button aria-pressed={viewMode === 'grid'}
                 type="button"
                 onClick={() => setViewMode('grid')}
                 className={cn('rounded p-1 transition', viewMode === 'grid' ? 'bg-white/10 text-slate-100' : 'text-slate-500 hover:text-slate-300')}
@@ -441,7 +443,7 @@ export function Monitoring() {
               >
                 <LayoutGrid size={14} />
               </button>
-              <button
+              <button aria-pressed={viewMode === 'table'}
                 type="button"
                 onClick={() => setViewMode('table')}
                 className={cn('rounded p-1 transition', viewMode === 'table' ? 'bg-white/10 text-slate-100' : 'text-slate-500 hover:text-slate-300')}
@@ -617,7 +619,7 @@ function AlertRulesCard({ isAdmin }: { isAdmin: boolean }) {
       void qc.invalidateQueries({ queryKey: ['alerts'] });
       toast(t('Alert rule created'), 'success');
     },
-    onError: () => toast(t('Could not create the alert rule'), 'error'),
+    onError: (err) => toast(t('Could not create the alert rule'), 'error', err),
   });
 
   const remove = useMutation({
@@ -626,7 +628,7 @@ function AlertRulesCard({ isAdmin }: { isAdmin: boolean }) {
       void qc.invalidateQueries({ queryKey: ['alerts'] });
       toast(t('Alert rule deleted'), 'success');
     },
-    onError: () => toast(t('Could not delete the alert rule'), 'error'),
+    onError: (err) => toast(t('Could not delete the alert rule'), 'error', err),
   });
 
   const toggle = useMutation({
@@ -635,7 +637,7 @@ function AlertRulesCard({ isAdmin }: { isAdmin: boolean }) {
       void qc.invalidateQueries({ queryKey: ['alerts'] });
       toast(vars.enabled ? t('Alert rule enabled') : t('Alert rule paused'), 'success');
     },
-    onError: () => toast(t('Could not update the alert rule'), 'error'),
+    onError: (err) => toast(t('Could not update the alert rule'), 'error', err),
   });
 
   const { isCompact } = usePanelLayout();
@@ -1050,7 +1052,7 @@ function LimitsRow({ kind, id, memLimitMb }: { kind: 'service' | 'database'; id:
       qc.invalidateQueries({ queryKey: kind === 'service' ? ['service', id] : ['database-detail', id] });
       toast(t('Limits updated successfully'), 'success');
     },
-    onError: () => toast(t('Could not update the limits'), 'error'),
+    onError: (err) => toast(t('Could not update the limits'), 'error', err),
   });
 
   // local form submit

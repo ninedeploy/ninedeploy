@@ -210,6 +210,8 @@ export function PipelineStepper({
               <button
                 key={st.id}
                 type="button"
+                // A step not reached yet has no line in the log to jump to.
+                disabled={isPending || !onStageClick}
                 onClick={() => onStageClick?.(st.id)}
                 title={st.detail || t(st.description)}
                 aria-label={`${t(st.label)}: ${st.detail || t(st.description)}`}
@@ -222,7 +224,7 @@ export function PipelineStepper({
                   )} />
                 )}
                 <div className={cn(
-                  'relative z-10 flex h-9 w-9 items-center justify-center rounded-full border bg-slate-950 transition group-hover:scale-105',
+                  'relative z-10 flex h-9 w-9 items-center justify-center rounded-full border bg-slate-950 transition group-enabled:group-hover:scale-105',
                   isRunning && 'border-blue-400/60 text-blue-300 shadow-[0_0_18px_rgba(96,165,250,0.2)]',
                   isSuccess && 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400',
                   isFailed && 'border-rose-500/50 bg-rose-500/10 text-rose-400',

@@ -103,6 +103,7 @@ describe('Users', () => {
       expect(toastSpy.toast).toHaveBeenCalledWith(
         expect.stringMatching(/Could not create the user/),
         'error',
+        expect.anything(),
       ),
     );
   });
@@ -293,7 +294,7 @@ describe('Users one-time reset link', () => {
 
     fireEvent.click((await screen.findAllByTitle(/Generate a one-time reset link/))[0]!);
     await waitFor(() =>
-      expect(toastSpy.toast).toHaveBeenCalledWith('Could not generate the reset link', 'error'),
+      expect(toastSpy.toast).toHaveBeenCalledWith('Could not generate the reset link', 'error', expect.anything()),
     );
   });
 
@@ -317,7 +318,7 @@ describe('Users one-time reset link', () => {
       target: { value: 'fresh-pass-123' },
     });
     fireEvent.click(screen.getByText('Save'));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Password reset failed', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Password reset failed', 'error', expect.anything()));
   });
 
   it('r473: a member gets the operators-only one-liner and no listing call', async () => {

@@ -3,6 +3,7 @@ import { CalendarClock, Clock, Copy, GitBranch, Plus, Trash2, Webhook } from 'lu
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../lib/api.js';
+import { stateWord } from '../../lib/stateWord.js';
 import { fill, useT, type Translate } from '../../lib/i18n.js';
 import { PRESETS, describeCron, isValidCron, nextCronRun, presetCron, WEEKDAY_LABELS } from '../../lib/cron.js';
 import { formatDateTime, formatRelative, useCopy } from '../../lib/format.js';
@@ -108,12 +109,12 @@ function WebhooksCard({ serviceId }: { serviceId: number }) {
       setWatchPaths('');
       qc.invalidateQueries({ queryKey: ['webhooks', serviceId] });
     },
-    onError: () => toast(t('Could not create the webhook'), 'error'),
+    onError: (err) => toast(t('Could not create the webhook'), 'error', err),
   });
   const remove = useMutation({
     mutationFn: (hookId: number) => api.webhooks.remove(serviceId, hookId),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['webhooks', serviceId] }),
-    onError: () => toast(t('Could not remove the webhook'), 'error'),
+    onError: (err) => toast(t('Could not remove the webhook'), 'error', err),
   });
   // Deleting a webhook breaks the repo's auto-deploy, and re-creating it
   // mints a NEW secret that must be re-registered with the provider —
@@ -141,7 +142,7 @@ function WebhooksCard({ serviceId }: { serviceId: number }) {
           }}
           className="mb-3"
         >
-          <Input
+          <Input aria-label={t('Watch paths')}
             value={watchPaths}
             onChange={(e) => setWatchPaths(e.target.value)}
             placeholder={t('Watch paths (optional) — e.g. services/api/**, packages/**')}
@@ -298,7 +299,7 @@ function JobsCard({ serviceId }: { serviceId: number }) {
       qc.invalidateQueries({ queryKey: ['jobs', serviceId] });
       toast(t('Job created — active within 5 minutes'), 'success');
     },
-    onError: () => toast(t('Could not create the job'), 'error'),
+    onError: (err) => toast(t('Could not create the job'), 'error', err),
   });
   const remove = useMutation({
     mutationFn: (jobId: number) => api.jobs.remove(serviceId, jobId),
@@ -313,7 +314,7 @@ function JobsCard({ serviceId }: { serviceId: number }) {
       toast(t('Job executed'), 'success');
       qc.invalidateQueries({ queryKey: ['jobs', serviceId] }); // refresh 'last ran'
     },
-    onError: () => toast(t('Job run failed'), 'error'),
+    onError: (err) => toast(t('Job run failed'), 'error', err),
   });
   const toggle = useMutation({
     mutationFn: (j: { id: number; enabled: boolean }) => api.jobs.update(serviceId, j.id, { enabled: !j.enabled }),
@@ -370,7 +371,7 @@ function JobsCard({ serviceId }: { serviceId: number }) {
             </select>
           </div>
           {kind === 'exec' && (
-            <Input value={command} onChange={(e) => setCommand(e.target.value)} placeholder="pg_dump … / npm run cache:clean" className="h-8 font-mono text-xs" />
+            <Input aria-label={t('Command')} value={command} onChange={(e) => setCommand(e.target.value)} placeholder="pg_dump … / npm run cache:clean" className="h-8 font-mono text-xs" />
           )}
 
           <div className="flex gap-2">
@@ -448,7 +449,7 @@ function JobsCard({ serviceId }: { serviceId: number }) {
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                       <span className="font-medium text-slate-200">{j.name}</span>
                       <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300" title={summary ?? undefined}>{j.cron}</code>
-                      <span className="text-[10px] uppercase tracking-wide text-slate-500">{j.kind}</span>
+                      <span className="text-[10px] uppercase tracking-wide text-slate-500">{stateWord(j.kind, t)}</span>
                     </div>
                     <div className="mt-0.5 flex items-center gap-2 text-[10px] text-slate-500">
                       {summary && <span>{summary}</span>}

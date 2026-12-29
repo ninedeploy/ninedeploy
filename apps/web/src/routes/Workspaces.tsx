@@ -16,6 +16,7 @@ import {
 import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
 import { copyText, formatDate, formatDateTime } from '../lib/format.js';
+import { stateWord } from '../lib/stateWord.js';
 import { fill, msg, useT } from '../lib/i18n.js';
 import { usePanelLayout } from '../lib/layout.js';
 import { useWorkspace } from '../lib/workspace.js';
@@ -776,7 +777,7 @@ export function Workspaces() {
                     <div className="flex items-center gap-3">
                       {/* Role Selector or Badge */}
                       {isAdmin && !isWsOwner ? (
-                        <Select
+                        <Select aria-label={t('Role of {name}', { name: m.name || m.email })}
                           value={m.role}
                           onChange={(e) =>
                             updateRoleMutation.mutate({
@@ -796,7 +797,7 @@ export function Workspaces() {
                           tone={m.role === 'owner' ? 'indigo' : m.role === 'admin' ? 'emerald' : 'neutral'}
                           className="capitalize text-xs"
                         >
-                          {m.role}
+                          {stateWord(m.role, t)}
                         </Badge>
                       )}
 
@@ -853,7 +854,7 @@ export function Workspaces() {
                   </div>
                   <div className="flex items-center gap-2">
                     <Badge tone="amber" className="capitalize text-[10px]">
-                      {inv.role}
+                      {stateWord(inv.role, t)}
                     </Badge>
                     <Button
                       variant="secondary"

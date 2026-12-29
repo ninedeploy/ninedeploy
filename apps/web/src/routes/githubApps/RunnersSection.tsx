@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, Cpu, Square } from 'lucide-react';
 import type { GithubApp, GithubRunnerConfig } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { formatDateTime } from '../../lib/format.js';
+import { stateWord } from '../../lib/stateWord.js';
 import { fill, useT } from '../../lib/i18n.js';
 import { useToast } from '../../components/Toast.js';
 import { Badge, Button, ConfirmDialog, Field, Input, Select, Switch } from '../../components/ui.js';
@@ -196,7 +197,7 @@ function RunnersBody({ app }: { app: GithubApp }) {
           <ul className="space-y-1.5 text-[11px]">
             {data.active.map((r) => (
               <li key={r.name} className="flex flex-wrap items-center gap-2">
-                <Badge tone={r.state === 'running' ? 'emerald' : 'neutral'}>{r.state}</Badge>
+                <Badge tone={r.state === 'running' ? 'emerald' : 'neutral'}>{stateWord(r.state, t)}</Badge>
                 <span className="font-mono text-slate-300">{r.name}</span>
                 {r.serverId != null && <span className="text-slate-500">{servers.data?.find((s) => s.id === r.serverId)?.name ?? t('node #{id}', { id: r.serverId })}</span>}
                 {r.repo && <span className="text-slate-500">{r.repo}</span>}

@@ -526,6 +526,22 @@ describe('Config Center & Plugins Frontend Components', () => {
       expect(mockOf(api.plugins.uninstall)).toHaveBeenCalledTimes(1);
     });
 
+    it('says why a plugin could not be turned on, reloaded or removed', async () => {
+      const user = userEvent.setup();
+      mockOf(api.plugins.enable).mockRejectedValue(new Error('Its worker did not start'));
+      mockOf(api.plugins.reload).mockRejectedValue(new Error('No such file'));
+      mockOf(api.plugins.uninstall).mockRejectedValue(new Error('Another plugin needs it'));
+      renderPlugins();
+      await user.click((await screen.findAllByRole('button', { name: /enable/i }))[0]!);
+      expect(await screen.findByText('Could not turn the plugin on')).toBeInTheDocument();
+      expect(screen.getByText('Its worker did not start')).toBeInTheDocument();
+      await user.click(screen.getAllByRole('button', { name: /reload/i })[0]!);
+      expect(await screen.findByText('No such file')).toBeInTheDocument();
+      await user.click(screen.getAllByTitle('Uninstall Plugin')[0]!);
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Uninstall Plugin' }));
+      expect(await screen.findByText('Another plugin needs it')).toBeInTheDocument();
+    });
+
     it('disables an enabled community plugin', async () => {
       const user = userEvent.setup();
       mockOf(api.plugins.list).mockResolvedValue({

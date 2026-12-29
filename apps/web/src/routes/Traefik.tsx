@@ -241,7 +241,7 @@ function useTraefikActions() {
       toast(t('Traefik restarted successfully'), 'success');
       qc.invalidateQueries({ queryKey: ['traefik'] });
     },
-    onError: () => toast(t('Failed to restart Traefik'), 'error'),
+    onError: (err) => toast(t('Failed to restart Traefik'), 'error', err),
   });
 
   const backup = useMutation({
@@ -249,7 +249,7 @@ function useTraefikActions() {
     onSuccess: () => {
       toast(t('Certificates backed up successfully'), 'success');
     },
-    onError: () => toast(t('Failed to backup certificates'), 'error'),
+    onError: (err) => toast(t('Failed to backup certificates'), 'error', err),
   });
 
   const update = useMutation({

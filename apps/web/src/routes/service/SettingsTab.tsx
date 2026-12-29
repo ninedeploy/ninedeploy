@@ -10,6 +10,7 @@ import type { Service, ServiceDetail } from '@ninedeploy/sdk';
 import { api } from '../../lib/api.js';
 import { useAuth } from '../../lib/auth.js';
 import { parseLimit, toInt, truncated } from '../../lib/format.js';
+import { stateWord } from '../../lib/stateWord.js';
 import { fill, msg, useT } from '../../lib/i18n.js';
 import { useToast } from '../../components/Toast.js';
 import { Button, Card, CardBody, cn, ErrorCard, Field, Input, Select, Skeleton, Switch, Textarea } from '../../components/ui.js';
@@ -258,7 +259,7 @@ function SettingsCard({ serviceId }: { serviceId: number }) {
       qc.invalidateQueries({ queryKey: ['service', serviceId] });
       toast(enabled ? t('Auto-update enabled') : t('Auto-update disabled'), 'success');
     },
-    onError: () => toast(t('Could not change auto-update'), 'error'),
+    onError: (err) => toast(t('Could not change auto-update'), 'error', err),
   });
 
   // r347: deployment lane. The server has always accepted `environmentId`
@@ -274,7 +275,7 @@ function SettingsCard({ serviceId }: { serviceId: number }) {
       qc.invalidateQueries({ queryKey: ['environments'] });
       toast(t('Deployment lane updated'), 'success');
     },
-    onError: () => toast(t('Could not change the deployment lane'), 'error'),
+    onError: (err) => toast(t('Could not change the deployment lane'), 'error', err),
   });
 
   const [form, setForm] = useState<{
@@ -743,7 +744,7 @@ function PreviewEnvironmentsCard({ svc }: { svc: Service }) {
       qc.invalidateQueries({ queryKey: ['services'] });
       toast(t('PR Preview settings saved'), 'success');
     },
-    onError: () => toast(t('Could not save PR preview settings'), 'error'),
+    onError: (err) => toast(t('Could not save PR preview settings'), 'error', err),
   });
 
   return (
@@ -869,7 +870,7 @@ function TargetNodeCard({ svc }: { svc: ServiceDetail }) {
       qc.invalidateQueries({ queryKey: ['services'] });
       toast(t('Target saved — applied on the next deploy'), 'success');
     },
-    onError: () => toast(t('Could not save the target node'), 'error'),
+    onError: (err) => toast(t('Could not save the target node'), 'error', err),
   });
 
   const currentName =
@@ -967,7 +968,7 @@ export function FanoutTargetsCard({ svc }: { svc: Service }) {
       qc.invalidateQueries({ queryKey: ['fanout-targets', svc.id] });
       toast(t('Fan-out targets saved — applied on the next deploy'), 'success');
     },
-    onError: () => toast(t('Could not save the fan-out targets'), 'error'),
+    onError: (err) => toast(t('Could not save the fan-out targets'), 'error', err),
   });
 
   const current = selected ?? targets.data?.map((ft) => ft.serverId) ?? [];
@@ -1015,7 +1016,7 @@ export function FanoutTargetsCard({ svc }: { svc: Service }) {
                 {node.name}
                 {target && (
                   <span className={cn('ml-auto font-mono text-[10px]', target.status === 'running' ? 'text-emerald-400' : 'text-rose-400')}>
-                    {target.status}
+                    {stateWord(target.status, t)}
                   </span>
                 )}
               </label>
@@ -1063,7 +1064,7 @@ function LimitsCard({ svc }: { svc: Service }) {
       if (res.liveApplied) toast(t('Limits saved and applied to the running containers'), 'success');
       else toast(t('Limits saved. Some changes may already be active; redeploy to apply all limits.'), 'info');
     },
-    onError: () => toast(t('Could not save limits'), 'error'),
+    onError: (err) => toast(t('Could not save limits'), 'error', err),
   });
 
   if (svc.type === 'compose') {
@@ -1151,7 +1152,7 @@ function ScalingCard({ svc }: { svc: Service }) {
       qc.invalidateQueries({ queryKey: ['services'] });
       toast(t('Replicas saved — applied on next deploy'), 'success');
     },
-    onError: () => toast(t('Could not save replicas'), 'error'),
+    onError: (err) => toast(t('Could not save replicas'), 'error', err),
   });
 
   if (svc.type !== 'docker') {

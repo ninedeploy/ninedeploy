@@ -5,6 +5,7 @@ import type { CiJobView, CiPipeline } from '@ninedeploy/schemas';
 import { api } from '../../lib/api.js';
 import { formatDateTime } from '../../lib/format.js';
 import { useToast } from '../../components/Toast.js';
+import { stateWord } from '../../lib/stateWord.js';
 import { msg, useT } from '../../lib/i18n.js';
 import { usePanelLayout } from '../../lib/layout.js';
 import { Badge, Button, Card, CardBody, ConfirmDialog, EmptyState, ErrorCard, Field, Input, Skeleton, Switch, Textarea } from '../../components/ui.js';
@@ -312,8 +313,8 @@ function JobDetail({ serviceId, jobId }: { serviceId: number; jobId: number }) {
       {attempts.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {attempts.map((a) => (
-            <Button key={a.id} size="sm" variant={a.number === shown ? 'primary' : 'secondary'} onClick={() => setAttempt(a.number)}>
-              {t('Attempt {n}', { n: a.number })} · {a.status}
+            <Button aria-pressed={a.number === shown} key={a.id} size="sm" variant={a.number === shown ? 'primary' : 'secondary'} onClick={() => setAttempt(a.number)}>
+              {t('Attempt {n}', { n: a.number })} · {stateWord(a.status, t)}
               {a.runnerName ? ` · ${a.runnerName}` : ''}
             </Button>
           ))}

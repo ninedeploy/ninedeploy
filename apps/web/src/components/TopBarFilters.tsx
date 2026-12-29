@@ -316,7 +316,7 @@ export function TopBarFilters() {
                 <div className="px-3 py-2 space-y-1.5">
                   <div className="text-[10px] uppercase tracking-wide text-slate-500">{t('Create new label')}</div>
                   <div className="flex items-center gap-1.5">
-                    <input
+                    <input aria-label={t('Create new label')}
                       value={newLabel}
                       onChange={(e) => setNewLabel(e.target.value)}
                       placeholder={t('e.g. production')}
@@ -325,7 +325,7 @@ export function TopBarFilters() {
                         if (e.key === 'Enter') createLabel();
                       }}
                     />
-                    <select
+                    <select aria-label={t('Color of the label')}
                       value={newLabelColor}
                       onChange={(e) => setNewLabelColor(e.target.value as LabelColor)}
                       className="rounded-lg border border-slate-700 bg-slate-900/60 px-1.5 py-1 text-xs outline-none"

@@ -8,6 +8,7 @@ import { useAuth } from '../lib/auth.js';
 import { formatDateTime } from '../lib/format.js';
 import { Button, Card, Field, Select, Spinner } from '../components/ui.js';
 import { LanguageSwitch } from '../components/LanguageSwitch.js';
+import { stateWord } from '../lib/stateWord.js';
 import { fill, useT } from '../lib/i18n.js';
 
 /**
@@ -122,7 +123,7 @@ export function DomainTransferAccept() {
         {header}
         <p className="text-sm text-slate-300">
           {fill(t('This transfer is {status} and can no longer be accepted.'), {
-            status: <strong className="text-white">{data.status}</strong>,
+            status: <strong className="text-white">{stateWord(data.status, t)}</strong>,
           })}
         </p>
         {backLink}

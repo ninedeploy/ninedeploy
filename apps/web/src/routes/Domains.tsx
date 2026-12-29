@@ -26,7 +26,7 @@ export function Domains() {
       qc.invalidateQueries({ queryKey: ['domains-all'] });
       toast(vars.ssl ? t('HTTPS enabled for the domain') : t('HTTPS disabled — the domain now serves plain HTTP'), 'success');
     },
-    onError: () => toast(t('Could not update the SSL setting'), 'error'),
+    onError: (err) => toast(t('Could not update the SSL setting'), 'error', err),
   });
   // Which row's management panel is open, and whether it opened on Edit.
   const [open, setOpen] = useState<{ id: number; editing: boolean } | null>(null);

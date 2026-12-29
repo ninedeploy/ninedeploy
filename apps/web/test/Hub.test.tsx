@@ -488,6 +488,8 @@ describe('Hub', () => {
 
       await user.click(screen.getByRole('button', { name: /Install/ }));
       await waitFor(() => expect(mockOf(api.plugins.install)).toHaveBeenCalled());
+      expect(await screen.findByText('Could not install the plugin')).toBeInTheDocument();
+      expect(screen.getByText('Install failed')).toBeInTheDocument();
     });
   });
 });

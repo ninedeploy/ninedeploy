@@ -50,7 +50,7 @@ export function SecuritySection() {
   const setAllowRegistration = useMutation({
     mutationFn: (enabled: boolean) => api.settings.setAllowRegistration(enabled),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['instance-settings'] }),
-    onError: () => toast(t('Could not update the setting'), 'error'),
+    onError: (err) => toast(t('Could not update the setting'), 'error', err),
   });
   // ── ACME (Let's Encrypt) email ───────────────────────────────────────────
   const acmeEmail = instanceSettings.data?.acmeEmail ?? null;
@@ -65,7 +65,7 @@ export function SecuritySection() {
       setPanelDomainInput(null);
       toast(t('Panel domain saved — Traefik routing updated'), 'success');
     },
-    onError: () => toast(t('Could not save the panel domain'), 'error'),
+    onError: (err) => toast(t('Could not save the panel domain'), 'error', err),
   });
   // ── Template hub registry source ────────────────────────────────────────
   const templatesSource = instanceSettings.data?.templatesSource ?? null;
@@ -84,7 +84,7 @@ export function SecuritySection() {
       setAcmeInput(null);
       toast(t('ACME email saved — Traefik and certificate routing updated'), 'success');
     },
-    onError: () => toast(t('Could not save the ACME email'), 'error'),
+    onError: (err) => toast(t('Could not save the ACME email'), 'error', err),
   });
   const setTemplatesSource = useMutation({
     mutationFn: (source: string) => api.settings.setTemplatesSource(source),
@@ -93,7 +93,7 @@ export function SecuritySection() {
       setTplInput(null);
       toast(t('Template registry source saved'), 'success');
     },
-    onError: () => toast(t('Could not save the template source'), 'error'),
+    onError: (err) => toast(t('Could not save the template source'), 'error', err),
   });
   const setDns = useMutation({
     mutationFn: (input: { provider: string; token?: string; wildcardApex: string }) => api.settings.setDns(input),
@@ -104,7 +104,7 @@ export function SecuritySection() {
       setDnsTokenInput('');
       toast(t('DNS challenge saved — Traefik updated'), 'success');
     },
-    onError: () => toast(t('Could not save the DNS challenge settings'), 'error'),
+    onError: (err) => toast(t('Could not save the DNS challenge settings'), 'error', err),
   });
 
   const registrationField = (

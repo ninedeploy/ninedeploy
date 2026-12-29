@@ -18,6 +18,7 @@ import { ReleaseOutlook } from './ReleaseOutlook.js';
 import { FormPart } from '../routes/service/SettingsParts.js';
 import { Button, Field, Input, Select, Textarea, cn, useDialogFocus } from './ui.js';
 import { DeploymentSupport } from './DeploymentSupport.js';
+import { stateWord } from '../lib/stateWord.js';
 import { fill, msg, useT } from '../lib/i18n.js';
 
 const STEPS = [msg('Source'), msg('Runtime'), msg('Environment'), msg('Resources'), msg('Review')];
@@ -253,7 +254,7 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
   const staticCredential =
     selectedSource != null && selectedSource.type !== 'github_app' && selectedSource.type !== 'registry' && (selectedSource.hasToken || selectedSource.hasDeployKey);
   const nodeRefusal = (n: ServerListEntry): string | null => {
-    if (n.status !== 'online') return t('the node is {status}', { status: n.status });
+    if (n.status !== 'online') return t('the node is {status}', { status: stateWord(n.status, t) });
     if (staticCredential && selectedSource?.allowOnNodes !== true) {
       return t('credential "{name}" is not allowed on nodes (Sources → Allow on nodes)', { name: String(selectedSource?.name) });
     }
@@ -755,7 +756,7 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
                     {/* Pasting a stack only makes sense for a compose deploy —
                         every other type has nothing to run a YAML file with. */}
                     {(type === 'compose' ? (['repo', 'paste'] as const) : (['repo', 'image'] as const)).map((m) => (
-                      <button key={m} type="button" disabled={!!template} onClick={() => setMode(m)} className={cn('flex-1 rounded-md py-1 text-xs font-medium transition disabled:opacity-50', mode === m ? 'bg-indigo-500 text-white' : 'text-slate-400')}>{m === 'repo' ? t('Git repo') : m === 'paste' ? t('Paste YAML') : t('Image')}</button>
+                      <button aria-pressed={mode === m} key={m} type="button" disabled={!!template} onClick={() => setMode(m)} className={cn('flex-1 rounded-md py-1 text-xs font-medium transition disabled:opacity-50', mode === m ? 'bg-indigo-500 text-white' : 'text-slate-400')}>{m === 'repo' ? t('Git repo') : m === 'paste' ? t('Paste YAML') : t('Image')}</button>
                     ))}
                   </div>
                 </L>
@@ -937,7 +938,7 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
                         </Button>
                       </div>
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-[180px_1fr]">
-                        <Input
+                        <Input aria-label={t('Name of the credential')}
                           value={quickAddName}
                           onChange={(e) => setQuickAddName(e.target.value)}
                           placeholder="github-personal"
@@ -945,7 +946,7 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
                         />
                         <div className="flex h-10 items-center gap-1 rounded-lg bg-black/30 p-1 ring-1 ring-inset ring-white/10">
                           {(['token', 'ssh'] as const).map((k) => (
-                            <button
+                            <button aria-pressed={quickAddAuthKind === k}
                               key={k}
                               type="button"
                               onClick={() => setQuickAddAuthKind(k)}
@@ -961,7 +962,7 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
                       </div>
                       {quickAddAuthKind === 'token' ? (
                         <div className="grid grid-cols-1 gap-2">
-                          <Input
+                          <Input aria-label={t('Token')}
                             value={quickAddToken}
                             onChange={(e) => setQuickAddToken(e.target.value)}
                             placeholder={t('github_pat_…  (paste a Personal Access Token)')}
@@ -972,7 +973,7 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
                       ) : (
                         <div className="space-y-2">
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]">
-                            <Input
+                            <Input aria-label={t('Private key')}
                               value={quickAddDeployKey}
                               onChange={(e) => setQuickAddDeployKey(e.target.value)}
                               placeholder={t('-----BEGIN OPENSSH PRIVATE KEY----- …(or leave empty to auto-generate)')}
@@ -1526,13 +1527,13 @@ export function DeployWizard({ template, preset, onClose }: { template?: Templat
                 <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                   {envRows.map((r, i) => (
                     <div key={i} className="flex items-center gap-2">
-                      <Input
+                      <Input aria-label={t('Variable name')}
                         value={r.key}
                         onChange={(e) => setEnv(i, { key: e.target.value })}
                         placeholder="KEY"
                         className="font-mono text-xs flex-1"
                       />
-                      <Input
+                      <Input aria-label={t('Variable value')}
                         value={r.value}
                         type={r.secret ? 'password' : 'text'}
                         onChange={(e) => setEnv(i, { value: e.target.value })}

@@ -78,6 +78,7 @@ export function WorkspaceSwitcher({ wide = false }: { wide?: boolean }) {
                   return (
                     <button
                       type="button"
+                      aria-pressed={active}
                       key={ws.id}
                       onClick={() => {
                         switchWorkspace(ws.id);

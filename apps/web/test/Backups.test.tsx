@@ -182,7 +182,7 @@ describe('Backups', () => {
     renderWithProviders(<Backups />);
     const downloadButtons = await screen.findAllByTitle('Download');
     fireEvent.click(downloadButtons[0]!);
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Download failed', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Download failed', 'error', expect.anything()));
     expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 
@@ -194,10 +194,10 @@ describe('Backups', () => {
     const restoreButtons = await screen.findAllByTitle('Restore');
     fireEvent.click(restoreButtons[0]!);
     fireEvent.click(screen.getAllByRole('button', { name: 'Restore' }).at(-1)!);
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Restore failed', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Restore failed', 'error', expect.anything()));
     fireEvent.click(screen.getAllByTitle('Delete')[0]!);
     fireEvent.click(screen.getAllByRole('button', { name: 'Delete' }).at(-1)!);
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not delete the backup', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not delete the backup', 'error', expect.anything()));
   });
 
   it('toasts when a destination create or removal fails', async () => {
@@ -214,10 +214,10 @@ describe('Backups', () => {
     for (let i = 0; i < values.length; i++) fireEvent.change(inputs[i]!, { target: { value: values[i] } });
     fireEvent.change(document.querySelector<HTMLInputElement>('input[type="password"]')!, { target: { value: 'sk' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save destination' }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not save the destination', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not save the destination', 'error', expect.anything()));
     fireEvent.click(screen.getAllByTitle('Remove destination')[0]!);
     fireEvent.click(screen.getAllByRole('button', { name: 'Delete' }).at(-1)!);
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not remove the destination', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not remove the destination', 'error', expect.anything()));
   });
 
   it('shows an error card with retry for destinations', async () => {
@@ -335,6 +335,6 @@ describe('Backups', () => {
     mockOf(api.backupDestinations.update).mockRejectedValueOnce(new Error('locked') as never);
     renderWithProviders(<Backups />);
     fireEvent.click(await screen.findByText('active'));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not change the destination', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not change the destination', 'error', expect.anything()));
   });
 });

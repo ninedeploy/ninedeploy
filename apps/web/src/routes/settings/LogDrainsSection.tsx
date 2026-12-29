@@ -72,7 +72,7 @@ export function LogDrainsSection() {
       setFormData(INITIAL_FORM);
       toast(t('Log drain destination created'), 'success');
     },
-    onError: () => toast(t('Failed to create log drain destination'), 'error'),
+    onError: (err) => toast(t('Failed to create log drain destination'), 'error', err),
   });
 
   const toggleDrain = useMutation({
@@ -81,7 +81,7 @@ export function LogDrainsSection() {
       qc.invalidateQueries({ queryKey: ['log-drains'] });
       toast(t('Log drain status updated'), 'success');
     },
-    onError: () => toast(t('Failed to update log drain'), 'error'),
+    onError: (err) => toast(t('Failed to update log drain'), 'error', err),
   });
 
   const deleteDrain = useMutation({
@@ -90,7 +90,7 @@ export function LogDrainsSection() {
       qc.invalidateQueries({ queryKey: ['log-drains'] });
       toast(t('Log drain removed'), 'success');
     },
-    onError: () => toast(t('Failed to remove log drain'), 'error'),
+    onError: (err) => toast(t('Failed to remove log drain'), 'error', err),
   });
 
   const testConnection = async (drain: LogDrain) => {
@@ -102,8 +102,8 @@ export function LogDrainsSection() {
       } else {
         toast(t('Probe failed: {message}', { message: String(res.message) }), 'error');
       }
-    } catch {
-      toast(t('Failed to test log drain connection'), 'error');
+    } catch (err) {
+      toast(t('Failed to test log drain connection'), 'error', err);
     } finally {
       setTestingId(null);
     }
@@ -250,7 +250,7 @@ export function LogDrainsSection() {
           >
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-300">{t('Destination Name')}</label>
-              <Input
+              <Input aria-label={t('Destination Name')}
                 placeholder={t('e.g. Production Loki, Datadog US1')}
                 value={formData.name}
                 onChange={(e) => {
@@ -264,7 +264,7 @@ export function LogDrainsSection() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-300">{t('Sink Type')}</label>
-                <Select
+                <Select aria-label={t('Sink Type')}
                   value={formData.type}
                   onChange={(e) => {
                     const selectedType = e.target.value as LogDrainType;
@@ -286,7 +286,7 @@ export function LogDrainsSection() {
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-300">{t('Log Format')}</label>
-                <Select
+                <Select aria-label={t('Log Format')}
                   value={formData.format}
                   onChange={(e) => {
                     const val = e.target.value as LogDrainFormat;
@@ -302,7 +302,7 @@ export function LogDrainsSection() {
 
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-300">{t('Endpoint Ingestion URL')}</label>
-              <Input
+              <Input aria-label={t('Endpoint Ingestion URL')}
                 placeholder={DRAIN_TYPES.find((dt) => dt.id === formData.type)?.url ?? 'https://loki.example.com/loki/api/v1/push'}
                 value={formData.url}
                 onChange={(e) => {
@@ -315,7 +315,7 @@ export function LogDrainsSection() {
 
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-300">{t('API Key / Ingest Token (Optional)')}</label>
-              <Input
+              <Input aria-label={t('API Key / Ingest Token (Optional)')}
                 type="password"
                 placeholder={(() => {
                   const hint = DRAIN_TYPES.find((dt) => dt.id === formData.type)?.key;
@@ -331,7 +331,7 @@ export function LogDrainsSection() {
 
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-300">{t('Scope Service Filter')}</label>
-              <Select
+              <Select aria-label={t('Scope Service Filter')}
                 value={formData.serviceId !== undefined ? String(formData.serviceId) : ''}
                 onChange={(e) => {
                   const val = e.target.value;

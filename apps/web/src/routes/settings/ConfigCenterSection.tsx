@@ -232,7 +232,7 @@ export function ConfigCenterSection() {
               </Select>
             ) : (
             <div className="flex flex-wrap items-center gap-1.5 overflow-x-auto pb-1">
-              <button
+              <button aria-pressed={pluginFilter === 'all'}
                 type="button"
                 onClick={() => setPluginFilter('all')}
                 className={cn(
@@ -245,7 +245,7 @@ export function ConfigCenterSection() {
                 {t('All Plugins ({n})', { n: entries.length })}
               </button>
               {pluginList.map((p) => (
-                <button
+                <button aria-pressed={pluginFilter === p.id}
                   key={p.id}
                   type="button"
                   onClick={() => setPluginFilter(p.id)}
@@ -447,7 +447,7 @@ export function ConfigCenterSection() {
           <div className="space-y-4">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-400">{t('Value ({type})', { type: editingItem.type })}</label>
-              <Input
+              <Input aria-label={t('Value ({type})', { type: editingItem.type })}
                 type={editingItem.isSecret && !revealSecrets ? 'password' : 'text'}
                 value={editValue}
                 onChange={(e) => setEditValue(e.target.value)}
@@ -512,7 +512,7 @@ export function ConfigCenterSection() {
           <div className="space-y-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-400">{t('Key Name')}</label>
-              <Input
+              <Input aria-label={t('Key Name')}
                 type="text"
                 placeholder={t('e.g. system.custom_timeout or plugin:traefik:idle_timeout')}
                 value={newKey}
@@ -521,7 +521,7 @@ export function ConfigCenterSection() {
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-400">{t('Value')}</label>
-              <Input
+              <Input aria-label={t('Value')}
                 type={newIsSecret ? 'password' : 'text'}
                 placeholder={t('Setting value')}
                 value={newValue}
@@ -531,7 +531,7 @@ export function ConfigCenterSection() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-400">{t('Target Plugin')}</label>
-                <select
+                <select aria-label={t('Target Plugin')}
                   value={newPluginId}
                   onChange={(e) => setNewPluginId(e.target.value)}
                   className="w-full rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
@@ -549,7 +549,7 @@ export function ConfigCenterSection() {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-400">{t('Category')}</label>
-                <Input
+                <Input aria-label={t('Category')}
                   type="text"
                   placeholder="general, security, network..."
                   value={newCategory}
@@ -570,7 +570,7 @@ export function ConfigCenterSection() {
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-400">{t('Description (optional)')}</label>
-              <Input
+              <Input aria-label={t('Description (optional)')}
                 type="text"
                 placeholder={t('Brief description of this setting')}
                 value={newDescription}
@@ -579,7 +579,7 @@ export function ConfigCenterSection() {
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-400">{t('Tags (comma-separated)')}</label>
-              <Input
+              <Input aria-label={t('Tags (comma-separated)')}
                 type="text"
                 placeholder="e.g. timeout, critical, cloudflare"
                 value={newTags}

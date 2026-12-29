@@ -15,6 +15,7 @@ import { ScimTokensCard } from './ScimTokensCard.js';
 import { SamlProvidersCard } from './SamlProvidersCard.js';
 import { useProof } from './useProof.js';
 import { msg, useT } from '../../lib/i18n.js';
+import { errorMessage } from '../../lib/multiNode.js';
 
 /** r507: the comma/space-separated domain field → the list the API stores. */
 export function parseAllowedDomains(raw: string): string[] {
@@ -107,7 +108,7 @@ export function SsoSection() {
       queryClient.invalidateQueries({ queryKey: ['oidc-providers'] });
       queryClient.invalidateQueries({ queryKey: ['public-oidc-providers'] });
     },
-    onError: () => setDeleteError(t('Could not delete the provider — try again')),
+    onError: (err) => setDeleteError(errorMessage(err, t('Could not delete the provider — try again'))),
   });
   // The app-wide ConfirmDialog replaces the native confirm() (inconsistent
   // focus/keyboard behaviour) and a failure now says so instead of dying
@@ -295,7 +296,7 @@ export function SsoSection() {
                   <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 font-mono">
                     <span>slug: {p.slug}</span>
                     {p.issuerUrl && <span>issuer: {p.issuerUrl}</span>}
-                    {(p.allowedDomains ?? []).length > 0 && <span>domains: {(p.allowedDomains ?? []).join(', ')}</span>}
+                    {(p.allowedDomains ?? []).length > 0 && <span>{t('Domains')}: {(p.allowedDomains ?? []).join(', ')}</span>}
                   </div>
                   {p.autoEnroll && (p.allowedDomains ?? []).length === 0 && <OpenEnrollmentWarning />}
                 </div>

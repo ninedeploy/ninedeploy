@@ -12,6 +12,7 @@ import { formatPortMapping } from '@ninedeploy/schemas';
 import { portMappingLabel } from './service/PortMappingsCard.js';
 import { ServiceStatusBadge } from './service/SleepState.js';
 import { msg, useT } from '../lib/i18n.js';
+import { useToast } from '../components/Toast.js';
 import { usePanelLayout } from '../lib/layout.js';
 import { ServiceRows } from './service/ServiceRows.js';
 
@@ -23,6 +24,7 @@ const STATUS_CHOICE = { all: msg('All services'), running: msg('Running'), stopp
 
 export function ServicesList() {
   const t = useT();
+  const { toast } = useToast();
   const { isCompact } = usePanelLayout();
   const [wizard, setWizard] = useState(false);
   const [lanesModal, setLanesModal] = useState(false);
@@ -48,7 +50,10 @@ export function ServicesList() {
       qc.invalidateQueries({ queryKey: ['services', workspaceIds, projectIds, labelIds] });
       setTogglingId(null);
     },
-    onError: () => setTogglingId(null),
+    onError: (err, { start }) => {
+      setTogglingId(null);
+      toast(start ? t('Could not start the service') : t('Could not stop the service'), 'error', err);
+    },
   });
 
   const buildQuery = (): string => {
@@ -199,7 +204,7 @@ export function ServicesList() {
                 </select>
               )}
               {(['all', 'running', 'stopped', 'error'] as const).map((st) => (
-                <button
+                <button aria-pressed={statusFilter === st}
                   key={st}
                   type="button"
                   onClick={() => setStatusFilter(st)}

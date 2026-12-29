@@ -243,7 +243,7 @@ describe('Volumes', () => {
     mockOf(api.system.pruneImages).mockRejectedValue(new Error('docker busy') as never);
     renderWithProviders(<Volumes />);
     fireEvent.click(await screen.findByRole('button', { name: /Prune images/ }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Prune failed', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Prune failed', 'error', expect.anything()));
   });
 
   it('prunes all retained volumes through confirmation dialog', async () => {

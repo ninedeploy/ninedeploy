@@ -207,7 +207,7 @@ describe('LogDrainsSection', () => {
     mockOf(api.logDrains.test).mockRejectedValueOnce(new Error('Network error'));
     await user.click(screen.getAllByText('Test Connection')[0]!);
     await waitFor(() => {
-      expect(toastSpy.toast).toHaveBeenCalledWith('Failed to test log drain connection', 'error');
+      expect(toastSpy.toast).toHaveBeenCalledWith('Failed to test log drain connection', 'error', expect.anything());
     });
   });
 
@@ -227,7 +227,7 @@ describe('LogDrainsSection', () => {
     mockOf(api.logDrains.update).mockRejectedValueOnce(new Error('Update failed'));
     await user.click(screen.getByText('Disabled'));
     await waitFor(() => {
-      expect(toastSpy.toast).toHaveBeenCalledWith('Failed to update log drain', 'error');
+      expect(toastSpy.toast).toHaveBeenCalledWith('Failed to update log drain', 'error', expect.anything());
     });
   });
 
@@ -253,7 +253,7 @@ describe('LogDrainsSection', () => {
     await user.click(screen.getAllByTitle('Delete log drain')[0]!);
     await user.click(await screen.findByRole('button', { name: 'Remove' }));
     await waitFor(() => {
-      expect(toastSpy.toast).toHaveBeenCalledWith('Failed to remove log drain', 'error');
+      expect(toastSpy.toast).toHaveBeenCalledWith('Failed to remove log drain', 'error', expect.anything());
     });
   });
 
@@ -285,7 +285,7 @@ describe('LogDrainsSection', () => {
     await user.click(screen.getByText('Save Log Drain'));
 
     await waitFor(() => {
-      expect(toastSpy.toast).toHaveBeenCalledWith('Failed to create log drain destination', 'error');
+      expect(toastSpy.toast).toHaveBeenCalledWith('Failed to create log drain destination', 'error', expect.anything());
     });
   });
 });

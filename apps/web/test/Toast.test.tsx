@@ -42,14 +42,14 @@ describe('ToastProvider', () => {
     renderToast();
     fireEvent.click(screen.getByText('error'));
     fireEvent.click(screen.getByText('info'));
-    expect(screen.getByText('Boom').closest('div')).toHaveClass('border-rose-500/30');
-    expect(screen.getByText('Heads up').closest('div')).toHaveClass('border-indigo-500/30');
+    expect(screen.getByText('Boom').closest('.nd-fade > div')).toHaveClass('border-rose-500/30');
+    expect(screen.getByText('Heads up').closest('.nd-fade > div')).toHaveClass('border-indigo-500/30');
   });
 
   it('defaults the type to info', () => {
     renderToast();
     fireEvent.click(screen.getByText('default'));
-    expect(screen.getByText('Default type').closest('div')).toHaveClass('border-indigo-500/30');
+    expect(screen.getByText('Default type').closest('.nd-fade > div')).toHaveClass('border-indigo-500/30');
   });
 
   it('stacks multiple toasts', () => {
@@ -64,7 +64,7 @@ describe('ToastProvider', () => {
     renderToast();
     fireEvent.click(screen.getByText('success'));
     const toastEl = screen.getByText('Saved!');
-    const dismiss = toastEl.parentElement?.querySelector('button');
+    const dismiss = toastEl.closest('.nd-fade')?.querySelector('button');
     expect(dismiss).not.toBeNull();
     fireEvent.click(dismiss as HTMLButtonElement);
     expect(screen.queryByText('Saved!')).not.toBeInTheDocument();

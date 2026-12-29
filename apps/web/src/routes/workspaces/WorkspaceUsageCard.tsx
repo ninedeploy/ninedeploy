@@ -4,6 +4,7 @@ import { BarChart3, Download } from 'lucide-react';
 import type { UsageFigures, WorkspaceUsage } from '@ninedeploy/sdk';
 import { api, authedFetch } from '../../lib/api.js';
 import { downloadBlob } from '../../lib/format.js';
+import { answerError } from '../../lib/failureReason.js';
 import { useT } from '../../lib/i18n.js';
 import { useToast } from '../../components/Toast.js';
 import { Button, Card, CardBody, Select } from '../../components/ui.js';
@@ -37,12 +38,12 @@ export function WorkspaceUsageCard({ workspaceId }: { workspaceId: number }) {
     try {
       const res = await authedFetch(`/v1/workspaces/${workspaceId}/usage/download?days=${days}`);
       if (!res.ok) {
-        toast(t('Export failed'), 'error');
+        toast(t('Export failed'), 'error', await answerError(res));
         return;
       }
       downloadBlob(await res.text(), `workspace-${usage.slug}-usage-${days}d.csv`, 'text/csv');
-    } catch {
-      toast(t('Export failed'), 'error');
+    } catch (err) {
+      toast(t('Export failed'), 'error', err);
     }
   };
   if (q.isError || !q.data) return null;

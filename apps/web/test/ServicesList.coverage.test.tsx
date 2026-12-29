@@ -80,5 +80,7 @@ describe('ServicesList: lanes and failed toggles', () => {
     reject(new Error('daemon unreachable'));
     await waitFor(() => expect(stop).toBeEnabled());
     expect(api.services.start).not.toHaveBeenCalled();
+    expect(await screen.findByText('Could not stop the service')).toBeInTheDocument();
+    expect(screen.getByText('daemon unreachable')).toBeInTheDocument();
   });
 });

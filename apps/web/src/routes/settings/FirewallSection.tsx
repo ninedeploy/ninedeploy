@@ -364,7 +364,7 @@ export function FirewallSection() {
       >
         <div>
           <label className="mb-1 block text-xs font-medium text-slate-400">{t('Port Number')}</label>
-          <Input
+          <Input aria-label={t('Port Number')}
             value={port}
             onChange={(e) => setPort(e.target.value)}
             placeholder={t('e.g. 8080, 25565')}
@@ -374,7 +374,7 @@ export function FirewallSection() {
         </div>
         <div>
           <label className="mb-1 block text-xs font-medium text-slate-400">{t('Protocol')}</label>
-          <select
+          <select aria-label={t('Protocol')}
             value={proto}
             onChange={(e) => setProto(e.target.value as any)}
             className="h-9 w-full rounded-lg border border-white/10 bg-slate-900 px-3 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
@@ -386,7 +386,7 @@ export function FirewallSection() {
         </div>
         <div>
           <label className="mb-1 block text-xs font-medium text-slate-400">{t('Action')}</label>
-          <select
+          <select aria-label={t('Action')}
             value={action}
             onChange={(e) => setAction(e.target.value as any)}
             className="h-9 w-full rounded-lg border border-white/10 bg-slate-900 px-3 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
@@ -398,7 +398,7 @@ export function FirewallSection() {
         </div>
         <div>
           <label className="mb-1 block text-xs font-medium text-slate-400">{t('Source IP (Optional)')}</label>
-          <Input
+          <Input aria-label={t('Source IP (Optional)')}
             value={fromIp}
             onChange={(e) => setFromIp(e.target.value)}
             placeholder={t('Anywhere (or 1.2.3.4)')}

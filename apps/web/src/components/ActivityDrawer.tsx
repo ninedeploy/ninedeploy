@@ -140,7 +140,7 @@ export function ActivityDrawer({ onClose }: { onClose: () => void }) {
         {/* Filter chips */}
         <div className="flex gap-1 overflow-x-auto border-b border-white/5 px-3 py-2">
           {filters.map((f) => (
-            <button type="button"
+            <button aria-pressed={filter === f} type="button"
               key={f}
               onClick={() => setFilter(f)}
               className={cn('shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium transition capitalize', filter === f ? 'bg-indigo-500 text-white' : 'bg-white/[0.04] text-slate-500 hover:bg-white/[0.08]')}

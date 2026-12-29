@@ -223,12 +223,12 @@ describe('StorageSection', () => {
     await user.click(screen.getByText('Clean up now'));
     await user.click(await screen.findByRole('button', { name: 'Clean up' }));
     await waitFor(() => {
-      expect(toastSpy.toast).toHaveBeenCalledWith('Failed to execute disk cleanup', 'error');
+      expect(toastSpy.toast).toHaveBeenCalledWith('Failed to execute disk cleanup', 'error', expect.anything());
     });
 
     await user.click(screen.getByText('Save cleanup settings'));
     await waitFor(() => {
-      expect(toastSpy.toast).toHaveBeenCalledWith('Could not save the cleanup settings', 'error');
+      expect(toastSpy.toast).toHaveBeenCalledWith('Could not save the cleanup settings', 'error', expect.anything());
     });
   });
 });

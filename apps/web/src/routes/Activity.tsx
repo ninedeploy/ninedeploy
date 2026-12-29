@@ -304,6 +304,7 @@ export function Activity() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              aria-pressed={autoRefresh}
               onClick={() => setAutoRefresh(!autoRefresh)}
               className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
                 autoRefresh
@@ -359,7 +360,7 @@ export function Activity() {
               />
             </div>
             <div>
-              <Select
+              <Select aria-label={t('Entity')}
                 value={entityFilter}
                 onChange={(e) => setEntityFilter(e.target.value)}
                 className="text-xs"
@@ -373,7 +374,7 @@ export function Activity() {
               </Select>
             </div>
             <div>
-              <Select
+              <Select aria-label={t('Action')}
                 value={actionFilter}
                 onChange={(e) => setActionFilter(e.target.value)}
                 className="text-xs"
@@ -387,7 +388,7 @@ export function Activity() {
               </Select>
             </div>
             <div className="flex items-center gap-2">
-              <Input
+              <Input aria-label={t('User ID')}
                 placeholder={t('User ID (e.g. 1)')}
                 value={userFilter}
                 onChange={(e) => setUserFilter(e.target.value)}

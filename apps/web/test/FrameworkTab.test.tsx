@@ -232,7 +232,7 @@ describe('FrameworkTab', () => {
     // failure path
     mockOf(api.services.update).mockRejectedValueOnce(new Error('nope') as never);
     fireEvent.click(screen.getByRole('button', { name: 'Apply commands & port' }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not apply framework settings', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not apply framework settings', 'error', expect.anything()));
   });
 
   it('shows the applying pending label while commands are saved', async () => {
@@ -281,7 +281,7 @@ describe('FrameworkTab', () => {
     renderWithProviders(<FrameworkTab serviceId={1} svc={svc()} />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Create selected variables' }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not apply environment suggestions', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not apply environment suggestions', 'error', expect.anything()));
   });
 
   it('shows the creating pending label while env vars are saved', async () => {

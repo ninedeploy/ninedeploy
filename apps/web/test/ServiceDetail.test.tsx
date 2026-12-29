@@ -294,7 +294,7 @@ describe('ServiceDetail', () => {
     await waitFor(() => expect(cloneButton()).not.toBeDisabled());
     mockOf(api.services.clone).mockRejectedValueOnce(new Error('x') as never);
     fireEvent.click(cloneButton());
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Clone failed', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Clone failed', 'error', expect.anything()));
   });
 
   it('reports deploy trigger failures with and without a message', async () => {
@@ -640,7 +640,7 @@ describe('ServiceDetail', () => {
 
     fetchMock.mockResolvedValueOnce({ ok: false } as Response);
     fireEvent.click(screen.getByRole('button', { name: /Export/ }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Export failed', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Export failed', 'error', expect.anything()));
   });
 
   it('exports with fallback token and filename when missing', async () => {
@@ -843,7 +843,7 @@ describe('ServiceDetail', () => {
     renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1' });
     await openTab('Deploys');
     fireEvent.click(await screen.findByTitle('Cancel deployment #5'));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Cancel failed', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Cancel failed', 'error', expect.anything()));
   });
 
   it('toggles the www→apex redirect from the network tab', async () => {
@@ -856,7 +856,7 @@ describe('ServiceDetail', () => {
     await waitFor(() => expect(api.domains.update).toHaveBeenCalledWith(1, 1, { redirectWww: true }));
     mockOf(api.domains.update).mockRejectedValue(new Error('x') as never);
     fireEvent.click(screen.getByText('www'));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not toggle the www redirect', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not toggle the www redirect', 'error', expect.anything()));
   });
 
   it('creates a webhook via the watch-paths form submit', async () => {
@@ -916,7 +916,7 @@ describe('ServiceDetail', () => {
     mockOf(api.domains.update).mockRejectedValueOnce(new Error('fail'));
     fireEvent.click(secBtn);
     fireEvent.click(screen.getByText('Save Security Settings'));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not update domain security settings', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not update domain security settings', 'error', expect.anything()));
   });
 
   it('renders domains with pre-configured active security settings and allows clearing them', async () => {
@@ -1016,12 +1016,12 @@ describe('ServiceDetail', () => {
     renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1' });
     await openTab('Environment');
     fireEvent.click(await screen.findByText('run'));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Job run failed', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Job run failed', 'error', expect.anything()));
     fireEvent.change(screen.getByPlaceholderText('nightly-rebuild'), { target: { value: 'z' } });
     fireEvent.change(screen.getByLabelText('Schedule preset'), { target: { value: 'custom' } });
     fireEvent.change(screen.getByLabelText('Cron expression'), { target: { value: '* * * * *' } });
     fireEvent.click(screen.getByRole('button', { name: /Add job/ }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not create the job', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not create the job', 'error', expect.anything()));
   });
 
   it('ignores job form submits with incomplete inputs', async () => {
@@ -1105,21 +1105,21 @@ describe('ServiceDetail', () => {
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('That hostname is reserved for the NineDeploy panel', 'error'));
     fireEvent.click(screen.getByTitle('Remove domain'));
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not remove the domain', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not remove the domain', 'error', expect.anything()));
 
     // Webhook create/remove failures (config tab).
     await openTab('Environment');
     fireEvent.click(screen.getByRole('button', { name: /New/ }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not create the webhook', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not create the webhook', 'error', expect.anything()));
     fireEvent.click(screen.getByTitle('Remove webhook'));
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not remove the webhook', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not remove the webhook', 'error', expect.anything()));
 
     // Danger zone delete failure (own tab now).
     await openTab('Danger');
     await user.type(await screen.findByLabelText('Confirm service name'), service.name);
     fireEvent.click(screen.getByRole('button', { name: /Delete service/i }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Delete failed', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Delete failed', 'error', expect.anything()));
   });
 
   it('offers rollback on an older succeeded deployment', async () => {
@@ -1426,7 +1426,7 @@ describe('ServiceDetail', () => {
     await user.click(toggle);
     mockOf(api.services.update).mockRejectedValueOnce(new Error('err'));
     await user.click(screen.getByRole('button', { name: /Save PR preview settings/ }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not save PR preview settings', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not save PR preview settings', 'error', expect.anything()));
   });
 
   it('toggles per-domain SSL from the network tab', async () => {
@@ -1438,7 +1438,7 @@ describe('ServiceDetail', () => {
     await waitFor(() => expect(api.domains.setSsl).toHaveBeenCalledWith(1, false));
     mockOf(api.domains.setSsl).mockRejectedValue(new Error('x'));
     fireEvent.click(screen.getByText('HTTPS'));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not toggle SSL', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not toggle SSL', 'error', expect.anything()));
   });
 
   it('renders plain-HTTP domains with a path and offers enabling SSL', async () => {
@@ -1621,7 +1621,7 @@ describe('ServiceDetail', () => {
     renderRoute(<ServiceDetail />, { path: '/services/:id', route: '/services/1' });
     await openTab('Settings');
     fireEvent.click(await screen.findByRole('button', { name: /Save limits/ }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not save limits', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not save limits', 'error', expect.anything()));
   });
 
   it('shows the limits saving label while in flight', async () => {
@@ -1643,7 +1643,7 @@ describe('ServiceDetail', () => {
 
     fetchMock.mockResolvedValueOnce({ ok: false } as Response);
     fireEvent.click(screen.getByRole('button', { name: /Export bundle/ }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Export failed', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Export failed', 'error', expect.anything()));
   });
 
   it('shows the activity loading skeleton while the audit feed loads', async () => {
@@ -2047,7 +2047,7 @@ describe('ServiceDetail', () => {
     await user.type(port, '3001');
     mockOf(api.services.update).mockRejectedValueOnce(new Error('conflict') as never);
     fireEvent.click(screen.getByRole('button', { name: 'Save Port' }));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not update the container port', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Could not update the container port', 'error', expect.anything()));
   });
 
   it('shows the saving label while a port update is in flight', async () => {

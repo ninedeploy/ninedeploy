@@ -185,12 +185,12 @@ export function EnvCard({
     mutationFn: (v: { id: number; key: string; value: string; isSecret: boolean }) =>
       envApi.update(serviceId, v.id, { key: v.key, value: v.value, isSecret: v.isSecret }),
     onSuccess: invalidate,
-    onError: () => toast(t('Could not save the variable'), 'error'),
+    onError: (err) => toast(t('Could not save the variable'), 'error', err),
   });
   const remove = useMutation({
     mutationFn: (id: number) => envApi.remove(serviceId, id),
     onSuccess: invalidate,
-    onError: () => toast(t('Could not delete the variable'), 'error'),
+    onError: (err) => toast(t('Could not delete the variable'), 'error', err),
   });
   const saveRaw = useMutation({
     mutationFn: async () => {
@@ -222,7 +222,7 @@ export function EnvCard({
       toast(t('Saved {added} added · {updated} updated · {removed} removed', { added, updated, removed }), 'success');
       setRawMode(false);
     },
-    onError: () => toast(t('Could not apply the .env edit — some values may be saved'), 'error'),
+    onError: (err) => toast(t('Could not apply the .env edit — some values may be saved'), 'error', err),
   });
 
   const onAdd = (e: FormEvent) => {

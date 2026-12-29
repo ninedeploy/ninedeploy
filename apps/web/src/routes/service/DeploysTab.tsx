@@ -12,6 +12,7 @@ import { ImageScanCard } from './ImageScanCard.js';
 import { PrimaryRecoveryCard } from './PrimaryRecoveryCard.js';
 import { SwarmRecoveryCard } from './SwarmRecoveryCard.js';
 import { LogPanel } from './LogPanel.js';
+import { stateWord } from '../../lib/stateWord.js';
 import { fill, useT } from '../../lib/i18n.js';
 import { usePanelLayout } from '../../lib/layout.js';
 import { type DeployActions, DeployList } from './DeployList.js';
@@ -111,7 +112,7 @@ export function DeploysTab({
       qc.invalidateQueries({ queryKey: ['deploys', serviceId] });
       toast(t('Deployment cancelled'), 'info');
     },
-    onError: () => toast(t('Cancel failed'), 'error'),
+    onError: (err) => toast(t('Cancel failed'), 'error', err),
   });
 
   const removeDeploy = useMutation({
@@ -222,7 +223,7 @@ export function DeploysTab({
           <p className="text-xs text-slate-400">{activeDeployRow.ciGate.reason}</p>
           <p className="break-all font-mono text-xs text-slate-400">{activeDeployRow.ciGate.headSha ?? t('Resolving commit…')}</p>
           <ul className="space-y-1 text-xs text-slate-400">{activeDeployRow.ciGate.checks.map((check) => (
-            <li key={check.path}><span className="font-mono">{check.path}</span> · {check.state}{check.runId ? ` · ${t('run #{run}, attempt {attempt}', { run: check.runId, attempt: String(check.attempt) })}` : ''}</li>
+            <li key={check.path}><span className="font-mono">{check.path}</span> · {stateWord(check.state, t)}{check.runId ? ` · ${t('run #{run}, attempt {attempt}', { run: check.runId, attempt: String(check.attempt) })}` : ''}</li>
           ))}</ul>
         </CardBody></Card>
       )}
@@ -581,6 +582,7 @@ function DeploymentsCard({
               return (
                 <li key={d.id} className="group flex min-w-[15rem] items-center gap-1">
                   <button type="button"
+                    aria-pressed={d.id === activeId}
                     onClick={() => onSelect(d.id)}
                     className={cn(
                       'flex flex-1 items-center justify-between rounded-lg border px-3 py-2.5 text-left text-sm transition',
@@ -606,7 +608,7 @@ function DeploymentsCard({
                       <span className="mt-0.5 block truncate text-[11px] text-slate-500">
                         {d.message ? d.message : <span className="italic">{t('no commit message')}</span>}
                         {' · '}
-                        {d.trigger}
+                        {stateWord(d.trigger, t)}
                         {d.author ? ` · ${d.author}` : ''}
                         {duration != null ? ` · ${duration}s` : ''}
                       </span>

@@ -71,6 +71,12 @@ describe('NotificationsSection', () => {
     expect(screen.getByText('Remove this channel?')).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(api.notifications.removeChannel).toHaveBeenCalledWith(1));
+
+    mockOf(api.notifications.removeChannel).mockRejectedValue(new Error('An alert rule still uses it') as never);
+    fireEvent.click(screen.getByTitle('Remove'));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }));
+    expect(await screen.findByText('Could not remove the channel')).toBeInTheDocument();
+    expect(screen.getByText('An alert rule still uses it')).toBeInTheDocument();
   });
 
   it('edits a discord channel: parses the stored embed blob, saves only filled fields', async () => {

@@ -123,6 +123,6 @@ describe('WorkspaceUsageCard', () => {
     mockOf(authedFetch).mockResolvedValue({ ok: false } as Response);
     render();
     fireEvent.click(await screen.findByText('Export CSV'));
-    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Export failed', 'error'));
+    await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Export failed', 'error', expect.anything()));
   });
 });
