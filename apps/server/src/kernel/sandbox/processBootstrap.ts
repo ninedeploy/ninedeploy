@@ -236,13 +236,17 @@ process.on('message', async (msg: MainToWorkerMessage) => {
       }
     }
   } catch (outerErr) {
+    // Plugin code may throw anything, null included.
+    const reason = thrownReason(outerErr);
     post({
       type: 'ERROR',
       payload: {
-        error: (outerErr as Error).message,
-        stack: (outerErr as Error).stack,
+        error: reason,
+        stack: (outerErr as Error | null)?.stack,
+        // Never becoming READY is final: the host need not wait for its timeout.
+        fatal: msg.type === 'INIT',
       },
     });
-    post({ type: 'STATUS_CHANGED', payload: { status: 'errored', error: (outerErr as Error).message } });
+    post({ type: 'STATUS_CHANGED', payload: { status: 'errored', error: reason } });
   }
 });

@@ -9,6 +9,7 @@ import { makeLineSplitter } from '../../lib/exec.js';
 import { bestEffort, createLogger, type Logger } from '../../lib/log.js';
 import type { EventOrigin, KernelContext, KernelPlugin } from '../types.js';
 import type { MainToWorkerMessage, WorkerToMainMessage } from './protocol.js';
+import { configDeclaration, menuDeclaration } from './declarations.js';
 import { redactForSandbox } from './redact.js';
 
 /**
@@ -73,6 +74,11 @@ export class SandboxPlugin implements KernelPlugin {
   configSchema?: any[];
   menuItems?: any[];
   dependencies?: string[];
+
+  /** Why the sandbox is no longer running, when nobody stopped it. */
+  failure?: string;
+  /** The last fault the sandbox reported: it says more than an exit code. */
+  private lastFault?: string;
 
   private worker?: Worker;
   /** r468: the permission-model child; used unless an explicit workerPath pins the legacy worker transport. */
@@ -291,7 +297,7 @@ export class SandboxPlugin implements KernelPlugin {
     attach: (
       onMsg: (msg: WorkerToMainMessage) => void,
       onErr: (err: Error) => void,
-      onExit: (code: number) => void,
+      onExit: (code: number | null, signal?: string | null) => void,
     ) => void,
     send: (msg: MainToWorkerMessage) => void,
     ctx: KernelContext,
@@ -323,6 +329,12 @@ export class SandboxPlugin implements KernelPlugin {
                 clearTimeout(initTimeout);
                 resolve();
               }
+            }, (reason) => {
+              if (!isResolved) {
+                isResolved = true;
+                clearTimeout(initTimeout);
+                reject(new Error(reason));
+              }
             });
           } catch (dispatchErr) {
             this.log.error(`Error handling sandbox message:`, dispatchErr);
@@ -345,8 +357,10 @@ export class SandboxPlugin implements KernelPlugin {
             reject(failure);
           }
         },
-        (code) => {
-          if (gen === this.transportGen) {
+        (code, signal) => {
+          const how = (signal ? `was stopped by ${signal}` : `exited with code ${code}`) + (this.lastFault ? ` (${this.lastFault})` : '');
+          const unexpected = gen === this.transportGen;
+          if (unexpected) {
             this.transportGen++;
             for (const unsub of this.unsubs) {
               bestEffort('sandbox unsubscribe', unsub, this.log);
@@ -355,13 +369,16 @@ export class SandboxPlugin implements KernelPlugin {
             this.child = undefined;
             this.worker = undefined;
           }
-          if (code !== 0) {
-            this.log.warn(`Sandbox exited with code ${code}`);
-            ctx.events.emit('plugin.status_changed', { pluginId: this.id, status: 'disabled' });
+          // Stopping it on purpose ends here too, and is no news. Otherwise the
+          // plugin list reads `failure`: it used to say "active" for good.
+          if (unexpected) {
+            this.failure = `The plugin's process ${how}. Reload the plugin to start it again.`;
+            this.log.warn(`Sandbox ${how}`);
+            ctx.events.emit('plugin.status_changed', { pluginId: this.id, status: 'errored' });
           }
 
           for (const pending of Array.from(this.pendingHookCalls.values())) {
-            pending.reject(new Error(`Sandbox exited with code ${code} while executing hook "${pending.hookId}"`));
+            pending.reject(new Error(`Sandbox ${how} while executing hook "${pending.hookId}"`));
           }
           this.pendingHookCalls.clear();
 
@@ -370,7 +387,7 @@ export class SandboxPlugin implements KernelPlugin {
           if (!isResolved) {
             isResolved = true;
             clearTimeout(initTimeout);
-            reject(new Error(`Sandbox plugin "${this.id}" exited with code ${code} during initialization`));
+            reject(new Error(`Sandbox plugin "${this.id}" ${how} during initialization`));
           }
         },
       );
@@ -393,6 +410,7 @@ export class SandboxPlugin implements KernelPlugin {
     msg: WorkerToMainMessage,
     send: (msg: MainToWorkerMessage) => void,
     onReady: () => void,
+    onInitFailed: (reason: string) => void,
   ): Promise<void> {
     switch (msg.type) {
       case 'READY': {
@@ -411,22 +429,23 @@ export class SandboxPlugin implements KernelPlugin {
           this.log.warn(`READY carried malformed configSchema entries — skipped`);
         }
         if (schema.length > 0) {
-          this.configSchema = schema;
+          this.configSchema = schema.map(configDeclaration);
           for (const def of schema) {
             const fullKey = def.key.startsWith(`plugin:${this.id}:`) ? def.key : `plugin:${this.id}:${def.key}`;
             ctx.configCenter.registerDefinition({
-              ...def,
+              ...configDeclaration(def),
               key: fullKey,
               pluginId: this.id,
-              category: def.category || `plugin:${this.id}`,
+              category: (typeof def.category === 'string' && def.category) || `plugin:${this.id}`,
             });
           }
         }
         const rawMenu = msg.payload.menuItems;
         const malformedMenu =
           rawMenu !== undefined && (!Array.isArray(rawMenu) || rawMenu.some((i) => !i || typeof i.id !== 'string' || typeof i.route !== 'string'));
-        const menu = Array.isArray(rawMenu) ? rawMenu.filter((i) => i && typeof i.id === 'string' && typeof i.route === 'string') : [];
-        if (malformedMenu) {
+        const declared = Array.isArray(rawMenu) ? rawMenu.filter((i) => i && typeof i.id === 'string' && typeof i.route === 'string') : [];
+        const menu = declared.map(menuDeclaration).filter((i) => i !== null);
+        if (malformedMenu || menu.length < declared.length) {
           this.log.warn(`READY carried malformed menuItems — skipped`);
         }
         if (menu.length > 0) {
@@ -438,7 +457,7 @@ export class SandboxPlugin implements KernelPlugin {
             });
           }
         }
-        if (Array.isArray(msg.payload.dependencies)) this.dependencies = msg.payload.dependencies;
+        if (Array.isArray(msg.payload.dependencies)) this.dependencies = msg.payload.dependencies.filter((d) => typeof d === 'string');
         onReady();
         break;
       }
@@ -565,8 +584,10 @@ export class SandboxPlugin implements KernelPlugin {
       }
 
       case 'ERROR': {
-        this.log.error(`Sandbox reported error:`, msg.payload.error);
+        this.lastFault = String(msg.payload.error).slice(0, 300);
+        this.log.error(`Sandbox reported error: ${this.lastFault}`);
         ctx.events.emit('plugin.status_changed', { pluginId: this.id, status: 'errored' });
+        if (msg.payload.fatal === true) onInitFailed(this.lastFault);
         break;
       }
     }

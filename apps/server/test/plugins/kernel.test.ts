@@ -1,7 +1,7 @@
 ﻿import Fastify from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 import { eventBus } from '../../src/lib/events.js';
-import kernelPlugin from '../../src/plugins/kernel.js';
+import kernelPlugin, { PLUGIN_RESTORE_BUDGET_MS } from '../../src/plugins/kernel.js';
 import { createFakeDb } from '../helpers.js';
 
 describe('Fastify Kernel Plugin', () => {
@@ -147,6 +147,26 @@ describe('Fastify Kernel Plugin', () => {
 
     await app.close();
     expect(eventBus.listenerCount('event')).toBe(listenersBefore);
+  });
+
+  it('starts the panel although an installed plugin does not come up', async () => {
+    const loader = await import('../../src/kernel/pluginLoader.js');
+    vi.spyOn(loader, 'loadInstalledPlugins').mockReturnValue(new Promise(() => undefined));
+    const app = Fastify({ logger: false });
+    app.decorate('db', createFakeDb() as any);
+    await app.register(kernelPlugin);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const ready = app.ready();
+      while (vi.getTimerCount() === 0) await new Promise((r) => setImmediate(r));
+      await vi.advanceTimersByTimeAsync(PLUGIN_RESTORE_BUDGET_MS);
+      await ready;
+      expect(app.kernel.state).toBe('READY');
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+    await app.close();
   });
 
   it('skips setup if kernel is already decorated', async () => {

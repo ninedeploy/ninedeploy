@@ -785,7 +785,8 @@ export async function installPlugin(
 
   assertInstallableId(dynamicPlugin.id, input, existing, kernel, catalog);
 
-  if (existing && existing.enabled && kernel.getPlugin(dynamicPlugin.id)) {
+  const running = kernel.getPlugin(dynamicPlugin.id);
+  if (existing && existing.enabled && running && !running.failure) {
     throw new Error(`Plugin "${dynamicPlugin.id}" is already installed and active`);
   }
 
@@ -972,6 +973,17 @@ export async function restorePluginFromRow(
   await kernel.registerPlugin(plugin);
 }
 
+async function recordRestore(db: DB, id: string, error: string | null): Promise<void> {
+  try {
+    await db
+      .update(installedPlugins)
+      .set({ status: error === null ? 'active' : 'errored', error: error?.slice(0, 500) ?? null, updatedAt: new Date() })
+      .where(eq(installedPlugins.id, id));
+  } catch (err) {
+    log.error(`Could not record the state of plugin "${id}":`, err);
+  }
+}
+
 export async function loadInstalledPlugins(db: DB, kernel: KernelContext): Promise<number> {
   const rows = await db.query.installedPlugins.findMany({
     where: eq(installedPlugins.enabled, true),
@@ -979,6 +991,8 @@ export async function loadInstalledPlugins(db: DB, kernel: KernelContext): Promi
 
   let loaded = 0;
   for (const row of rows) {
+    // Restoring may outlast the start of the panel (plugins/kernel.ts), and so a stop.
+    if (kernel.state === 'DRAINING' || kernel.state === 'TERMINATED') break;
     // r531: a previously-installed plugin whose id collides with a built-in
     // (or escapes its namespace) is skipped — loudly, and with the reason on
     // its row so Settings → Plugins shows it — instead of either shadowing
@@ -1001,8 +1015,11 @@ export async function loadInstalledPlugins(db: DB, kernel: KernelContext): Promi
       try {
         await restorePluginFromRow(row, kernel);
         loaded++;
+        if (row.status === 'errored') await recordRestore(db, row.id, null);
       } catch (err) {
         log.error(`Failed to restore plugin "${row.id}":`, err);
+        // The list shows the row of a plugin that is not loaded: "active" would be untrue.
+        await recordRestore(db, row.id, (err as Error).message);
       }
     }
   }

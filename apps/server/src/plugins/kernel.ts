@@ -47,6 +47,9 @@ declare module 'fastify' {
   }
 }
 
+/** How long the start of the panel waits for installed plugins. */
+export const PLUGIN_RESTORE_BUDGET_MS = 8000;
+
 export default fp(
   async (fastify) => {
     if (!fastify.kernel) {
@@ -230,11 +233,22 @@ export default fp(
         // read failing (DB busy/locked at boot) used to abort this whole hook,
         // so boot() and the audit bridge were skipped and every built-in plugin
         // stayed deaf until a restart.
-        try {
-          await loadInstalledPlugins(fastify.db, kernel);
-        } catch (err) {
+        const restoring = loadInstalledPlugins(fastify.db, kernel).catch((err: unknown) => {
           fastify.log.error({ err }, 'Failed to restore installed plugins; booting the built-ins without them');
-        }
+        });
+        // A plugin that never answers takes 10 s, one after the other, and
+        // Fastify gives up on a start after 30 s: three such plugins kept the
+        // panel from ever starting, the page to remove them included. The
+        // healthy case ends long before this and nothing changes for it.
+        let timer: NodeJS.Timeout | undefined;
+        const late = await Promise.race([
+          restoring.then(() => false),
+          new Promise<boolean>((resolve) => {
+            timer = setTimeout(() => resolve(true), PLUGIN_RESTORE_BUDGET_MS);
+          }),
+        ]);
+        clearTimeout(timer);
+        if (late) fastify.log.warn('Some installed plugins are slow to start; the panel starts now and they follow');
         try {
           await kernel.boot();
           detachAuditBridge = bridgeAuditEvents((cb) => eventBus.subscribe(cb), kernel.events);

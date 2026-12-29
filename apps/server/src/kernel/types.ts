@@ -575,6 +575,8 @@ export interface IDomainProvider {
 
 // ─── Kernel Plugin & Context ───────────────────────────────────────────────
 export interface KernelPlugin {
+  /** Set once a loaded plugin stopped running by itself; the reason, for the operator. */
+  failure?: string;
   readonly id: string;
   readonly name: string;
   readonly version: string;

@@ -16,4 +16,4 @@ export type WorkerToMainMessage =
   | { type: 'CONFIG_GET'; payload: { reqId: string; key: string; defaultValue?: unknown; isSecret?: boolean } }
   | { type: 'CONFIG_SET'; payload: { key: string; value: unknown; options?: { isSecret?: boolean; description?: string; tags?: string[] } } }
   | { type: 'STATUS_CHANGED'; payload: { status: 'active' | 'disabled' | 'errored'; error?: string } }
-  | { type: 'ERROR'; payload: { error: string; stack?: string } };
+  | { type: 'ERROR'; payload: { error: string; stack?: string; fatal?: boolean } };

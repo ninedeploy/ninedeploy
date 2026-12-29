@@ -60,10 +60,11 @@ export const pluginRoutes: FastifyPluginAsync = async (app) => {
         // label every official plugin "Community").
         isOfficial: dbRow ? dbRow.isOfficial : (kp.isOfficial ?? false),
         enabled: dbRow ? dbRow.enabled : true,
-        status: dbRow ? dbRow.status : 'active',
+        status: kp.failure ? 'errored' : dbRow ? dbRow.status : 'active',
         configSchema: kp.configSchema ?? [],
         menuItems: kp.menuItems ?? [],
         dependencies: kp.dependencies ?? [],
+        ...(kp.failure ? { error: kp.failure } : {}),
         ...(strayRow ? { error: strayRow.error ?? builtInCollision(kp.id) } : {}),
         ...sandboxNetworkField(kp instanceof SandboxPlugin || rowIsSandbox(dbRow)),
         installedAt: dbRow?.createdAt?.toISOString() ?? new Date().toISOString(),
@@ -142,17 +143,14 @@ export const pluginRoutes: FastifyPluginAsync = async (app) => {
 
   // Install external/marketplace plugin (admin only)
   app.post<{ Body: InstallPluginInput }>('/install', { preHandler: app.requireAdmin }, async (req, reply) => {
-    const parsed = installPluginSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return reply.code(400).send({ error: parsed.error.format() });
-    }
+    const input = installPluginSchema.parse(req.body);
 
     try {
-      const result = await installPlugin(app.db, req.kernel, parsed.data);
+      const result = await installPlugin(app.db, req.kernel, input);
       await audit(app.db, req.user!.id, 'plugin.install', 'system', {
         pluginId: result.id,
-        source: parsed.data.source,
-        target: parsed.data.target,
+        source: input.source,
+        target: input.target,
       });
       return result;
     } catch (err) {
@@ -193,6 +191,8 @@ export const pluginRoutes: FastifyPluginAsync = async (app) => {
     // r420: enable used to flip only the DB row — a plugin disabled before a
     // restart never loaded again (the boot restore reads enabled rows only),
     // and the panel reported `active` for an unloaded plugin. Actually load it.
+    // One whose process ended is still registered: put a new one in its place.
+    if (req.kernel.getPlugin(id)?.failure) await req.kernel.unregisterPlugin(id).catch(() => undefined);
     if (!req.kernel.getPlugin(id)) {
       try {
         await restorePluginFromRow({ ...existing, enabled: true, status: 'active' }, req.kernel);
@@ -263,7 +263,7 @@ export const pluginRoutes: FastifyPluginAsync = async (app) => {
     const isOfficial = row ? row.isOfficial : true;
     const author = manifest.author ? manifest.author : (isOfficial ? 'NineDeploy Team' : 'Community Developer');
     const enabled = row ? row.enabled : true;
-    const status = row ? row.status : 'active';
+    const status = kernelPlugin?.failure ? 'errored' : row ? row.status : 'active';
     const dependencies = kernelPlugin?.dependencies ?? manifest.dependencies ?? [];
     const configSchema = kernelPlugin?.configSchema ?? manifest.configSchema ?? [];
     const installedAt = row?.createdAt ? row.createdAt.toISOString() : undefined;
@@ -287,7 +287,7 @@ export const pluginRoutes: FastifyPluginAsync = async (app) => {
       services: [] as string[],
       menus,
       configSchema,
-      error: dbRow?.error ?? (strayRow ? builtInCollision(id) : null),
+      error: kernelPlugin?.failure ?? dbRow?.error ?? (strayRow ? builtInCollision(id) : null),
       ...sandboxNetworkField(kernelPlugin instanceof SandboxPlugin || rowIsSandbox(row ?? undefined)),
       installedAt,
       runtimeStats: {

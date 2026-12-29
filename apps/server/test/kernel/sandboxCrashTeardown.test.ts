@@ -15,7 +15,9 @@ class FakeChild extends EventEmitter {
       else if (this.closedSends <= 12) process.nextTick(() => this.emit('error', err));
       return false;
     }
-    if (msg?.type === 'INIT') {
+    if (msg?.type === 'INIT' && msg.payload.code === 'broken') {
+      queueMicrotask(() => this.emit('message', { type: 'ERROR', payload: { error: 'Unexpected identifier', fatal: true } }));
+    } else if (msg?.type === 'INIT') {
       queueMicrotask(() => {
         this.emit('message', { type: 'REGISTER_HOOK', payload: { hookId: 'h1', hookName: 'deploy:before', priority: 100 } });
         this.emit('message', { type: 'READY', payload: { configSchema: [], menuItems: [] } });
@@ -49,7 +51,8 @@ vi.mock('node:child_process', async (original) => ({
 
 const { NineDeployKernel } = await import('../../src/kernel/kernel.js');
 const { SandboxPlugin } = await import('../../src/kernel/sandbox/sandboxPlugin.js');
-const { createFakeDb } = await import('../helpers.js');
+const { pluginRoutes } = await import('../../src/modules/plugins.js');
+const { asUser, buildTestApp, createFakeDb } = await import('../helpers.js');
 
 describe('SandboxPlugin crash teardown (F2252)', () => {
   it('drains event and hook subscriptions on unexpected child exit without looping ERR_IPC_CHANNEL_CLOSED', async () => {
@@ -69,5 +72,32 @@ describe('SandboxPlugin crash teardown (F2252)', () => {
     expect(statusChanges).toBe(1);
     expect(kernel.events.listenerCount('*')).toBe(0);
     expect(kernel.hooks.hasListeners('deploy:before')).toBe(false);
+    expect(plugin.failure).toContain('exited with code 1');
+  });
+
+  it('fails at once, with the reason, when the code cannot start', async () => {
+    const kernel = new NineDeployKernel(createFakeDb(), { paths: { dataDir: '/tmp/test' } } as any);
+    const began = Date.now();
+    await expect(kernel.registerPlugin(new SandboxPlugin({ id: 'broken-p', name: 'Broken', code: 'broken' }))).rejects.toThrow('Unexpected identifier');
+    expect(Date.now() - began).toBeLessThan(5000);
+  });
+
+  it('says in the list that a plugin died, and enabling it starts a new one', async () => {
+    const row = { id: 'died-p', name: 'Died', version: '1.0.0', isOfficial: false, enabled: true, status: 'active', error: null, createdAt: new Date(), updatedAt: new Date(), manifest: { source: 'sandbox', target: 'died-p', code: 'fine' } };
+    const db = createFakeDb({ findMany: { installedPlugins: [row] }, findFirst: { installedPlugins: row } });
+    const app = await buildTestApp({ db });
+    await app.register(pluginRoutes);
+    await app.kernel.registerPlugin(new SandboxPlugin({ id: 'died-p', name: 'Died', code: 'fine' }));
+    const child = h.children.at(-1)!;
+    child.emit('message', { type: 'ERROR', payload: { error: 'late crash' } });
+    child.connected = false;
+    child.emit('exit', null, 'SIGKILL');
+
+    const listed = async () => (await app.inject({ url: '/', headers: asUser() })).json().plugins.find((p: { id: string }) => p.id === 'died-p');
+    expect(await listed()).toMatchObject({ status: 'errored', error: expect.stringContaining('was stopped by SIGKILL (late crash)') });
+    const res = await app.inject({ method: 'POST', url: '/died-p/enable', headers: asUser() });
+    expect(res.json()).toMatchObject({ ok: true });
+    expect(await listed()).toMatchObject({ status: 'active' });
+    await app.close();
   });
 });
