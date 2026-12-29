@@ -119,10 +119,22 @@ export async function s3Request(
   });
 }
 
+/**
+ * A sign-in page or a proxy that answers in place of the storage says 200 to an upload as well, and
+ * the backup would be recorded as stored while nothing was. Storage answers with nothing or with XML.
+ */
+function assertStorageAnswered(what: string, body: string): void {
+  if (/^\s*(<!doctype html|<html[\s>])/i.test(body)) {
+    throw new Error(`${what}: a web page answered in place of the storage. Check the endpoint, and whether a proxy or a sign-in page is in front of it`);
+  }
+}
+
 /** PUT an object; throws with the response body when the upload fails. */
 export async function s3Put(cfg: S3Config, key: string, data: Buffer | string): Promise<void> {
   const res = await s3Request(cfg, 'PUT', key, data);
-  if (!res.ok) throw new Error(`S3 upload failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
+  const body = await res.text();
+  if (!res.ok) throw new Error(`S3 upload failed (${res.status}): ${body.slice(0, 200)}`);
+  assertStorageAnswered('S3 upload failed', body);
 }
 
 /** Pull the upload id out of an InitiateMultipartUploadResult response. */
@@ -209,6 +221,7 @@ export async function s3PutFile(
     // the only copy was a recovery point that did not exist. Success is a
     // <CompleteMultipartUploadResult>; an <Error> element is a failure (the
     // catch below aborts the upload so its parts stop billing).
+    assertStorageAnswered('S3 multipart complete failed', doneBody);
     if (/<Error[\s>]/.test(doneBody)) {
       throw new Error(`S3 multipart complete failed (${done.status} with an error body): ${doneBody.slice(0, 200)}`);
     }
@@ -349,7 +362,9 @@ export async function s3Test(cfg: S3Config): Promise<void> {
   const marker = `.ninedeploy-test-${Date.now()}`;
   // Two bytes, and somebody waits for the answer: not the two minutes a backup part may take.
   const put = await s3Request(cfg, 'PUT', marker, 'ok', undefined, undefined, AbortSignal.timeout(S3_PROBE_TIMEOUT_MS));
-  if (!put.ok) throw new Error(`S3 upload failed (${put.status}): ${(await put.text()).slice(0, 200)}`);
+  const body = await put.text();
+  if (!put.ok) throw new Error(`S3 upload failed (${put.status}): ${body.slice(0, 200)}`);
+  assertStorageAnswered('S3 upload failed', body);
   const gone = await s3Request(cfg, 'DELETE', marker, undefined, undefined, undefined, AbortSignal.timeout(S3_PROBE_TIMEOUT_MS));
   if (!gone.ok && gone.status !== 404) throw new Error(`S3 delete failed (${gone.status})`);
 }

@@ -108,6 +108,19 @@ describe('s3Put/Get/Delete/Test', () => {
     await expect(s3Delete(CFG, 'locked')).rejects.toThrow('S3 delete failed (403)');
   });
 
+  it.each(['<!DOCTYPE html><html><body>Sign in</body></html>', '\n<html lang="en">'])('a web page that answers 200 is not an upload: %s', async (page) => {
+    fetchMock.mockImplementation(async () => new Response(page, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(s3Put(CFG, 'k', 'x')).rejects.toThrow('a web page answered in place of the storage');
+    await expect(s3Test(CFG)).rejects.toThrow('a web page answered in place of the storage');
+  });
+
+  it('a storage that answers an upload with XML is believed', async () => {
+    fetchMock.mockImplementation(async () => new Response('<?xml version="1.0"?><PutObjectResult/>', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(s3Put(CFG, 'k', 'x')).resolves.toBeUndefined();
+  });
+
   it('s3Test PUTs and DELETEs a marker', async () => {
     fetchMock.mockResolvedValue({ ok: true, status: 200, text: async () => '' });
     vi.stubGlobal('fetch', fetchMock);
