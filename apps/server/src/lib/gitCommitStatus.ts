@@ -60,7 +60,12 @@ export function parseRepoUrl(repoUrl: string): { origin: string; host: string; p
     return null;
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
-  const path = decodeURIComponent(url.pathname).replace(/^\/+|\/+$/g, '').replace(/\.git$/, '');
+  let path: string;
+  try {
+    path = decodeURIComponent(url.pathname).replace(/^\/+|\/+$/g, '').replace(/\.git$/, '');
+  } catch {
+    return null;
+  }
   if (!/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)+$/.test(path) || path.split('/').some((p) => p === '.' || p === '..')) return null;
   return { origin: url.origin, host: url.host.toLowerCase(), path };
 }

@@ -165,7 +165,7 @@ describe('notification routes', () => {
 
   it('patches a channel with an empty body', async () => {
     const app = await buildTestApp({
-      db: createFakeDb({ update: { notification_channels: [channelRow({ id: 5 })] } }),
+      db: createFakeDb({ findFirst: { notificationChannels: channelRow({ id: 5 }) } }),
     });
     await app.register(notificationRoutes);
     const res = await app.inject({ method: 'PATCH', url: '/channels/5', headers: asUser() });

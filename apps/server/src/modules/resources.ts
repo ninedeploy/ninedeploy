@@ -127,7 +127,7 @@ export const systemRoutes: FastifyPluginAsync = async (app) => {
   // polling this endpoint is simpler and sturdier than a streamed daemon
   // connection). `minutes` caps how far back the daemon is asked to look.
   app.get('/docker-events', async (req) => {
-    const minutes = Math.min(Math.max(Number((req.query as { minutes?: string }).minutes) || 60, 1), 1440);
+    const minutes = Math.min(Math.max(Math.trunc(Number((req.query as { minutes?: string }).minutes)) || 60, 1), 1440);
     try {
       const raw = await capture('docker', [
         'events', '--since', `${minutes}m`, '--until', '0s',

@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../lib/audit.js';
+import { parseId } from '../lib/errors.js';
 import {
   addFirewallRule,
   applyRecommendedVpsRules,
@@ -48,8 +49,8 @@ export const firewallRoutes: FastifyPluginAsync = async (app) => {
 
   // Delete rule
   app.delete('/rules/:id', async (req) => {
-    const { id } = req.params as { id: string };
-    await deleteFirewallRule(id);
+    const id = parseId((req.params as { id: string }).id, 'Invalid firewall rule id');
+    await deleteFirewallRule(String(id));
     void audit(app.db, req.user!.id, 'firewall.rule_delete', `rule ${id}`);
     return { ok: true, status: await getFirewallStatus() };
   });

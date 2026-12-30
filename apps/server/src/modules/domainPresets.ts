@@ -74,7 +74,7 @@ export const domainPresetsRoutes: FastifyPluginAsync = async (app) => {
     const configured = await readSingletonSetting(app.db, 'dns_records_content');
     const content = input.content ?? (configured && configured.length > 0 ? configured : await detectPublicIp());
     // F965: an IPv6 address is an AAAA record, never a CNAME target.
-    const type: 'A' | 'AAAA' | 'CNAME' = /^\d{1,3}(\.\d{1,3}){3}$/.test(content)
+    const type: 'A' | 'AAAA' | 'CNAME' = isIP(content) === 4
       ? 'A'
       : isIP(content) === 6
         ? 'AAAA'

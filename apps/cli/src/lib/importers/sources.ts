@@ -30,6 +30,9 @@ async function body(res: Response): Promise<unknown> {
   try {
     return JSON.parse(text);
   } catch {
+    if (res.ok && /^\s*</.test(text)) {
+      throw new SourceError('The source returned HTML instead of API data; check the API URL and sign-in configuration.');
+    }
     return text;
   }
 }

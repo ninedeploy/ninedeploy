@@ -35,8 +35,8 @@ export const egressRoutes: FastifyPluginAsync = async (app) => {
 
   app.post<{ Body: { projectId: number; ip: string; driver?: string; sourceCidr?: string } }>('/', async (req) => {
     const { projectId, ip, driver, sourceCidr } = req.body ?? ({} as Record<string, unknown>);
-    if (typeof projectId !== 'number') {
-      return { ok: false, error: '`projectId` is required (number)' };
+    if (typeof projectId !== 'number' || !Number.isSafeInteger(projectId) || projectId <= 0) {
+      return { ok: false, error: '`projectId` must be a positive integer' };
     }
     if (typeof ip !== 'string' || ip.length === 0) {
       return { ok: false, error: '`ip` is required (string)' };
@@ -68,8 +68,8 @@ export const egressRoutes: FastifyPluginAsync = async (app) => {
 
   app.delete<{ Params: { projectId: string }; Querystring: { driver?: string } }>('/:projectId', async (req) => {
     const projectId = Number(req.params.projectId);
-    if (!Number.isFinite(projectId)) {
-      return { ok: false, error: '`projectId` must be a number' };
+    if (!Number.isSafeInteger(projectId) || projectId <= 0) {
+      return { ok: false, error: '`projectId` must be a positive integer' };
     }
     // r199: the documented `?driver=<name>` override was ignored here, so on
     // a multi-driver install a rule attached via `--driver cloud-nat` could

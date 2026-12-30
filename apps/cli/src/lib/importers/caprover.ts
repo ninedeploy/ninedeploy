@@ -107,7 +107,8 @@ function appItem(app: Obj, rootDomain: string): PlanService | null {
 /** A one-click database app is listed as a database, not as a service. */
 function databaseOf(app: Obj): PlanDatabase | null {
   for (const t of list(app['tags'])) {
-    const engine = ONE_CLICK_DATABASES[String(t['tagName'] ?? '').toLowerCase()];
+    const tag = String(t['tagName'] ?? '').toLowerCase();
+    const engine = Object.hasOwn(ONE_CLICK_DATABASES, tag) ? ONE_CLICK_DATABASES[tag] : undefined;
     if (!engine) continue;
     const { image, neverDeployed } = deployedImage(app);
     const issues: PlanIssue[] = [DATA_NOT_MOVED];

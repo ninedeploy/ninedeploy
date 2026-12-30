@@ -201,7 +201,7 @@ export const ssoRoutes: FastifyPluginAsync = async (app) => {
   // DELETE /providers/:id — remove
   app.delete<{ Params: { id: string } }>('/providers/:id', { preHandler: [app.requireAdmin] }, async (req) => {
     const id = Number(req.params.id);
-    if (!Number.isFinite(id)) return { ok: false, error: '`id` must be a number' };
+    if (!Number.isSafeInteger(id) || id <= 0) return { ok: false, error: '`id` must be a positive integer' };
     const [gone] = await db.delete(ssoProviders).where(eq(ssoProviders.id, id)).returning();
     if (gone) void audit(db, req.user?.id ?? null, 'sso.provider_delete', `${gone.type}:${gone.name}`);
     // S2: the SAML identity links of this provider. The sweep catches a miss.

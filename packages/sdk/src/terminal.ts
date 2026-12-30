@@ -184,6 +184,7 @@ export function connectTerminal(info: TerminalAttachInfo, handlers: TerminalHand
   const sendResize = (cols: number, rows: number) => socket.send(JSON.stringify({ t: 'resize', cols, rows }));
 
   socket.onmessage = (event) => {
+    if (closed) return;
     if (typeof event.data !== 'string') {
       handlers.onData?.(toBytes(event.data));
       return;
@@ -195,6 +196,7 @@ export function connectTerminal(info: TerminalAttachInfo, handlers: TerminalHand
       return;
     }
     if (msg.t === 'ready') {
+      if (ready) return;
       ready = true;
       if (size) sendResize(size.cols, size.rows);
       const held = pending;
@@ -203,7 +205,7 @@ export function connectTerminal(info: TerminalAttachInfo, handlers: TerminalHand
       for (const bytes of held) sendInput(bytes);
       handlers.onReady?.({ sessionId: msg.sessionId as number, target: msg.target as TerminalReady['target'] });
       const every = options.pingIntervalMs ?? 30_000;
-      if (every > 0) {
+      if (every > 0 && !closed) {
         ping = runtime.setInterval(() => {
           if (!closed) socket.send(JSON.stringify({ t: 'ping' }));
         }, every);
@@ -237,7 +239,7 @@ export function connectTerminal(info: TerminalAttachInfo, handlers: TerminalHand
         return;
       }
       if (pendingBytes + bytes.length > TERMINAL_PENDING_INPUT_MAX) return;
-      pending.push(bytes);
+      pending.push(bytes.slice());
       pendingBytes += bytes.length;
     },
     resize: (cols, rows) => {

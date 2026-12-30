@@ -127,6 +127,9 @@ export const serviceErrorRoutes: FastifyPluginAsync = async (app) => {
     // Titles are exception messages, which can carry user data: members and up.
     await assertServiceRole(app.db, svc, req.user!, 'member');
     const status = (req.query as { status?: string }).status;
+    if (status !== undefined && status !== '' && status !== 'unresolved' && status !== 'resolved' && status !== 'ignored') {
+      throw badRequest('Invalid status filter (expected unresolved, resolved, or ignored)');
+    }
     const rows = await app.db
       .select()
       .from(errorIssues)

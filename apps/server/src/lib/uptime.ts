@@ -2,7 +2,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import type { TLSSocket } from 'node:tls';
-import { and, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { type DB, uptimeChecks, uptimeDaily, uptimeMonitors } from '@ninedeploy/db';
 import { type MonitorStatus, parseTcpTarget, statusMatches } from '@ninedeploy/schemas';
 import { VERSION } from '../version.js';
@@ -116,9 +116,8 @@ function requestOnce(url: URL, m: ProbeTarget, signal: AbortSignal, readBody: bo
         const statusCode = res.statusCode ?? 0;
         const location = typeof res.headers.location === 'string' ? res.headers.location : undefined;
         if (!readBody) {
-          res.resume();
-          res.once('end', () => resolve({ statusCode, location, body: null, certExpiresAt }));
-          res.once('error', reject);
+          resolve({ statusCode, location, body: null, certExpiresAt });
+          res.destroy();
           return;
         }
         const chunks: Buffer[] = [];
@@ -220,10 +219,13 @@ export function formatDuration(ms: number): string {
  * makes the transition.
  */
 export async function recordCheck(db: DB, monitor: UptimeMonitorRow, result: ProbeResult, at: Date = new Date()): Promise<UptimeMonitorRow> {
+  const sameProbe = (row: UptimeMonitorRow) => ([
+    'enabled', 'kind', 'target', 'method', 'expectedStatus', 'keyword', 'timeoutSeconds', 'followRedirects', 'verifyTls',
+  ] as const).every(field => row[field] === monitor[field]);
   const read = () => db.query.uptimeMonitors.findFirst({ where: eq(uptimeMonitors.id, monitor.id) });
   let live = await read();
   if (!live) return monitor;
-  if (live.enabled !== monitor.enabled || live.kind !== monitor.kind || live.target !== monitor.target) return live;
+  if (!sameProbe(live)) return live;
   await db.insert(uptimeChecks).values({
     monitorId: monitor.id,
     ok: result.ok,
@@ -259,13 +261,16 @@ export async function recordCheck(db: DB, monitor: UptimeMonitorRow, result: Pro
         ...(changed ? { statusSince: at } : {}),
       })
       .where(and(eq(uptimeMonitors.id, live.id), eq(uptimeMonitors.status, live.status), eq(uptimeMonitors.consecutiveFailures, live.consecutiveFailures),
-        eq(uptimeMonitors.enabled, live.enabled), eq(uptimeMonitors.kind, live.kind), eq(uptimeMonitors.target, live.target)))
+        eq(uptimeMonitors.enabled, live.enabled), eq(uptimeMonitors.kind, live.kind), eq(uptimeMonitors.target, live.target),
+        eq(uptimeMonitors.method, live.method), eq(uptimeMonitors.expectedStatus, live.expectedStatus),
+        sql`${uptimeMonitors.keyword} IS ${live.keyword}`,
+        eq(uptimeMonitors.timeoutSeconds, live.timeoutSeconds), eq(uptimeMonitors.followRedirects, live.followRedirects), eq(uptimeMonitors.verifyTls, live.verifyTls)))
       .returning();
     if (!row) {
       // Something moved the row since it was read: judge the result against what it is now.
       live = await read();
       if (!live) return monitor;
-      if (live.enabled !== monitor.enabled || live.kind !== monitor.kind || live.target !== monitor.target) return live;
+      if (!sameProbe(live)) return live;
       continue;
     }
     const meta = { monitorId: live.id, ...(live.serviceId != null ? { serviceId: live.serviceId } : {}) };
@@ -308,13 +313,13 @@ export async function monitorUptimes(
       failures: sql<number>`sum(case when ${uptimeChecks.ok} then 0 else 1 end)`,
     })
     .from(uptimeChecks)
-    .where(and(inArray(uptimeChecks.monitorId, ids), gte(uptimeChecks.ts, since24h)))
+    .where(and(inArray(uptimeChecks.monitorId, ids), gte(uptimeChecks.ts, since24h), lte(uptimeChecks.ts, now)))
     .groupBy(uptimeChecks.monitorId);
   const daysAgo = (n: number) => utcDay(new Date(now.getTime() - n * 86_400_000));
   const daily = await db
     .select()
     .from(uptimeDaily)
-    .where(and(inArray(uptimeDaily.monitorId, ids), gte(uptimeDaily.day, daysAgo(29))));
+    .where(and(inArray(uptimeDaily.monitorId, ids), gte(uptimeDaily.day, daysAgo(29)), lte(uptimeDaily.day, utcDay(now))));
   for (const id of ids) {
     const r = raw.find((x) => x.monitorId === id);
     const sum = (fromDay: string) => {

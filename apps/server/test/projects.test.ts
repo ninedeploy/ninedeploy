@@ -324,4 +324,14 @@ describe('projects routes', () => {
     });
     expect(patchRes.statusCode).toBe(200);
   });
+
+  it('F2305: rejects malformed workspaceId query param on GET /projects', async () => {
+    const app = await buildTestApp({ db: createFakeDb({ findMany: { projects: [] } }) });
+    await app.register(projectRoutes, { prefix: '/projects' });
+    for (const bad of ['abc', '1abc', '0', '-1']) {
+      const res = await app.inject({ method: 'GET', url: `/projects?workspaceId=${encodeURIComponent(bad)}`, headers: asUser() });
+      expect(res.statusCode, `workspaceId=${bad}`).toBe(400);
+    }
+    await app.close();
+  });
 });

@@ -113,12 +113,13 @@ export default fp(
     // N15: the pipeline's `##[stage:…:…]` log markers, timed by the log bus,
     // land here — one row per finished stage, best-effort (a timing row never
     // fails a deploy), read by the OTLP trace exporter as child spans.
-    logBus.on('stage', (row: { deploymentId: number; stage: string; outcome: string; startedAt: Date; finishedAt: Date }) => {
+    const recordStage = (row: { deploymentId: number; stage: string; outcome: string; startedAt: Date; finishedAt: Date }) => {
       void fastify.db
         .insert(deploymentStages)
         .values({ deploymentId: row.deploymentId, stage: row.stage, outcome: row.outcome, startedAt: row.startedAt, finishedAt: row.finishedAt })
         .catch(() => undefined);
-    });
+    };
+    logBus.on('stage', recordStage);
     let running = true;
     const currents: Array<Promise<void>> = [];
     /** Deployment ids this process is running right now — never "stale". */
@@ -399,7 +400,8 @@ export default fp(
           await fastify.db
             .update(deployments)
             .set({ status: 'queued', startedAt: null, finishedAt: null, message: 'Automatically resumed after interrupted worker' })
-            .where(inArray(deployments.id, stale));
+            // A cancel or completion may have committed while we read the journals.
+            .where(and(inArray(deployments.id, stale), inArray(deployments.status, ['building', 'deploying'])));
         }
       } catch (err) {
         fastify.log.warn({ err }, 'could not sweep stale building deployments');
@@ -760,7 +762,11 @@ export default fp(
     });
     fastify.addHook('onClose', async () => {
       closed = true;
-      await fastify.worker.stop();
+      try {
+        await fastify.worker.stop();
+      } finally {
+        logBus.off('stage', recordStage);
+      }
     });
 
     // One loop per concurrency slot; all loops share the same claim guard.

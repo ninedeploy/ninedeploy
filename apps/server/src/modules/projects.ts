@@ -56,7 +56,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
   app.get('/', async (req) => {
     const query = req.query as { workspaceId?: string };
     const workspaceId = query?.workspaceId;
-    const numWorkspaceId = workspaceId ? parseInt(workspaceId, 10) : undefined;
+    const numWorkspaceId = workspaceId !== undefined && workspaceId !== '' ? parseId(workspaceId, 'Invalid workspaceId') : undefined;
     // The caller-supplied ?workspaceId= narrows the view; it must never widen
     // it, so the membership filter is ANDed on top rather than replaced.
     // `null` means the member belongs to no workspace and can see nothing.

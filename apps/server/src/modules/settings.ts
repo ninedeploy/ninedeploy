@@ -113,7 +113,7 @@ const domainPolicyPatch = z
 const namecheapConfigPatch = z.object({
   apiUser: z.string().min(1).max(64),
   apiKey: z.string().min(10).max(4096),
-  clientIp: z.string().regex(/^\d{1,3}(\.\d{1,3}){3}$/, 'clientIp must be an IPv4 address'),
+  clientIp: z.string().refine(isIpv4, 'clientIp must be an IPv4 address'),
 });
 
 // G3.5: the credentials are checked against the provider's own schema in the route.

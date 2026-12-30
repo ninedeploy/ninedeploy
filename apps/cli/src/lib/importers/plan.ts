@@ -88,11 +88,11 @@ export function domainsFrom(list: string | null | undefined): PlanDomain[] {
 /** "512M" / "2g" / "1024" (bytes or MB per source) → megabytes, or undefined. */
 export function memToMb(raw: string | number | null | undefined, plainUnit: 'bytes' | 'mb' = 'bytes'): number | undefined {
   if (raw == null || raw === '' || raw === '0' || raw === 0) return undefined;
-  const m = /^(\d+(?:\.\d+)?)\s*([kmgt]?)b?$/i.exec(String(raw).trim());
+  const m = /^(\d+(?:\.\d+)?)\s*([kmgt]?)(b?)$/i.exec(String(raw).trim());
   if (!m) return undefined;
   const n = Number(m[1]);
-  const unit = (m[2] ?? '').toLowerCase();
-  const mb = unit === 'k' ? n / 1024 : unit === 'm' ? n : unit === 'g' ? n * 1024 : unit === 't' ? n * 1024 * 1024 : plainUnit === 'mb' ? n : n / (1024 * 1024);
+  const unit = (m[2] || m[3] || '').toLowerCase();
+  const mb = unit === 'k' ? n / 1024 : unit === 'm' ? n : unit === 'g' ? n * 1024 : unit === 't' ? n * 1024 * 1024 : unit === 'b' ? n / (1024 * 1024) : plainUnit === 'mb' ? n : n / (1024 * 1024);
   return mb >= 1 ? Math.round(mb) : undefined;
 }
 

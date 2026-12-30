@@ -89,7 +89,7 @@ async function applicationItem(get: SourceGet, id: string): Promise<PlanService>
   } else {
     const { repoUrl, branch } = repoOf(app, issues);
     const buildType = str(app['buildType']) ?? 'nixpacks';
-    const buildPack = BUILD_PACKS[buildType] ?? 'auto';
+    const buildPack = Object.hasOwn(BUILD_PACKS, buildType) ? BUILD_PACKS[buildType]! : 'auto';
     if (buildPack === 'auto') issues.push({ level: 'unsupported', option: 'buildType', detail: `Build type "${buildType}" has no NineDeploy equivalent; the plan uses auto-detect.` });
     const dockerfile = str(app['dockerfile']);
     const base_dir = str(app[BUILD_PATH[sourceType ?? ''] ?? 'buildPath']) ?? str(app['buildPath']);

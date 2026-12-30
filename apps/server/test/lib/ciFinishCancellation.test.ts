@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ciAttempts, ciJobs, ciRunners, services, type DB } from '@ninedeploy/db';
-import { cancelJob, finishAttempt } from '../../src/lib/ci.js';
+import { cancelJob, finishAttempt, heartbeat, sweepLostAttempts } from '../../src/lib/ci.js';
 import { closeMigratedDb, migratedDb } from './githubAppKit.js';
 let db: DB;
 const NOW = 1_800_000_000_000;
@@ -26,6 +26,58 @@ function holdAfter(pattern: RegExp) {
 }
 async function snapshots() { return { attempt: (await db.query.ciAttempts.findFirst())!, job: (await db.query.ciJobs.findFirst())! }; }
 const result = { status: 'succeeded' as const, exitCode: 0 };
+
+it('keeps the later renewal when two heartbeats complete out of order', async () => {
+  const runner = (await db.query.ciRunners.findFirst())!;
+  const { attempt, job } = await snapshots();
+  const gate = holdAfter(/update "ci_runners"/i);
+  const older = heartbeat(db, runner, attempt, job, NOW + 15_000);
+  try {
+    await gate.ready;
+    expect(await heartbeat(db, runner, attempt, job, NOW + 30_000)).toEqual({ action: 'continue' });
+    gate.release();
+    expect(await older).toEqual({ action: 'continue' });
+    expect((await snapshots()).attempt.leaseExpiresAt).toBe(NOW + 90_000);
+    expect(await sweepLostAttempts(db, NOW + 75_001)).toBe(0);
+  } finally {
+    gate.close();
+    await older;
+  }
+});
+
+it('stops a stale heartbeat after cancellation commits but before the attempt closes', async () => {
+  const runner = (await db.query.ciRunners.findFirst())!;
+  const { attempt, job } = await snapshots();
+  const gate = holdAfter(/update "ci_jobs" set "status".*"cancelled_by"/i);
+  const cancellation = cancelJob(db, job.id, null);
+  try {
+    await gate.ready;
+    expect((await heartbeat(db, runner, attempt, job, NOW + 15_000)).action).toBe('stop');
+    expect((await snapshots()).attempt.leaseExpiresAt).toBe(attempt.leaseExpiresAt);
+  } finally {
+    gate.close();
+    await cancellation;
+  }
+});
+
+it('accepts a finish when a heartbeat renewed the lease during the attempt lookup', async () => {
+  const runner = (await db.query.ciRunners.findFirst())!;
+  const { attempt, job } = await snapshots();
+  const gate = holdAfter(/select .*from "ci_attempts"/i);
+  const reading = snapshots();
+  try {
+    await gate.ready;
+    expect(await heartbeat(db, runner, attempt, job, NOW + 59_000)).toEqual({ action: 'continue' });
+    gate.release();
+    const snapshot = await reading;
+    await finishAttempt(db, snapshot.attempt, snapshot.job, result, NOW + 60_001);
+    expect((await snapshots()).job.status).toBe('succeeded');
+  } finally {
+    gate.close();
+    await reading;
+  }
+});
+
 it('a completed finish stays terminal and cannot be cancelled', async () => {
   const { attempt, job } = await snapshots(); await finishAttempt(db, attempt, job, result, NOW);
   expect(await cancelJob(db, 1, null)).toBe(false);

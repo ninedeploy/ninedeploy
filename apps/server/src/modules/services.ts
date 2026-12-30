@@ -299,14 +299,17 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
       tagLabelIds?: string;
       environmentId?: string;
     };
-    const ids = (raw: string | undefined): number[] =>
-      (raw ?? '')
+    const ids = (raw: string | undefined, name: string): number[] => {
+      if (raw === undefined || raw.trim() === '') return [];
+      return raw
         .split(',')
-        .map((part) => Number(part))
-        .filter((n) => Number.isInteger(n) && n > 0);
-    const wantedProjects = ids(query.tagProjectIds);
-    const wantedWorkspaces = ids(query.tagWorkspaceIds);
-    const wantedLabels = ids(query.tagLabelIds);
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0)
+        .map((part) => num(part, `Invalid ${name}`));
+    };
+    const wantedProjects = ids(query.tagProjectIds, 'tagProjectIds');
+    const wantedWorkspaces = ids(query.tagWorkspaceIds, 'tagWorkspaceIds');
+    const wantedLabels = ids(query.tagLabelIds, 'tagLabelIds');
 
     // Visibility: owned services PLUS every service tagged into a workspace
     // the caller belongs to; operators see the whole instance.
@@ -325,13 +328,16 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
     const tagsById = await loadTagIds(app.db, rows.map((s) => s.id));
     const matches = (have: number[], wanted: number[]) =>
       wanted.length === 0 || wanted.some((id) => have.includes(id));
+    const wantedEnvironment =
+      query.environmentId !== undefined && query.environmentId !== ''
+        ? num(query.environmentId, 'Invalid environmentId')
+        : null;
     const visible = rows.filter((s) => {
       const tags = tagsById.get(s.id) ?? NO_TAGS;
       // Deployment lane filter: the query names an environment id; a service
       // matches when its own lane matches (or the filter names every lane).
-      if (query.environmentId !== undefined) {
-        const wanted = Number(query.environmentId);
-        if ((s.environmentId ?? null) !== wanted) return false;
+      if (wantedEnvironment !== null && (s.environmentId ?? null) !== wantedEnvironment) {
+        return false;
       }
       return (
         matches(tags.projectIds, wantedProjects) &&
@@ -1405,6 +1411,14 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
     }
     if (input.memLimitMb !== undefined) {
       updateData.memLimitMb = input.memLimitMb && input.memLimitMb > 0 ? input.memLimitMb : 0;
+    }
+    if (Object.keys(updateData).length === 0) {
+      return {
+        cpuShares: limitTarget.cpuShares,
+        cpuLimitMilli: limitTarget.cpuLimitMilli,
+        memLimitMb: limitTarget.memLimitMb,
+        liveApplied: false,
+      };
     }
     // N17: a workspace with a CPU or memory budget has room for what the new
     // limits leave the service holding — answered here, and again inside the

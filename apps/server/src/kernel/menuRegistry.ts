@@ -10,10 +10,11 @@ export class MenuRegistry implements IMenuRegistry {
 
   registerMenuItem(item: MenuItemDefinition): () => void {
     const key = itemKey(item);
-    this.items.set(key, item);
+    const owned = { ...item };
+    this.items.set(key, owned);
 
     return () => {
-      this.items.delete(key);
+      if (this.items.get(key) === owned) this.items.delete(key);
     };
   }
 

@@ -18,7 +18,13 @@ const DEFAULTS: CliConfig = { baseUrl: 'http://localhost:3000' };
 export function loadConfig(): CliConfig {
   try {
     if (existsSync(CONFIG_FILE)) {
-      return { ...DEFAULTS, ...(JSON.parse(readFileSync(CONFIG_FILE, 'utf8')) as Partial<CliConfig>) };
+      const saved: unknown = JSON.parse(readFileSync(CONFIG_FILE, 'utf8'));
+      if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error('Invalid CLI config');
+      const fields = saved as Partial<CliConfig>;
+      if ((fields.baseUrl !== undefined && typeof fields.baseUrl !== 'string') ||
+        (fields.token !== undefined && typeof fields.token !== 'string') ||
+        (fields.refreshToken !== undefined && typeof fields.refreshToken !== 'string')) throw new Error('Invalid CLI config field type');
+      return { ...DEFAULTS, ...fields };
     }
   } catch (err) {
     // A torn/partial write used to fall back to defaults SILENTLY — the user
@@ -35,8 +41,8 @@ export function saveConfig(config: CliConfig): void {
   // config behind (the previous direct write could, logging the user out on
   // the next command with no explanation).
   const tmp = `${CONFIG_FILE}.${randomUUID()}.tmp`;
-  writeFileSync(tmp, JSON.stringify(config, null, 2), { mode: 0o600 });
   try {
+    writeFileSync(tmp, JSON.stringify(config, null, 2), { mode: 0o600 });
     renameSync(tmp, CONFIG_FILE);
   } catch (err) {
     try { unlinkSync(tmp); } catch { /* already gone */ }

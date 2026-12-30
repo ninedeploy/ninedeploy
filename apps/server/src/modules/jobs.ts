@@ -172,11 +172,16 @@ export const jobRoutes: FastifyPluginAsync = async (app) => {
       const unsupported = execJobUnsupportedReason(svc);
       if (unsupported) throw badRequest(unsupported, 'exec_job_unsupported');
     }
-    const [row] = await app.db
-      .update(scheduledJobs)
-      .set(values)
-      .where(and(eq(scheduledJobs.id, jobId), eq(scheduledJobs.serviceId, id)))
-      .returning();
+    const row =
+      Object.keys(values).length === 0
+        ? existingJob
+        : (
+            await app.db
+              .update(scheduledJobs)
+              .set(values)
+              .where(and(eq(scheduledJobs.id, jobId), eq(scheduledJobs.serviceId, id)))
+              .returning()
+          )[0];
     if (!row) throw notFound('Job not found');
     void audit(app.db, req.user!.id, 'job.update', row.name);
     return serializeJob(row);
@@ -198,7 +203,13 @@ export const jobRoutes: FastifyPluginAsync = async (app) => {
     if ((job.kind === 'exec' || job.kind === 'backup') && !req.user?.isOperator) {
       throw forbidden('Operator access required');
     }
-    await app.db.delete(scheduledJobs).where(and(eq(scheduledJobs.id, jobId), eq(scheduledJobs.serviceId, id)));
+    // Re-check kind in DELETE so a non-operator cannot remove a job
+    // concurrently upgraded to exec/backup between the read and delete.
+    const where = req.user?.isOperator
+      ? and(eq(scheduledJobs.id, jobId), eq(scheduledJobs.serviceId, id))
+      : and(eq(scheduledJobs.id, jobId), eq(scheduledJobs.serviceId, id), eq(scheduledJobs.kind, job.kind));
+    const [deleted] = await app.db.delete(scheduledJobs).where(where).returning();
+    if (!deleted) throw forbidden('Operator access required');
     void audit(app.db, req.user!.id, 'job.delete', job.name);
     return { ok: true };
   });

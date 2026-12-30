@@ -108,7 +108,11 @@ export class EventBus implements IEventBus {
   }
 
   once<K extends keyof DomainEvents>(event: K, listener: (payload: DomainEvents[K]) => Promise<void> | void): () => void {
+    let fired = false;
     const unsubscribe = this.onCustom(event as string, async (payload) => {
+      // A nested emit may have consumed this listener from an older dispatch snapshot.
+      if (fired) return;
+      fired = true;
       unsubscribe();
       await listener(payload as DomainEvents[K]);
     });

@@ -76,8 +76,9 @@ export function createTransport(opts: NineDeployClientOptions): Transport {
   async function perform(path: string, init: RequestInit, minTimeoutMs?: number) {
     const token = opts.getToken?.();
     const headers: Record<string, string> = { ...(init.headers ?? {}) };
+    const contentType = Object.keys(headers).find(name => name.toLowerCase() === 'content-type');
     if (token) headers['Authorization'] = `Bearer ${token}`;
-    if (init.body !== undefined && headers['Content-Type'] === undefined) {
+    if (init.body !== undefined && contentType === undefined) {
       headers['Content-Type'] = 'application/json';
     }
     const body = init.body === undefined ? undefined : JSON.stringify(init.body);
@@ -95,14 +96,19 @@ export function createTransport(opts: NineDeployClientOptions): Transport {
       body,
     };
     if (init.credentials !== undefined) out.credentials = init.credentials;
+    if (init.signal !== undefined) (out as { signal?: unknown }).signal = init.signal;
     if (init.raw !== undefined) {
+      if (contentType !== undefined) delete headers[contentType];
       // Attached opaquely, like the signal: FetchLike's `body` stays `string`.
       headers['Content-Type'] = 'application/octet-stream';
       (out as { body?: unknown }).body = init.raw;
     }
     if (timeoutMs > 0) {
-      const abort = (globalThis as { AbortSignal?: { timeout: (ms: number) => unknown } }).AbortSignal;
-      if (abort) (out as { signal?: unknown }).signal = abort.timeout(timeoutMs);
+      const abort = (globalThis as { AbortSignal?: { timeout: (ms: number) => unknown; any: (signals: unknown[]) => unknown } }).AbortSignal;
+      if (abort) {
+        const timeout = abort.timeout(timeoutMs);
+        (out as { signal?: unknown }).signal = init.signal === undefined ? timeout : abort.any([init.signal, timeout]);
+      }
     }
 
     const res = await fetchImpl(`${baseUrl}${path}`, out);
@@ -123,8 +129,8 @@ export function createTransport(opts: NineDeployClientOptions): Transport {
   const refusal = (status: number, parsed: unknown, init: RequestInit): NineDeployError => {
     if (parsed === undefined) return new NineDeployError(status, 'http_error', `Request failed (${status})`);
     const failure = NineDeployError.fromBody(status, parsed);
-    const findings = parsed as { errors?: unknown; warnings?: unknown };
-    if (init.findings && Array.isArray(findings.errors)) {
+    const findings = parsed as { errors?: unknown; warnings?: unknown } | null;
+    if (init.findings && Array.isArray(findings?.errors)) {
       return new NineDeployError(failure.status, failure.code, failure.message, {
         errors: findings.errors,
         warnings: Array.isArray(findings.warnings) ? findings.warnings : [],

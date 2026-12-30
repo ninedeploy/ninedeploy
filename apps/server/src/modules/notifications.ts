@@ -115,7 +115,10 @@ export const notificationRoutes: FastifyPluginAsync = async (app) => {
     // Empty string clears the channel's provider-specific config;
     // undefined leaves it untouched. Non-empty values envelope-encrypt (r473).
     if (input.configJson !== undefined) patch.configJson = input.configJson === '' ? null : encrypt(input.configJson);
-    const [ch] = await app.db.update(notificationChannels).set(patch).where(eq(notificationChannels.id, id)).returning();
+    const ch =
+      Object.keys(patch).length === 0
+        ? await app.db.query.notificationChannels.findFirst({ where: eq(notificationChannels.id, id) })
+        : (await app.db.update(notificationChannels).set(patch).where(eq(notificationChannels.id, id)).returning())[0];
     if (!ch) throw notFound('Channel not found');
     void audit(app.db, req.user!.id, 'notification.channel_update', `${ch.type}:${ch.name}`);
     return serialize(ch);

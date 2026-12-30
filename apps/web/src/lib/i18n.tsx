@@ -29,7 +29,7 @@ export type Translate = (text: string, vars?: Record<string, string | number>) =
 
 function interpolate(text: string, vars?: Record<string, string | number>): string {
   if (!vars) return text;
-  return text.replace(/\{(\w+)\}/g, (whole, name: string) => (name in vars ? String(vars[name]) : whole));
+  return text.replace(/\{(\w+)\}/g, (whole, name: string) => (Object.hasOwn(vars, name) ? String(vars[name]) : whole));
 }
 
 /**
@@ -49,13 +49,14 @@ export function msg(text: string): string {
 export function fill(text: string, nodes: Record<string, ReactNode>): ReactNode[] {
   return text.split(/(\{\w+\})/).map((part, i) => {
     const name = /^\{(\w+)\}$/.exec(part)?.[1];
-    return name !== undefined && name in nodes ? <Fragment key={i}>{nodes[name]}</Fragment> : part;
+    return name !== undefined && Object.hasOwn(nodes, name) ? <Fragment key={i}>{nodes[name]}</Fragment> : part;
   });
 }
 
 /** Translate outside React (or for a fixed locale). */
 export function translate(locale: Locale, text: string, vars?: Record<string, string | number>): string {
-  return interpolate(CATALOGUES[locale]?.[text] ?? text, vars);
+  const catalogue = CATALOGUES[locale];
+  return interpolate(catalogue && Object.hasOwn(catalogue, text) ? catalogue[text]! : text, vars);
 }
 
 function initialLocale(): Locale {

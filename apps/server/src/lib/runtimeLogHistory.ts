@@ -78,7 +78,10 @@ export function tailBytes(text: string, maxBytes: number): { text: string; omitt
   // The window starts at a line's start when nothing, or a newline, precedes it.
   const startsAtLine = start === 0 || bytes[start - 1] === 10;
   const firstLine = startsAtLine ? -1 : window.indexOf(10);
-  const body = firstLine === -1 ? window : window.subarray(firstLine + 1);
+  let body = firstLine === -1 ? window : window.subarray(firstLine + 1);
+  let offset = 0;
+  while (offset < body.length && (body[offset]! & 0xc0) === 0x80) offset++;
+  body = body.subarray(offset);
   return { text: body.toString('utf8'), omittedBytes: bytes.length - body.length };
 }
 

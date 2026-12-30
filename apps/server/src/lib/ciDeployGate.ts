@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { ciJobs, type DB, type Deployment, deployments, type Service, services } from '@ninedeploy/db';
 import type { CiPipeline } from '@ninedeploy/schemas';
 import { cancelJob, createJob, getPipeline, hasSource } from './ci.js';
@@ -14,9 +14,9 @@ import type { PushEvent } from './webhooks.js';
  * commit onto the deploy and queues it again, so the build checks out exactly
  * what the job passed. A failed or cancelled job fails the deploy.
  *
- * The link is `ci_jobs.deployment_id`. A gated deploy carries no `ciGate`
- * (that column belongs to the GitHub workflow gate, which runs after this one
- * and skips rows without it).
+ * The link is `ci_jobs.deployment_id`. GitHub normally runs second. If a
+ * runner gate was enabled during review, keep the earlier GitHub receipt
+ * so the next claim can recheck its freshness and captured policy.
  */
 
 const LIVE = ['awaiting_approval', 'queued', 'running'] as const;
@@ -89,7 +89,11 @@ export async function settleRunnerCiGates(db: DB, now = Date.now()): Promise<CiG
   // the set, so a fixed first page could hide a passed job behind them.
   for (let after = 0; ; ) {
     const page = await db.query.deployments.findMany({
-      where: and(eq(deployments.status, 'awaiting_ci'), isNull(deployments.ciGate), gt(deployments.id, after)),
+      where: and(
+        eq(deployments.status, 'awaiting_ci'),
+        or(isNull(deployments.ciGate), sql`json_extract(${deployments.ciGate}, '$.state') = 'passed'`),
+        gt(deployments.id, after),
+      ),
       orderBy: [asc(deployments.id)],
       limit: 50,
     });
@@ -103,8 +107,13 @@ export async function settleRunnerCiGates(db: DB, now = Date.now()): Promise<CiG
   const orphaned = await db
     .select({ jobId: ciJobs.id })
     .from(ciJobs)
-    .innerJoin(deployments, eq(deployments.id, ciJobs.deploymentId))
-    .where(and(isNotNull(ciJobs.deploymentId), inArray(ciJobs.status, [...LIVE]), inArray(deployments.status, ['cancelled', 'failed', 'superseded'])))
+    .leftJoin(deployments, eq(deployments.id, ciJobs.deploymentId))
+    .where(and(
+      isNotNull(ciJobs.deploymentId),
+      inArray(ciJobs.status, [...LIVE]),
+      // The cancelled deploy may already have been deleted from history.
+      or(isNull(deployments.id), inArray(deployments.status, ['cancelled', 'failed', 'superseded'])),
+    ))
     .limit(50);
   for (const { jobId } of orphaned) await cancelJob(db, jobId, null);
   return transitions;
@@ -112,7 +121,11 @@ export async function settleRunnerCiGates(db: DB, now = Date.now()): Promise<CiG
 
 async function settleOne(db: DB, dep: Deployment, now: number, transitions: CiGateTransition[]): Promise<void> {
   const job = await latestJob(db, dep.id);
-  const guard = and(eq(deployments.id, dep.id), eq(deployments.status, 'awaiting_ci'), isNull(deployments.ciGate));
+  const guard = and(
+    eq(deployments.id, dep.id),
+    eq(deployments.status, 'awaiting_ci'),
+    dep.ciGate ? eq(deployments.ciGate, dep.ciGate) : isNull(deployments.ciGate),
+  );
   if (!job) {
     // Held without a job (a crash between the two writes): the claim path decides again.
     await db.update(deployments).set({ status: 'queued' }).where(guard);

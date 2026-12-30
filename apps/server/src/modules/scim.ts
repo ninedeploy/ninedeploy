@@ -444,11 +444,24 @@ export const scimRoutes: FastifyPluginAsync = async (app) => {
     const suspended = new Set(Object.keys(await suspendedSeats(app.db, workspaceId)).map(Number));
     const inWorkspace = rows.filter((u) => memberIds.has(u.id) || suspended.has(u.id));
     const matched = eqMatch ? inWorkspace.filter((u) => u.email.toLowerCase() === eqMatch[1]!.toLowerCase()) : inWorkspace;
-    const start = Math.max(1, Number((req.query as { startIndex?: string }).startIndex ?? 1) || 1);
-    // F150: count=0 is legal ("totalResults only", RFC 7644 §3.4.2.4) — only absent/NaN means the default.
-    const countRaw = String((req.query as { count?: unknown }).count ?? '').trim();
-    const countNum = countRaw === '' ? 100 : Number(countRaw);
-    const count = Math.min(200, Math.max(0, Number.isNaN(countNum) ? 100 : countNum));
+    // RFC 7644 §3.4.2.4: a startIndex below 1 means 1 and a negative count means 0. Only a non-number is refused.
+    const startRaw = (req.query as { startIndex?: string }).startIndex;
+    let start = 1;
+    if (startRaw !== undefined && String(startRaw).trim() !== '') {
+      const s = String(startRaw).trim();
+      const parsed = Number(s);
+      if (!/^-?\d+$/.test(s) || !Number.isSafeInteger(parsed)) return scimReply(reply, scimError(400, 'Invalid startIndex', 'invalidValue'));
+      start = Math.max(1, parsed);
+    }
+    // F150: count=0 is legal ("totalResults only", RFC 7644 §3.4.2.4) — only absent/empty means the default.
+    const countRaw = (req.query as { count?: unknown }).count;
+    let count = 100;
+    if (countRaw !== undefined && String(countRaw).trim() !== '') {
+      const c = String(countRaw).trim();
+      const countNum = Number(c);
+      if (!/^-?\d+$/.test(c) || !Number.isSafeInteger(countNum)) return scimReply(reply, scimError(400, 'Invalid count', 'invalidValue'));
+      count = Math.min(200, Math.max(0, countNum));
+    }
     const page = matched.slice(start - 1, start - 1 + count);
     return {
       schemas: [SCIM_LIST_SCHEMA],

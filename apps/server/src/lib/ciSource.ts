@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { ciJobs, type DB, type services } from '@ninedeploy/db';
 import { checkoutCommit, type CloneCreds } from './git.js';
 import { explainRegistrySourceClone } from './cloneFailure.js';
@@ -49,7 +49,14 @@ export async function buildSourceArchive(db: DB, service: Service, job: Job): Pr
         throw explainRegistrySourceClone(err, branch, creds, service.repoUrl ?? '');
       });
     }
-    if (!job.commitSha) await db.update(ciJobs).set({ commitSha: sha }).where(eq(ciJobs.id, job.id));
+    if (!job.commitSha) {
+      const pinned = await db.update(ciJobs).set({ commitSha: sha })
+        .where(and(eq(ciJobs.id, job.id), isNull(ciJobs.commitSha))).returning({ id: ciJobs.id });
+      if (!pinned.length) {
+        const current = await db.query.ciJobs.findFirst({ where: eq(ciJobs.id, job.id) });
+        if (current?.commitSha !== sha) throw new Error('The CI source commit was pinned by another checkout; retry with the pinned commit');
+      }
+    }
     const file = path.join(root, 'source.tar.gz');
     await run('tar', ['-czf', file, '--exclude=./.git', '-C', work, '.'], root);
     return { file, sha, cleanup };

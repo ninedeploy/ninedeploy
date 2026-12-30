@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { deployments, serviceGithubLinks, services, type DB } from '@ninedeploy/db';
+import { ciJobs, deployments, serviceGithubLinks, services, type DB } from '@ninedeploy/db';
 
 const h = vi.hoisted(() => {
   process.env['NINEDEPLOY_MASTER_KEY'] = 'ab'.repeat(32);
@@ -47,6 +47,36 @@ beforeEach(async () => {
 afterEach(() => { closeMigratedDb(db); vi.restoreAllMocks(); });
 
 describe('durable required GitHub workflows', () => {
+  async function requireRunnerAfterGithubPass() {
+    const { setPipeline } = await import('../../src/lib/ci.js');
+    const { holdForRunnerCiIfNeeded } = await import('../../src/lib/ciDeployGate.js');
+    runs = [run()];
+    await holdForCiIfNeeded(db, 1, now);
+    await pollCiGates(db, { now });
+    const receipt = (await dep())!.ciGate;
+    expect(receipt?.state).toBe('passed');
+    await setPipeline(db, 1, {
+      image: 'node:24-alpine', script: 'npm test', labels: [], secrets: [], timeoutMinutes: 10, maxAttempts: 1,
+      requireApproval: false, runOnPush: false, gateDeploys: true,
+    });
+    expect(await holdForRunnerCiIfNeeded(db, 1)).toBe(true);
+    return receipt;
+  }
+
+  it('settles a newly required runner job after GitHub has already passed', async () => {
+    const { settleRunnerCiGates } = await import('../../src/lib/ciDeployGate.js');
+    const receipt = await requireRunnerAfterGithubPass();
+    await db.update(ciJobs).set({ status: 'failed', error: 'Exited with 1' }).where(eq(ciJobs.deploymentId, 1));
+    expect(await settleRunnerCiGates(db, now + 1)).toMatchObject([{ deploymentId: 1, status: 'failed' }]);
+    expect(await dep()).toMatchObject({ status: 'failed', ciGate: receipt });
+  });
+
+  it('does not requeue a deploy from GitHub while a newly required runner job is pending', async () => {
+    await requireRunnerAfterGithubPass();
+    expect(await pollCiGates(db, { now: now + 31_000 })).toEqual([]);
+    expect(await dep()).toMatchObject({ status: 'awaiting_ci', ciGate: { state: 'passed' } });
+  });
+
   it('requires target CI for a pinned artifact promotion and preserves its image identity', async () => {
     const artifact = { version: 1 as const, imageId: `sha256:${'c'.repeat(64)}`, repoUrl: 'https://github.com/acme/app.git', commitSha: SHA, originDeploymentId: 99, builtWithNixpacks: true, builtStatic: false };
     await db.update(deployments).set({ commitSha: SHA, artifact, promotionSourceDeploymentId: 99 });

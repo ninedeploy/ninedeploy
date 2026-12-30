@@ -6,9 +6,12 @@
  * CRUD + test-dispatch + log list) hits a deterministic resolver on
  * the fake db and verifies the wire response.
  */
+import { fileURLToPath } from 'node:url';
+import { migrate } from 'drizzle-orm/libsql/migrator';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createDb, notificationChannels } from '@ninedeploy/db';
 import { notificationRoutes } from '../../src/modules/notifications.js';
-import { decrypt } from '../../src/lib/crypto.js';
+import { decrypt, encrypt } from '../../src/lib/crypto.js';
 import { asUser, buildTestApp, createFakeDb } from '../helpers.js';
 
 const notifierMock = vi.hoisted(() => ({
@@ -218,8 +221,8 @@ describe('notifications — channel CRUD', () => {
     if (res.statusCode !== 200) {
       throw new Error(`expected 200, got ${res.statusCode}: ${res.body}`);
     }
-    // Every optional field was undefined → no field keys in the set.
-    expect(seenSets[0]).toEqual({});
+    // Every optional field was undefined → no empty UPDATE is issued (F2303).
+    expect(seenSets).toHaveLength(0);
   });
 
   it('PATCH /channels/:id 404s when the channel is gone', async () => {
@@ -339,5 +342,20 @@ describe('notifications — log', () => {
     // `error` is null on a clean delivery, not absent.
     expect(body[0]).toHaveProperty('error');
     expect(body[0].error).toBeNull();
+  });
+
+  it('F2303: PATCH /channels/:id with an empty body returns 200 on real SQLite instead of No values to set', async () => {
+    const MIGRATIONS = fileURLToPath(new URL('../../../../packages/db/src/migrations', import.meta.url));
+    const { db } = createDb({ url: ':memory:' });
+    await migrate(db, { migrationsFolder: MIGRATIONS });
+    const [ch] = await db
+      .insert(notificationChannels)
+      .values({ name: 'ops-hook', type: 'webhook', targetEncrypted: encrypt('https://example.com/hook'), eventFilter: '', active: true })
+      .returning();
+    const app = await buildApp(db);
+    const res = await app.inject({ method: 'PATCH', url: `/channels/${ch!.id}`, headers: asUser(), payload: {} });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ id: ch!.id, active: true });
+    await app.close();
   });
 });

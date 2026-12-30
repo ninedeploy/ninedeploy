@@ -201,7 +201,7 @@ describe('egress routes', () => {
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({
         ok: false,
-        error: '`projectId` is required (number)',
+        error: '`projectId` must be a positive integer',
       });
       expect(ipt.attach).not.toHaveBeenCalled();
       await app.close();
@@ -269,7 +269,7 @@ describe('egress routes', () => {
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({
         ok: false,
-        error: '`projectId` is required (number)',
+        error: '`projectId` must be a positive integer',
       });
       expect(ipt.attach).not.toHaveBeenCalled();
       await app.close();
@@ -297,7 +297,7 @@ describe('egress routes', () => {
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({
         ok: false,
-        error: '`projectId` is required (number)',
+        error: '`projectId` must be a positive integer',
       });
       expect(ipt.attach).not.toHaveBeenCalled();
       await app.close();
@@ -379,7 +379,7 @@ describe('egress routes', () => {
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({
         ok: false,
-        error: '`projectId` must be a number',
+        error: '`projectId` must be a positive integer',
       });
       expect(ipt.detach).not.toHaveBeenCalled();
       await app.close();
@@ -397,18 +397,14 @@ describe('egress routes', () => {
       await app.close();
     });
 
-    it('accepts a projectId of 0 (Number.isFinite(0) is true)', async () => {
-      // The validator uses `Number.isFinite` rather than `> 0`,
-      // so 0 is a valid projectId. The driver decides what to
-      // do with it; the route just passes it through.
+    it('refuses a projectId of 0, which no project has (F2316)', async () => {
       const app = await buildTestApp({ db: createFakeDb() });
       const ipt = mockDriver('iptables');
       app.kernel.registry.registerEgressIpDriver(ipt);
       await app.register(egressRoutes);
       const res = await app.inject({ method: 'DELETE', url: '/0', headers: asUser() });
-      expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ ok: true, driver: 'iptables' });
-      expect(ipt.detach).toHaveBeenCalledWith({ projectId: 0 });
+      expect(res.json()).toEqual({ ok: false, error: '`projectId` must be a positive integer' });
+      expect(ipt.detach).not.toHaveBeenCalled();
       await app.close();
     });
   });

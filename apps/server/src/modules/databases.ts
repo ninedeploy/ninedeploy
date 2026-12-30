@@ -208,8 +208,8 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
 
   app.get('/', async (req) => {
     // Optional project scoping for the global project switcher (?projectId=).
-    const projectId = Number((req.query as { projectId?: string }).projectId);
-    const scoped = Number.isInteger(projectId) && projectId > 0 ? projectId : null;
+    const rawProjectId = (req.query as { projectId?: string }).projectId;
+    const scoped = rawProjectId !== undefined && rawProjectId !== '' ? num(rawProjectId, 'Invalid projectId') : null;
     const isAdminUser = req.user?.isOperator === true;
     // Members see only databases they own or that live in one of their
     // workspaces' projects; `null` means unrestricted (admin).
@@ -794,6 +794,9 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
       }
       if (input.memLimitMb !== undefined) {
         updateData.memLimitMb = input.memLimitMb ? Math.max(0, input.memLimitMb) : 0;
+      }
+      if (Object.keys(updateData).length === 0) {
+        return { cpuShares: d.cpuShares, cpuLimitMilli: d.cpuLimitMilli, memLimitMb: d.memLimitMb };
       }
       if (isNodeDatabase(d) && d.status === 'running') await clearNodeStudioForMutation(app.db, d);
       // N17: a change is judged only on what it raises — a limit kept or

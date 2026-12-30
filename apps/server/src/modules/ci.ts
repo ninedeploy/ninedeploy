@@ -145,7 +145,13 @@ export const ciServiceRoutes: FastifyPluginAsync = async (app) => {
     const number = parseId((req.params as { number: string }).number);
     const attempt = await app.db.query.ciAttempts.findFirst({ where: and(eq(ciAttempts.jobId, job.id), eq(ciAttempts.number, number)) });
     if (!attempt) throw notFound('Attempt not found');
-    const offset = Math.max(0, Number((req.query as { offset?: string }).offset ?? 0) || 0);
+    const rawOffset = (req.query as { offset?: string }).offset;
+    let offset = 0;
+    if (rawOffset !== undefined && rawOffset !== '') {
+      if (!/^\d+$/.test(rawOffset)) throw badRequest('Invalid offset');
+      offset = Number(rawOffset);
+      if (!Number.isSafeInteger(offset)) throw badRequest('Invalid offset');
+    }
     const text = Buffer.from(readLog(job.id, number));
     // `size` is the next offset: chunks are appended whole, so it never splits a character.
     return { data: text.subarray(offset).toString(), size: text.length, done: attempt.status !== 'running' };

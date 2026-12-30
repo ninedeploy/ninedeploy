@@ -143,7 +143,7 @@ export async function createDnsRecord(
   const zoneId = await findZoneId(token, hostname);
   if (!zoneId) throw new Error(`No Cloudflare zone matches ${hostname}`);
   // F964: an IPv6 address is an AAAA record, never a CNAME target.
-  const type = /^\d{1,3}(\.\d{1,3}){3}$/.test(content) ? 'A' : isIP(content) === 6 ? 'AAAA' : 'CNAME';
+  const type = isIP(content) === 4 ? 'A' : isIP(content) === 6 ? 'AAAA' : 'CNAME';
   const record = await cf<{ id: string }>(`/zones/${zoneId}/dns_records`, token, {
     method: 'POST',
     body: JSON.stringify({ type, name: hostname, content, ttl: 1, proxied: false }),

@@ -34,6 +34,10 @@ function writeConfig(content: string) {
 }
 
 describe('loadConfig', () => {
+  it.each([{ baseUrl: null }, { baseUrl: 12 }, { token: [] }, { refreshToken: {} }])('falls back for invalid field types %j', (value) => {
+    writeConfig(JSON.stringify(value));
+    expect(mod.loadConfig()).toEqual({ baseUrl: 'http://localhost:3000' });
+  });
   it('returns defaults when no config file exists', () => {
     expect(mod.loadConfig()).toEqual({ baseUrl: 'http://localhost:3000' });
   });
@@ -55,6 +59,13 @@ describe('loadConfig', () => {
 });
 
 describe('saveConfig', () => {
+  it('removes its temporary file after a partial write failure', () => {
+    writeFault.active = true;
+    try {
+      expect(() => mod.saveConfig({ baseUrl: 'http://test' })).toThrow('partial write');
+      expect(fs.readdirSync(path.dirname(configFile())).filter(f => f.endsWith('.tmp'))).toEqual([]);
+    } finally { writeFault.active = false; }
+  });
   it('creates the config directory and writes the file with restrictive permissions', () => {
     expect(fs.existsSync(path.dirname(configFile()))).toBe(false);
 
@@ -76,4 +87,12 @@ describe('saveConfig', () => {
     mod.saveConfig({ baseUrl: 'https://x.example' });
     expect(mod.loadConfig()).toEqual({ baseUrl: 'https://x.example' });
   });
+});
+const writeFault = vi.hoisted(() => ({ active: false }));
+vi.mock('node:fs', async (original) => {
+  const actual = await original<typeof import('node:fs')>();
+  return { ...actual, writeFileSync: (...args: Parameters<typeof actual.writeFileSync>) => {
+    actual.writeFileSync(...args);
+    if (writeFault.active) throw new Error('partial write');
+  } };
 });

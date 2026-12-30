@@ -173,8 +173,13 @@ async function runAttempt(opts: RunnerOptions, panel: Panel, claim: CiClaimRespo
   const root = mkdtempSync(path.join(opts.workDir, `nd-ci-${claim.attemptId}-`));
   const source = path.join(root, 'src');
   const script = path.join(root, 'script.sh');
-  mkdirSync(source, { recursive: true });
-  writeFileSync(script, `${claim.script}\n`, { mode: 0o644 });
+  try {
+    mkdirSync(source, { recursive: true });
+    writeFileSync(script, `${claim.script}\n`, { mode: 0o644 });
+  } catch (err) {
+    rmSync(root, { recursive: true, force: true });
+    throw err;
+  }
 
   // Log shipping: ordered chunks, each retried until the panel has it.
   let seq = 0;
@@ -228,9 +233,16 @@ async function runAttempt(opts: RunnerOptions, panel: Panel, claim: CiClaimRespo
     if (stopReason) kill(stopReason);
     try {
       const res = await panel.call('POST', `${base}/heartbeat`, { lease });
-      if (res.status === 401 || res.status === 404) return kill('the panel no longer knows this attempt');
+      if (res.status === 401 || res.status === 404) {
+        superseded = true;
+        return kill('the panel no longer knows this attempt');
+      }
       const body = (await res.json().catch(() => ({}))) as { action?: string; reason?: string };
-      if (body.action === 'stop') kill(body.reason === 'cancelled' ? 'cancelled' : 'this attempt no longer counts');
+      if (body.action === 'stop') {
+        // The container may already have exited while its last log is uploading.
+        superseded = true;
+        kill(body.reason === 'cancelled' ? 'cancelled' : 'this attempt no longer counts');
+      }
     } catch {
       /* unreachable panel: keep running until it answers or the job ends */
     }
@@ -271,8 +283,8 @@ async function runAttempt(opts: RunnerOptions, panel: Panel, claim: CiClaimRespo
     const env: NodeJS.ProcessEnv = { ...jobEnv(claim.env), PATH: process.env['PATH'], HOME: process.env['HOME'], DOCKER_HOST: process.env['DOCKER_HOST'] };
     if (process.platform === 'win32') Object.assign(env, { SystemRoot: process.env['SystemRoot'], USERPROFILE: process.env['USERPROFILE'] });
     const child = spawn(opts.docker, [...(opts.dockerPrefix ?? []), ...jobRunArgs(opts, claim, { source, script })], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-    child.stdout.on('data', (d: Buffer) => write(d.toString()));
-    child.stderr.on('data', (d: Buffer) => write(d.toString()));
+    child.stdout.setEncoding('utf8').on('data', write);
+    child.stderr.setEncoding('utf8').on('data', write);
     const timeout = setTimeout(() => kill(`timed out after ${claim.timeoutSeconds} s`), claim.timeoutSeconds * 1000);
     exitCode = await new Promise<number | null>((resolve) => {
       child.on('error', (err) => {
@@ -305,6 +317,7 @@ async function runAttempt(opts: RunnerOptions, panel: Panel, claim: CiClaimRespo
   if (stopped && !stopped.startsWith('timed out')) return;
   const result = { status: exitCode === 0 && !error ? 'succeeded' : 'failed', exitCode, ...(error ? { error } : {}) };
   for (let tries = 0; tries < 20; tries++) {
+    if (superseded) return;
     try {
       const res = await panel.call('POST', `${base}/finish`, { lease, body: result });
       if (res.ok || res.status === 409 || res.status === 401) {

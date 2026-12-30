@@ -21,6 +21,12 @@ afterAll(() => {
 });
 
 describe('logBus', () => {
+  it('does not decode partial UTF-8 characters at a byte boundary', () => {
+    writeFileSync(path.join(logsDir, '987001.log'), 'a🙂');
+    expect(logBus.read(987001, 3)).not.toContain('�');
+    expect(logBus.read(987001, 3)).toContain('5 earlier bytes');
+    expect(logBus.read(987001, 4)).toContain('🙂');
+  });
   beforeEach(() => {
     logBus.removeAllListeners();
   });

@@ -115,6 +115,7 @@ export async function pollDueGitServices(db: DB, deps: GitPollDeps = {}): Promis
   const now = deps.now ?? Date.now();
   const summary: GitPollSummary = { due: 0, queued: 0, unchanged: 0, failed: 0 };
   const due = new Map<number, GitPollStored>();
+  const owned = new Map<number, unknown>();
   for (const row of await settingRowsWithPrefix(db, PREFIX)) {
     const parsed = gitPollStored.safeParse(row.value);
     if (!parsed.success || !row.key.startsWith(PREFIX)) continue;
@@ -123,9 +124,16 @@ export async function pollDueGitServices(db: DB, deps: GitPollDeps = {}): Promis
     const last = parsed.data.lastPolledAt ? Date.parse(parsed.data.lastPolledAt) : Number.NaN;
     if (Number.isFinite(last) && now - last < parsed.data.intervalSeconds * 1000) continue;
     due.set(id, parsed.data);
+    owned.set(id, row.value);
   }
   if (due.size === 0) return summary;
-  const save = (serviceId: number, stored: GitPollStored) => setSettingJson(db, key(serviceId), stored);
+  const save = async (serviceId: number, stored: GitPollStored): Promise<boolean> => {
+    const changed = await db.update(settings).set({ value: stored as unknown as boolean, updatedAt: new Date() })
+      .where(and(eq(settings.key, key(serviceId)), eq(settings.value, owned.get(serviceId) as boolean)))
+      .returning({ key: settings.key });
+    if (changed.length) owned.set(serviceId, stored);
+    return changed.length > 0;
+  };
   const found = await db.query.services.findMany({ where: inArray(services.id, [...due.keys()]) });
   for (const svc of found) {
     if (!gitPollSupported(svc) || !svc.branch) {
@@ -137,9 +145,11 @@ export async function pollDueGitServices(db: DB, deps: GitPollDeps = {}): Promis
     const before = due.get(svc.id)!;
     summary.due++;
     const ran: GitPollStored = { ...before, lastPolledAt: new Date(now).toISOString() };
-    await save(svc.id, ran);
+    if (!await save(svc.id, ran)) continue;
     try {
       const head = await (deps.head ?? defaultHead)(svc, db);
+      // Disabling or reconfiguring polling while the remote answered wins.
+      if (!await save(svc.id, ran)) continue;
       if (head === null) throw new Error(`the remote has no branch ${svc.branch}`);
       if (head === before.lastSha) {
         await save(svc.id, { ...ran, lastError: null });

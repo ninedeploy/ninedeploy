@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import {
   databaseAttachments,
   databases,
@@ -456,6 +456,13 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
     // r541: the workspace's projects go with it (FK cascade); their shared
     // env vars have no FK and must be deleted explicitly.
     await app.db.transaction(async (tx) => {
+      // Re-check ownership inside the delete transaction so a concurrent
+      // ownership transfer cannot let the former owner delete the workspace.
+      const liveWs = await tx.query.workspaces.findFirst({ where: eq(workspaces.id, id) });
+      if (!liveWs) throw notFound('Workspace not found');
+      if (liveWs.ownerId !== userId && !req.user!.isOperator) {
+        throw forbidden('Only the workspace owner or system admin can delete a workspace');
+      }
       const owned = await tx.select({ id: projects.id }).from(projects).where(eq(projects.workspaceId, id));
       await purgeProjectEnvVars(tx, owned.map((p) => p.id));
       await tx.delete(workspaces).where(eq(workspaces.id, id));
@@ -609,11 +616,21 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
         return promoted;
       });
     } else {
-      [updated] = await app.db
+      const [row] = await app.db
         .update(workspaceMembers)
         .set({ role: input.role })
-        .where(eq(workspaceMembers.id, memberId))
+        .where(and(eq(workspaceMembers.id, memberId), eq(workspaceMembers.workspaceId, id), ne(workspaceMembers.role, 'owner')))
         .returning();
+      if (!row) {
+        const live = await app.db.query.workspaceMembers.findFirst({
+          where: and(eq(workspaceMembers.id, memberId), eq(workspaceMembers.workspaceId, id)),
+        });
+        if (live?.role === 'owner') {
+          throw forbidden('The workspace owner role can only change through ownership transfer');
+        }
+        throw badRequest('Could not update member role');
+      }
+      updated = row;
     }
 
     if (!updated) throw badRequest('Could not update member role');
@@ -632,16 +649,16 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
     const ws = await app.db.query.workspaces.findFirst({ where: eq(workspaces.id, id) });
     if (!ws) throw notFound('Workspace not found');
 
-    const targetMembership = await app.db.query.workspaceMembers.findFirst({
-      where: and(eq(workspaceMembers.id, memberId), eq(workspaceMembers.workspaceId, id)),
-    });
-    if (!targetMembership) throw notFound('Member not found in this workspace');
-
     const callerMembership = await app.db.query.workspaceMembers.findFirst({
       where: and(eq(workspaceMembers.workspaceId, id), eq(workspaceMembers.userId, userId)),
     });
     // Non-members get the same 404 a missing row gets — no id oracle.
     if (!callerMembership && !req.user!.isOperator) throw notFound('Workspace not found');
+
+    const targetMembership = await app.db.query.workspaceMembers.findFirst({
+      where: and(eq(workspaceMembers.id, memberId), eq(workspaceMembers.workspaceId, id)),
+    });
+    if (!targetMembership) throw notFound('Member not found in this workspace');
 
     const isSelf = targetMembership.userId === userId;
     const canRemove = req.user!.isOperator || callerMembership?.role === 'owner' || callerMembership?.role === 'admin' || isSelf;
@@ -655,7 +672,18 @@ export const workspaceRoutes: FastifyPluginAsync = async (app) => {
     // member must not linger as a guest, and if the seat delete below failed
     // the user would merely have lost the grants (fail-closed).
     await deleteGrantsForMember(app.db, id, targetMembership.userId, req.user!.id);
-    await app.db.delete(workspaceMembers).where(eq(workspaceMembers.id, memberId));
+    // Re-check workspace ownership inside the delete transaction so a
+    // concurrent ownership transfer cannot leave the new owner without a seat.
+    await app.db.transaction(async (tx) => {
+      const liveWs = await tx.query.workspaces.findFirst({ where: eq(workspaces.id, id) });
+      if (!liveWs) throw notFound('Workspace not found');
+      if (targetMembership.userId === liveWs.ownerId) {
+        throw forbidden('Cannot remove the workspace owner. Transfer ownership or delete the workspace.');
+      }
+      await tx
+        .delete(workspaceMembers)
+        .where(and(eq(workspaceMembers.id, memberId), eq(workspaceMembers.workspaceId, id)));
+    });
     await rehomeOwnedResources(app.db, id, targetMembership.userId, ws.ownerId);
     void audit(app.db, req.user!.id, 'workspace.member.remove', `Removed member #${memberId} from ${ws.name}`);
     return { ok: true };

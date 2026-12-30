@@ -27,6 +27,18 @@ describe('EventBus', () => {
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
+  it('fires once when an earlier listener emits the same event recursively', () => {
+    const bus = new EventBus();
+    const handler = vi.fn();
+    bus.on('service.stopped', ({ serviceId }) => {
+      if (serviceId === 1) bus.emit('service.stopped', { serviceId: 2 });
+    });
+    bus.once('service.stopped', handler);
+    bus.emit('service.stopped', { serviceId: 1 });
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledWith({ serviceId: 2 });
+  });
+
   it('handles once subscriptions', async () => {
     const bus = new EventBus();
     const handler = vi.fn();

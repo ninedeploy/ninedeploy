@@ -299,9 +299,15 @@ export const deploysRoutes: FastifyPluginAsync = async (app) => {
     const includeCi = query.includeCi === 'true';
     const allowed = includeCi ? ['queued', 'building', 'deploying', 'awaiting_ci'] as const : ['queued', 'building', 'deploying'] as const;
     type AllowedStatus = (typeof allowed)[number];
-    const statusFilter: AllowedStatus[] | null = query.status
-      ? allowed.filter((s) => query.status!.split(',').map((s) => s.trim()).includes(s))
-      : null;
+    let statusFilter: AllowedStatus[] | null = null;
+    if (query.status !== undefined && query.status.trim() !== '') {
+      const requested = query.status.split(',').map((s) => s.trim()).filter(Boolean);
+      const invalid = requested.filter((s) => !(allowed as readonly string[]).includes(s));
+      if (invalid.length > 0) {
+        throw badRequest(`Invalid status filter: ${invalid.join(', ')}`);
+      }
+      statusFilter = requested.length > 0 ? (requested as AllowedStatus[]) : null;
+    }
 
     // Scope by the caller's visible service set; operators see everything
     // (visibleServiceIdSet returns null in that case and the filter is

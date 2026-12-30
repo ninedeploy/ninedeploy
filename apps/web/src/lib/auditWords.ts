@@ -491,7 +491,7 @@ const WORDS: Record<string, string> = {
   'demo.legacy_reaped': msg('Removed old demo data'),
 };
 
-export const auditWords = (action: string): string => WORDS[action] ?? action;
+export const auditWords = (action: string): string => Object.hasOwn(WORDS, action) ? WORDS[action]! : action;
 
 /** Something went wrong, as opposed to somebody did something. */
 export const auditProblem = (action: string): boolean =>

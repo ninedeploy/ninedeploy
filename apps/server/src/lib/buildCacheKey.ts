@@ -43,5 +43,6 @@ export function buildCacheKey(inputs: BuildCacheKeyInputs): string {
  * helper only guarantees the cache key is stable across runs.
  */
 function normalizePath(p: string): string {
-  return p.replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\.\//, '');
+  const slashes = p.replace(/\\/g, '/');
+  return (slashes.startsWith('/') ? '/' : '') + slashes.split('/').filter(part => part !== '' && part !== '.').join('/');
 }

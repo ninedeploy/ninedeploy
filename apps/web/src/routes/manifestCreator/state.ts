@@ -127,7 +127,7 @@ export function useManifestForm() {
       if (!next) return s;
       return {
         manifest: next,
-        past: [...s.past, s.manifest].slice(-(HISTORY_LIMIT - 1)),
+        past: [...s.past, s.manifest].slice(-HISTORY_LIMIT),
         future: s.future.slice(1),
       };
     });

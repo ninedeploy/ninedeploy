@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import { z } from 'zod';
 import { audit } from '../lib/audit.js';
 
 /**
@@ -83,8 +84,17 @@ export const brandingRoutes: FastifyPluginAsync = async (app) => {
   // (footer HTML is rendered content) — a write on the instance, not on a
   // workspace, so it sits behind the operator flag like the rest of the
   // instance-wide configuration surface.
+  const brandingPatch = z
+    .object({
+      logoUrl: z.string().nullable().optional(),
+      primaryColor: z.string().nullable().optional(),
+      supportEmail: z.string().nullable().optional(),
+      footerHtml: z.string().nullable().optional(),
+    })
+    .passthrough();
+
   app.patch<{ Body: Partial<BrandingStatus> }>('/', { preHandler: app.requireOperator }, async (req) => {
-    const body = req.body ?? {};
+    const body = brandingPatch.parse(req.body ?? {});
     const userId = req.user?.id;
     const fields: Array<keyof BrandingStatus> = ['logoUrl', 'primaryColor', 'supportEmail', 'footerHtml'];
     for (const f of fields) {

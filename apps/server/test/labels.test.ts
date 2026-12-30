@@ -61,7 +61,7 @@ describe('label routes', () => {
     expect(res.json().map((l: { id: number }) => l.id)).toEqual([1]);
   });
 
-  it('narrows the list by ?workspaceId and ignores a non-numeric one', async () => {
+  it('narrows the list by ?workspaceId and rejects a non-numeric one', async () => {
     const fixtures = {
       findMany: {
         labels: [labelRow({ id: 1, workspaceId: 1 }), labelRow({ id: 2, workspaceId: 2 })],
@@ -72,7 +72,7 @@ describe('label routes', () => {
     expect(scoped.json().map((l: { id: number }) => l.id)).toEqual([2]);
 
     const bogus = await app.inject({ method: 'GET', url: '/labels?workspaceId=abc', headers: asUser() });
-    expect(bogus.json()).toHaveLength(2);
+    expect(bogus.statusCode).toBe(400);
   });
 
   it('creates a workspace label and audits it with the workspace id', async () => {
@@ -325,5 +325,15 @@ describe('visibleLabelIds', () => {
       },
     });
     expect(await visibleLabelIds(fake, { id: 7, isOperator: false }, [1, 2, 3])).toEqual([1]);
+  });
+
+  it('F2307: rejects malformed workspaceId query param on GET /labels', async () => {
+    const app = await buildTestApp({ db: db({ findMany: { labels: [] } }) });
+    await app.register(labelRoutes, { prefix: '/labels' });
+    for (const bad of ['abc', '1abc', '0', '-1', '1.5']) {
+      const res = await app.inject({ method: 'GET', url: `/labels?workspaceId=${encodeURIComponent(bad)}`, headers: asUser() });
+      expect(res.statusCode, `workspaceId=${bad}`).toBe(400);
+    }
+    await app.close();
   });
 });

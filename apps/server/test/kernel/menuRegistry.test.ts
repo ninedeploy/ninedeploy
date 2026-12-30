@@ -2,6 +2,16 @@
 import { MenuRegistry } from '../../src/kernel/menuRegistry.js';
 
 describe('MenuRegistry', () => {
+  it('keeps a replacement when its prior registration is disposed', () => {
+    const r = new MenuRegistry();
+    const item = { id: 'x', pluginId: 'p', label: 'item', slot: 'sidebar:main' as const };
+    const first = r.registerMenuItem(item);
+    const second = r.registerMenuItem(item);
+    first();
+    expect(r.getAllItems()).toHaveLength(1);
+    second();
+    expect(r.getAllItems()).toEqual([]);
+  });
   it('registers, filters, orders, and unregisters menu items', () => {
     const registry = new MenuRegistry();
 

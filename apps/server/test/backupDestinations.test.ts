@@ -132,7 +132,7 @@ describe('backup destinations routes', () => {
   });
 
   it('ignores empty-string patch fields', async () => {
-    const app = await appWith({ update: { backup_destinations: [row()] } });
+    const app = await appWith({ findFirst: { backupDestinations: row() }, update: { backup_destinations: [row()] } });
     const res = await app.inject({
       method: 'PATCH', url: '/backup-destinations/1', headers: asAdmin(),
       payload: { name: '  ', endpoint: '', bucket: '' },
@@ -160,7 +160,7 @@ describe('backup destinations routes', () => {
   });
 
   it('accepts an empty body on patch (no changes)', async () => {
-    const app = await appWith({ update: { backup_destinations: [row()] } });
+    const app = await appWith({ findFirst: { backupDestinations: row() }, update: { backup_destinations: [row()] } });
     const res = await app.inject({ method: 'PATCH', url: '/backup-destinations/1', headers: asAdmin() });
     expect(res.statusCode).toBe(200);
   });

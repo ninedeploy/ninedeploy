@@ -1,4 +1,7 @@
-﻿import { describe, expect, it, vi } from 'vitest';
+﻿import { fileURLToPath } from 'node:url';
+import { migrate } from 'drizzle-orm/libsql/migrator';
+import { describe, expect, it, vi } from 'vitest';
+import { createDb, logDrains } from '@ninedeploy/db';
 import { logDrainRoutes } from '../src/modules/logDrains.js';
 import { encrypt } from '../src/lib/crypto.js';
 import { asUser, buildTestApp, createFakeDb, drainRow } from './helpers.js';
@@ -417,5 +420,21 @@ describe('log drains API', () => {
       expect((await app.inject({ method: 'POST', url: `/${encodeURIComponent(bad)}/test`, headers: asUser() })).statusCode, `POST /${bad}/test`).toBe(400);
     }
     expect(del).not.toHaveBeenCalled();
+  });
+
+  it('F2304: PATCH /:id with an empty body returns 200 on real SQLite instead of No values to set', async () => {
+    const MIGRATIONS = fileURLToPath(new URL('../../../packages/db/src/migrations', import.meta.url));
+    const { db } = createDb({ url: ':memory:' });
+    await migrate(db, { migrationsFolder: MIGRATIONS });
+    const [drain] = await db
+      .insert(logDrains)
+      .values({ name: 'ops-drain', type: 'http', url: 'https://logs.example.com/in', enabled: true, format: 'json' })
+      .returning();
+    const app = await buildTestApp({ db });
+    await app.register(logDrainRoutes);
+    const res = await app.inject({ method: 'PATCH', url: `/${drain!.id}`, headers: asUser(), payload: {} });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ id: drain!.id, enabled: true });
+    await app.close();
   });
 });

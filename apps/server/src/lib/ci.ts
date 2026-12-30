@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { appendFileSync, closeSync, fstatSync, ftruncateSync, mkdirSync, openSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { appendFileSync, closeSync, fstatSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { and, asc, DrizzleQueryError, eq, gt, inArray, lt, sql } from 'drizzle-orm';
+import { and, asc, DrizzleQueryError, eq, gt, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { ciAttempts, ciJobs, ciRunners, type DB, envVars, type services } from '@ninedeploy/db';
 import { CI_RESERVED_ENV, type CiClaimResponse, type CiPipeline, ciPipeline } from '@ninedeploy/schemas';
 import { config } from '../config.js';
@@ -372,8 +372,10 @@ export async function heartbeat(db: DB, runner: Runner, attempt: Attempt, job: J
   if (!isCurrent(attempt, job)) return { action: 'stop', reason: job.status === 'cancelled' ? 'cancelled' : 'superseded' };
   const renewed = await db
     .update(ciAttempts)
-    .set({ leaseExpiresAt: now + LEASE_MS })
-    .where(and(eq(ciAttempts.id, attempt.id), eq(ciAttempts.status, 'running')));
+    // Overlapping heartbeats can arrive at this write in either order.
+    .set({ leaseExpiresAt: sql`max(${ciAttempts.leaseExpiresAt}, ${now + LEASE_MS})` })
+    .where(and(eq(ciAttempts.id, attempt.id), eq(ciAttempts.status, 'running'),
+      sql`exists (select 1 from ${ciJobs} where ${ciJobs.id} = ${job.id} and ${ciJobs.status} = 'running' and ${ciJobs.currentAttemptId} = ${attempt.id})`));
   return affected(renewed) === 1 ? { action: 'continue' } : { action: 'stop', reason: 'superseded' };
 }
 
@@ -400,30 +402,77 @@ export async function appendLog(db: DB, attempt: Attempt, seq: number, data: str
       eq(ciAttempts.id, attempt.id), eq(ciAttempts.jobId, attempt.jobId), eq(ciAttempts.number, attempt.number),
     ) });
     if (!fresh) throw new CiError('The attempt is over', 409);
-    return await appendLogInOrder(db, fresh, seq, data);
+    try {
+      return await appendLogInOrder(db, fresh, seq, data);
+    } catch (err) {
+      // Deletion can win after the lookup, before the guarded reservation.
+      // appendLogInOrder has closed its handles before we remove leftovers.
+      const owner = await db.query.ciJobs.findFirst({
+        where: eq(ciJobs.id, fresh.jobId), columns: { id: true },
+      });
+      if (!owner) removeCiLogs([fresh.jobId]);
+      throw err;
+    }
   } finally {
     release();
     if (logWriters.get(file) === done) logWriters.delete(file);
   }
 }
 
+// A restart can leave the SQLite reservation ahead of the file. Only the
+// committed sequence owns a pending chunk. The writer lock covers replay too.
+function completePendingLog(file: string, attempt: Attempt): void {
+  const pending = `${file}.${attempt.logSeq}.pending`;
+  if (!statSync(pending, { throwIfNoEntry: false })) return;
+  const chunk = readFileSync(pending);
+  const start = attempt.logBytes - chunk.length;
+  const fd = openSync(file, 'a+');
+  try {
+    const written = fstatSync(fd).size - start;
+    if (start < 0 || written < 0 || written > chunk.length) throw new Error('CI log size does not match the pending chunk');
+    if (written > 0) {
+      const prefix = Buffer.alloc(written);
+      if (readSync(fd, prefix, 0, written, start) !== written || !prefix.equals(chunk.subarray(0, written))) {
+        throw new Error('CI log content does not match the pending chunk');
+      }
+    }
+    if (written < chunk.length) appendFileSync(fd, chunk.subarray(written));
+  } finally {
+    closeSync(fd);
+  }
+  rmSync(pending);
+}
+
 async function appendLogInOrder(db: DB, attempt: Attempt, seq: number, data: string): Promise<{ stored: boolean }> {
   if (attempt.status !== 'running') throw new CiError('The attempt is over', 409);
+  const file = logFile(attempt.jobId, attempt.number);
+  if (attempt.logSeq > 0) completePendingLog(file, attempt);
   if (seq <= attempt.logSeq) return { stored: false };
   if (seq !== attempt.logSeq + 1) throw new CiError(`Expected chunk ${attempt.logSeq + 1}`, 409);
   let chunk = data;
   const room = MAX_LOG_BYTES - attempt.logBytes;
   if (room <= 0) chunk = '';
-  else if (Buffer.byteLength(chunk) > room) chunk = `${Buffer.from(chunk).subarray(0, room).toString()}\n[log cut at ${MAX_LOG_BYTES} bytes]\n`;
+  else if (Buffer.byteLength(chunk) > room) {
+    const notice = `\n[log cut at ${MAX_LOG_BYTES} bytes]\n`;
+    const marker = room >= Buffer.byteLength(notice) ? notice : '.'.repeat(Math.min(room, 3));
+    // Buffer.write stops before a partial UTF-8 character. Fill any spare
+    // bytes before the marker so later chunks cannot append after it.
+    const prefix = Buffer.alloc(room - Buffer.byteLength(marker), 0x20);
+    prefix.write(chunk);
+    chunk = prefix.toString() + marker;
+  }
   let descriptor: number | undefined;
   let priorSize = 0;
   const addedBytes = Buffer.byteLength(chunk);
+  const pending = `${file}.${seq}.pending`;
   try {
     if (chunk) {
-      const file = logFile(attempt.jobId, attempt.number);
       mkdirSync(path.dirname(file), { recursive: true });
       descriptor = openSync(file, 'a');
       priorSize = fstatSync(descriptor).size;
+      // Save the exact bytes (including any truncation marker) before
+      // advancing logSeq. A retry can then finish even a partial write.
+      writeFileSync(pending, chunk, { mode: 0o600 });
     }
     const r = await db
       .update(ciAttempts)
@@ -450,10 +499,12 @@ async function appendLogInOrder(db: DB, attempt: Attempt, seq: number, data: str
           const restored = await db.update(ciAttempts).set({ logSeq: attempt.logSeq, logBytes: attempt.logBytes })
             .where(and(eq(ciAttempts.id, attempt.id), eq(ciAttempts.logSeq, seq), eq(ciAttempts.logBytes, attempt.logBytes + addedBytes)));
           if (affected(restored) !== 1) throw new Error('CI log reservation changed before rollback');
+          rmSync(pending);
         } catch (rollbackError) { rollbackErrors.push(rollbackError); }
         if (rollbackErrors.length) throw new AggregateError([err, ...rollbackErrors], 'CI log append and rollback failed');
         throw err;
       }
+      rmSync(pending);
     }
     return { stored: true };
   } finally {
@@ -481,19 +532,28 @@ export async function finishAttempt(
   result: { status: 'succeeded' | 'failed'; exitCode: number | null; error?: string },
   now = Date.now(),
 ): Promise<void> {
-  if (!isCurrent(attempt, job) || attempt.leaseExpiresAt < now) throw new CiError('This attempt no longer counts', 409);
+  if (!isCurrent(attempt, job)) throw new CiError('This attempt no longer counts', 409);
   const at = new Date(now);
   const closed = await db
     .update(ciAttempts)
     .set({ status: result.status, exitCode: result.exitCode, error: result.error ?? null, finishedAt: at })
-    .where(and(eq(ciAttempts.id, attempt.id), eq(ciAttempts.status, 'running'),
+    // A heartbeat can renew the lease after the route reads the attempt.
+    .where(and(eq(ciAttempts.id, attempt.id), eq(ciAttempts.status, 'running'), gte(ciAttempts.leaseExpiresAt, now),
       sql`exists (select 1 from ${ciJobs} where ${ciJobs.id} = ${job.id} and ${ciJobs.status} = 'running' and ${ciJobs.currentAttemptId} = ${attempt.id})`));
   if (affected(closed) !== 1) throw new CiError('This attempt no longer counts', 409);
+  if (!await applyAttemptResult(db, attempt, result.status, result.exitCode, result.error, at)) {
+    throw new CiError('This attempt no longer counts', 409);
+  }
+}
+
+async function applyAttemptResult(
+  db: DB, attempt: Attempt, status: 'succeeded' | 'failed', exitCode: number | null, error: string | null | undefined, at: Date,
+): Promise<boolean> {
   const finished = await db
     .update(ciJobs)
-    .set({ status: result.status, finishedAt: at, error: result.status === 'failed' ? (result.error ?? `Exited with ${result.exitCode}`) : null })
-    .where(and(eq(ciJobs.id, job.id), eq(ciJobs.status, 'running'), eq(ciJobs.currentAttemptId, attempt.id)));
-  if (affected(finished) !== 1) throw new CiError('This attempt no longer counts', 409);
+    .set({ status, finishedAt: at, error: status === 'failed' ? (error ?? `Exited with ${exitCode}`) : null })
+    .where(and(eq(ciJobs.id, attempt.jobId), eq(ciJobs.status, 'running'), eq(ciJobs.currentAttemptId, attempt.id)));
+  return affected(finished) === 1;
 }
 
 /** Mark an attempt lost and give its job another attempt, or fail it when none are left. */
@@ -503,9 +563,14 @@ async function loseAttempt(db: DB, attempt: Attempt, reason: string, expiredBefo
     .set({ status: 'lost', error: reason, finishedAt: new Date() })
     .where(and(eq(ciAttempts.id, attempt.id), eq(ciAttempts.status, 'running'), expiredBefore === undefined ? undefined : lt(ciAttempts.leaseExpiresAt, expiredBefore)));
   if (affected(lost) !== 1) return false;
+  await applyAttemptLoss(db, attempt, reason, new Date());
+  return true;
+}
+
+async function applyAttemptLoss(db: DB, attempt: Attempt, reason: string, at: Date): Promise<void> {
   const job = await db.query.ciJobs.findFirst({ where: eq(ciJobs.id, attempt.jobId) });
   if (!job || job.status !== 'running' ||
-    (job.currentAttemptId !== attempt.id && !(job.currentAttemptId === null && job.attempts === attempt.number))) return true;
+    (job.currentAttemptId !== attempt.id && !(job.currentAttemptId === null && job.attempts === attempt.number))) return;
   // Loss can win before claimJob links the newly inserted attempt. The
   // attempt number fences that pending owner from an older lost attempt.
   const ownsJob = sql`(${ciJobs.currentAttemptId} = ${attempt.id} or
@@ -518,10 +583,9 @@ async function loseAttempt(db: DB, attempt: Attempt, reason: string, expiredBefo
   } else {
     await db
       .update(ciJobs)
-      .set({ status: 'failed', finishedAt: new Date(), error: `${reason}; no attempts left` })
+      .set({ status: 'failed', finishedAt: at, error: `${reason}; no attempts left` })
       .where(and(eq(ciJobs.id, job.id), eq(ciJobs.status, 'running'), ownsJob));
   }
-  return true;
 }
 
 /** Attempts whose lease lapsed: their runner stopped reporting. */
@@ -545,6 +609,31 @@ export async function sweepLostAttempts(db: DB, now = Date.now()): Promise<numbe
  */
 export async function extendLeasesAfterRestart(db: DB, now = Date.now()): Promise<void> {
   await db.update(ciAttempts).set({ leaseExpiresAt: now + LEASE_MS }).where(eq(ciAttempts.status, 'running'));
+
+  // Only at boot, before claims start: a reservation with no attempt row
+  // could never have reached a runner. Refund that try, including on retries.
+  await db.update(ciJobs).set({
+    status: 'queued',
+    attempts: sql`${ciJobs.attempts} - 1`,
+    startedAt: sql`case when ${ciJobs.attempts} = 1 then null else ${ciJobs.startedAt} end`,
+  }).where(and(
+    eq(ciJobs.status, 'running'), isNull(ciJobs.currentAttemptId), gt(ciJobs.attempts, 0),
+    sql`not exists (select 1 from ${ciAttempts} where ${ciAttempts.jobId} = ${ciJobs.id} and ${ciAttempts.number} = ${ciJobs.attempts})`,
+  ));
+
+  // A crash after closing the attempt but before updating the job leaves
+  // no live lease for the periodic sweep. Replay only the current try.
+  const interrupted = await db.select({ attempt: ciAttempts }).from(ciJobs)
+    .innerJoin(ciAttempts, and(eq(ciAttempts.jobId, ciJobs.id), eq(ciAttempts.number, ciJobs.attempts)))
+    .where(and(eq(ciJobs.status, 'running'), inArray(ciAttempts.status, ['lost', 'succeeded', 'failed'])));
+  for (const { attempt } of interrupted) {
+    const at = attempt.finishedAt ?? new Date(now);
+    if (attempt.status === 'lost') {
+      await applyAttemptLoss(db, attempt, attempt.error ?? 'The runner stopped reporting', at);
+    } else if (attempt.status === 'succeeded' || attempt.status === 'failed') {
+      await applyAttemptResult(db, attempt, attempt.status, attempt.exitCode, attempt.error, at);
+    }
+  }
 }
 
 /** Finished jobs older than the retention, with their log files. */
@@ -556,9 +645,22 @@ export async function pruneCiJobs(db: DB, olderThanDays: number, now = Date.now(
     limit: 500,
   });
   if (old.length === 0) return 0;
-  await db.delete(ciJobs).where(inArray(ciJobs.id, old.map((j) => j.id)));
-  removeCiLogs(old.map((j) => j.id));
-  return old.length;
+  const removed: number[] = [];
+  const errors: unknown[] = [];
+  for (const job of old) {
+    try {
+      // Keep failed rows discoverable without blocking unrelated cleanup.
+      removeCiLogs([job.id]);
+      removed.push(job.id);
+    } catch (err) {
+      errors.push(err);
+    }
+  }
+  if (removed.length) await db.delete(ciJobs).where(inArray(ciJobs.id, removed));
+  if (errors.length) {
+    throw new AggregateError(errors, `CI log cleanup failed: ${errors.map(err => err instanceof Error ? err.message : String(err)).join('; ')}`);
+  }
+  return removed.length;
 }
 
 /** The CI jobs of a service: read before its row goes, whose cascade takes theirs. */

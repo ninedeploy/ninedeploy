@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ciAttempts, ciJobs, ciRunners, services, type DB } from '@ninedeploy/db';
-import { appendLog, readLog } from '../../src/lib/ci.js';
+import { appendLog, MAX_LOG_BYTES, readLog } from '../../src/lib/ci.js';
 import { closeMigratedDb, migratedDb } from './githubAppKit.js';
 let db: DB; let jobId = 500_000;
 beforeEach(async () => {
@@ -11,6 +11,21 @@ beforeEach(async () => {
   await db.insert(ciAttempts).values({ id: 1, jobId, runnerId: 1, number: 1, leaseHash: 'fixture', leaseExpiresAt: 1_800_000_000_000 });
 });
 afterEach(() => closeMigratedDb(db));
+it('includes the truncation notice in the byte budget and keeps complete UTF-8 characters', async () => {
+  const attempt = (await db.query.ciAttempts.findFirst())!;
+  let seq = 0;
+  for (let left = MAX_LOG_BYTES - 64; left > 0; left -= 65536) {
+    await appendLog(db, attempt, ++seq, 'x'.repeat(Math.min(left, 65536)));
+  }
+  const tail = `a${'🙂'.repeat(20)}`;
+  await appendLog(db, attempt, ++seq, tail);
+  expect(await appendLog(db, attempt, seq, tail)).toEqual({ stored: false });
+  const log = readLog(jobId, 1);
+  expect(Buffer.byteLength(log)).toBeLessThanOrEqual(MAX_LOG_BYTES);
+  expect(log).toContain('[log cut at ');
+  expect(log).not.toContain('�');
+  expect((await db.query.ciAttempts.findFirst())!.logBytes).toBe(Buffer.byteLength(log));
+});
 it('sequential chunks and replay preserve exact bytes', async () => {
   await appendLog(db, (await db.query.ciAttempts.findFirst())!, 1, 'first\n');
   expect(await appendLog(db, (await db.query.ciAttempts.findFirst())!, 1, 'ignored\n')).toEqual({ stored: false });

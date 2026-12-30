@@ -61,7 +61,7 @@ const STATUS_UI: Record<MonitorStatus, MonitorStatusUi> = {
 
 /** Badge, dot and sparkline colours for a monitor state (an unknown state reads as pending). */
 export function monitorStatusUi(status: string): MonitorStatusUi {
-  return STATUS_UI[status as MonitorStatus] ?? STATUS_UI.pending;
+  return Object.hasOwn(STATUS_UI, status) ? STATUS_UI[status as MonitorStatus] : STATUS_UI.pending;
 }
 
 /** Response times oldest → newest for the sparkline (the API lists checks newest first). */

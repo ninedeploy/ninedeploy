@@ -109,8 +109,11 @@ export function generateInvitationToken(): string {
 
 /** Constant-time compare for invitation token strings. */
 export function tokensMatch(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
+  if (a.length !== b.length || a.length === 0 || a.length % 2 !== 0) return false;
+  if (!/^[0-9a-f]+$/i.test(a) || !/^[0-9a-f]+$/i.test(b)) return false;
+  const ab = Buffer.from(a, 'hex');
+  const bb = Buffer.from(b, 'hex');
+  return ab.length === bb.length && timingSafeEqual(ab, bb);
 }
 
 interface CallerMembership {
@@ -417,10 +420,19 @@ export const invitationRoutes: FastifyPluginAsync = async (app) => {
     if (inv.acceptedAt) throw conflict('Invitation already accepted');
 
     const now = new Date();
-    await app.db
+    const [revoked] = await app.db
       .update(workspaceInvitations)
       .set({ revokedAt: now, updatedAt: now })
-      .where(eq(workspaceInvitations.id, inviteId));
+      .where(
+        and(
+          eq(workspaceInvitations.id, inviteId),
+          eq(workspaceInvitations.workspaceId, workspaceId),
+          isNull(workspaceInvitations.revokedAt),
+          isNull(workspaceInvitations.acceptedAt),
+        ),
+      )
+      .returning({ id: workspaceInvitations.id });
+    if (!revoked) throw conflict('Invitation already revoked or accepted');
     void audit(app.db, req.user!.id, 'workspace.invitation.revoke', `${inv.email} from workspace #${workspaceId}`);
     return { ok: true };
   });

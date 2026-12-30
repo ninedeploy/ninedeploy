@@ -147,13 +147,19 @@ export async function copyText(text: string): Promise<boolean> {
 export function useCopy(timeoutMs = 1500): { copied: boolean; copy: (text: string) => Promise<boolean> } {
   const [copied, setCopied] = useState(false);
   const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => {
-    if (resetTimer.current !== undefined) clearTimeout(resetTimer.current);
+  const generation = useRef(0);
+  useEffect(() => {
+    generation.current++;
+    return () => {
+      generation.current++;
+      if (resetTimer.current !== undefined) clearTimeout(resetTimer.current);
+    };
   }, []);
   const copy = useCallback(
     async (text: string) => {
+      const owner = generation.current;
       const ok = await copyText(text);
-      if (ok) {
+      if (ok && generation.current === owner) {
         if (resetTimer.current !== undefined) clearTimeout(resetTimer.current);
         setCopied(true);
         resetTimer.current = setTimeout(() => {

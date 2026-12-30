@@ -169,10 +169,10 @@ function chunkedUploads<Row extends UploadRow, Opts extends UploadFileOptions<Ro
       o.onStatus?.(row);
       const done = o.until === 'uploaded' ? row.status !== 'uploading' : cfg.finished.includes(row.status);
       if (done) return row;
-      if (Date.now() + interval > deadline) {
+      if (Date.now() >= deadline) {
         throw new NineDeployError(0, 'import_wait_timeout', `Import ${importId} is still ${row.status}`);
       }
-      await sleep(interval);
+      await sleep(Math.min(interval, deadline - Date.now()));
     }
   }
 

@@ -227,11 +227,10 @@ export const logDrainRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
     if (parsed.data.headers !== undefined) patch.headersJson = JSON.stringify(parsed.data.headers);
     if (parsed.data.apiKey !== undefined) patch.apiKeyEncrypted = parsed.data.apiKey ? encrypt(parsed.data.apiKey) : null;
 
-    const [updated] = await app.db
-      .update(logDrains)
-      .set(patch)
-      .where(eq(logDrains.id, numId))
-      .returning();
+    const updated =
+      Object.keys(patch).length === 0
+        ? existing
+        : (await app.db.update(logDrains).set(patch).where(eq(logDrains.id, numId)).returning())[0];
 
     void audit(app.db, req.user!.id, 'log_drain.updated', `Updated log drain "${updated!.name}"`);
 

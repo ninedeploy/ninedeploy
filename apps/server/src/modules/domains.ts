@@ -624,6 +624,7 @@ export const domainsRoutes: FastifyPluginAsync = async (app) => {
     // 0.16.1: validated by the schema (Go-RE2-compatible regex, one-line
     // target); none left is stored as null, the pre-0.16.1 row.
     if (input.redirects !== undefined) values.redirects = input.redirects && input.redirects.length > 0 ? input.redirects : null;
+    if (Object.keys(values).length === 0) return serialize(current); // an empty SET is an SQL error
     // The companion check above depends on the status: a domain verified in the
     // meantime would route a companion nobody proved.
     const enablesRedirect = input.redirectWww === true && !current.redirectWww;

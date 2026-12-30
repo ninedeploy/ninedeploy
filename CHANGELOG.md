@@ -9,6 +9,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- CI jobs survive a restart of the panel. A job that was being assigned or finished at that moment no longer stays "running" for good, and its log has no gap.
+- A change made at the same moment as another one is refused instead of half applied: a workspace being handed over, an invitation being accepted, a backup being written.
+
+**Action needed:** No. A script that sends a malformed filter, such as `?workspaceId=abc`, now gets a 400 where the filter was ignored.
+
+### Changed
+
+- **Malformed filters are refused with 400:** `workspaceId`, `projectId`, `environmentId` and the tag filters of lists, the status filter of the queue and of errors, the offset of a CI log, and paging in SCIM. They were ignored, and the answer held more than was asked for.
+
+### Fixed
+
+- **CI after a restart:** a try that never reached a runner is given back. A result or a lost runner that was recorded just before the stop reaches the job. The next upload of a log adds what was missing, without repeating lines.
+- **CI runners:** overlapping signs of life keep the latest deadline, and a cancelled job stops at once. A runner told to stop while it sends its last log no longer reports a result. A failed start leaves no files behind. Characters are no longer broken where the output is cut.
+- **CI and deploys:** two downloads of the source at once cannot test two different commits. A runner check turned on after GitHub's checks passed is waited for. A cancelled deploy that is deleted from the history also ends its CI job.
+- **CI logs** that could not be deleted are tried again later, and one of them no longer stops the cleanup of the others.
+- **Deploys** that were cancelled or finished while the panel looked for interrupted ones stay that way.
+- **Changes at the same moment:** a former owner cannot delete a workspace that was just handed over, and the new owner cannot be removed or given a lower role. An invitation that was just accepted cannot be revoked. A backup that is being written cannot be deleted.
+- **Saving without a change** was refused with an error for domains, notification channels, log drains, jobs, monitors, status pages, backup destinations and limits. It now answers what is stored.
+- **DNS:** an address like 999.1.1.1 is no longer sent to the DNS provider as an IPv4 address.
+- **Uptime:** a check that was running while you changed the monitor does not count. A check of the status alone ends when the answer begins and does not wait for the whole page. Days in the future are left out of the percentages.
+- **Git polling** that is turned off or changed while the panel asks the repository stays that way.
+- **Logs** that are shortened no longer begin with a broken character.
+- **Plugins:** a menu item that replaced an older one stays when the older one is removed. A handler that is to run once runs once.
+- **Panel:** an address with an incomplete `%` no longer breaks the deploy form. Redo in the Manifest Creator keeps all 50 steps.
+- **CLI:** a config file with values of the wrong type is reported and not used, and a failed save leaves no temporary file.
+- **Import** from Dokploy, CapRover and Coolify: a sign-in page in place of the API is reported. A size in bytes is read as bytes, and an unknown build type or tag no longer confuses the plan.
+- **SDK:** your own abort signal works beside the timeout. Waiting for an import ends on time. A closed terminal leaves no timer behind and ignores late messages. A refusal without a body keeps its status.
+
 ## [0.24.16] - 2026-12-29
 
 **Highlights**

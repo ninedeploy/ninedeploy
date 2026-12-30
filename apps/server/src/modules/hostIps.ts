@@ -18,7 +18,13 @@ const patchBody = z
   .strict();
 
 const ipParam = (raw: string): string => {
-  const ip = normalizeHostIp(decodeURIComponent(raw));
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    throw badRequest(`"${raw}" is not an IPv4 or IPv6 address of a host`, 'invalid_ip');
+  }
+  const ip = normalizeHostIp(decoded);
   if (!ip) throw badRequest(`"${raw}" is not an IPv4 or IPv6 address of a host`, 'invalid_ip');
   return ip;
 };

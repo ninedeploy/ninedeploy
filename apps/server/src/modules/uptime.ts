@@ -163,11 +163,15 @@ export const monitorRoutes: FastifyPluginAsync = async (app) => {
     }
     // The certificate read last was the other target's.
     if (reprobe) state.certExpiresAt = null;
-    const [row] = await app.db.update(uptimeMonitors).set({ ...input, ...state }).where(eq(uptimeMonitors.id, id)).returning();
+    const setValues = { ...input, ...state };
+    const row = Object.keys(setValues).length === 0
+      ? current
+      : (await app.db.update(uptimeMonitors).set(setValues).where(eq(uptimeMonitors.id, id)).returning())[0];
+    if (!row) throw notFound('Monitor not found');
     clearStatusPageCache();
-    if (state.status && current.status === 'down') closeIncident(row!, state.status === 'paused' ? 'paused while it was down' : 'was given another target while it was down');
-    void audit(app.db, req.user!.id, 'monitor.update', `${row!.name} #${row!.id}`, row!.serviceId != null ? { serviceId: row!.serviceId } : undefined);
-    return serializeMonitor(row!, (await monitorUptimes(app.db, [row!.id])).get(row!.id));
+    if (state.status && current.status === 'down') closeIncident(row, state.status === 'paused' ? 'paused while it was down' : 'was given another target while it was down');
+    void audit(app.db, req.user!.id, 'monitor.update', `${row.name} #${row.id}`, row.serviceId != null ? { serviceId: row.serviceId } : undefined);
+    return serializeMonitor(row, (await monitorUptimes(app.db, [row.id])).get(row.id));
   });
 
   app.delete('/:id', { preHandler: [app.requireAdmin] }, async (req) => {
@@ -235,6 +239,11 @@ export const statusPageRoutes: FastifyPluginAsync = async (app) => {
   app.patch('/:id', async (req) => {
     const id = parseId((req.params as { id: string }).id);
     const input = statusPagePatch.parse(req.body ?? {});
+    if (Object.keys(input).length === 0) {
+      const existing = await app.db.query.statusPages.findFirst({ where: eq(statusPages.id, id) });
+      if (!existing) throw notFound('Status page not found');
+      return serializeStatusPage(existing);
+    }
     await assertMonitors(input.monitorIds);
     let row: typeof statusPages.$inferSelect | undefined;
     try {

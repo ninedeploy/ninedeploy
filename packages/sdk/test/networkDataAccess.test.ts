@@ -160,6 +160,11 @@ describe('0.14 route mapping', () => {
     expect(calls.map((c) => [c.method, c.url])).toEqual([['GET', '/v1/services/3/host-addresses']]);
   });
 
+  it('keeps the HTTP status when a custom-config refusal contains JSON null', async () => {
+    const { api } = client(() => ({ status: 400, body: null }));
+    await expect(api.traefik.customConfig.set('x')).rejects.toMatchObject({ name: 'NineDeployError', status: 400 });
+  });
+
   it('keeps the custom-config refusal findings as error details', async () => {
     const issue = { path: 'http.routers.a', message: 'name must start with custom-' };
     const { api } = client(({ url }) =>

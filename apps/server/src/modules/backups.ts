@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, statSync, unlinkSync } from 'node:fs';
 import { audit } from '../lib/audit.js';
 import path from 'node:path';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, ne } from 'drizzle-orm';
 import { backups, databases } from '@ninedeploy/db';
 import type { FastifyPluginAsync } from 'fastify';
 import { config } from '../config.js';
@@ -188,7 +188,7 @@ export const databaseBackupRoutes: FastifyPluginAsync = async (app) => {
       // yes/no about the backup's CONTENTS — repeated probes read it out — so
       // it needs the role that may download the backup (admin), not member.
       await assertDatabaseRole(app.db, d, req.user!, restore ? 'admin' : 'member');
-      if (!body.backupId || typeof body.backupId !== 'number') {
+      if (typeof body.backupId !== 'number' || !Number.isSafeInteger(body.backupId) || body.backupId <= 0) {
         throw badRequest('backupId is required');
       }
       // r693: decide ownership here, with the restore route's 404. The drill
@@ -325,7 +325,11 @@ export const backupRoutes: FastifyPluginAsync = async (app) => {
       if (outcome === 'unknown-destination') await deleteRemoteBackup(app.db, b);
     }
     if (b && existsSync(b.path)) unlinkSync(b.path);
-    await app.db.delete(backups).where(eq(backups.id, bid));
+    const [deleted] = await app.db
+      .delete(backups)
+      .where(and(eq(backups.id, bid), ne(backups.status, 'running')))
+      .returning({ id: backups.id });
+    if (!deleted && b) throw conflict('This backup is still running; delete it once it has finished');
     void audit(app.db, req.user!.id, 'backup.delete', `#${bid}`);
     return { ok: true };
   });

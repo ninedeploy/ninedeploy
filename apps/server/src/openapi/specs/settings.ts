@@ -370,9 +370,9 @@ export const settingsSpecs: RouteSpecMap = {
     summary: 'Update instance branding',
     tag: 'branding',
     floor: 'operator',
-    bodyType: 'Partial<BrandingStatus>',
+    localBody: 'branding.ts#brandingPatch',
     responseType: '{ ok: boolean }',
-    validation: 'handler',
+    validation: 'zod',
   },
   'GET /v1/build-cache/stats': {
     summary: 'Build cache statistics',

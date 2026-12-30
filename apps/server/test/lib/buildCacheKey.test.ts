@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { buildCacheKey } from '../../src/lib/buildCacheKey.js';
 
 describe('buildCacheKey', () => {
+  it('normalizes embedded dot segments and repeated separators', () => {
+    const key = (dockerfilePath: string) => buildCacheKey({ serviceId: 1, dockerfilePath, baseDir: '.' });
+    expect(key('src/./Dockerfile')).toBe(key('src/Dockerfile'));
+    expect(key('src//Dockerfile')).toBe(key('src/Dockerfile'));
+  });
   it('is deterministic for identical inputs', () => {
     const a = buildCacheKey({ serviceId: 1, dockerfilePath: 'Dockerfile', baseDir: '.' });
     const b = buildCacheKey({ serviceId: 1, dockerfilePath: 'Dockerfile', baseDir: '.' });

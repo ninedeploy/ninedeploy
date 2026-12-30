@@ -112,6 +112,16 @@ describe('R5 deploy gate', () => {
     expect((await jobsFor(dep))[0]!.status).toBe('cancelled');
   });
 
+  it('cancels a job even if the cancelled deploy was removed before the next poll', async () => {
+    await setPipeline(db, 1, base);
+    const dep = await queue(1, SHA_A);
+    await holdForRunnerCiIfNeeded(db, dep);
+    await db.update(deployments).set({ status: 'cancelled' }).where(eq(deployments.id, dep));
+    await db.delete(deployments).where(eq(deployments.id, dep));
+    await settleRunnerCiGates(db);
+    expect((await jobsFor(dep))[0]!.status).toBe('cancelled');
+  });
+
   it('lets a waiting deploy go and stops its job when the gate is removed', async () => {
     await setPipeline(db, 1, base);
     const dep = await queue(1, SHA_A);

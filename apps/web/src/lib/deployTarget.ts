@@ -28,7 +28,11 @@ function repo(address: string): DeployTarget {
   const tree = /^(https?:\/\/[^/]+\/.+?)\/(?:-\/)?tree\/([^?#]+?)\/?(?:[?#].*)?$/i.exec(address);
   const value = (tree?.[1] ?? address).replace(/\/+$/, '');
   const last = value.replace(/\.git$/i, '').split(/[/:]/).pop() ?? '';
-  return { kind: 'repo', value, branch: tree?.[2] ? decodeURIComponent(tree[2]) : null, name: serviceNameFrom(last), either: false };
+  let branch = tree?.[2] ?? null;
+  if (branch) {
+    try { branch = decodeURIComponent(branch); } catch { /* preserve incomplete text while editing */ }
+  }
+  return { kind: 'repo', value, branch, name: serviceNameFrom(last), either: false };
 }
 
 function image(reference: string, either: boolean): DeployTarget {
@@ -67,7 +71,7 @@ const IMAGE_PORTS: Record<string, number> = {
 export function knownPort(target: Pick<DeployTarget, 'kind' | 'value'>): number | null {
   if (target.kind !== 'image') return null;
   const last = target.value.split('@')[0]!.replace(/:[^:/]*$/, '').split('/').pop() ?? '';
-  return IMAGE_PORTS[last] ?? null;
+  return Object.hasOwn(IMAGE_PORTS, last) ? IMAGE_PORTS[last]! : null;
 }
 
 const SECRET_KEY = /SECRET|TOKEN|PASS|PRIVATE|CREDENTIAL|API_?KEY|_KEY$|WEBHOOK|DATABASE_URL|_DSN$|_URI$|(?:^|_)AUTH(?:_|$)/i;

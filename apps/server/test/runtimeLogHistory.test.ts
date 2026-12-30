@@ -247,6 +247,8 @@ describe('the Compose revision a deploy replaces (keepComposeRevisionLogs)', () 
 describe('the bounds', () => {
   it('the last bytes of a text, from its first whole line inside the window', () => {
     expect(tailBytes('a\nb\nc', 100)).toEqual({ text: 'a\nb\nc', omittedBytes: 0 });
+    expect(tailBytes('a🙂', 3)).toEqual({ text: '', omittedBytes: 5 });
+    expect(tailBytes('a🙂', 4)).toEqual({ text: '🙂', omittedBytes: 1 });
     // The last 9 bytes of "aaaa\nbbbb\ncccc" are "bbbb\ncccc": they start right after a newline, so no line is left out but "aaaa".
     expect(tailBytes('aaaa\nbbbb\ncccc', 9)).toEqual({ text: 'bbbb\ncccc', omittedBytes: 5 });
     // The last 8 start inside "bbbb": that line, cut in half, is left out.

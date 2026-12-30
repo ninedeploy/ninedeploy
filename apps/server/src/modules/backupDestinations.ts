@@ -62,11 +62,16 @@ export const backupDestinationRoutes: FastifyPluginAsync = async (app) => {
     if (input.secretAccessKey) {
       values.secretKeyEncrypted = encrypt(input.secretAccessKey);
     }
-    const [row] = await app.db
-      .update(backupDestinations)
-      .set(values)
-      .where(eq(backupDestinations.id, id))
-      .returning();
+    const row =
+      Object.keys(values).length === 0
+        ? await app.db.query.backupDestinations.findFirst({ where: eq(backupDestinations.id, id) })
+        : (
+            await app.db
+              .update(backupDestinations)
+              .set(values)
+              .where(eq(backupDestinations.id, id))
+              .returning()
+          )[0];
     if (!row) throw notFound('Destination not found');
     void audit(app.db, req.user!.id, 'backup.destination.update', row.name);
     return { ok: true };
