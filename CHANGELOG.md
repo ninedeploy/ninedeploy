@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.17] - 2026-12-30
+
 **Highlights**
 
 - CI jobs survive a restart of the panel. A job that was being assigned or finished at that moment no longer stays "running" for good, and its log has no gap.

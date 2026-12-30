@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.24.17",
+    "date": "2026-12-30",
+    "title": "CI jobs survive a restart",
+    "changes": [
+      "CI jobs survive a restart of the panel: none stays \"running\" for good, and their logs have no gap.",
+      "Two changes at the same moment no longer overtake each other, for example a workspace being handed over or an invitation being accepted.",
+      "Saving without a change is no longer refused with an error in several places.",
+      "A malformed filter in a request is refused with 400. It was ignored before.",
+      "Requests are checked by VLD in place of Zod. What is accepted stays the same; some messages are worded differently."
+    ]
+  },
+  {
     "version": "0.24.16",
     "date": "2026-12-29",
     "title": "A refused action says why",
