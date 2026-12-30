@@ -1,7 +1,7 @@
 ﻿import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 // ws client (transitive dep of @fastify/websocket) — needed for `.terminate()`,
 // which abruptly destroys the connection and triggers the server socket error.
-import { WebSocket as WsClient } from '../../../node_modules/.pnpm/ws@8.21.3/node_modules/ws';
+import { WsClient } from './wsClient.js';
 import { logBus } from '../src/engine/logs.js';
 import { deploysRoutes } from '../src/modules/deploys.js';
 import {

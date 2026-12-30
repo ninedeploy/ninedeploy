@@ -10,7 +10,7 @@ import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/libsql/migrator';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // ws client (transitive dep of @fastify/websocket): it can set the Origin header.
-import { WebSocket as WsClient } from '../../../node_modules/.pnpm/ws@8.21.3/node_modules/ws';
+import { WsClient } from './wsClient.js';
 import { auditLog, createDb, type DB, services, sessions, settings, terminalSessions, users } from '@ninedeploy/db';
 import { TERMINAL_CLOSE, TERMINAL_FRAME_MAX_BYTES } from '@ninedeploy/schemas';
 
