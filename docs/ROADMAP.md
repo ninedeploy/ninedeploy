@@ -4,11 +4,11 @@ For the **current** implementation, scoped acceptance, publication status and re
 
 This plan was drawn up on 2026-10-08 from a feature-gap analysis against Dokploy v0.30.0 and Coolify v4.4.x. Every gap listed here was checked against the NineDeploy source code.
 
-## Where things stand — 2026-11-24
+## Where things stand — 2026-12-30
 
-- **Published:** 0.19.0 (November 18, 2026). Its release run passed nine published-image cohorts, desktop packaging and promotion; see [Current status](CURRENT_STATUS.md).
-- **On `main`, unpublished:** the capacity baseline and resilience drills (N06), the digest-pinned browser promotion gate (N08), the framework starters with first-deploy and member-onboarding fixes (N09), the compact layout as the default (N10), a review of repository settings in the deploy wizard, a migration-plan import, and the generated CLI command reference. Hosted CI and the browser gate are green on them. A full release gate on a candidate is still open.
-- **Next:** the owner's decisions in the [November 16 work plan](plans/PROJECT_REVIEW_2026-11-16.md): whether to keep the compact default, and the five decisions of the N11 design record. Every GAP_ROADMAP item has shipped.
+- **Published:** 0.24.17 (December 30, 2026). What it and the releases before it hold is in the [changelog](../CHANGELOG.md) and in [Current status](CURRENT_STATUS.md).
+- **Done since 0.20.0:** major database upgrades, standbys and automatic failover (0.21), databases and build settings in the instance file and faithful Compose releases (0.22), a metrics-only token and the credential inventory (0.23), workspace limits and budgets, kept runtime logs, source maps, deploy traces and private project networks (0.24).
+- **Next:** the one list is [What is open](CURRENT_STATUS.md#what-is-open). The largest item, panel sign-in for services on nodes (N11), waits for the five decisions of its [design record](plans/node-forward-auth.md). Every GAP_ROADMAP item has shipped.
 
 ## Historical release sequence — updated 2026-10-27
 
