@@ -10,6 +10,7 @@ import { PlainRow, RowList } from '../components/RowList.js';
 import { Button, Card, ConfirmDialog, EmptyState, ErrorCard, Field, Input, PageHeader, Select, Skeleton } from '../components/ui.js';
 import { usePanelLayout } from '../lib/layout.js';
 import { fill, useT } from '../lib/i18n.js';
+import { registeredNodes } from '../lib/multiNode.js';
 
 type NetworkRow = {
   name: string;
@@ -39,7 +40,17 @@ function NetworksPage() {
   const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
   const { toast } = useToast();
-  const list = useQuery({ queryKey: ['networks'], queryFn: () => api.networks.list(), refetchInterval: 15000 });
+  // '' is the panel host; a node's id lists and changes that node's networks through its agent.
+  const [hostId, setHostId] = useState('');
+  const nodeId = hostId === '' ? null : Number(hostId);
+  const on = nodeId == null ? {} : { serverId: nodeId };
+  const servers = useQuery({ queryKey: ['servers'], queryFn: () => api.servers.list() });
+  const nodes = registeredNodes(servers.data);
+  const list = useQuery({
+    queryKey: nodeId == null ? ['networks'] : ['networks', 'node', nodeId],
+    queryFn: () => (nodeId == null ? api.networks.list() : api.networks.list({ serverId: nodeId })),
+    refetchInterval: 15000,
+  });
 
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState('');
@@ -53,7 +64,7 @@ function NetworksPage() {
   const invalidate = () => qc.invalidateQueries({ queryKey: ['networks'] });
 
   const create = useMutation({
-    mutationFn: () => api.networks.create({ name: newName, driver: newDriver }),
+    mutationFn: () => api.networks.create({ name: newName, driver: newDriver, ...on }),
     onSuccess: () => {
       setNewName('');
       setShowCreate(false);
@@ -64,7 +75,7 @@ function NetworksPage() {
   });
 
   const remove = useMutation({
-    mutationFn: (name: string) => api.networks.remove(name),
+    mutationFn: (name: string) => (nodeId == null ? api.networks.remove(name) : api.networks.remove(name, nodeId)),
     onSuccess: () => {
       invalidate();
       toast(t('Network deleted'), 'success');
@@ -74,7 +85,7 @@ function NetworksPage() {
 
   const attach = useMutation({
     // The attach card only renders while attachTo is set, so it is non-null here.
-    mutationFn: () => api.networks.attach({ network: attachTo!, container }),
+    mutationFn: () => api.networks.attach({ network: attachTo!, container, ...on }),
     onSuccess: () => {
       setAttachTo(null);
       setContainer('');
@@ -85,7 +96,7 @@ function NetworksPage() {
   });
 
   const detach = useMutation({
-    mutationFn: (input: { network: string; container: string }) => api.networks.detach(input),
+    mutationFn: (input: { network: string; container: string }) => api.networks.detach({ ...input, ...on }),
     onSuccess: () => {
       invalidate();
       toast(t('Container detached'), 'success');
@@ -109,6 +120,25 @@ function NetworksPage() {
         })}
       </span>
     </div>
+  );
+  const hostSelect = nodes.length > 0 && (
+    <Select
+      aria-label={t('Network host')}
+      value={hostId}
+      onChange={(e) => {
+        // What was open or asked belonged to the other host.
+        setHostId(e.target.value);
+        setAttachTo(null);
+        setPendingDelete(null);
+        setPendingDetach(null);
+      }}
+      className="h-8 w-56 text-xs"
+    >
+      <option value="">{t('Panel host')}</option>
+      {nodes.map((n) => (
+        <option key={n.id} value={String(n.id)}>{n.name}{n.status === 'online' ? '' : ` — ${n.status}`}</option>
+      ))}
+    </Select>
   );
   const dialogs = (
     <ConfirmDialog
@@ -209,7 +239,7 @@ function NetworksPage() {
         <PageHeader
           title={t('Docker Networks')}
           subtitle={t('Containers on the same network reach each other by name. Services and databases get theirs by themselves.')}
-          actions={!showCreate && <button type="button" onClick={() => setShowCreate(true)} className={PRIMARY_ACTION}><Plus size={18} aria-hidden="true" /> {t('New network')}</button>}
+          actions={<>{hostSelect}{!showCreate && <button type="button" onClick={() => setShowCreate(true)} className={PRIMARY_ACTION}><Plus size={18} aria-hidden="true" /> {t('New network')}</button>}</>}
         />
         {showCreate && (
           <Card className="mb-8 p-6">
@@ -267,9 +297,12 @@ function NetworksPage() {
         title={t('Docker Networks')}
         subtitle={t('{n} user-defined networks', { n: networks.length })}
         actions={
-          <Button size="sm" onClick={() => setShowCreate((v) => !v)}>
-            <Plus size={13} /> {t('New network')}
-          </Button>
+          <>
+            {hostSelect}
+            <Button size="sm" onClick={() => setShowCreate((v) => !v)}>
+              <Plus size={13} /> {t('New network')}
+            </Button>
+          </>
         }
       />
 

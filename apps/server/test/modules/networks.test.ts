@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { isValidNetworkName, networkRoutes } from '../../src/modules/networks.js';
+import { HttpError } from '../../src/lib/errors.js';
 import { asUser, buildTestApp, createFakeDb } from '../helpers.js';
 
 // Local docker calls + inventory are mocked: the routes' contract is the argv
@@ -13,6 +14,8 @@ const inventoryMocks = vi.hoisted(() => ({
 vi.mock('../../src/lib/inventory.js', () => inventoryMocks);
 const agentMocks = vi.hoisted(() => ({ agentOp: vi.fn(async () => ({ exitCode: 0, lines: [] })) }));
 vi.mock('../../src/lib/agentClient.js', () => agentMocks);
+const capabilityMocks = vi.hoisted(() => ({ assertNodeCapability: vi.fn(async () => undefined) }));
+vi.mock('../../src/lib/agentCapabilities.js', () => capabilityMocks);
 
 function app(db = createFakeDb()) {
   return buildTestApp({ db });
@@ -36,11 +39,43 @@ describe('networks module', () => {
     });
   });
 
-  it('returns an empty remote listing', async () => {
+  it("lists a node's networks through its agent, without Docker's own three", async () => {
+    const line = (name: string, driver: string, containers: string[]) =>
+      `ND-NETWORK ${JSON.stringify({ name, driver, scope: 'local', subnets: [], containers })}`;
+    agentMocks.agentOp.mockResolvedValueOnce({
+      exitCode: 0,
+      lines: ['ND-NETPOOLS null', line('own', 'bridge', ['mine-1']), line('bridge', 'bridge', []), line('host', 'host', []), line('none', 'null', []), line('nd-svc-shop', 'bridge', ['nd-shop-1']), 'ND-NETWORKS 5'],
+    } as never);
     const a = await app();
     await a.register(networkRoutes);
     const res = await a.inject({ method: 'GET', url: '/?serverId=3', headers: asUser() });
-    expect(res.json()).toEqual({ networks: [], remote: 3 });
+    expect(res.json()).toEqual({
+      networks: [
+        { name: 'nd-svc-shop', driver: 'bridge', isManaged: true, members: ['nd-shop-1'] },
+        { name: 'own', driver: 'bridge', isManaged: false, members: ['mine-1'] },
+      ],
+      remote: 3,
+    });
+    expect(agentMocks.agentOp).toHaveBeenLastCalledWith(expect.anything(), 3, 'docker.networkList', {}, expect.any(Function), expect.anything());
+  });
+
+  it('says that a node cannot list its networks instead of answering that it has none', async () => {
+    const a = await app();
+    await a.register(networkRoutes);
+    agentMocks.agentOp.mockClear();
+    capabilityMocks.assertNodeCapability.mockRejectedValueOnce(new HttpError(422, 'node_agent_outdated', 'update the agent'));
+    const old = await a.inject({ method: 'GET', url: '/?serverId=3', headers: asUser() });
+    expect(old.statusCode).toBe(422);
+    expect(agentMocks.agentOp).not.toHaveBeenCalled();
+    // Cut short: the closing count is missing.
+    agentMocks.agentOp.mockResolvedValueOnce({ exitCode: 0, lines: ['ND-NETPOOLS null'] } as never);
+    const cut = await a.inject({ method: 'GET', url: '/?serverId=3', headers: asUser() });
+    expect(cut.statusCode).toBe(400);
+    expect(cut.json().error.message).toMatch(/could not be read/);
+    agentMocks.agentOp.mockRejectedValueOnce(new Error('agent unreachable'));
+    const off = await a.inject({ method: 'GET', url: '/?serverId=3', headers: asUser() });
+    expect(off.statusCode).toBe(400);
+    expect(off.json().error.message).toBe('agent unreachable');
   });
 
   it('creates a network locally', async () => {

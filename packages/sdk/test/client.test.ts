@@ -868,6 +868,8 @@ describe('createClient', () => {
 
       await client.networks.list();
       expect(last(calls)).toMatchObject({ url: '/v1/networks', init: { method: 'GET' } });
+      await client.networks.list({ serverId: 2 });
+      expect(last(calls)).toMatchObject({ url: '/v1/networks?serverId=2', init: { method: 'GET' } });
       await client.networks.create({ name: 'net-a', driver: 'overlay' });
       expect(last(calls)).toMatchObject({ url: '/v1/networks', init: { method: 'POST' } });
       await client.networks.remove('net-a', 2);

@@ -31,7 +31,8 @@ export interface NetworkApi {
     remove: (ip: string) => Promise<{ ok: boolean }>;
   };
   networks: {
-    list: () => Promise<{
+    /** The panel host's networks, or a node's (agent 0.24.2 or newer; an older one is refused). */
+    list: (opts?: { serverId?: number }) => Promise<{
       networks: Array<{
         name: string;
         driver: string;
@@ -105,7 +106,7 @@ export function networkApi(t: Transport): NetworkApi {
       remove: (ip) => send<{ ok: boolean }>('DELETE', `/v1/host-ips/${encodeURIComponent(ip)}`),
     },
     networks: {
-      list: () => get<{ networks: Array<{ name: string; driver: string; members: string[] }>; remote: number | null }>('/v1/networks'),
+      list: (opts) => get<{ networks: Array<{ name: string; driver: string; members: string[] }>; remote: number | null }>(`/v1/networks${opts?.serverId != null ? `?serverId=${opts.serverId}` : ''}`),
       create: (input) => send<{ ok: boolean; name: string }>('POST', '/v1/networks', { driver: 'bridge', ...input }),
       remove: (name, serverId) =>
         send<{ ok: boolean }>('DELETE', `/v1/networks/${encodeURIComponent(name)}${serverId != null ? `?serverId=${serverId}` : ''}`),

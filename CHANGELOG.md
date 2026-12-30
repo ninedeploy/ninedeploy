@@ -12,8 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Highlights**
 
 - Libraries with known security problems are updated. The one that mattered most serves the live logs and terminals of the panel, where many small messages could use up its memory.
+- The Networks page shows and changes the Docker networks of a node too. It could only show those of the panel host.
 
 **Action needed:** No.
+
+### Added
+
+- **Networks of a node:** choose the server on the Networks page, or use `ninedeploy networks list --server <id>`. The node needs agent 0.24.2 or newer; with an older one the panel says so, where the API answered an empty list before.
 
 ### Security
 

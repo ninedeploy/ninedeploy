@@ -28,6 +28,7 @@ describe('Networks', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockOf(api.networks.list).mockResolvedValue(nets as never);
+    mockOf(api.servers.list).mockResolvedValue([] as never);
   });
 
   it('renders the network cards with member counts', async () => {
@@ -49,6 +50,33 @@ describe('Networks', () => {
       expect(api.networks.create).toHaveBeenCalledWith({ name: 'front-tier', driver: 'bridge' }),
     );
     await waitFor(() => expect(toastSpy.toast).toHaveBeenCalledWith('Network created', 'success'));
+  });
+
+  it("shows a node's networks and changes them there", async () => {
+    const user = userEvent.setup();
+    mockOf(api.servers.list).mockResolvedValue([{ id: 4, name: 'node-b', status: 'online' }] as never);
+    mockOf(api.networks.list).mockImplementation((async (opts?: { serverId?: number }) =>
+      opts?.serverId === 4 ? { networks: [{ name: 'on-node', driver: 'bridge', members: ['box-1'] }], remote: 4 } : nets) as never);
+    renderWithProviders(<Networks />);
+    await screen.findByText('back-tier');
+    await user.selectOptions(await screen.findByLabelText('Network host'), '4');
+    expect(await screen.findByText('on-node')).toBeInTheDocument();
+    expect(screen.queryByText('back-tier')).not.toBeInTheDocument();
+    expect(api.networks.list).toHaveBeenLastCalledWith({ serverId: 4 });
+
+    fireEvent.click(screen.getByTitle('Detach'));
+    await waitFor(() => expect(api.networks.detach).toHaveBeenCalledWith({ network: 'on-node', container: 'box-1', serverId: 4 }));
+    fireEvent.click(screen.getByRole('button', { name: /^Attach$/ }));
+    await user.type(screen.getByPlaceholderText('my-app-42'), 'box-2');
+    fireEvent.click(screen.getAllByRole('button', { name: /^Attach$/ })[0]!);
+    await waitFor(() => expect(api.networks.attach).toHaveBeenCalledWith({ network: 'on-node', container: 'box-2', serverId: 4 }));
+    fireEvent.click(screen.getByRole('button', { name: /New network/ }));
+    await user.type(screen.getByPlaceholderText('my-network'), 'front');
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(api.networks.create).toHaveBeenCalledWith({ name: 'front', driver: 'bridge', serverId: 4 }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Delete' }).at(-1)!);
+    await waitFor(() => expect(api.networks.remove).toHaveBeenCalledWith('on-node', 4));
   });
 
   it('deletes a network only after confirmation', async () => {

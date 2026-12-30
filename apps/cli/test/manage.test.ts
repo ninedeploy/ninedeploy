@@ -219,6 +219,12 @@ describe('networks commands', () => {
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('net-a'));
   });
 
+  it('lists the networks of a node', async () => {
+    const list = vi.fn().mockResolvedValue({ networks: [], remote: 3 });
+    await networksList({ networks: { list } } as never, { server: '3' });
+    expect(list).toHaveBeenCalledWith({ serverId: 3 });
+  });
+
   it('creates a network', async () => {
     const client = { networks: { create: vi.fn().mockResolvedValue({ ok: true }) } };
     await networksCreate(client as never, 'net-b', 'overlay');

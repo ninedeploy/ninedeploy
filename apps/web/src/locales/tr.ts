@@ -5209,6 +5209,7 @@ export const TR: Readonly<Record<string, string>> = {
   'Prune retained ({n})': 'Saklananları temizle ({n})',
   'Persistent volumes': 'Kalıcı birimler',
   'Volume host': 'Birim sunucusu',
+  'Network host': 'Ağ sunucusu',
   'update the agent': 'ajanı güncelleyin',
   'New volume name': 'Yeni birim adı',
   'Create a managed volume on the {host}': '{host} üzerinde yönetilen bir birim oluştur',

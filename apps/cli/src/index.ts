@@ -896,7 +896,10 @@ volumesCmd.command('create <name>')
 // ── Networks ───────────────────────────────────────────────────────────────
 const networksCmd = program.command('networks').description('Manage Docker networks');
 
-networksCmd.command('list').description('List user-defined networks').action(() => networksList(getClient()));
+networksCmd.command('list')
+  .description('List user-defined networks')
+  .option('--server <id>', 'A node\'s networks instead of the panel host\'s')
+  .action((opts: { server?: string }) => networksList(getClient(), opts));
 
 networksCmd.command('create <name> [driver]').description('Create a network (bridge|overlay)').action((name: string, driver: string) => networksCreate(getClient(), name, driver === 'overlay' ? 'overlay' : 'bridge'));
 

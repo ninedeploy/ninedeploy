@@ -672,8 +672,8 @@ describe('networks / sessions actions', () => {
     h.getClient.mockReturnValue({});
     await loadIndex();
     const children = findCommand('networks').children;
-    await children.find((c) => c.cmdName === 'list')!.actionFn!();
-    expect(h.networksList).toHaveBeenCalledWith(expect.anything());
+    await children.find((c) => c.cmdName === 'list')!.actionFn!({ server: '3' });
+    expect(h.networksList).toHaveBeenCalledWith(expect.anything(), { server: '3' });
     await children.find((c) => c.cmdName === 'rm <name>')!.actionFn!('net-x');
     expect(h.networksRemove).toHaveBeenCalledWith(expect.anything(), 'net-x');
   });

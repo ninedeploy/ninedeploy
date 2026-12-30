@@ -270,10 +270,11 @@ export async function volumesRemove(client: NineDeployClient, name: string, opts
 // ── networks ───────────────────────────────────────────────────────────────
 
 /** `ninedeploy networks list` */
-export async function networksList(client: NineDeployClient): Promise<void> {
-  header('Docker Networks');
+export async function networksList(client: NineDeployClient, opts: { server?: string } = {}): Promise<void> {
+  const serverId = opts.server === undefined ? undefined : num(opts.server, 'Usage: ninedeploy networks list [--server <id>]');
+  header(serverId === undefined ? 'Docker Networks' : `Docker networks on server #${serverId}`);
   await spinner('Fetching', async () => {
-    const { networks } = await client.networks.list();
+    const { networks } = await client.networks.list(serverId === undefined ? undefined : { serverId });
     if (networks.length === 0) { info('No user-defined networks.'); return; }
     table(networks.map((n) => ({ name: n.name, driver: n.driver, members: n.members.join(', ') || '—' })), ['name', 'driver', 'members']);
   });

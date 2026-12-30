@@ -1358,6 +1358,10 @@ ninedeploy networks list [options]
 
 List user-defined networks
 
+| Option | Description |
+|---|---|
+| `--server <id>` | A node's networks instead of the panel host's |
+
 ### `networks create`
 
 ```

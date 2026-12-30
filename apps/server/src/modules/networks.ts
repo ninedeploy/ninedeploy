@@ -4,6 +4,7 @@ import { services, serviceTargets, type DB } from '@ninedeploy/db';
 import type { FastifyPluginAsync } from 'fastify';
 import { replicaNames } from '../engine/dockerNames.js';
 import { run } from '../lib/exec.js';
+import { assertNodeCapability } from '../lib/agentCapabilities.js';
 import { agentOp } from '../lib/agentClient.js';
 import { listUserNetworks, networkMembers } from '../lib/inventory.js';
 import { audit } from '../lib/audit.js';
@@ -15,6 +16,7 @@ import {
   isManagedContainer,
   isManagedNetwork,
 } from '../lib/managedNamespace.js';
+import { parseNodeNetworks } from '../lib/nodeNetworks.js';
 
 const noop = (): void => undefined;
 
@@ -135,6 +137,18 @@ function rethrowManaged(err: unknown): never {
   throw err;
 }
 
+/** The agent gives each of its Docker calls ten seconds. */
+const NODE_LIST_MS = 30_000;
+
+/** An answer that was cut short or is not in its shape is a failure to say, never a shorter list. */
+function readNodeNetworks(lines: readonly string[]): ReturnType<typeof parseNodeNetworks>['networks'] {
+  try {
+    return parseNodeNetworks(lines).networks;
+  } catch {
+    throw badRequest("The node's list of networks could not be read. Try again.");
+  }
+}
+
 /** Docker network management UI backend. Mounted under /networks. */
 export const networkRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('onRequest', app.authenticate);
@@ -145,9 +159,17 @@ export const networkRoutes: FastifyPluginAsync = async (app) => {
   app.get('/', { preHandler: [app.requireAdmin] }, async (req) => {
     const serverId = hostId(req.query);
     if (serverId !== null) {
-      // Remote hosts: the agent's typed op table currently has no network-list
-      // op — report empty rather than pretending. Create/attach/detach work.
-      return { networks: [], remote: serverId };
+      // An empty list would say the node has none: an agent that cannot tell
+      // is refused with what to do about it.
+      await assertNodeCapability(app.db, serverId, { cap: 'docker.networkList', feature: "Listing a node's networks", sealedRequired: true });
+      const { lines } = await agentOr400(agentOp(app.db, serverId, 'docker.networkList', {}, noop, { timeoutMs: NODE_LIST_MS }));
+      // Docker's own three are left out, as on the panel host. The members
+      // include stopped containers: they need the network as well.
+      const networks = readNodeNetworks(lines)
+        .filter((n) => !['bridge', 'host', 'none'].includes(n.name))
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((n) => ({ name: n.name, driver: n.driver, isManaged: isManagedNetwork(n.name), members: n.containers }));
+      return { networks, remote: serverId };
     }
     const networks = await listUserNetworks().catch(() => []);
     const withMembers = await Promise.all(
