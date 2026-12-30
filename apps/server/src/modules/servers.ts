@@ -368,7 +368,14 @@ export const serverRoutes: FastifyPluginAsync = async (app) => {
         await authed.db.update(servers).set({ status: 'error' }).where(eq(servers.id, id));
         throw badRequest(`Agent unreachable: ${err instanceof Error ? err.message : err}`);
       }
-      await authed.db.update(servers).set({ status: 'online', lastSeenAt: new Date() }).where(eq(servers.id, id));
+      // F2400: the ping takes seconds. A node rejected or deleted meanwhile is
+      // gone, and must not be answered, recorded and announced as approved.
+      const [approved] = await authed.db
+        .update(servers)
+        .set({ status: 'online', lastSeenAt: new Date() })
+        .where(eq(servers.id, id))
+        .returning({ id: servers.id });
+      if (!approved) throw conflict(`Server "${row.name}" was removed while its agent was asked`);
       void audit(authed.db, req.user!.id, 'server.approve', row.name);
       authed.kernel?.events.emit('server.approved', {
         serverId: row.id,

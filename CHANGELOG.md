@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Networks of a node:** choose the server on the Networks page, or use `ninedeploy networks list --server <id>`. The node needs agent 0.24.2 or newer; with an older one the panel says so, where the API answered an empty list before.
 
+### Fixed
+
+- **Approving a node** that was rejected or deleted at the same moment says so. It was reported as online, although it was gone.
+
 ### Security
 
 - **WebSocket (`ws` 8.23):** answers to pings are no longer kept without a limit ([GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)). The panel, the CLI and the connection to the database use it.

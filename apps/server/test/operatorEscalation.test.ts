@@ -236,3 +236,33 @@ describe('migration 0038 backfill', () => {
     expect(flags['evil@x']).toBe(false);
   });
 });
+
+describe('two operators taking the flag from each other at the same moment', () => {
+  it.each(['PATCH', 'DELETE'] as const)('leaves one of them an operator (%s)', async (method) => {
+    const a = await makeMember('first-op@example.com');
+    const b = await makeMember('second-op@example.com');
+    await db.update(users).set({ isInstanceOperator: false });
+    for (const { id } of [a, b]) await db.update(users).set({ isInstanceOperator: true }).where(eq(users.id, id));
+    const against = (target: number, token: string) => app.inject({
+      method,
+      url: method === 'PATCH' ? `/users/${target}/operator` : `/users/${target}`,
+      headers: bearer(token),
+      ...(method === 'PATCH' ? { payload: { isOperator: false } } : {}),
+    });
+    // Both pass the first count before either writes.
+    let waiting = 0;
+    let open!: () => void;
+    const both = new Promise<void>((resolve) => { open = resolve; });
+    const transaction = db.transaction.bind(db);
+    const spy = vi.spyOn(db, 'transaction').mockImplementation((async (...args: Parameters<typeof transaction>) => {
+      if (++waiting === 2) open();
+      await both;
+      return transaction(...args);
+    }) as typeof db.transaction);
+    const answers = await Promise.all([against(b.id, a.token), against(a.id, b.token)]);
+    spy.mockRestore();
+    expect(waiting).toBe(2);
+    expect(await db.query.users.findMany({ where: eq(users.isInstanceOperator, true) })).toHaveLength(1);
+    expect(answers.map((r) => r.statusCode).sort()).toEqual([200, 400]);
+  });
+});

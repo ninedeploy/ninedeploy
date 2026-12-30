@@ -894,4 +894,19 @@ describe('server removal guards (F204/F205, real SQLite)', () => {
     expect(auditMocks.audit).not.toHaveBeenCalled();
     await app.close();
   });
+
+  it('F2400: approve answers a conflict when the node was rejected while its agent was asked', async () => {
+    const pending = await node('pending');
+    const app = await realApp();
+    agentMocks.agentPing.mockImplementationOnce(async () => {
+      const rejected = await app.inject({ method: 'POST', url: `/servers/${pending.id}/reject`, headers: asUser() });
+      expect(rejected.statusCode).toBe(200);
+      return undefined as never;
+    });
+    const res = await app.inject({ method: 'POST', url: `/servers/${pending.id}/approve`, headers: asUser() });
+    expect(res.statusCode).toBe(409);
+    expect(await db.query.servers.findFirst({ where: eq(servers.id, pending.id) })).toBeUndefined();
+    expect(auditMocks.audit.mock.calls.map((call) => (call as unknown[])[2])).toEqual(['server.reject']);
+    await app.close();
+  });
 });
