@@ -35,7 +35,7 @@
     "@ninedeploy/sdk": "workspace:*",
     "@ninedeploy/schemas": "workspace:*",
     "commander": "^15.0.0",
-    "ws": "^8.21.3"
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "@types/node": "^26.2.0",

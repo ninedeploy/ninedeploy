@@ -27,7 +27,15 @@ overrides:
   # minimatch 10 (GHSA-g3hv-75wg-m249, globparts DoS) — 14.0.3 fixes both and
   # keeps the CommonJS entry and sync API archiver-utils uses.
   "@esbuild-kit/esm-loader": "-"
-  "glob@^10.0.0": "^14.0.3"
+  # 14.0.6 bounds ignore-pattern expansion (GHSA-qxr8-q827-836c) and keeps an
+  # absolute ignore under a brace-named root (GHSA-c6wh-w8c3-cv3g).
+  "glob@^10.0.0": "^14.0.6"
+  "glob@>=14.0.0 <14.0.6": "^14.0.6"
+  # minimatch 11.0.0–11.0.24 compiles long wildcard patterns in superlinear time
+  # (GHSA-cf2h-pxjq-68xw, GHSA-p9q2-3w37-w9wr), keeps large expansions cached
+  # (GHSA-hqmv-qgp3-jx75) and escapes loosely (GHSA-c859-jr93-m5j4). Arrives via
+  # glob, whose patterns here are ours, not a caller's.
+  "minimatch@>=11.0.0 <11.0.25": "11.0.25"
   # fast-uri (2026-10-01 GHSA set: host-case normalization + mailto percent-
   # injection, on top of the earlier authority/port set) arrives on BOTH
   # majors via fastify: ajv + ajv-formats declare ^3, @fastify/ajv-compiler
@@ -40,9 +48,10 @@ overrides:
   "fast-uri@^4.0.0": "4.2.3"
   # basic-ftp <=6.2.0 (quadratic CPU DoS in Client.list()'s Unix LIST parser —
   # 2026-10-01 advisory) rides apps/server > pm2 > proxy-agent > pac-proxy-agent
-  # > get-uri. 6.2.1 is the patched release; scoped pin so a future pm2 that
-  # upgrades the chain itself stays free to.
-  "basic-ftp@<=6.2.0": "6.2.1"
+  # > get-uri. 6.2.1 was that release; scoped pin so a future pm2 that
+  # upgrades the chain itself stays free to. 6.2.4 also survives CR/LF in a
+  # password (GHSA-r4jh-29pc-gfqr) and a __proto__ MLSD fact (GHSA-5pm8-86m8-9m6r).
+  "basic-ftp@<6.2.4": "6.2.4"
   # brace-expansion 4.x <5.0.12 (2026-10-01 GHSA set: DoS via nested-brace
   # recursion in parseCommon) arrives through minimatch chains repo-wide. 5.x
   # is API-compatible for every consumer here.
@@ -85,7 +94,25 @@ overrides:
   # arrives via the MCP SDK's @hono/node-server. Not reachable today — the MCP
   # server is stdio-only — so this is defence in depth (r098). 4.13.11 also
   # fixes serveStatic double decoding (GHSA-5r4p-p66f-jhc7).
-  hono: "^4.13.11"
+  # 4.13.26: middleware skipped by mount() and RegExpRouter (GHSA-4m76-xfj5-7975,
+  # GHSA-h7mg-cq63-vhpq), csrf(), validator(), css and Lambda adapter fixes.
+  hono: "^4.13.26"
+  # ws <8.23.0 (GHSA-37g9-w4hg-h9qr: unbounded automatic pongs exhaust memory).
+  # Reachable: @fastify/websocket serves the panel's terminals and logs with it,
+  # and the CLI and the libsql client use it. pm2 pins 8.21.0 exactly.
+  "ws@>=8.0.0 <8.23.0": "^8.23.0"
+  # cross-spawn <7.1.1 (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh,
+  # GHSA-w3gc-668g-rf8f: command injection on Windows) arrives via the MCP SDK's
+  # stdio client, which this repo never starts.
+  "cross-spawn@^7.0.0": "^7.1.1"
+  # semver <7.8.6 (GHSA-rfgr-cjwv-66j6, range-parsing ReDoS): fastify and pm2.
+  "semver@>=7.0.0 <7.8.6": "7.8.6"
+  # Test/dev toolchain only: vite dev server (GHSA-p4f5-76q4-ffq7), jsdom's
+  # parse5 (GHSA-wp8c-jm64-5g84), testcontainers' protobufjs (GHSA-85hq-9rm8-3w8q,
+  # GHSA-vr58-973w-rrxh).
+  "vite@>=8.0.0 <8.3.7": "8.3.7"
+  "parse5@>=8.0.0 <8.1.1": "8.1.1"
+  "protobufjs@>=7.0.0 <7.6.6": "7.6.6"
   # PM2's js-api transport: array-form credentials and sensitive-header regex
   # escaping on cross-origin redirects (GHSA-q3jh-wrc6-jgq8, GHSA-8r9p-f939-6h3c).
   # 0.18.23: 1.16.2 keeps cross-realm sensitiveHeaders arrays and custom

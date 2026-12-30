@@ -12,4 +12,17 @@ allowBuilds:
   electron-winstaller: false
   esbuild: true
 
+# Build and test tools only: nothing below enters the packaged app, which holds
+# our own bundle and Electron. The panel's workspace carries the same pins.
+overrides:
+  "cross-spawn@^7.0.0": "^7.1.1"
+  "fast-uri@^3.0.0": "3.1.9"
+  "semver@>=7.0.0 <7.8.6": "7.8.6"
+  "semver@^6.0.0": "6.3.2"
+  "semver@^5.0.0": "5.7.3"
+  "vite@>=8.0.0 <8.3.7": "8.3.7"
+  # The fixes of the other tar 7 advisories exist only in tar 8, a major the
+  # packager does not ask for. It unpacks only its own downloaded tools here.
+  "tar@^7.0.0": "7.5.24"
+
 minimumReleaseAge: 20160

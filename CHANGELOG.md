@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- Libraries with known security problems are updated. The one that mattered most serves the live logs and terminals of the panel, where many small messages could use up its memory.
+
+**Action needed:** No.
+
+### Security
+
+- **WebSocket (`ws` 8.23):** answers to pings are no longer kept without a limit ([GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)). The panel, the CLI and the connection to the database use it.
+- **Panel:** React Router 8.5. Most of what it fixes concerns pages rendered on a server, which the panel does not do.
+- **Desktop:** Electron 44.9.1.
+- **Other libraries:** `cross-spawn`, `minimatch`, `glob`, `hono`, `semver`, `basic-ftp`, and the test tools `vite`, `parse5` and `protobufjs`. The dependency audit of the panel is clean. That of the desktop project still names `tar` and `minimatch`, which only its packaging tool uses; they are not in the app.
+
 ## [0.24.17] - 2026-12-30
 
 **Highlights**
