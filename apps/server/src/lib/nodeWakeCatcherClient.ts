@@ -1,5 +1,5 @@
 import type { DB } from '@ninedeploy/db';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { createHash } from 'node:crypto';
 import { agentOp, agentTransportSealed } from './agentClient.js';
 import { capabilityRefusal } from './agentCapabilities.js';

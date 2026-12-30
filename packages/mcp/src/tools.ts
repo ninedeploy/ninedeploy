@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { NineDeployClient } from '@ninedeploy/sdk';
 import { SPEC_TOOLS } from './generated/specTools.js';
 

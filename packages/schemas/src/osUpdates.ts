@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── OS security updates (G4.2) ─────────────────────────────────────────────
 // What the panel reports about a host's packages: the panel host through

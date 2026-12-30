@@ -130,6 +130,9 @@ importers:
       '@node-saml/node-saml':
         specifier: 5.1.0
         version: 5.1.0(supports-color@7.2.0)
+      '@oxog/vld':
+        specifier: 3.6.8
+        version: 3.6.8
       '@simplewebauthn/server':
         specifier: ^14.0.3
         version: 14.0.3
@@ -163,9 +166,6 @@ importers:
       simple-git:
         specifier: ^4.0.2
         version: 4.0.2(supports-color@7.2.0)
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
     devDependencies:
       '@testcontainers/postgresql':
         specifier: ^12.2.1
@@ -304,9 +304,9 @@ importers:
       '@ninedeploy/sdk':
         specifier: workspace:*
         version: link:../sdk
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
+      '@oxog/vld':
+        specifier: 3.6.8
+        version: 3.6.8
     devDependencies:
       '@types/node':
         specifier: ^26.2.0
@@ -329,9 +329,9 @@ importers:
 
   packages/schemas:
     dependencies:
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
+      '@oxog/vld':
+        specifier: 3.6.8
+        version: 3.6.8
     devDependencies:
       typescript:
         specifier: ^7.0.2
@@ -939,6 +939,11 @@ packages:
 
   '@oxc-project/types@0.156.0':
     resolution: {integrity: sha512-1Duyg48TdJNdyhEB8Xn1L36bT9Pv6GUtlKjHxOys8xkaF/rQq3XJE+bAurSK/AgIz5mGFsb77cn9Pb20+WCScw==}
+
+  '@oxog/vld@3.6.8':
+    resolution: {integrity: sha512-i9V0AY6qrIZ1+xLr45yyKcRpzuCQQf+K9aW4pwuFuUxom7nqGS13rTxmPcVpV/95uOtQVqxqvu7bupvjbvgSyw==}
+    engines: {node: '>=18'}
+    hasBin: true
 
   '@peculiar/asn1-android@2.9.4':
     resolution: {integrity: sha512-SYHm4SoWSI0nRCoos6jpGusIqhPH9bbGBqv7ohlZ+H6BunrDzzQPk2ePgDuEUzV82OdvbLgtW4twUDwhU9P3YQ==}
@@ -4249,6 +4254,8 @@ snapshots:
       - supports-color
 
   '@oxc-project/types@0.156.0': {}
+
+  '@oxog/vld@3.6.8': {}
 
   '@peculiar/asn1-android@2.9.4':
     dependencies:

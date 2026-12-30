@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 /**
  * Workspace-scoped free-form labels used to tag services without tying them

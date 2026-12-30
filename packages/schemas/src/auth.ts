@@ -1,7 +1,11 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
+
+// VLD 3.6.8 omits the length bound on format schemas in JSON Schema.
+const EMAIL_MAX = 255;
+const accountEmail = z.email().max(EMAIL_MAX).meta({ maxLength: EMAIL_MAX });
 
 export const register = z.object({
-  email: z.email().max(255),
+  email: accountEmail,
   password: z.string().min(8).max(128),
   name: z.string().min(1).max(100).optional(),
   /** First-run setup token (0.16): required by the bootstrap of an empty production instance. */
@@ -15,7 +19,7 @@ export type Register = z.infer<typeof register>;
  * already configured.
  */
 export const setup = register.extend({
-  acmeEmail: z.email().max(255).optional(),
+  acmeEmail: accountEmail.optional(),
 });
 export type Setup = z.infer<typeof setup>;
 
@@ -85,7 +89,7 @@ export type PasswordChange = z.infer<typeof passwordChange>;
  * of a personal workspace by the auth module.
  */
 export const userCreate = z.object({
-  email: z.email().max(255),
+  email: accountEmail,
   password: z.string().min(8).max(128),
   name: z.string().min(1).max(100).optional(),
 });

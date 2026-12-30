@@ -1,4 +1,4 @@
-import type { z } from 'zod';
+import type { z } from '@oxog/vld';
 
 /**
  * One route's OpenAPI description (0.15, DESIGN §3.1). `ROUTE_SPECS` maps the

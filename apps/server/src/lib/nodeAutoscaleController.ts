@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { eq, nodeAutoscaleTransitions, type DB, type Service } from '@ninedeploy/db';
 import { containerInventoryReply, containerRetireSetReply, containerStartSetReply, containerStopSetReply, runtimeFenceReply } from '@ninedeploy/schemas';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { replicaNames } from '../engine/dockerNames.js';
 import { abortQueuedPreparedNodeAutoscale, abortUnstartedNodeAutoscale, advanceNodeAutoscale, checkpointNodeAutoscale, freezeNodeAutoscaleInventory, nodeAutoscaleFence,
   type NodeAutoscaleAdmission, type NodeAutoscalePhase } from './nodeAutoscaleAuthority.js';

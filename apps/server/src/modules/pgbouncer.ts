@@ -8,7 +8,7 @@
  * starting a sidecar is a host-privilege operation, so the
  * existing `requireAdmin` decorator is the right gate.
  */
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { databases, type Database } from '@ninedeploy/db';

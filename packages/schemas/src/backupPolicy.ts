@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Per-database backup policy (0.12) ──────────────────────────────────────
 /** Bounds for both retention counts. At least one dump is always kept, so a

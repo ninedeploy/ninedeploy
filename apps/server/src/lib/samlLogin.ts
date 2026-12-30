@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { settings, type DB } from '@ninedeploy/db';
 import { InMemoryCacheProvider } from '@node-saml/node-saml/lib/in-memory-cache-provider.js';
 import { SAML, ValidateInResponseTo, type Profile } from '@node-saml/node-saml';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { parseIdpMetadata, wrapPem } from './saml.js';
 import { setSettingJson } from './settings.js';
 import { readOwnedSettingJson } from './ownedSettingSchemas.js';

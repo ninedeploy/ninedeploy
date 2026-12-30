@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { audit } from '../lib/audit.js';
 import { parseId } from '../lib/errors.js';
 import {

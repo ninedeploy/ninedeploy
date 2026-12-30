@@ -1,6 +1,6 @@
 import { asc, eq } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { environments, services } from '@ninedeploy/db';
 import { audit } from '../lib/audit.js';
 import { assertWorkspaceRole, environmentVisibility, isWorkspaceMember } from '../lib/resourceAccess.js';

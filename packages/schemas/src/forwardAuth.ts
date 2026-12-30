@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Forward auth: put any app behind panel sign-in (G2.3) ──────────────────
 // Per domain, off by default. Traefik asks the panel about every request; a
@@ -27,7 +27,7 @@ export const forwardAuthGrantInput = z
   .object({
     domainId: z.number().int().positive(),
     /** Where to land afterwards: a URL on that domain. */
-    returnTo: z.string().url().max(2048),
+    returnTo: z.string().trim().url().max(2048),
     /** The `state` the domain set as a cookie before sending the browser here. */
     state: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/),
   })

@@ -10,7 +10,7 @@
  * (the pattern of lib/databaseUpgradeSql.ts). Every field of every request
  * the node accepts is named here too, and nothing else is accepted.
  */
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { MultiNodeCapability } from '@ninedeploy/schemas';
 import { nodePitrIdentity } from './nodePitrContract.js';
 

@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { STUDIO_HKDF_INFO } from './agentFrameCipher.js';
 
 /** Separate keys and frame vocabulary for the node Studio HTTP exchange. */

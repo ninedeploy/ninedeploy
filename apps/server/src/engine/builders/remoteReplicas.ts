@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { AgentCall } from './remoteDocker.js';
 import type { RemoteRunInput, RemoteRunResult } from './remoteRun.js';
 import { MAX_REPLICAS, replicaNames } from '../dockerNames.js';

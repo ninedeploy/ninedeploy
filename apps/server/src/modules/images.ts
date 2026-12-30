@@ -9,7 +9,7 @@
  * related auto-prune routes (`/housekeeping/prune/...`).
  */
 import type { FastifyPluginAsync } from 'fastify';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { audit } from '../lib/audit.js';
 import { badRequest, unprocessable } from '../lib/errors.js';
 import { listReleaseImages, pruneReleaseImages } from '../lib/releaseImageRetention.js';

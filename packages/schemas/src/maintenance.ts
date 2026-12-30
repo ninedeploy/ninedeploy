@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Maintenance mode and custom error pages (G2.2) ─────────────────────────
 // Per service, settings-backed. With maintenance on, the service's domains

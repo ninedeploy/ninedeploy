@@ -4,7 +4,7 @@
  * plugin's route map the way the hand-written tools declare them, and names
  * path inputs the way the hand-written tools do.
  */
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { describe, expect, it } from 'vitest';
 import { inputNameFor, planSpecTools, renderSpecTools, zodSourceFor } from '../../src/openapi/mcpTools.js';
 import type { RouteSpec, RouteSpecMap } from '../../src/openapi/types.js';

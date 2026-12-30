@@ -1,5 +1,5 @@
 import { and, asc, eq, gt, inArray, isNotNull, or, sql } from 'drizzle-orm';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import {
   deployments, githubAppInstallations, githubApps, serviceGithubLinks, services,
   type DB, type Deployment, type DeploymentCiGate, type Service,

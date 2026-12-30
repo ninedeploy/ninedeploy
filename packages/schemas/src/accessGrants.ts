@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { id } from './common.js';
 
 // ── Project and environment access grants (0.15) ────────────────────────────

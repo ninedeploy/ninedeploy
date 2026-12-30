@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 /**
  * 0.16.3 custom Docker labels on a docker service's container, for tools that

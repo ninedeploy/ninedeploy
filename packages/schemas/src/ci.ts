@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── R5: CI jobs on enrolled runners ────────────────────────────────────────
 // A service's pipeline is one container image and a shell script. A job is

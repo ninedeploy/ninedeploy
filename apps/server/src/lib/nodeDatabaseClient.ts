@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { DB } from '@ninedeploy/db';
 import { databaseClientTarget } from '../agentOps/databaseClient.js';
 import { agentOp, agentTransportSealed } from './agentClient.js';

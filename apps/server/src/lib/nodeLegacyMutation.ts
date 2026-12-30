@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { assertLegacyNodeMutationAllowed, withNodeServiceJournal } from './nodeLifecycle.js';
 import { spawnValidated } from './spawnValidated.js';
 import { confirmsMissingContainer } from './dockerContainerAbsence.js';

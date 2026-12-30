@@ -82,6 +82,7 @@ import {
   workspaceMemberAdd,
   workspaceMemberRoleUpdate,
   workspaceInvitationCreate,
+  forwardAuthGrantInput,
   oidcProviderCreate,
   oidcProviderUpdate,
   labelPatch,
@@ -1331,6 +1332,17 @@ describe('service', () => {
       const updated = ok(workspaceMemberRoleUpdate, { role: 'viewer' });
       expect(updated?.role).toBe('viewer');
       bad(workspaceMemberRoleUpdate, { role: 'superadmin' });
+    });
+
+    it('trims surrounding whitespace from auth URLs without rewriting their paths', () => {
+      const url = 'https://auth.example.com/Realm/';
+      const issuerUrl = `  ${url}  `;
+      const provider = { name: 'Example', slug: 'example', clientId: 'c', clientSecret: 's', issuerUrl };
+      expect(oidcProviderCreate.parse(provider).issuerUrl).toBe(url);
+      expect(oidcProviderUpdate.parse({ issuerUrl }).issuerUrl).toBe(url);
+      expect(oidcProviderUpdate.parse({ issuerUrl: null }).issuerUrl).toBeNull();
+      const grant = { domainId: 1, returnTo: issuerUrl, state: 'a'.repeat(16) };
+      expect(forwardAuthGrantInput.parse(grant).returnTo).toBe(url);
     });
 
     it('oidcProviderCreate and oidcProviderUpdate validate configurations', () => {

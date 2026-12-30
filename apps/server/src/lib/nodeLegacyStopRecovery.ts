@@ -1,5 +1,5 @@
 import { and, desc, eq, nodeLifecycleIntents, serviceTargets, services, type DB, type Service } from '@ninedeploy/db';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { nodeLifecycleWireRevision } from './nodeLifecycleIntent.js';
 import { agentVersionAtLeast, capabilityRefusal, parseAgentCapabilities } from './agentCapabilities.js';
 

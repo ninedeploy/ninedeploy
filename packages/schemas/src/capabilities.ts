@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Service capabilities (COMPETITIVE_ROADMAP_2026-11 C1) ──────────────────
 // What a service can use, given where and how it runs. The server evaluates

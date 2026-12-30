@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isIPv6 } from 'node:net';
 import { and, eq } from 'drizzle-orm';
 import { databases, servers, type Database, type DB } from '@ninedeploy/db';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { agentOp, agentTransportSealed } from './agentClient.js';
 import { capabilityRefusal, nodeLabel, type AgentCaller } from './agentCapabilities.js';
 import { decrypt, sha256 } from './crypto.js';

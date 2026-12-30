@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { AgentOpContext, AgentOpModule } from './index.js';
 import { HttpError } from '../lib/errors.js';
 import { assertNodeStudioEnabled, nodeStudioIdentity, nodeStudioStartInput, nodeStudioClearInput, startNodeStudio, stopNodeStudio, clearNodeStudio, resolveNodeStudioHttpTarget, type NodeStudioIdentity } from '../lib/nodeStudioRuntime.js';

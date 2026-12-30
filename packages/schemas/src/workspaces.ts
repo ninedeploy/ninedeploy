@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { stepUpWithCode } from './auth.js';
 import { slug } from './common.js';
 
@@ -256,7 +256,7 @@ const oidcAllowedDomains = z.array(oidcAllowedDomain).max(50);
 export const oidcProviderCreate = z.object({
   name: z.string().trim().min(2).max(63),
   slug: slug,
-  issuerUrl: z.string().url().nullable().optional(),
+  issuerUrl: z.string().trim().url().nullable().optional(),
   clientId: z.string().trim().min(1).max(255),
   clientSecret: z.string().trim().min(1).max(500),
   scopes: z.string().trim().default('openid profile email'),
@@ -286,7 +286,7 @@ export type OidcProviderCreateInput = z.input<typeof oidcProviderCreate>;
 export const oidcProviderUpdate = z
   .object({
     name: z.string().trim().min(2).max(63).optional(),
-    issuerUrl: z.string().url().nullable().optional(),
+    issuerUrl: z.string().trim().url().nullable().optional(),
     clientId: z.string().trim().min(1).max(255).optional(),
     clientSecret: z.string().trim().min(1).max(500).optional(),
     scopes: z.string().trim().optional(),

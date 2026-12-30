@@ -1,5 +1,5 @@
 /** Authenticated remote graph: immutable generations, a conditional HEAD and restartable deletion intent. */
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { checkpointManifest, validateCheckpoint, type CheckpointManifest } from '../engine/pitrCheckpoint.js';
 import { parseSegment, PitrRefusal } from '../engine/postgresPitr.js';
 

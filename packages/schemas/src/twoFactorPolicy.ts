@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Workspace-enforced 2FA (G1.4) ──────────────────────────────────────────
 // A workspace can require every member's session to prove a second factor

@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { orderedNodeProxyWrite } from '../lib/nodeProxyJournal.js';
 import { nodeProxyJournalDirectory, writeNodeProxyFile } from '../lib/nodeProxyFiles.js';
 import type { AgentOpModule } from './index.js';

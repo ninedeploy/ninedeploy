@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { auditLog, users } from '@ninedeploy/db';
 import type { FastifyPluginAsync } from 'fastify';
 

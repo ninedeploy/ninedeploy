@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { HttpError } from './errors.js';
 
 export const DATABASE_CLIENT_ENGINES = ['postgres', 'mysql', 'mariadb', 'redis', 'valkey', 'keydb', 'dragonfly'] as const;

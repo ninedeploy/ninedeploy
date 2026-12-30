@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { ERROR_PAGE_MAX_BYTES } from '@ninedeploy/schemas';
 import { capture } from './exec.js';
 import { HttpError } from './errors.js';

@@ -1,5 +1,5 @@
 import { hostname } from 'node:os';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { EngineResponse } from './dockerTty.js';
 import { HttpError } from './errors.js';
 import { createKeyedOperationGuard } from './keyedOperationGuard.js';

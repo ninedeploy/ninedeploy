@@ -1,5 +1,5 @@
 import type { DB } from '@ninedeploy/db';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { DomainZone } from '../kernel/types.js';
 import { decrypt, encrypt } from './crypto.js';
 import { setSettingString } from './settings.js';

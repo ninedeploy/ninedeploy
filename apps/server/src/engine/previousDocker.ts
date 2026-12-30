@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { config } from '../config.js';
 import { deployments, services, type DB, type Service } from '@ninedeploy/db';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { containerIdentityOps } from '../agentOps/containerIdentity.js';
 import { run } from '../lib/exec.js';
 import { RE_NAME } from '../agentOps/operands.js';

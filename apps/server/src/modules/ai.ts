@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import { buildConfigs, deployments, users, workspaces } from '@ninedeploy/db';
 import type { FastifyPluginAsync } from 'fastify';
 import { aiConfigUpdate, ninedeployManifest, RUNTIME_LOG_TAIL_MAX, type AiConfigStatus as AiConfigStatusT, type AiDiagnosisResult } from '@ninedeploy/schemas';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { encrypt } from '../lib/crypto.js';
 import { HttpError, badRequest, forbidden, notFound, parseId as num } from '../lib/errors.js';
 import { audit } from '../lib/audit.js';

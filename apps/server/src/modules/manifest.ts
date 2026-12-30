@@ -1,5 +1,5 @@
 import { and, eq } from 'drizzle-orm';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { FastifyPluginAsync } from 'fastify';
 import { buildConfigs, services, type DB } from '@ninedeploy/db';
 import { ninedeployManifest, type NinedeployManifest } from '@ninedeploy/schemas';

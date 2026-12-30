@@ -1,7 +1,7 @@
 import { count, eq, inArray } from 'drizzle-orm';
 import { backupDestinations, deployments, domains, githubApps, notificationChannels, services, sources } from '@ninedeploy/db';
 import type { FastifyPluginAsync } from 'fastify';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { audit } from '../lib/audit.js';
 import { getAutoUrlConfig } from '../lib/autoUrl.js';
 import { isOwnZone } from '../lib/domainVerification.js';

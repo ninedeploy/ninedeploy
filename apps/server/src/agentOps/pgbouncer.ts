@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { capture, run } from '../lib/exec.js';
 import { HttpError } from '../lib/errors.js';
 import { PGBOUNCER_IMAGE, createPgbouncerSidecar, pgbouncerSidecarState, renderPgbouncerIni, renderUserlist } from '../lib/pgbouncer.js';

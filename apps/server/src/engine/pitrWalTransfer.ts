@@ -3,7 +3,7 @@ import { createReadStream, createWriteStream } from 'node:fs';
 import { lstat, mkdir, open, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { hashCheckpointFile, walFileDigest, type copyPitrWal } from './pitrCheckpoint.js';
 
 const schema = z.object({ format: z.literal('NDWAL1'), systemIdentifier: z.string().regex(/^[0-9]{1,20}$/).optional(),

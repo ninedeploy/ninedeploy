@@ -1,7 +1,7 @@
 import { inArray } from 'drizzle-orm';
 import { services } from '@ninedeploy/db';
 import type { FastifyPluginAsync } from 'fastify';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { audit } from '../lib/audit.js';
 import { setSetting, setSettingJson, setSettingString } from '../lib/settings.js';
 import { readSingletonSetting } from '../lib/singletonSettings.js';

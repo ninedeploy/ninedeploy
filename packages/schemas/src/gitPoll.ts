@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Git polling (X2) ───────────────────────────────────────────────────────
 // Opt-in per service, for a server that cannot receive webhooks: the panel

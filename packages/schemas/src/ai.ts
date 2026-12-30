@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { httpPath, repoBaseDir, repoRelativePath } from './common.js';
 import { buildPack } from './service.js';
 

@@ -1,4 +1,4 @@
-import type { z } from 'zod';
+import type { z } from '@oxog/vld';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { HttpError } from '../lib/errors.js';

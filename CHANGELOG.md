@@ -13,11 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - CI jobs survive a restart of the panel. A job that was being assigned or finished at that moment no longer stays "running" for good, and its log has no gap.
 - A change made at the same moment as another one is refused instead of half applied: a workspace being handed over, an invitation being accepted, a backup being written.
+- Requests are checked by VLD (@oxog/vld) in place of Zod. The same input is accepted and refused as before; some refusals are worded differently.
 
-**Action needed:** No. A script that sends a malformed filter, such as `?workspaceId=abc`, now gets a 400 where the filter was ignored.
+**Action needed:** No. A script that sends a malformed filter, such as `?workspaceId=abc`, now gets a 400 where the filter was ignored. If you use `@ninedeploy/schemas` in your own code, its schemas are VLD objects now.
 
 ### Changed
 
+- **Validation:** the server, the panel, the CLI, the SDK and the MCP server use VLD 3.6.8. A few messages name the field, for example `Invalid field "port": Number must be an integer`. In the OpenAPI document an optional number is written as `["integer", "null"]` instead of `anyOf`; the meaning is the same.
 - **Malformed filters are refused with 400:** `workspaceId`, `projectId`, `environmentId` and the tag filters of lists, the status filter of the queue and of errors, the offset of a CI log, and paging in SCIM. They were ignored, and the answer held more than was asked for.
 
 ### Fixed

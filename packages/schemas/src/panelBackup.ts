@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Panel self-backup (0.12) ───────────────────────────────────────────────
 /** The recovery passphrase seals every panel backup; it is the ONE secret an

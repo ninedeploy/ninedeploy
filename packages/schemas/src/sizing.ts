@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── G5.6 scheduled replica floors and right-sizing hints ──────────────────
 

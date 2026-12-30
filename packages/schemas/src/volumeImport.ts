@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Service volume import (A1 step 3) ──────────────────────────────────────
 // Request and response shapes for `/v1/services/:id/volume-imports`: a

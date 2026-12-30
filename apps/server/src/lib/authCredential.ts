@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { apiTokens, sessions, type DB } from '@ninedeploy/db';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 /** A revocable reference, never the bearer credential itself. Non-enumerable
  * request metadata prevents it becoming part of user/API serialization. */

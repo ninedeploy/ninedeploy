@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { and, eq, isNull } from 'drizzle-orm';
 import { services, serviceTargets, type DB } from '@ninedeploy/db';
 import type { FastifyPluginAsync } from 'fastify';

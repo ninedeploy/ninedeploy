@@ -5,7 +5,7 @@
  * a spec is still documented (marked undocumented), floors map to security,
  * and two fragments can never claim the same route.
  */
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { describe, expect, it } from 'vitest';
 import {
   buildOpenApiDocument,

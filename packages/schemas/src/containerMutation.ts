@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { utf8Length } from './serviceFiles.js';
 const requestId = z.string().regex(/^[a-f0-9]{32}$/);
 const positive = z.number().int().positive();

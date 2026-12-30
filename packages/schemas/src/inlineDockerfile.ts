@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Inline Dockerfile (G1.1) ───────────────────────────────────────────────
 // A Dockerfile pasted in the panel instead of kept in the repository. It

@@ -1,5 +1,5 @@
 import * as sharedSchemas from '@ninedeploy/schemas';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { RegisteredRoute } from '../lib/routeRegistry.js';
 import { requiredFineGrainedScope } from '../plugins/auth.js';
 import type { RouteFloor, RouteSpec, RouteSpecMap } from './types.js';

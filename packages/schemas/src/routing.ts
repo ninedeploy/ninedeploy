@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 /**
  * `GET /v1/services/:id/routing`: where a service's traffic goes right now —
  * each domain through the router Traefik was actually given, each host port

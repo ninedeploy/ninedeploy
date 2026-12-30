@@ -630,7 +630,7 @@ const services = await nd.services.list();
 await nd.deploys.trigger(services[0].id);
 ```
 
-Typed namespaces over an injectable `fetch`, built from the same Zod schemas the server validates
+Typed namespaces over an injectable `fetch`, built from the same [VLD](https://vld.oxog.dev) schemas the server validates
 with.
 
 ### MCP (AI assistants)
@@ -690,7 +690,7 @@ NineDeploy/                    pnpm 11 workspace + Turborepo
 │   └── cli/                   `ninedeploy` (commander 15)
 ├── packages/
 │   ├── db/                    Drizzle schema (100 tables) + 132 SQL migrations
-│   ├── schemas/               Zod v4 DTOs shared by server, web, CLI, SDK and MCP
+│   ├── schemas/               VLD DTOs shared by server, web, CLI, SDK and MCP
 │   ├── sdk/                   typed API client over an injectable fetch
 │   ├── mcp/                   Model Context Protocol server (68 tools, stdio and HTTP)
 │   └── plugin-sdk/            definePlugin + scoped config helpers

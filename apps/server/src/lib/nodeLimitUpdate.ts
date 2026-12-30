@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { DB, Service } from '@ninedeploy/db';
 import { replicaNames } from '../engine/dockerNames.js';
 import { agentOp, agentTransportSealed } from './agentClient.js';

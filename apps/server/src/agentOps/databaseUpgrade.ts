@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { PG_DB, PG_USER, mysqlClientConfig } from '../lib/databaseCommands.js';
 import { NODE_UPGRADE_CAPABILITY, NODE_UPGRADE_REPLY } from '../lib/databaseUpgradeNames.js';
 import { mongoStatementArgv, SEP, statementFamilyOf, UPGRADE_STATEMENTS, resolveUpgradeStatement } from '../lib/databaseUpgradeSql.js';

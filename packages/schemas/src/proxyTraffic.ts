@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { id } from './common.js';
 import { errorRatePercent } from './canary.js';
 

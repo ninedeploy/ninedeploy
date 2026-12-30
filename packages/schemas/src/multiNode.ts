@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { id } from './common.js';
 import { serviceOrchestrator, volumeEntry } from './service.js';
 export { serviceOrchestrator } from './service.js';

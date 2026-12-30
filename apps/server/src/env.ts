@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { createLogger } from './lib/log.js';
 
 // Runs at import time, before buildApp: these lines reach the console sink.

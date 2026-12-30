@@ -1,6 +1,6 @@
 import { eq, nodeSleepTransitions, services, type DB, type NodeProxyWriteHead } from '@ninedeploy/db';
 import { containerStopSetRequest, runtimeFenceRequest, runtimeFenceReply } from '@ninedeploy/schemas';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { capabilityRefusal } from './agentCapabilities.js';
 import { abortNodeSleep, advanceNodeSleep, bindNodeSleepCatcher, checkpointNodeSleep, completeNodeSleep, completeNodeSleepRestoration,
   holdNodeSleep, nodeSleepCommand, prepareNodeSleepRestoration, type NodeSleepAdmission } from './nodeSleepAuthority.js';

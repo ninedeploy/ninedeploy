@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Credential inventory (N16) ─────────────────────────────────────────
 // One list of every secret the panel issued: who made it, how old it is,

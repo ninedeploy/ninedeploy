@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { DB } from '@ninedeploy/db';
 import { agentOp } from './agentClient.js';
 import { HttpError } from './errors.js';

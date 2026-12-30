@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Image vulnerability scanning (G5.1) ────────────────────────────────────
 // Trivy runs in a throwaway container on the panel host and reads the image

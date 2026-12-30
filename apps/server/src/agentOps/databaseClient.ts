@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { HttpError } from '../lib/errors.js';
 import { inspectContainer, dockerTransport, isEngineTransport } from '../lib/dockerTty.js';
 import { switchedOff } from './operands.js';

@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import { backupDestinations } from '@ninedeploy/db';
 import { panelBackupRestore, panelBackupSettingsPatch } from '@ninedeploy/schemas';
 import type { FastifyPluginAsync } from 'fastify';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { audit } from '../lib/audit.js';
 import { badRequest } from '../lib/errors.js';
 import {

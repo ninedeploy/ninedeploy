@@ -14,7 +14,7 @@
  */
 import { and, desc, eq } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { pitrRecoveries, projects, type Database } from '@ninedeploy/db';
 import { audit } from '../lib/audit.js';
 import { conflict, forbidden, HttpError, notFound, parseId as num, unprocessable } from '../lib/errors.js';

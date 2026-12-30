@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { envVarName, httpPath, repoBaseDir, repoRelativePath, slug } from './common.js';
 
 /**

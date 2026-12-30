@@ -582,7 +582,7 @@ Capabilities:
 
 - **Starter presets** replace the form state wholesale, and Undo brings the previous draft back: Blank, Node (npm), Node (pnpm), Node API (Express), Next.js, Static SPA (Vite), Python, FastAPI, Django, Go, Rust, Ruby on Rails, Laravel (PHP), Java (Gradle), Monorepo service, Background worker and API + managed DB. Every Node preset (including Monorepo service, Background worker and API + managed DB) and the Python and Go presets pin the catalog's recommended version (§4.1); Rust, Ruby on Rails, Laravel and Java set a type without a version, and Blank and Static SPA declare no runtime. The Node, Python and Go labels carry that version. Some presets emit sections the deploy ignores: the Vite preset's `static`, and the worker preset's `hooks` and `restartLoop` alert (§6.3).
 - **Drafts autosave** to `localStorage` under `ninedeploy.manifest.draft`; the form rehydrates on reload. **Undo / Redo** walk back through the last 50 changes, and **Reset** returns to the empty starter (it can be undone). The active section is remembered under `ninedeploy.manifest.section`.
-- **Live validation**: every change is checked with the same Zod schema the deploy uses, and a section with an issue is marked in the outline.
+- **Live validation**: every change is checked with the same VLD schema the deploy uses, and a section with an issue is marked in the outline.
 - **Import** loads an existing `.ninedeploy` file back into the form.
 - **Live YAML preview** in a modal, with syntax highlighting and a client-side secret scan. The scan uses the server's own pattern list (§2) on the form's values and names the field that matched, so it flags the operator early, before the server-side scan refuses at deploy time.
 - **Copy YAML / Download / Reset** in the page header; Copy and Download again in the preview. Download writes a file named `.ninedeploy`.
@@ -597,7 +597,7 @@ The form itself is client-side: apart from the description typed into **Generate
 
 ### 8.1 Schema
 
-Every field is validated against the Zod schema in `@ninedeploy/schemas`. Unknown keys fail with `path: "<section>"` and a message naming the unexpected key. Numeric ranges (ports, CPU shares, retention days, etc.) are bounded; out-of-range values fail with the constraint in the message.
+Every field is validated against the VLD schema in `@ninedeploy/schemas`. Unknown keys fail with `path: "<section>"` and a message naming the unexpected key. Numeric ranges (ports, CPU shares, retention days, etc.) are bounded; out-of-range values fail with the constraint in the message.
 
 ### 8.2 Secret Scan
 

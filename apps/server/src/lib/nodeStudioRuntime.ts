@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { request } from 'node:http';
 import { isIP } from 'node:net';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { DATABASE_STUDIO_ENGINES } from '@ninedeploy/schemas';
 import { switchedOff } from '../agentOps/operands.js';
 import { isRedisFamily } from './databaseCommands.js';

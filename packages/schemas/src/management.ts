@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { stepUpWithCode } from './auth.js';
 import { gitBranch, providerBaseUrl } from './common.js';
 import { registryHost, tokenHost } from './service.js';

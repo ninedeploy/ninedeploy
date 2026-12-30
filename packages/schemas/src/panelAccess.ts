@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Panel IP allow-list (COMPETITIVE_ROADMAP_2026-11 O4) ──────────────────
 // Who may sign in to the panel and use it with a session: addresses or CIDR

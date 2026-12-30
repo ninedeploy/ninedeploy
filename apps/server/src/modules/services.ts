@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { and, eq, inArray, sql } from 'drizzle-orm';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import {
   buildConfigs,

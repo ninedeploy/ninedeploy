@@ -2,7 +2,7 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import websocket from '@fastify/websocket';
 import { afterEach, vi } from 'vitest';
-import { ZodError } from 'zod';
+import { ZodError } from '@oxog/vld';
 import type { DB } from '@ninedeploy/db';
 import { forbidden, unauthorized } from '../src/lib/errors.js';
 import rawBodyPlugin from '../src/plugins/rawBody.js';

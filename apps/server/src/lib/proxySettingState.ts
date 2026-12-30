@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 /** A rollback record survives a crash between saving a setting and proxy acknowledgement. */
 export const proxySettingJournal = z.object({

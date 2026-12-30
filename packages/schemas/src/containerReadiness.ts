@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 const identity = z.object({
   id: z.string().regex(/^[a-f0-9]{64}$/),

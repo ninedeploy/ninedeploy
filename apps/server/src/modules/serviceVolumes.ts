@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { serviceVolumeAttachments, services } from '@ninedeploy/db';
 import {
   createServiceVolumeAttachment,

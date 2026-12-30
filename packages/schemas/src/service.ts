@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { autoscaleConfig } from './autoscale.js';
 
 /** 0.16.11 scale to zero: the bounds of `sleepAfterMinutes`. */

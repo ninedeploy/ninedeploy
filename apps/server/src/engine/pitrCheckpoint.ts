@@ -6,7 +6,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Writable } from 'node:stream';
 import { createGunzip } from 'node:zlib';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { Database } from '@ninedeploy/db';
 import { run } from '../lib/exec.js';
 import { ENGINES, volumeExists } from './database.js';

@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 /** Public command state deliberately excludes execution tokens and Docker identities. */
 export const serviceLifecycleCommand = z.object({

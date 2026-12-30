@@ -104,7 +104,7 @@ ninedeploy/                         pnpm 11.23 workspace + Turborepo
 ├── packages/
 │   ├── db/          Drizzle schema (100 tables) + 132 hand-written SQL migrations;
 │   │                the server self-migrates at startup (drizzle-kit is dev-only)
-│   ├── schemas/     Zod v4 DTOs shared by server, web, CLI, SDK and MCP (65 files)
+│   ├── schemas/     VLD DTOs shared by server, web, CLI, SDK and MCP (65 files)
 │   ├── sdk/         typed API client: 19 resource namespaces, terminal, manifest
 │   │                and import helpers
 │   ├── mcp/         `ninedeploy-mcp` server package (68 tools)
@@ -407,7 +407,7 @@ cors → websocket → securityHeaders → rateLimit → rawBody → db → pane
 ```
 
 CORS is restricted to a known allowlist (`publicUrl`, dev ports,
-`NINEDEPLOY_CORS_ORIGINS`), never a reflected origin. Zod failures map to
+`NINEDEPLOY_CORS_ORIGINS`), never a reflected origin. VLD failures map to
 `400 validation_error` envelopes; 5xx messages are suppressed in production.
 The request logger never persists query strings.
 
@@ -1939,7 +1939,7 @@ had drifted, and nothing checked it:
   `NINEDEPLOY_WEB_DIST`, `NINEDEPLOY_AGENT_RAW_TOKEN`.
 
 The guard is `apps/server/test/envExample.test.ts`: it collects every
-`process.env[...]` read in the server plus every key of the zod schema in
+`process.env[...]` read in the server plus every key of the VLD schema in
 `env.ts`, and fails when one is missing from `.env.example` (commented-out
 entries count as documented — that is how the agent block is written). It is
 scoped to the server on purpose: the CLI's and MCP server's own

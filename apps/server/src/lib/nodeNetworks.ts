@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { servers, serviceTargets, services, type DB } from '@ninedeploy/db';
 import type { DoctorFinding } from '@ninedeploy/schemas';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { TRAEFIK_CONTAINER } from '../engine/dockerNames.js';
 import { agentOp } from './agentClient.js';
 import { nodeProjectsInUse } from './nodeProjectNetwork.js';

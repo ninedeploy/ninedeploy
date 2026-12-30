@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { eq, servers, type DB } from '@ninedeploy/db';
 import { volumeFileEntry } from '@ninedeploy/schemas';
 import { assertNodeCapability } from './agentCapabilities.js';

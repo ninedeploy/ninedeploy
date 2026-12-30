@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { Database, DB } from '@ninedeploy/db';
 import { agentOp, agentRequestTimeoutMs } from './agentClient.js';
 import { AGENT_STANDBY_STREAMING_VERSION, agentVersionAtLeast, assertNodeCapability } from './agentCapabilities.js';

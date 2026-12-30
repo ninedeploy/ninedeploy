@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 /** URL-safe slug used for projects, services, routes. */
 export const slug = z
@@ -69,7 +69,8 @@ export const gitRepoUrl = z
   .url()
   .refine((value) => /^(?:https?|ssh):\/\//i.test(value), {
     message: 'repoUrl must be an http(s) or ssh URL',
-  });
+  })
+  .meta({ format: 'uri' });
 
 /**
  * 0.13: the base URL of an operator-supplied git provider API or web UI

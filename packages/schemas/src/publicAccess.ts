@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Public database access (0.14) ──────────────────────────────────────────
 // Request and response shapes for `/v1/databases/:id/public-access`. A

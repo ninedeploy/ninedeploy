@@ -11,7 +11,7 @@ import {
   volumeFileWrite,
   volumePathCreate,
 } from '@ninedeploy/schemas';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { RouteSpecMap } from '../types.js';
 
 /**

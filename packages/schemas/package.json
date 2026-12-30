@@ -1,7 +1,7 @@
 {
   "name": "@ninedeploy/schemas",
   "version": "0.24.16",
-  "description": "Shared Zod schemas and validation types for NineDeploy",
+  "description": "Shared VLD schemas and validation types for NineDeploy",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -33,7 +33,7 @@
     "clean": "rm -rf dist .turbo"
   },
   "dependencies": {
-    "zod": "^4.6.7"
+    "@oxog/vld": "3.6.8"
   },
   "devDependencies": {
     "typescript": "^7.0.2"

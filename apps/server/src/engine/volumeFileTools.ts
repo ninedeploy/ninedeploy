@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { volumeFileWrite } from '@ninedeploy/schemas';
 import { capture, run } from '../lib/exec.js';
 import { HttpError } from '../lib/errors.js';

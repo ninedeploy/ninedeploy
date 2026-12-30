@@ -4,7 +4,7 @@ import {
 } from '@ninedeploy/db';
 import type { FastifyPluginAsync } from 'fastify';
 import { containerPath, createDomain, domainPatch, envVarName, gitBranch, gitRepoUrl, httpPath, updateService, webhookCreate } from '@ninedeploy/schemas';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { decrypt, encrypt } from '../lib/crypto.js';
 import { badRequest, conflict, isUniqueViolation, notFound, parseId as num } from '../lib/errors.js';
 import { audit } from '../lib/audit.js';

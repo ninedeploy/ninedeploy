@@ -3,7 +3,7 @@ import { createReadStream, existsSync } from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { and, asc, desc, eq, inArray, isNotNull, lt, notInArray, sql } from 'drizzle-orm';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { databaseAttachments, databaseImports, databases, deployments, services, users, volumeImports, type DB, type Service } from '@ninedeploy/db';
 import type { MigrationReadiness } from '@ninedeploy/schemas';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';

@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { buildPack, serviceType } from './service.js';
 
 const sourceKind = z.enum(['coolify', 'dokploy', 'caprover', 'heroku']);

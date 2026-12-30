@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Pending changes tray (G5.2) ───────────────────────────────────────────
 // With staging on, a service's edits collect as field-level changes instead

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { load } from 'js-yaml';
 import { capture } from './exec.js';
 import { spawnValidated } from './spawnValidated.js';

@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 /** One actionable observation from a Doctor scan. `id` is deterministic
  *  (`kind:target`) so a fix request can re-scan, re-locate the finding against

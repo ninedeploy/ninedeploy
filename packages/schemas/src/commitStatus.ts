@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Commit statuses on GitLab, Gitea and Bitbucket (ROADMAP 0.16.8 item 8) ──
 

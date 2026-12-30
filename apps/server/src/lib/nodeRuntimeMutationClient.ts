@@ -10,7 +10,7 @@ import {
 } from '@ninedeploy/schemas';
 import { agentOp, agentTransportSealed } from './agentClient.js';
 import { capabilityRefusal } from './agentCapabilities.js';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 type Header = { requestId: string; serviceId: number; revision: number };
 type Target = { id: string; name: string; deploymentId: number };

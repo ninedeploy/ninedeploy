@@ -1,5 +1,5 @@
 /** Bounded discovery of abandoned managed objects. Discovery only stages intents; it never deletes. */
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { s3Request, type S3Config } from './s3.js';
 import { parseXml, type XmlElement } from './xml.js';
 import { generationObjects, STREAM_DELETE_GRACE_MS, type StreamCatalog } from './pitrStreamCatalog.js';

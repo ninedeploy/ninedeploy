@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Remote MCP over Streamable HTTP (R4) ───────────────────────────────────
 // The panel serves the MCP tools at /v1/mcp to clients that present an API

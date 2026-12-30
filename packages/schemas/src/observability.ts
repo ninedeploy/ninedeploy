@@ -1,11 +1,12 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 export const METRIC_HISTORY_MAX_DAYS = 90;
+const OTLP_ENDPOINT_MAX = 2048;
 export const observabilitySettings = z.object({
   retentionDays: z.number().int().min(1).max(METRIC_HISTORY_MAX_DAYS).default(1),
   prometheusEnabled: z.boolean().default(false),
-  otlpEndpoint: z.union([z.literal(''), z.url({ protocol: /^https?$/ }).max(2048).refine((v) => !/^https?:\/\/[^/?#]*@/i.test(v) && !v.includes('#'),
-    'Use an HTTP(S) endpoint without credentials or a fragment')]).default(''),
+  otlpEndpoint: z.union([z.literal(''), z.url({ protocol: /^https?$/ }).max(OTLP_ENDPOINT_MAX).refine((v) => !/^https?:\/\/[^/?#]*@/i.test(v) && !v.includes('#'),
+    'Use an HTTP(S) endpoint without credentials or a fragment').meta({ format: 'uri', maxLength: OTLP_ENDPOINT_MAX })]).default(''),
   otlpAuthorization: z.string().max(4096).regex(/^[^\r\n]*$/).default(''),
   logQueueMaxMb: z.number().int().min(1).max(256).default(16),
 });

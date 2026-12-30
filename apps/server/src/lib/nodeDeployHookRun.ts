@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { RE_IMAGE, RE_IMAGE_ID } from '../agentOps/operands.js';
 import { spawnValidated } from './spawnValidated.js';
 

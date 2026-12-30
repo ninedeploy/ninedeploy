@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 /** Public observation state; never contains wake credentials or execution authority. */
 export const serviceSleepStatus = z.object({

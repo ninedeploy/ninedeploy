@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 export const pitrRemoteConfig = z.object({
   enabled: z.boolean(), destinationId: z.number().int().positive(), intervalMinutes: z.number().int().min(15).max(1440),

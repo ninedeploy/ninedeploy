@@ -1,5 +1,5 @@
 import { isIP } from 'node:net';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { audit } from '../lib/audit.js';
 import { detectPublicIp } from '../lib/cloudflare.js';
 import { badRequest, notFound, HttpError, networkReason } from '../lib/errors.js';

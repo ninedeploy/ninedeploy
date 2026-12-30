@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Sentry-compatible error ingest (G5.4) ────────────────────────────────────
 

@@ -7,7 +7,7 @@
  * reasonable override); the set / reset routes are
  * admin-only on the workspace.
  */
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { FastifyPluginAsync } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { emailTemplateOverrides, type DB, workspaces } from '@ninedeploy/db';

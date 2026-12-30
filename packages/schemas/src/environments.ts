@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 /**
  * Environment = a named deployment lane (production / staging / development)

@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { eq } from 'drizzle-orm';
 import { servers, type Database, type DB } from '@ninedeploy/db';
 import { agentOp, agentRequestTimeoutMs } from './agentClient.js';

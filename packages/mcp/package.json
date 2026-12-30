@@ -37,7 +37,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@ninedeploy/sdk": "workspace:*",
-    "zod": "^4.6.7"
+    "@oxog/vld": "3.6.8"
   },
   "devDependencies": {
     "@types/node": "^26.2.0",

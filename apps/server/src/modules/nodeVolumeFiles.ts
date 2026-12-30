@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { volumeFileWrite, volumePathCreate } from '@ninedeploy/schemas';
 import { isManagedVolume } from '../agentOps/operands.js';
 import { safeRelPath } from '../engine/volumeFiles.js';

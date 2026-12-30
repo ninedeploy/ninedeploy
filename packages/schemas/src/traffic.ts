@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Traffic analytics (0.15) ────────────────────────────────────────────────
 // Request and response shapes for `/v1/traffic` and

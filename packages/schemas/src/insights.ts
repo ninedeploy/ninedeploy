@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { gitBranch, gitRepoUrl, repoBaseDir } from './common.js';
 
 // ── Repository / framework insights ─────────────────────────────────────────

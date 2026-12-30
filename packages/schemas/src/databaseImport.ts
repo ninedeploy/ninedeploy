@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { id } from './common.js';
 
 // ── Database dump import (0.14) ────────────────────────────────────────────

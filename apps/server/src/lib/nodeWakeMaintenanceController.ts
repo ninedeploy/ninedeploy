@@ -7,7 +7,7 @@ import type { NodeCatcherRoutePromotion } from './nodeCatcherRoutePromotion.js';
 import { nodeWakeKey } from './nodeWakeKey.js';
 import { verifyNodeReadiness } from './nodeReadiness.js';
 import { validNodeCatcherName } from './nodeCatcherIdentity.js';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 export interface NodeWakeMaintenanceDeps {
   agent: (nodeId: number, op: string, params: Record<string, unknown>, options: { signal?: AbortSignal; timeoutMs: number }) => Promise<AgentOpResult>;

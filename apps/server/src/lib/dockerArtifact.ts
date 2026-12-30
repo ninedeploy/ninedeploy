@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { eq } from 'drizzle-orm';
 import { buildConfigs, type DB, type DeploymentArtifact, type Service } from '@ninedeploy/db';
 import { capture } from './exec.js';

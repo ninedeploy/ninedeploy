@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { eq, nodeDeploymentPreparations, nodeLifecycleIntents, type DB, type Service } from '@ninedeploy/db';
 import { containerInventoryRequest, containerInventoryReply, containerStopSetRequest, containerStopSetReply, containerRetireSetReply, runtimeFenceRequest, runtimeFenceReply, containerLifecycleReply, containerLifecycleRequest, containerLifecycleRetireRequest, containerLifecycleRetireReply, type ContainerReadinessRequest } from '@ninedeploy/schemas';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { MAX_REPLICAS, replicaNames } from '../engine/dockerNames.js';
 import type { AgentOpResult } from './agentClient.js';
 import { agentVersionAtLeast, capabilityRefusal, parseAgentCapabilities } from './agentCapabilities.js';

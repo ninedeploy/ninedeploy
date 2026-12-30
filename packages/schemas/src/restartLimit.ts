@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Restart-loop limit (G1.3) ──────────────────────────────────────────────
 // Opt-in per service: a container that restarts `maxRestarts` times within

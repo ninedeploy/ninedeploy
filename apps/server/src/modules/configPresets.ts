@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { configEntries } from '@ninedeploy/db';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { audit } from '../lib/audit.js';
 import { eventBus } from '../lib/events.js';
 import { badRequest, notFound } from '../lib/errors.js';

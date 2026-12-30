@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { rmSync } from 'node:fs';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { PUBLIC_ACCESS_PORT_MAX, PUBLIC_ACCESS_PORT_MIN } from '@ninedeploy/schemas';
 import { capture } from '../lib/exec.js';
 import { HttpError, conflict } from '../lib/errors.js';

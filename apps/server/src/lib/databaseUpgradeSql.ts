@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 /**
  * N12: every statement a major upgrade runs, in ONE catalogue. The panel host

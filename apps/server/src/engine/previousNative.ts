@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { deployments, type DB, type Service } from '@ninedeploy/db';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { encrypt, decrypt } from '../lib/crypto.js';
 import { dockerEngineRequest } from '../lib/dockerEngineApi.js';
 import { localSwarmInfo, RE_SWARM_NODE_ID, swarmRuntimeOf } from '../lib/swarm.js';

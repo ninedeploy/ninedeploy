@@ -3,7 +3,7 @@ import { createWriteStream } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { Database, DB } from '@ninedeploy/db';
 import { agentReplyCall } from './nodeAgentReply.js';
 import { assertNodeCapability } from './agentCapabilities.js';

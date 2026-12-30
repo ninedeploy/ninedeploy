@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { containerFileWrite } from '@ninedeploy/schemas';
 import { capture, run } from '../lib/exec.js';
 import { HttpError } from '../lib/errors.js';

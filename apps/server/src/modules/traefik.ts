@@ -19,7 +19,7 @@ import {
 } from '../engine/proxy.js';
 import { HttpError } from '../lib/errors.js';
 import { setSetting } from '../lib/settings.js';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import {
   buildCertificateInventory,
   expiringWithin,

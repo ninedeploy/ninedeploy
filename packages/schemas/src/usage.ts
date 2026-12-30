@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Usage and cost (ROADMAP item 9) ────────────────────────────────────────
 // `/v1/usage`, operator only. CPU-hours, memory and bandwidth per service,

@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Cloud servers (G4.3): Hetzner Cloud first ──────────────────────────────
 // `/v1/cloud/hetzner/*`, operator only. The panel creates a VM whose

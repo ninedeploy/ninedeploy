@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { HttpError } from '../lib/errors.js';
 import { volumeFileTool } from '../engine/volumeFileTools.js';
 import { isManagedVolume } from './operands.js';

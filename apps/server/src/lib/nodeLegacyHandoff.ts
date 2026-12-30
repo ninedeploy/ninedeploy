@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { containerLifecycleReply, containerLifecycleRequest, containerRetireSetReply, containerRetireSetRequest, containerStopSetReply, containerStopSetRequest, type ContainerRetireSetReply, type ContainerStopSetReply } from '@ninedeploy/schemas';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { withNodeServiceJournal } from './nodeLifecycle.js';
 
 const request = z.object({

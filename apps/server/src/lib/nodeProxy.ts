@@ -8,7 +8,7 @@ import { withRoutingAck } from './proxyRoutingAck.js';
 import { syncNodePages } from './nodePagesSync.js';
 import { nodeCanaryRoutingActive } from '../engine/canaryState.js';
 import { bindNodeProxyWrite, checkpointNodeProxyWrite, reserveNodeProxyWrite } from './nodeProxyAuthority.js';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { checkNodeWakeRoutePromotion, type NodeWakeRoutePromotion } from './nodeWakeRoutePromotion.js';
 import { checkNodeCatcherRoutePromotion, type NodeCatcherRoutePromotion } from './nodeCatcherRoutePromotion.js';
 import { reattachNodeProxy } from './nodeServiceBridge.js';

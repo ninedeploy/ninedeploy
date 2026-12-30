@@ -1,5 +1,5 @@
 /** Shared, closed operands for node archive operations. No passwords, S3 credentials or caller argv. */
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { Database } from '@ninedeploy/db';
 import { pitrArchiveVolume } from '../engine/pitrArchive.js';
 

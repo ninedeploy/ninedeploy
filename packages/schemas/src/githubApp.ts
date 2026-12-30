@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { id, providerBaseUrl } from './common.js';
 import { webhookCreate } from './management.js';
 

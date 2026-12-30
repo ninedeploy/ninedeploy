@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Proxy management (0.14) ────────────────────────────────────────────────
 // Request and response shapes for `/v1/traefik/custom-config` and

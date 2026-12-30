@@ -23,7 +23,7 @@
  * database reads / writes; the routes are thin shells
  * around auth, validation, and audit.
  */
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { FastifyPluginAsync } from 'fastify';
 import {
   acceptTransfer,

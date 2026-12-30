@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Database major upgrade (O2) ────────────────────────────────────────────
 // Request and response shapes for `/v1/databases/:id/upgrades`. A database, on

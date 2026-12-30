@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── A standby of a PostgreSQL database (N12) ──────────────────────────────
 // Request and response shapes for `/v1/databases/:id/standby`. A standby is a

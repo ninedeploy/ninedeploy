@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Move a service with its data (G3.1) ────────────────────────────────────
 

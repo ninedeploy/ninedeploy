@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 
 // ── Deploy freezes (G5.5) ──────────────────────────────────────────────────
 // An operator's block on deploys: the whole instance, a workspace, a project

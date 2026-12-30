@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { providerBaseUrl } from './common.js';
 
 // ── Secret managers (0.14) ─────────────────────────────────────────────────

@@ -1,7 +1,7 @@
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import { ZodError } from 'zod';
+import { ZodError } from '@oxog/vld';
 import { config } from './config.js';
 import { ABOUT } from './version.js';
 import { apiRoutes } from './modules/api.js';

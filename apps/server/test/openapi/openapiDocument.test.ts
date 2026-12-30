@@ -20,7 +20,7 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as sharedSchemas from '@ninedeploy/schemas';
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { describe, expect, it } from 'vitest';
 import { buildOpenApiDocument, inlineSchema, isZodSchema, sharedSchemaNames, zodExportNames } from '../../src/openapi/build.js';
 import { ROUTE_SPECS, SPEC_FRAGMENTS } from '../../src/openapi/specs/index.js';
@@ -106,6 +106,21 @@ describe('ROUTE_SPECS entries', () => {
 });
 
 describe('the built document', () => {
+  it('preserves URI formats and length constraints in request schemas', () => {
+    const schemas = doc.components.schemas;
+    for (const name of ['createService', 'updateService', 'analyzeRepoInput', 'gitopsConfigInput']) {
+      expect(schemas[name], name).toMatchObject({ properties: { repoUrl: { format: 'uri' } } });
+    }
+    const email = { format: 'email', maxLength: 255 };
+    for (const name of ['register', 'setup', 'userCreate']) {
+      expect(schemas[name], name).toMatchObject({ properties: { email } });
+    }
+    expect(schemas.setup).toMatchObject({ properties: { acmeEmail: email } });
+    expect(schemas.observabilityPatch).toMatchObject({
+      properties: { otlpEndpoint: { anyOf: expect.arrayContaining([expect.objectContaining({ format: 'uri', maxLength: 2048 })]) } },
+    });
+  });
+
   it('is OpenAPI 3.1.0 with one operation per entry and no undocumented route', () => {
     expect(doc.openapi).toBe('3.1.0');
     expect(operations).toHaveLength(Object.keys(ROUTE_SPECS).length);

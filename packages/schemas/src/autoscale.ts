@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import { AUTOSCALE_SCHEDULES_MAX, autoscaleSchedule, isTimeZone } from './sizing.js';
 
 /**

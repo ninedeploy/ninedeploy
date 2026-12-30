@@ -11,7 +11,7 @@
  * host is the canonical destination of the log drain
  * itself.
  */
-import { z } from 'zod';
+import { z } from '@oxog/vld';
 import type { FastifyPluginAsync } from 'fastify';
 import { searchLogs } from '../lib/logSearch.js';
 import { assertServiceRole, loadServiceForUser } from '../lib/resourceAccess.js';
