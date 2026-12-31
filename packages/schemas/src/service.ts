@@ -8,6 +8,7 @@ import { canaryConfig } from './canary.js';
 import { dockerLabels } from './dockerLabels.js';
 import { containerPath, dockerVolumeName, envVarName, gitBranch, gitRepoUrl, httpPath, providerBaseUrl, repoBaseDir, repoRelativePath, slug } from './common.js';
 import { databaseImportStatus } from './databaseImport.js';
+import { re2Problem } from './re2.js';
 import { volumeImportStatus } from './volumeImport.js';
 
 export const serviceType = z.enum(['pm2', 'docker', 'compose']);
@@ -883,77 +884,21 @@ export const domainCutoverResult = z.object({
 export type DomainCutoverResult = z.infer<typeof domainCutoverResult>;
 
 /**
- * The letter escapes Go's RE2 knows (regexp/syntax): any other `\` + letter
- * (`\u`, `\c`, `\e`, `\k`, `\G`, `\R`, `\Z` …) is one JavaScript accepts and
- * Traefik refuses. `\x` and `\p`/`\P` take an argument, checked below.
- */
-const RE2_LETTER_ESCAPES = new Set('aftnrvdswDSWbBAzpPxQE');
-/** The POSIX classes Go's RE2 knows inside a bracket expression. */
-const RE2_POSIX_CLASSES = new Set(['alnum', 'alpha', 'ascii', 'blank', 'cntrl', 'digit', 'graph', 'lower', 'print', 'punct', 'space', 'upper', 'word', 'xdigit']);
-/** Go's regexp refuses a repeat count above this. */
-const RE2_MAX_REPEAT = 1000;
-/** The general categories RE2 knows, by their short names (Go before 1.25 knows no long ones), and `Any`. */
-const RE2_CATEGORY = /^(?:Any|C[cfos]?|L[lmotu]?|M[cen]?|N[dlo]?|P[cdefios]?|S[ckmo]?|Z[lps]?)$/;
-/** The scripts whose full name has four letters. Any other name of four is an ISO code, which RE2 does not know. */
-const RE2_FOUR_LETTER_SCRIPTS = new Set(['Ahom', 'Cham', 'Kawi', 'Lisu', 'Miao', 'Modi', 'Newa', 'Thai', 'Toto']);
-
-/** Whether RE2 has a Unicode class of this name: a general category, or a script by its full name, which JavaScript knows too. */
-function isRe2UnicodeClass(name: string): boolean {
-  if (RE2_CATEGORY.test(name)) return true;
-  if (name.length === 4 && !RE2_FOUR_LETTER_SCRIPTS.has(name)) return false;
-  try {
-    new RegExp(`\\p{Script=${name}}`, 'u');
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
  * Why a redirect regex cannot go to Traefik, or null. Traefik compiles it
- * with Go's RE2, which has no lookaround and no backreferences — and a regex
- * Traefik refuses takes the whole dynamic config file down with it, so these
- * are refused when saved. JavaScript's grammar is not RE2's: it accepts many
- * an escape, repeat and class RE2 refuses, so the known differences are
- * checked explicitly before the regex is compiled here for the rest.
+ * with Go's RE2 — and a regex Traefik refuses can take the whole dynamic
+ * config file down with it, so these are refused when saved, and skipped when
+ * the file is written. `re2Problem` reads it by RE2's rules; it is compiled here
+ * too, which keeps out what JavaScript itself does not read.
  */
 export function redirectRegexProblem(regex: string): string | null {
-  if (/\(\?<?[=!]/.test(regex)) return 'lookahead / lookbehind are not supported (Traefik uses Go RE2)';
-  if (/\\[1-9]/.test(regex)) return 'backreferences such as \\1 are not supported (Traefik uses Go RE2)';
-  // Escapes of a non-letter (an escaped backslash, `\.`) stand for a literal:
-  // dropped, so `\\u0041` is not read as the `\u` escape it does not contain.
-  const bare = regex.replace(/\\[^A-Za-z]/g, 'x');
-  let badEscape = '';
-  bare.replace(/\\([A-Za-z])/g, (match, letter: string) => {
-    if (!RE2_LETTER_ESCAPES.has(letter)) badEscape = letter;
-    return match;
-  });
-  if (badEscape) return `\\${badEscape} is not an escape Go RE2 knows (Traefik uses Go RE2)`;
-  if (/\\x(?![0-9A-Fa-f]{2}|\{[0-9A-Fa-f]+\})/.test(bare)) return '\\x must be followed by two hex digits or {hex} (Traefik uses Go RE2)';
-  // `\p{Greek}`, `\p{^Lu}`, `\pL`: a class without a name is none.
-  for (const [match, braced, letter] of bare.matchAll(/\\[pP](?:\{\^?(\w+)\}|([A-Za-z]))?/g)) {
-    if (!isRe2UnicodeClass(braced ?? letter ?? '')) return `${match} is not a Unicode class Go RE2 knows`;
-  }
-  // The braces of `\x{2014}` are a character's, not a repeat's.
-  const unescaped = bare.replace(/\\x\{[0-9A-Fa-f]+\}/g, 'x');
-  const bracket = /\[\^?\]?(?:\[:\^?[a-z]+:\]|[^\]])*\]/g;
-  for (const [set] of unescaped.matchAll(bracket)) {
-    const badName = [...set.slice(1).matchAll(/\[:\^?([a-z]+):\]/g)].find(([, name]) => !RE2_POSIX_CLASSES.has(name ?? ''));
-    if (badName) return `${badName[0]} is not a POSIX class Go RE2 knows`;
-    const anchor = /\\[bBAz]/.exec(set);
-    if (anchor) return `${anchor[0]} is not allowed inside [ ] (Traefik uses Go RE2)`;
-  }
-  // Braces inside a bracket expression are literal characters.
-  for (const [repeat, lo, hi] of unescaped.replace(bracket, 'x').matchAll(/\{(\d+)(?:,(\d*))?\}/g)) {
-    if (Number(lo) > RE2_MAX_REPEAT || Number(hi ?? 0) > RE2_MAX_REPEAT) return `the repeat count ${repeat} is above Go RE2's limit of ${RE2_MAX_REPEAT}`;
-  }
+  if (/\\[1-9]/.test(regex.replace(/\\[^0-9]/g, ''))) return 'backreferences such as \\1 are not supported (Traefik uses Go RE2)';
   try {
     new RegExp(regex);
   } catch (err) {
     // RegExp only ever throws a SyntaxError here.
-    return `not a valid regular expression (${(err as Error).message})`;
+    if (!/\(\?<?[=!]/.test(regex)) return `not a valid regular expression (${(err as Error).message})`;
   }
-  return null;
+  return re2Problem(regex);
 }
 
 /** 0.16.1 one redirect rule of a domain (Dokploy's "Redirects"): Traefik `redirectRegex`. */
