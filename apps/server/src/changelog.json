@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.24.18",
+    "date": "2026-12-31",
+    "title": "Safer libraries, and the networks of a node",
+    "changes": [
+      "Libraries with known security problems are updated. The one that mattered most serves the live logs and terminals of the panel.",
+      "The Networks page shows and changes the Docker networks of a node too. The node needs agent 0.24.2 or newer.",
+      "A number you type is saved as you typed it, or refused with the reason. A very small limit no longer removes the limit.",
+      "The next run of a schedule in the panel follows the server's own rules.",
+      "The panel says that only Docker services join a project's private network. A Swarm service does not, and its deploy log says so."
+    ]
+  },
+  {
     "version": "0.24.17",
     "date": "2026-12-30",
     "title": "CI jobs survive a restart",

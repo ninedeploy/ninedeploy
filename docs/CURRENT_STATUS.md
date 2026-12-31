@@ -4,7 +4,7 @@ Snapshot: **December 30, 2026**. The published base is **0.24.17**, tagged at `1
 
 Before that, **0.24.1** (December 23, 2026) held the 145 fixes of the December audit and what followed 0.24.0: a start that pulls only an image the host lacks, per-stage deploy timings (migration `0142_deployment_stages`), the guidance for credentials outside the panel, the soft volume budget (migration `0143_workspace_volume_budget`), the declared singleton settings keys (N20) and [What keeps serving while the panel is down](PANEL_DOWN.md) (O3). **0.24.0** (December 20, 2026) held N17's limits and budgets, N15's kept runtime logs, source maps and deploy traces, and X4's networks on nodes.
 
-On `main` after 0.24.17, not published: the update of the vulnerable libraries (`4290db52`), the networks of a node on the Networks page (`1af3f465`), and the refusal to approve a node that was rejected meanwhile (`33a564d4`).
+**0.24.18** (December 31, 2026) follows 0.24.17 with the update of the vulnerable libraries (`4290db52`), the networks of a node on the Networks page (`1af3f465`), the refusal to approve a node that was rejected meanwhile (`33a564d4`), and the audit fixes F2400 to F2503 (`3713eb6e`).
 
 The stable channel offers **v0.24.1** since the run of December 30. 0.24.17's seven days end on January 6, 2027. Work that exists only in an uncommitted working tree is not described here.
 

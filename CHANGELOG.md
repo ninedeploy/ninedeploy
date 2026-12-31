@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.18] - 2026-12-31
+
 **Highlights**
 
 - Libraries with known security problems are updated. The one that mattered most serves the live logs and terminals of the panel, where many small messages could use up its memory.
