@@ -1,10 +1,11 @@
+import { resourceId } from '../lib/resourceId.js';
 import type { NineDeployClient } from '../client.js';
 import { prompt } from '../prompts.js';
 import { c, error, header, info, kv, spinner, success, table } from '../lib/format.js';
 
 /** `ninedeploy webhooks list <serviceId>` */
 export async function webhooksList(client: NineDeployClient, svcArg: string): Promise<void> {
-  const serviceId = Number(svcArg);
+  const serviceId = resourceId(svcArg);
   if (!serviceId) return error('Usage: ninedeploy webhooks list <serviceId>');
   header(`Webhooks for service #${serviceId}`);
   const rows = await spinner('Fetching', () => client.webhooks.list(serviceId));
@@ -32,7 +33,7 @@ export async function webhooksList(client: NineDeployClient, svcArg: string): Pr
  * the HMAC digest.
  */
 export async function webhooksAdd(client: NineDeployClient, svcArg: string, branchArg?: string): Promise<void> {
-  const serviceId = Number(svcArg);
+  const serviceId = resourceId(svcArg);
   if (!serviceId) return error('Usage: ninedeploy webhooks add <serviceId> [branch]');
   const branch = branchArg ?? (await prompt('Branch to deploy on push', 'main'));
   if (!branch) return error('Branch is required');
@@ -62,8 +63,8 @@ export async function webhooksAdd(client: NineDeployClient, svcArg: string, bran
 
 /** `ninedeploy webhooks remove <serviceId> <hookId>` */
 export async function webhooksRemove(client: NineDeployClient, svcArg: string, hookArg: string): Promise<void> {
-  const serviceId = Number(svcArg);
-  const hookId = Number(hookArg);
+  const serviceId = resourceId(svcArg);
+  const hookId = resourceId(hookArg);
   if (!serviceId || !hookId) return error('Usage: ninedeploy webhooks remove <serviceId> <hookId>');
   const confirm = await prompt(`Type "delete" to confirm removal of webhook #${hookId}`, '');
   if (confirm.trim() !== 'delete') {
@@ -76,8 +77,8 @@ export async function webhooksRemove(client: NineDeployClient, svcArg: string, h
 
 /** `ninedeploy webhooks show <serviceId> <hookId>` */
 export async function webhooksShow(client: NineDeployClient, svcArg: string, hookArg: string): Promise<void> {
-  const serviceId = Number(svcArg);
-  const hookId = Number(hookArg);
+  const serviceId = resourceId(svcArg);
+  const hookId = resourceId(hookArg);
   if (!serviceId || !hookId) return error('Usage: ninedeploy webhooks show <serviceId> <hookId>');
   header(`Webhook #${hookId}`);
   const rows = await spinner('Fetching', () => client.webhooks.list(serviceId));

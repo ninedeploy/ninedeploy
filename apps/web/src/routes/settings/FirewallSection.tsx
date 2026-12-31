@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import {
   Database,
   Globe,
@@ -113,6 +113,7 @@ export function ufwRuleMatchesPort(to: string, port: number, proto: 'tcp' | 'udp
 }
 
 export function FirewallSection() {
+  const formId = useId();
   const t = useT();
   const qc = useQueryClient();
   const { toast } = useToast();
@@ -363,8 +364,9 @@ export function FirewallSection() {
         className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5"
       >
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-400">{t('Port Number')}</label>
-          <Input aria-label={t('Port Number')}
+          <label htmlFor={`${formId}-port`} className="mb-1 block text-xs font-medium text-slate-400">{t('Port Number')}</label>
+          <Input
+            id={`${formId}-port`}
             value={port}
             onChange={(e) => setPort(e.target.value)}
             placeholder={t('e.g. 8080, 25565')}
@@ -373,8 +375,9 @@ export function FirewallSection() {
           />
         </div>
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-400">{t('Protocol')}</label>
-          <select aria-label={t('Protocol')}
+          <label htmlFor={`${formId}-protocol`} className="mb-1 block text-xs font-medium text-slate-400">{t('Protocol')}</label>
+          <select
+            id={`${formId}-protocol`}
             value={proto}
             onChange={(e) => setProto(e.target.value as any)}
             className="h-9 w-full rounded-lg border border-white/10 bg-slate-900 px-3 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
@@ -385,8 +388,9 @@ export function FirewallSection() {
           </select>
         </div>
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-400">{t('Action')}</label>
-          <select aria-label={t('Action')}
+          <label htmlFor={`${formId}-action`} className="mb-1 block text-xs font-medium text-slate-400">{t('Action')}</label>
+          <select
+            id={`${formId}-action`}
             value={action}
             onChange={(e) => setAction(e.target.value as any)}
             className="h-9 w-full rounded-lg border border-white/10 bg-slate-900 px-3 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
@@ -397,8 +401,9 @@ export function FirewallSection() {
           </select>
         </div>
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-400">{t('Source IP (Optional)')}</label>
-          <Input aria-label={t('Source IP (Optional)')}
+          <label htmlFor={`${formId}-source`} className="mb-1 block text-xs font-medium text-slate-400">{t('Source IP (Optional)')}</label>
+          <Input
+            id={`${formId}-source`}
             value={fromIp}
             onChange={(e) => setFromIp(e.target.value)}
             placeholder={t('Anywhere (or 1.2.3.4)')}

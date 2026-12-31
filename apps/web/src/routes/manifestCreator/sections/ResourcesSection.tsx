@@ -97,7 +97,7 @@ export function ResourcesSection({
             value={value?.cpuShares ?? ''}
             placeholder="1024"
             onChange={(e) => {
-              const n = e.target.value ? Number.parseInt(e.target.value, 10) : undefined;
+              const n = e.target.valueAsNumber;
               patch({ cpuShares: Number.isFinite(n) ? n : undefined });
             }}
           />
@@ -121,8 +121,8 @@ export function ResourcesSection({
           value={value?.replicas ?? ''}
           placeholder="1"
           onChange={(e) => {
-            const n = e.target.value ? Number.parseInt(e.target.value, 10) : undefined;
-            patch({ replicas: n != null && Number.isFinite(n) ? n : undefined });
+            const n = e.target.valueAsNumber;
+            patch({ replicas: Number.isFinite(n) ? n : undefined });
           }}
         />
       </Field>
@@ -138,7 +138,7 @@ export function ResourcesSection({
             value={value?.memMb ?? ''}
             placeholder="512"
             onChange={(e) => {
-              const n = e.target.value ? Number.parseInt(e.target.value, 10) : undefined;
+              const n = e.target.valueAsNumber;
               patch({ memMb: Number.isFinite(n) ? n : undefined });
             }}
           />

@@ -1,3 +1,4 @@
+import { resourceId } from '../lib/resourceId.js';
 import process from 'node:process';
 import type {
   AccessGrant,
@@ -35,8 +36,8 @@ import { plain } from './sources.js';
 
 const message = (err: unknown): string => plain(err instanceof Error ? err.message : String(err));
 
-function positiveInt(raw: string | undefined, what: string): number | null {
-  const n = Number(raw);
+function positiveInt(raw: string | undefined, what: string, parse: typeof resourceId = Number): number | null {
+  const n = parse(raw);
   if (!raw || !Number.isInteger(n) || n <= 0) {
     error(`${what} must be a positive integer`);
     return null;
@@ -69,7 +70,7 @@ export async function terminalsList(client: NineDeployClient, opts: TerminalsLis
   if (opts.status && !STATUSES.includes(opts.status as TerminalSessionStatus)) return error(`--status must be one of ${STATUSES.join(', ')}`);
   if (opts.target && !KINDS.includes(opts.target as TerminalTargetKind)) return error(`--target must be one of ${KINDS.join(', ')}`);
   const limit = opts.limit === undefined ? undefined : positiveInt(opts.limit, '--limit');
-  const before = opts.before === undefined ? undefined : positiveInt(opts.before, '--before');
+  const before = opts.before === undefined ? undefined : positiveInt(opts.before, '--before', resourceId);
   if (limit === null || before === null) return;
   try {
     const page = await spinner('Loading terminal sessions', () =>
@@ -117,7 +118,7 @@ function printSession(s: TerminalSession): void {
 
 /** `ninedeploy terminals show <id>` */
 export async function terminalsShow(client: NineDeployClient, idRaw: string): Promise<void> {
-  const id = positiveInt(idRaw, 'Session id');
+  const id = positiveInt(idRaw, 'Session id', resourceId);
   if (id === null) return;
   try {
     const s = await spinner('Loading the session', () => client.terminals.get(id));
@@ -130,7 +131,7 @@ export async function terminalsShow(client: NineDeployClient, idRaw: string): Pr
 
 /** `ninedeploy terminals kill <id> [--yes]` */
 export async function terminalsKill(client: NineDeployClient, idRaw: string, opts: { yes?: boolean } = {}): Promise<void> {
-  const id = positiveInt(idRaw, 'Session id');
+  const id = positiveInt(idRaw, 'Session id', resourceId);
   if (id === null) return;
   if (!opts.yes) {
     const answer = await prompt(`Terminate terminal session #${id}? Type "yes" to confirm`);
@@ -170,15 +171,15 @@ export interface TerminalOpenOptions {
 export function terminalTarget(kind: string, ref: string | undefined, opts: TerminalOpenOptions = {}): CreateTerminalSessionInput['target'] | null {
   switch (kind) {
     case 'service': {
-      const serviceId = positiveInt(ref, 'Service id');
+      const serviceId = positiveInt(ref, 'Service id', resourceId);
       if (serviceId === null) return null;
       const replica = opts.replica === undefined ? undefined : positiveInt(opts.replica, '--replica');
-      const serverId = opts.node === undefined ? undefined : positiveInt(opts.node, '--node');
+      const serverId = opts.node === undefined ? undefined : positiveInt(opts.node, '--node', resourceId);
       if (replica === null || serverId === null) return null;
       return { kind: 'service', serviceId, ...(replica !== undefined ? { replica } : {}), ...(serverId !== undefined ? { serverId } : {}) };
     }
     case 'db': {
-      const databaseId = positiveInt(ref, 'Database id');
+      const databaseId = positiveInt(ref, 'Database id', resourceId);
       if (databaseId === null) return null;
       return { kind: 'database', databaseId, mode: opts.client ? 'client' : 'shell' };
     }
@@ -190,7 +191,7 @@ export function terminalTarget(kind: string, ref: string | undefined, opts: Term
       return { kind: 'container', name: ref };
     case 'host': {
       if (ref === undefined) return { kind: 'host', serverId: null };
-      const serverId = positiveInt(ref, 'Server id');
+      const serverId = positiveInt(ref, 'Server id', resourceId);
       return serverId === null ? null : { kind: 'host', serverId };
     }
     default:
@@ -359,7 +360,7 @@ export async function trafficSummary(client: NineDeployClient, opts: { range?: s
 
 /** `ninedeploy traffic service <id> [--range]` */
 export async function trafficService(client: NineDeployClient, idRaw: string, opts: { range?: string } = {}): Promise<void> {
-  const id = positiveInt(idRaw, 'Service id');
+  const id = positiveInt(idRaw, 'Service id', resourceId);
   const range = parseRange(opts.range);
   if (id === null || range === null) return;
   try {
@@ -403,12 +404,12 @@ function parseRole(raw: string | undefined): AccessGrantRole | null {
 
 /** `ninedeploy access grants list --workspace <id> [--user <id>] [--project <id>]` */
 export async function accessGrantsList(client: NineDeployClient, opts: { workspace?: string; user?: string; project?: string; environment?: string } = {}): Promise<void> {
-  const workspaceId = positiveInt(opts.workspace, '--workspace');
+  const workspaceId = positiveInt(opts.workspace, '--workspace', resourceId);
   if (workspaceId === null) return;
   const filters: Record<string, number> = {};
   for (const [flag, key] of [['user', 'userId'], ['project', 'projectId'], ['environment', 'environmentId']] as const) {
     if (opts[flag] === undefined) continue;
-    const v = positiveInt(opts[flag], `--${flag}`);
+    const v = positiveInt(opts[flag], `--${flag}`, resourceId);
     if (v === null) return;
     filters[key] = v;
   }
@@ -426,7 +427,7 @@ export async function accessGrantsAdd(
   client: NineDeployClient,
   opts: { workspace?: string; email?: string; user?: string; project?: string; environment?: string; role?: string } = {},
 ): Promise<void> {
-  const workspaceId = positiveInt(opts.workspace, '--workspace');
+  const workspaceId = positiveInt(opts.workspace, '--workspace', resourceId);
   if (workspaceId === null) return;
   if ((opts.email === undefined) === (opts.user === undefined)) return error('Name the user with exactly one of --email or --user');
   if (opts.project === undefined && opts.environment === undefined) return error('A grant needs --project, --environment, or both');
@@ -436,7 +437,7 @@ export async function accessGrantsAdd(
   if (opts.email !== undefined) input.email = opts.email.trim().toLowerCase();
   for (const [flag, key] of [['user', 'userId'], ['project', 'projectId'], ['environment', 'environmentId']] as const) {
     if (opts[flag] === undefined) continue;
-    const v = positiveInt(opts[flag], `--${flag}`);
+    const v = positiveInt(opts[flag], `--${flag}`, resourceId);
     if (v === null) return;
     input[key] = v;
   }
@@ -459,8 +460,8 @@ export async function accessGrantsUpdate(
   grantRaw: string,
   opts: { workspace?: string; role?: string; suspend?: boolean; reinstate?: boolean } = {},
 ): Promise<void> {
-  const workspaceId = positiveInt(opts.workspace, '--workspace');
-  const grantId = workspaceId === null ? null : positiveInt(grantRaw, 'Grant id');
+  const workspaceId = positiveInt(opts.workspace, '--workspace', resourceId);
+  const grantId = workspaceId === null ? null : positiveInt(grantRaw, 'Grant id', resourceId);
   if (workspaceId === null || grantId === null) return;
   if (opts.suspend && opts.reinstate) return error('Pass only one of --suspend or --reinstate');
   const suspended = opts.suspend ? true : opts.reinstate ? false : undefined;
@@ -485,8 +486,8 @@ export async function accessGrantsUpdate(
 
 /** `ninedeploy access grants remove <grantId> --workspace <id> [--yes]` */
 export async function accessGrantsRemove(client: NineDeployClient, grantRaw: string, opts: { workspace?: string; yes?: boolean } = {}): Promise<void> {
-  const workspaceId = positiveInt(opts.workspace, '--workspace');
-  const grantId = workspaceId === null ? null : positiveInt(grantRaw, 'Grant id');
+  const workspaceId = positiveInt(opts.workspace, '--workspace', resourceId);
+  const grantId = workspaceId === null ? null : positiveInt(grantRaw, 'Grant id', resourceId);
   if (workspaceId === null || grantId === null) return;
   if (!opts.yes) {
     const answer = await prompt(`Revoke grant #${grantId}? Type "yes" to confirm`);

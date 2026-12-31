@@ -39,6 +39,22 @@ beforeEach(() => {
 });
 
 describe('offline decrypt (NDPB1)', () => {
+  it('preserves a partial file owned by another restore when exclusive creation fails', async () => {
+    const input = path.join(dir, 'busy.ndpb');
+    const output = path.join(dir, 'busy.tar.gz');
+    const partial = `${output}.${process.pid}.partial`;
+    writeFileSync(input, seal(Buffer.from('backup'), 'phrase'));
+    writeFileSync(partial, 'other restore', { flag: 'wx' });
+    try {
+      await expect(decryptPanelBackup(input, output, 'phrase')).rejects.toThrow(PANEL_BACKUP_DECRYPT_ERROR);
+      expect(existsSync(partial)).toBe(true);
+      expect(readFileSync(partial, 'utf8')).toBe('other restore');
+      expect(existsSync(output)).toBe(false);
+    } finally {
+      rmSync(partial, { force: true });
+    }
+  });
+
   it('opens a sealed backup with the right passphrase', async () => {
     const plain = randomBytes(70_000);
     writeFileSync(path.join(dir, 'a.ndpb'), seal(plain, 'recovery phrase'));

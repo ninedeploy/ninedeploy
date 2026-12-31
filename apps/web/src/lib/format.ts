@@ -27,7 +27,10 @@ export function toInt(raw: string | undefined | null, fallback?: number): number
 export function parseLimit(raw: string): number | null | undefined {
   const text = raw.trim();
   if (text === '') return null;
-  return /^(\d+[.,]?\d*|[.,]\d+)$/.test(text) ? Number(text.replace(',', '.')) : undefined;
+  if (!/^(\d+[.,]?\d*|[.,]\d+)$/.test(text)) return undefined;
+  const value = Number(text.replace(',', '.'));
+  // An overflow (including during conversion to millicores) serializes as null, clearing the limit.
+  return value <= Number.MAX_SAFE_INTEGER ? value : undefined;
 }
 
 /** The whole part of a limit that takes whole numbers; null stays "no limit". */

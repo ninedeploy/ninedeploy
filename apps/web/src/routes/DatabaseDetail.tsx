@@ -42,6 +42,7 @@ import {
 } from '../components/ui.js';
 import { PluginSlot } from '../components/PluginSlot.js';
 import { downloadBlob, formatBytes, formatDateTime, formatDuration, parseLimit, truncated, useCopy } from '../lib/format.js';
+import { wouldClearLimit } from '../lib/resourceLimits.js';
 import { ContainerFileBrowser } from '../components/ContainerFileBrowser.js';
 import { CardFold } from '../components/CardFold.js';
 import { ActionMenu } from '../components/PageActions.js';
@@ -1105,6 +1106,10 @@ function SettingsPanel({ db, onDeleted }: { db: IDatabaseDetail; onDeleted: () =
           <Button
             size="sm"
             onClick={() => {
+              if (wouldClearLimit(cpuCap, cpuShares, memLimitMb)) {
+                toast(t('A positive limit would round to zero. Increase it or enter 0 to remove it.'), 'error');
+                return;
+              }
               if ([cpuCap, cpuShares, memLimitMb].some((v) => parseLimit(v) === undefined)) {
                 toast(t('A limit is a plain number, without a unit; blank or 0 removes it'), 'error');
                 return;

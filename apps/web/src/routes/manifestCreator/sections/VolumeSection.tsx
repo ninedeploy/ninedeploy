@@ -100,7 +100,7 @@ export function VolumeSection({
               value={value?.backups?.retention ?? 7}
               disabled={!value?.backups?.schedule}
               onChange={(e) => {
-                const n = Number.parseInt(e.target.value, 10);
+                const n = e.target.valueAsNumber;
                 if (!value?.backups?.schedule || !Number.isFinite(n)) return;
                 onChange({
                   ...(value ?? {}),

@@ -10,6 +10,7 @@
  *   rollback <dbId> <upgradeId> [--yes]        point the database back at the previous volume
  *   finalize <dbId> <upgradeId> [--yes]        delete the volume the database no longer uses
  */
+import { resourceId } from '../lib/resourceId.js';
 import type { NineDeployClient } from '../client.js';
 import { prompt } from '../prompts.js';
 import { c, error, header, info, kv, spinner, success, table } from '../lib/format.js';
@@ -23,7 +24,7 @@ const fromOf = (u: Upgrade) => u.fromSeries ?? String(u.fromMajor);
 const toOf = (u: Upgrade) => u.toSeries ?? String(u.toMajor);
 
 const num = (v: string | undefined, usage: string): number | null => {
-  const n = Number(v);
+  const n = resourceId(v);
   if (!Number.isInteger(n) || n <= 0) {
     error(usage);
     process.exitCode = 1;

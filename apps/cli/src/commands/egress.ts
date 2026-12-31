@@ -7,6 +7,7 @@
  * <ip>` after the project is created, and the next deploy's
  * `service.deployed` event fires the matching iptables SNAT.
  */
+import { resourceId } from '../lib/resourceId.js';
 import type { NineDeployClient } from '../client.js';
 import { error, header, info, success } from '../lib/format.js';
 
@@ -72,7 +73,7 @@ export async function egressSetAction(
   ip: string,
   opts: { driver?: string } = {},
 ): Promise<void> {
-  const projectId = Number(projectIdStr);
+  const projectId = resourceId(projectIdStr);
   if (!Number.isFinite(projectId)) {
     error('Usage: ninedeploy egress set <projectId> <ip> [--driver <name>]');
     process.exitCode = 1;
@@ -112,7 +113,7 @@ export async function egressClearAction(
   projectIdStr: string,
   opts: { driver?: string } = {},
 ): Promise<void> {
-  const projectId = Number(projectIdStr);
+  const projectId = resourceId(projectIdStr);
   if (!Number.isFinite(projectId)) {
     error('Usage: ninedeploy egress clear <projectId> [--driver <name>]');
     process.exitCode = 1;

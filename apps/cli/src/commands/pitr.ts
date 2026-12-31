@@ -9,12 +9,13 @@
  *                                          recover into a NEW database (the source is never touched)
  *   recoveries <dbId>                      recovery history
  */
+import { resourceId } from '../lib/resourceId.js';
 import type { NineDeployClient } from '../client.js';
 import { prompt } from '../prompts.js';
 import { c, error, fmtBytes, header, info, kv, spinner, success, table } from '../lib/format.js';
 
 const num = (v: string, usage: string): number | null => {
-  const n = Number(v);
+  const n = resourceId(v);
   if (!Number.isInteger(n) || n <= 0) {
     error(usage);
     process.exitCode = 1;

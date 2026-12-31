@@ -15,7 +15,7 @@ import {
   Store,
   Trash2,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Link } from 'react-router';
 import type { InstallPluginInput, MarketplacePluginItem } from '@ninedeploy/sdk';
 import { CardFold } from '../../components/CardFold.js';
@@ -46,6 +46,7 @@ const BUILT_IN_PLUGIN_IDS: ReadonlySet<string> = new Set([
 ]);
 
 export function PluginsSection() {
+  const formId = useId();
   const t = useT();
   const { toast } = useToast();
   const { user } = useAuth();
@@ -519,14 +520,15 @@ export function PluginsSection() {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-400">
+                  <label htmlFor={`${formId}-target`} className="mb-1 block text-xs font-medium text-slate-400">
                     {customSource === 'npm'
                       ? t('NPM Package Name')
                       : customSource === 'git'
                       ? t('Git Repository URL')
                       : t('Local Directory Path')}
                   </label>
-                  <Input aria-label={customSource === 'npm' ? t('NPM Package Name') : customSource === 'git' ? t('Git Repository URL') : t('Local Directory Path')}
+                  <Input
+                    id={`${formId}-target`}
                     type="text"
                     placeholder={
                       customSource === 'npm'
@@ -542,8 +544,9 @@ export function PluginsSection() {
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-400">{t('Display Name (Optional)')}</label>
-                    <Input aria-label={t('Display Name (Optional)')}
+                    <label htmlFor={`${formId}-display-name`} className="mb-1 block text-xs font-medium text-slate-400">{t('Display Name (Optional)')}</label>
+                    <Input
+                      id={`${formId}-display-name`}
                       type="text"
                       placeholder={t('My Custom Plugin')}
                       value={customName}
@@ -551,8 +554,9 @@ export function PluginsSection() {
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-400">{t('Version')}</label>
-                    <Input aria-label={t('Version')}
+                    <label htmlFor={`${formId}-version`} className="mb-1 block text-xs font-medium text-slate-400">{t('Version')}</label>
+                    <Input
+                      id={`${formId}-version`}
                       type="text"
                       placeholder="1.0.0"
                       value={customVersion}
@@ -562,8 +566,9 @@ export function PluginsSection() {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-400">{t('Description (Optional)')}</label>
-                  <Input aria-label={t('Description (Optional)')}
+                  <label htmlFor={`${formId}-plugin-description`} className="mb-1 block text-xs font-medium text-slate-400">{t('Description (Optional)')}</label>
+                  <Input
+                    id={`${formId}-plugin-description`}
                     type="text"
                     placeholder={t('Brief description of this extension')}
                     value={customDescription}

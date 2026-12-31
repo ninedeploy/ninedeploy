@@ -1,3 +1,4 @@
+import { resourceId } from '../lib/resourceId.js';
 import type { ApprovalItem, Environment } from '@ninedeploy/schemas';
 import type { NineDeployClient } from '../client.js';
 import { c, error, fmtTime, header, info, spinner, success, table } from '../lib/format.js';
@@ -148,7 +149,7 @@ export async function approvalsDecide(
 ): Promise<void> {
   let depId: number | undefined;
   if (opts.deployment !== undefined) {
-    const n = Number(opts.deployment);
+    const n = resourceId(opts.deployment);
     if (!Number.isInteger(n) || n <= 0) {
       error('--deployment must be a positive integer');
       return;

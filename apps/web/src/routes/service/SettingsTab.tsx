@@ -11,6 +11,7 @@ import { api } from '../../lib/api.js';
 import { useAuth } from '../../lib/auth.js';
 import { parseLimit, toInt, truncated } from '../../lib/format.js';
 import { stateWord } from '../../lib/stateWord.js';
+import { wouldClearLimit } from '../../lib/resourceLimits.js';
 import { fill, msg, useT } from '../../lib/i18n.js';
 import { useToast } from '../../components/Toast.js';
 import { Button, Card, CardBody, cn, ErrorCard, Field, Input, Select, Skeleton, Switch, Textarea } from '../../components/ui.js';
@@ -726,6 +727,8 @@ function PreviewEnvironmentsCard({ svc }: { svc: Service }) {
   const [forks, setForks] = useState(svc.previewForks ?? false);
   const [pattern, setPattern] = useState(svc.previewDomainPattern ?? 'pr-{{pr}}-{{slug}}.{{domain}}');
   const [maxActive, setMaxActive] = useState(String(svc.previewMaxActive ?? 5));
+  const previewCount = maxActive.trim() === '' ? 5 : Number(maxActive);
+  const validCount = Number.isInteger(previewCount) && previewCount >= 1 && previewCount <= 50;
 
   const save = useMutation({
     mutationFn: () =>
@@ -737,7 +740,8 @@ function PreviewEnvironmentsCard({ svc }: { svc: Service }) {
         ...(svc.previewForks !== undefined ? { previewForks: forks } : {}),
         // r205: an emptied pattern clears it (null) instead of being dropped.
         previewDomainPattern: pattern || null,
-        previewMaxActive: parseInt(maxActive, 10) || 5,
+        // Turning previews off hides the draft. Leave the saved count intact if the draft is invalid.
+        ...(validCount ? { previewMaxActive: previewCount } : {}),
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['service', svc.id] });
@@ -771,7 +775,7 @@ function PreviewEnvironmentsCard({ svc }: { svc: Service }) {
                 className="h-9 font-mono text-xs"
               />
             </Field>
-            <Field label={t('Max Active Previews')}>
+            <Field label={t('Max Active Previews')} error={validCount ? undefined : t('Enter a whole number from 1 to 50.')}>
               <Input
                 value={maxActive}
                 onChange={(e) => setMaxActive(e.target.value)}
@@ -817,7 +821,7 @@ function PreviewEnvironmentsCard({ svc }: { svc: Service }) {
         {/* Off and saved as off: there is nothing to save. */}
         {(enabled || svc.previewDeploymentsEnabled || save.isPending) && (
           <div className="pt-2">
-            <Button size="sm" onClick={() => save.mutate()} disabled={save.isPending}>
+            <Button size="sm" onClick={() => save.mutate()} disabled={(enabled && !validCount) || save.isPending}>
               {save.isPending ? t('Saving…') : t('Save PR preview settings')}
             </Button>
           </div>
@@ -1093,6 +1097,10 @@ function LimitsCard({ svc }: { svc: Service }) {
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (wouldClearLimit(isDocker ? cpuCap : '', isDocker ? cpu : '', mem)) {
+              toast(t('A positive limit would round to zero. Increase it or enter 0 to remove it.'), 'error');
+              return;
+            }
             if ([...(isDocker ? [cpuCap, cpu] : []), mem].some((v) => parseLimit(v) === undefined)) {
               toast(t('A limit is a plain number, without a unit; blank or 0 removes it'), 'error');
               return;
@@ -1159,7 +1167,8 @@ function ScalingCard({ svc }: { svc: Service }) {
     return null;
   }
 
-  const desired = Math.max(1, Math.min(Math.floor(Number(replicas)) || 1, 10));
+  const desired = Number(replicas);
+  const valid = Number.isInteger(desired) && desired >= 1 && desired <= 10;
   // 0.16.10: with autoscaling saved, it sets the count; replicas applies again once it is off.
   const autoscale = svc.autoscale ?? null;
 
@@ -1172,20 +1181,21 @@ function ScalingCard({ svc }: { svc: Service }) {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            save.mutate(desired);
+            if (valid) save.mutate(desired);
           }}
           className="flex flex-wrap items-end gap-4"
         >
           <Field label={t('Replicas (1-10)')}>
             <Input
               value={replicas}
+              aria-invalid={!valid}
               onChange={(e) => setReplicas(e.target.value)}
               inputMode="numeric"
               disabled={autoscale != null}
               className="h-9 w-44 font-mono text-xs"
             />
           </Field>
-          <Button type="submit" size="sm" variant="secondary" disabled={autoscale != null || save.isPending || desired === (svc.replicas ?? 1)}>
+          <Button type="submit" size="sm" variant="secondary" disabled={!valid || autoscale != null || save.isPending || desired === (svc.replicas ?? 1)}>
             {save.isPending ? t('Saving…') : t('Save replicas')}
           </Button>
         </form>

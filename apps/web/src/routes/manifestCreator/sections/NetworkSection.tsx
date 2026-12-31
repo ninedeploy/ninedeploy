@@ -23,7 +23,7 @@ export function NetworkSection({
           value={value?.publishPort ?? ''}
           placeholder="8080"
           onChange={(e) => {
-            const n = e.target.value ? Number.parseInt(e.target.value, 10) : undefined;
+            const n = e.target.valueAsNumber;
             onChange({
               ...(value ?? { aliases: [] }),
               publishPort: Number.isFinite(n) ? n : undefined,

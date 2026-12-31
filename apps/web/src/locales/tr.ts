@@ -2558,6 +2558,10 @@ export const TR: Readonly<Record<string, string>> = {
   'Leave blank to keep the current value': 'Mevcut değeri korumak için boş bırakın',
   'Enter value': 'Değer girin',
   'Invalid JSON format': 'Geçersiz JSON biçimi',
+  'Enter a finite number.': 'Sonlu bir sayı girin.',
+  'Enter true, false, 1 or 0.': 'true, false, 1 veya 0 girin.',
+  'Enter a whole number from 1 to 50.': '1 ile 50 arasında bir tam sayı girin.',
+  'A positive limit would round to zero. Increase it or enter 0 to remove it.': 'Girdiğiniz pozitif sınır sıfıra yuvarlanıyor. Sınırı artırın veya kaldırmak için 0 girin.',
   'Create Configuration Key': 'Yapılandırma Anahtarı Oluştur',
   'Key Name': 'Anahtar Adı',
   'e.g. system.custom_timeout or plugin:traefik:idle_timeout':

@@ -2,6 +2,7 @@
  * `ninedeploy ips {list,set,forget}` (0.16.1): the panel host's IP inventory.
  * Operator-only on the server; the CLI only shapes the request and prints.
  */
+import { resourceId } from '../lib/resourceId.js';
 import type { HostIpEntry } from '@ninedeploy/sdk';
 import type { NineDeployClient } from '../client.js';
 import { c, error, header, info, success } from '../lib/format.js';
@@ -37,7 +38,7 @@ export function ipsPatch(opts: { label?: string; primary?: boolean; service?: st
   if (opts.label !== undefined) patch.label = opts.label.trim() || null;
   if (opts.primary) patch.primary = true;
   if (opts.service !== undefined) {
-    const id = Number(opts.service);
+    const id = resourceId(opts.service);
     if (!Number.isInteger(id) || id < 1) throw new Error('--service takes a service id');
     patch.serviceId = id;
   }

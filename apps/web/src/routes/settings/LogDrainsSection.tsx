@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Activity, Plus, Radio, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
@@ -44,6 +44,7 @@ const DRAIN_TYPES: Array<{ id: LogDrainType; label: string; desc: string; defaul
 ];
 
 export function LogDrainsSection() {
+  const formId = useId();
   const qc = useQueryClient();
   const { toast } = useToast();
   const t = useT();
@@ -249,8 +250,9 @@ export function LogDrainsSection() {
             className="space-y-4"
           >
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">{t('Destination Name')}</label>
-              <Input aria-label={t('Destination Name')}
+              <label htmlFor={`${formId}-name`} className="mb-1 block text-xs font-medium text-slate-300">{t('Destination Name')}</label>
+              <Input
+                id={`${formId}-name`}
                 placeholder={t('e.g. Production Loki, Datadog US1')}
                 value={formData.name}
                 onChange={(e) => {
@@ -263,8 +265,9 @@ export function LogDrainsSection() {
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-300">{t('Sink Type')}</label>
-                <Select aria-label={t('Sink Type')}
+                <label htmlFor={`${formId}-sink`} className="mb-1 block text-xs font-medium text-slate-300">{t('Sink Type')}</label>
+                <Select
+                  id={`${formId}-sink`}
                   value={formData.type}
                   onChange={(e) => {
                     const selectedType = e.target.value as LogDrainType;
@@ -285,8 +288,9 @@ export function LogDrainsSection() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-300">{t('Log Format')}</label>
-                <Select aria-label={t('Log Format')}
+                <label htmlFor={`${formId}-format`} className="mb-1 block text-xs font-medium text-slate-300">{t('Log Format')}</label>
+                <Select
+                  id={`${formId}-format`}
                   value={formData.format}
                   onChange={(e) => {
                     const val = e.target.value as LogDrainFormat;
@@ -301,8 +305,9 @@ export function LogDrainsSection() {
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">{t('Endpoint Ingestion URL')}</label>
-              <Input aria-label={t('Endpoint Ingestion URL')}
+              <label htmlFor={`${formId}-url`} className="mb-1 block text-xs font-medium text-slate-300">{t('Endpoint Ingestion URL')}</label>
+              <Input
+                id={`${formId}-url`}
                 placeholder={DRAIN_TYPES.find((dt) => dt.id === formData.type)?.url ?? 'https://loki.example.com/loki/api/v1/push'}
                 value={formData.url}
                 onChange={(e) => {
@@ -314,8 +319,9 @@ export function LogDrainsSection() {
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">{t('API Key / Ingest Token (Optional)')}</label>
-              <Input aria-label={t('API Key / Ingest Token (Optional)')}
+              <label htmlFor={`${formId}-token`} className="mb-1 block text-xs font-medium text-slate-300">{t('API Key / Ingest Token (Optional)')}</label>
+              <Input
+                id={`${formId}-token`}
                 type="password"
                 placeholder={(() => {
                   const hint = DRAIN_TYPES.find((dt) => dt.id === formData.type)?.key;
@@ -330,8 +336,9 @@ export function LogDrainsSection() {
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">{t('Scope Service Filter')}</label>
-              <Select aria-label={t('Scope Service Filter')}
+              <label htmlFor={`${formId}-service`} className="mb-1 block text-xs font-medium text-slate-300">{t('Scope Service Filter')}</label>
+              <Select
+                id={`${formId}-service`}
                 value={formData.serviceId !== undefined ? String(formData.serviceId) : ''}
                 onChange={(e) => {
                   const val = e.target.value;

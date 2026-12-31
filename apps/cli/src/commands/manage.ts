@@ -339,7 +339,8 @@ function backupDbLabel(b: { databaseName?: string; databaseId?: number | null })
 /** `ninedeploy backups list [databaseId]` */
 export async function backupsList(client: NineDeployClient, idStr?: string): Promise<void> {
   header('Backups');
-  const fetchRows = () => (idStr ? client.backups.listForDb(Number(idStr)) : client.backups.list());
+  const dbId = idStr ? num(idStr, 'Usage: ninedeploy backups list [databaseId]') : undefined;
+  const fetchRows = () => (dbId === undefined ? client.backups.list() : client.backups.listForDb(dbId));
   await spinner('Fetching', async () => {
     const rows = await fetchRows();
     if (rows.length === 0) { info('No backups.'); return; }

@@ -1,3 +1,4 @@
+import { resourceId } from '../lib/resourceId.js';
 import type { ManagedDatabase, TemplateSummary } from '@ninedeploy/sdk';
 import type { NineDeployClient } from '../client.js';
 import { c, error, fmtTime, header, info, kv, spinner, success, table, banner } from '../lib/format.js';
@@ -83,7 +84,7 @@ export async function tplDeploy(client: NineDeployClient, id: string, opts: { pr
 
 /** `ninedeploy deploys list <serviceId>` */
 export async function deploysList(client: NineDeployClient, svcIdStr: string): Promise<void> {
-  const svcId = Number(svcIdStr);
+  const svcId = resourceId(svcIdStr);
   if (!svcId) return error('Usage: ninedeploy deploys list <serviceId>');
   header('Deployments');
   await spinner('Fetching', async () => {
@@ -146,8 +147,8 @@ export async function deploysQueue(client: NineDeployClient): Promise<void> {
 
 /** `ninedeploy deploys rollback <serviceId> <deployId>` */
 export async function deploysRollback(client: NineDeployClient, svcIdStr: string, depIdStr: string): Promise<void> {
-  const svcId = Number(svcIdStr);
-  const depId = Number(depIdStr);
+  const svcId = resourceId(svcIdStr);
+  const depId = resourceId(depIdStr);
   if (!svcId || !depId) return error('Usage: ninedeploy deploys rollback <serviceId> <deployId>');
   try {
     const res = await spinner('Rolling back', () => client.deploys.rollback(svcId, depId));
@@ -163,8 +164,8 @@ export async function deploysRollback(client: NineDeployClient, svcIdStr: string
  * from a browser.
  */
 export async function deploysCancel(client: NineDeployClient, svcIdStr: string, depIdStr: string): Promise<void> {
-  const svcId = Number(svcIdStr);
-  const depId = Number(depIdStr);
+  const svcId = resourceId(svcIdStr);
+  const depId = resourceId(depIdStr);
   if (!svcId || !depId) return error('Usage: ninedeploy deploys cancel <serviceId> <deployId>');
   try {
     await spinner('Cancelling', () => client.deploys.cancel(svcId, depId));
@@ -182,8 +183,8 @@ export async function deploysCancel(client: NineDeployClient, svcIdStr: string, 
  * traffic — that row carries the digest a rollback re-deploys.
  */
 export async function deploysRemove(client: NineDeployClient, svcIdStr: string, depIdStr: string, yes = false): Promise<void> {
-  const svcId = Number(svcIdStr);
-  const depId = Number(depIdStr);
+  const svcId = resourceId(svcIdStr);
+  const depId = resourceId(depIdStr);
   if (!svcId || !depId) return error('Usage: ninedeploy deploys rm <serviceId> <deployId>');
   if (!yes) {
     const confirm = await prompt(`Permanently remove deployment #${depId} and its build log? (yes/no)`, 'no');

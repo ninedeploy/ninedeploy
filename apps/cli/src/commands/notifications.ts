@@ -5,11 +5,12 @@
  * the other types (slack, discord, telegram, teams, ntfy, email, resend) keep
  * their existing surface and accept an opaque `configJson` blob.
  */
+import { resourceId } from '../lib/resourceId.js';
 import type { NineDeployClient } from '../client.js';
 import { c, error, header, info, spinner, success, table } from '../lib/format.js';
 
 const num = (v: string, usage: string): number => {
-  const n = Number(v);
+  const n = resourceId(v);
   if (Number.isNaN(n)) {
     error(usage);
     throw new Error(usage);

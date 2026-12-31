@@ -1,3 +1,4 @@
+import { resourceId } from '../lib/resourceId.js';
 import {
   CANARY_DEFAULT_STEPS,
   canaryConfig,
@@ -218,7 +219,7 @@ export async function canaryOff(client: NineDeployClient, ref: string): Promise<
 export async function canaryPromote(client: NineDeployClient, ref: string, opts: { deployment?: string } = {}): Promise<void> {
   let depId: number | undefined;
   if (opts.deployment !== undefined) {
-    const n = Number(opts.deployment);
+    const n = resourceId(opts.deployment);
     if (!Number.isInteger(n) || n <= 0) {
       error('--deployment must be a positive integer');
       return;

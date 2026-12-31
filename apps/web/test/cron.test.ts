@@ -19,6 +19,10 @@ describe('parseCron / isValidCron', () => {
     ['0 0 29 2 *', true],
     ['7 9 * * 7', true], // Sunday as 7 is normalized to 0
     ['0 3 * * MON-FRI', true], // names, as the server's scheduler takes them
+    ['0 3 * * FRI-SUN', true],
+    ['5/15 * * * *', false],
+    ['*/61 * * * *', false],
+    ['*/60 * * * *', true],
     ['0 3 1 jan,JUL *', true],
     ['0 3 L * *', true], // the last day of the month
     ['0 3 * * FOO', false],
@@ -79,6 +83,18 @@ describe('describeCron', () => {
 });
 
 describe('nextCronRun', () => {
+  it('returns a future minute even within the second 01:00 hour in New York', () => {
+    const from = new Date('2026-11-01T06:10:21Z');
+    expect(nextCronRun('* * * * *', from)).toEqual(new Date('2026-11-01T06:11:00Z'));
+  });
+
+  it('keeps the day OR rule for an explicit full range, unlike a literal wildcard', () => {
+    const from = new Date(2026, 0, 2, 3, 4);
+    expect(nextCronRun('0 0 * * MON', from)).toEqual(new Date(2026, 0, 5));
+    expect(nextCronRun('0 0 1-31 * MON', from)).toEqual(new Date(2026, 0, 3));
+    expect(describeCron('0 0 1-31 * MON')).toBe('every day at 00:00');
+  });
+
   it('r207: a later matching day starts from midnight, not the current clock', () => {
     // Monday 2026-09-14 10:30 local → weekly Wednesday 03:00 is 2026-09-16 03:00.
     const from = new Date(2026, 8, 14, 10, 30);

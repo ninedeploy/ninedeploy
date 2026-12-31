@@ -8,11 +8,12 @@
  * server-side, so a non-admin operator gets a clean
  * 403 rather than a silent no-op.
  */
+import { resourceId } from '../lib/resourceId.js';
 import type { NineDeployClient, EmailTemplateName } from '@ninedeploy/sdk';
 import { c, error, header, info, spinner, success, table } from '../lib/format.js';
 
 const num = (v: string, usage: string): number => {
-  const n = Number(v);
+  const n = resourceId(v);
   if (Number.isNaN(n)) {
     error(usage);
     throw new Error(usage);

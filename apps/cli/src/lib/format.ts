@@ -117,7 +117,9 @@ function padVisible(s: string, width: number): string {
 export function table(rows: Record<string, unknown>[], columns?: string[]): void {
   if (rows.length === 0) { console.log(c.gray('  (empty)')); return; }
   const cols = columns ?? Object.keys(rows[0] ?? {});
-  const widths = cols.map((col) => Math.max(col.length, ...rows.map((r) => visibleLength(String(r[col] ?? '')))));
+  const widths = cols.map((col) =>
+    rows.reduce((width, row) => Math.max(width, visibleLength(String(row[col] ?? ''))), col.length),
+  );
 
   // Header
   const header = cols.map((col, i) => col.padEnd(widths[i]!)).join('  ');
@@ -182,6 +184,10 @@ export function fmtBytes(b: number): string {
 export function fmtTime(ts: string | null | undefined): string {
   if (!ts) return c.gray('never');
   const diff = Date.now() - new Date(ts).getTime();
+  if (diff <= -86400000) return new Date(ts).toLocaleDateString();
+  if (diff <= -3600000) return `in ${Math.floor(-diff / 3600000)}h`;
+  if (diff <= -60000) return `in ${Math.floor(-diff / 60000)}m`;
+  // Up to a minute ahead is a server clock that runs a little fast: "just now", below.
   if (diff < 60000) return 'just now';
   if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
   if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;

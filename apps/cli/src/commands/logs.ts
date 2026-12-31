@@ -4,11 +4,12 @@
  * around `client.logDrains.search(...)`: the heavy
  * lifting is the upstream Loki query.
  */
+import { resourceId } from '../lib/resourceId.js';
 import type { NineDeployClient } from '../client.js';
 import { c, error, header, info, spinner } from '../lib/format.js';
 
-const num = (v: string, usage: string): number => {
-  const n = Number(v);
+const num = (v: string, usage: string, parse: (value: string) => number = Number): number => {
+  const n = parse(v);
   if (Number.isNaN(n)) {
     error(usage);
     throw new Error(usage);
@@ -46,8 +47,8 @@ export async function logsSearch(
   }
   const sinceMinutes = parseSinceMinutes(opts.since ?? '15m');
   const limit = opts.limit ? num(opts.limit, 'Usage: --limit <N>') : undefined;
-  const drainId = opts.drain ? num(opts.drain, 'Usage: --drain <id>') : undefined;
-  const serviceId = opts.service ? num(opts.service, 'Usage: --service <id>') : undefined;
+  const drainId = opts.drain !== undefined ? num(opts.drain, 'Usage: --drain <id>', resourceId) : undefined;
+  const serviceId = opts.service !== undefined ? num(opts.service, 'Usage: --service <id>', resourceId) : undefined;
   const search = () => client.logDrains.search({ query, serviceId, sinceMinutes, limit, drainId });
   // No progress line with `--json`: stdout stays parseable.
   const result = await (opts.json ? search() : spinner('Searching logs', search));

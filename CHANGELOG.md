@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Libraries with known security problems are updated. The one that mattered most serves the live logs and terminals of the panel, where many small messages could use up its memory.
 - The Networks page shows and changes the Docker networks of a node too. It could only show those of the panel host.
+- A number you type is saved as you typed it, or refused with the reason. `1e3` became 1, and a very small limit removed the limit.
 
 **Action needed:** No.
 
@@ -23,6 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Approving a node** that was rejected or deleted at the same moment says so. It was reported as online, although it was gone.
+- **Limits:** a CPU or memory limit so small that it rounds to zero is refused. It took the limit away, in the settings of a service and of a database and in Monitoring.
+- **Numbers in forms:** ports, replicas, preview counts, hours and the fields of the Manifest Creator read `8e3` as 8000, not as 8. Out of range is said beside the field for replicas and previews.
+- **Settings store:** a number or a true/false value that is not one is refused; it was saved as nothing or as false. A JSON value opens as JSON.
+- **Next run of a schedule** in the panel follows the server's own rules, for example with `FRI-SUN`, with a day of the month and a day of the week together, and in the hour that repeats when summer time ends.
+- **Forms:** clicking a label moves to its field, and screen readers name it, on the Domains, Firewall, Log drains, Plugins, Storage and Settings store pages.
+- **CLI:** an ID has to be written as a plain number. `1e2`, `0x10` or one too large to be exact could reach another service or database. Lists show a time ahead as `in 2h`, and very long lists no longer fail.
+- **`panel-backup decrypt`** no longer deletes a file that another decryption is writing.
+- **Copies of a backup** in other places: with two copies from the same moment, the newer one is kept.
 
 ### Security
 

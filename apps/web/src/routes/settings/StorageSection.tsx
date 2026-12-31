@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, useEffect } from 'react';
+import { useId, useState, useEffect } from 'react';
 import { HardDrive, Sparkles } from 'lucide-react';
 import { api } from '../../lib/api.js';
 import { useToast } from '../../components/Toast.js';
@@ -47,6 +47,7 @@ const TARGETS = [
 export function StorageSection() {
   const { isCompact } = usePanelLayout();
   const [asking, setAsking] = useState(false);
+  const formId = useId();
   const qc = useQueryClient();
   const { toast } = useToast();
   const t = useT();
@@ -218,15 +219,16 @@ export function StorageSection() {
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">{t('Keep what is newer than (hours)')}</label>
+              <label htmlFor={`${formId}-age`} className="mb-1 block text-xs font-medium text-slate-300">{t('Keep what is newer than (hours)')}</label>
               <Input
+                id={`${formId}-age`}
                 type="number"
                 aria-label={t('Keep what is newer than (hours)')}
                 min={1}
                 max={720}
                 value={form.maxAgeHours}
                 onChange={(e) => {
-                  const val = parseInt(e.target.value, 10) || 168;
+                  const val = e.target.valueAsNumber || 168;
                   setForm((prev) => ({ ...prev, maxAgeHours: val }));
                 }}
               />

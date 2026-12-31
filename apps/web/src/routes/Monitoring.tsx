@@ -44,6 +44,7 @@ import { UsageCostCard } from '../components/UsageCostCard.js';
 import { ObservabilityCard } from '../components/ObservabilityCard.js';
 import { formatBytes, formatRelative, parseLimit, toInt, truncated } from '../lib/format.js';
 import { stateWord } from '../lib/stateWord.js';
+import { wouldClearLimit } from '../lib/resourceLimits.js';
 import { fill, msg, useT } from '../lib/i18n.js';
 import { usePanelLayout } from '../lib/layout.js';
 
@@ -1059,6 +1060,10 @@ function LimitsRow({ kind, id, memLimitMb }: { kind: 'service' | 'database'; id:
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (wouldClearLimit(cpuCap, cpu, mem)) {
+      toast(t('A positive limit would round to zero. Increase it or enter 0 to remove it.'), 'error');
+      return;
+    }
     if ([cpuCap, cpu, mem].some((v) => parseLimit(v) === undefined)) {
       toast(t('A limit is a plain number, without a unit; blank or 0 removes it'), 'error');
       return;

@@ -1,3 +1,4 @@
+import { resourceId } from '../lib/resourceId.js';
 import {
   monitorCreate,
   parseTcpTarget,
@@ -31,7 +32,7 @@ import { plain } from './sources.js';
 const message = (err: unknown): string => plain(err instanceof Error ? err.message : String(err));
 
 function positiveInt(raw: string | undefined, what: string): number | null {
-  const n = Number(raw);
+  const n = resourceId(raw);
   if (!raw || !Number.isInteger(n) || n <= 0) {
     error(`${what} must be a positive integer`);
     return null;

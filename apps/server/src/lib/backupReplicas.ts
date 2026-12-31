@@ -141,7 +141,8 @@ export async function replicateBackup(db: DB, databaseId: number, file: string, 
         // destination list and retention count authorize the next deletion.
         const current = (await read(db, databaseId)).replicas.find((r) => r.destinationId === replica.destinationId);
         if (!current) break;
-        const mine = copies.filter((c) => c.destinationId === replica.destinationId).sort((a, b) => b.at.localeCompare(a.at));
+        // Copies are appended on completion. Prefer the last append when timestamps tie.
+        const mine = copies.filter((c) => c.destinationId === replica.destinationId).reverse().sort((a, b) => b.at.localeCompare(a.at));
         const old = mine[current.retainCount];
         if (!old) break;
         if (!(await recorded(db, old.destinationId, { key: old.key }))) await remove(cfg, old.key);

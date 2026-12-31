@@ -28,6 +28,14 @@ afterEach(() => {
 });
 
 describe('mergePolicyInput', () => {
+  it('rejects inherited properties as schedule presets', () => {
+    expect(() => mergePolicyInput(saved, { preset: 'constructor' })).toThrow(/--preset/);
+  });
+
+  it('rejects a destination that would round to a different ID', () => {
+    expect(() => mergePolicyInput(saved, { destination: '9007199254740993' })).toThrow(/--destination/);
+  });
+
   it('applies a preset over the built-in defaults', () => {
     expect(mergePolicyInput(builtIn, { preset: '6h', keep: '14' })).toEqual({
       enabled: true,

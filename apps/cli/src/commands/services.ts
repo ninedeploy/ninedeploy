@@ -1,3 +1,4 @@
+import { resourceId } from '../lib/resourceId.js';
 import { NineDeployError } from '@ninedeploy/sdk';
 import { formatPortMapping, type PortMapping, parsePortMapping, portMappingsProblem } from '@ninedeploy/schemas';
 import type { NineDeployClient } from '../client.js';
@@ -87,7 +88,7 @@ export async function servicesCreate(client: NineDeployClient): Promise<void> {
 
 /** `ninedeploy services get <id>` */
 export async function servicesGet(client: NineDeployClient, idStr: string): Promise<void> {
-  const id = Number(idStr);
+  const id = resourceId(idStr);
   if (!id) return error('Usage: ninedeploy services get <id>');
   header('Service Details');
   await spinner('Fetching', async () => {
@@ -118,7 +119,7 @@ export async function servicesGet(client: NineDeployClient, idStr: string): Prom
 
 /** `ninedeploy services deploy <id>` */
 export async function servicesDeploy(client: NineDeployClient, idStr: string): Promise<void> {
-  const id = Number(idStr);
+  const id = resourceId(idStr);
   if (!id) return error('Usage: ninedeploy services deploy <id>');
   try {
     const res = await spinner('Triggering deploy', () => client.deploys.trigger(id));
@@ -135,7 +136,7 @@ export async function servicesDeploy(client: NineDeployClient, idStr: string): P
  * ones the panel kept when a later deploy removed it.
  */
 export async function servicesLogs(client: NineDeployClient, idStr: string, opts: { tail?: string; grep?: string; deployment?: number } = {}): Promise<void> {
-  const id = Number(idStr);
+  const id = resourceId(idStr);
   if (!id) return error('Usage: ninedeploy services logs <id> [--tail N] [--grep text] [--deployment <id>]');
   const tail = opts.tail === undefined ? 50 : Number(opts.tail);
   if (!Number.isInteger(tail) || tail < 1 || tail > 5000) return error('--tail takes a number of lines from 1 to 5000');
@@ -152,7 +153,7 @@ export async function servicesLogs(client: NineDeployClient, idStr: string, opts
 
 /** `ninedeploy services stop|start|restart <id>` */
 export async function servicesLifecycle(client: NineDeployClient, action: 'stop' | 'start' | 'restart', idStr: string): Promise<void> {
-  const id = Number(idStr);
+  const id = resourceId(idStr);
   if (!id) return error(`Usage: ninedeploy services ${action} <id>`);
   try {
     const result = await spinner(`${{ start: 'Starting', stop: 'Stopping', restart: 'Restarting' }[action]} service`, () => client.services[action](id));
@@ -166,7 +167,7 @@ export async function servicesLifecycle(client: NineDeployClient, action: 'stop'
 
 /** `ninedeploy services lifecycle <id> [--retry]` */
 export async function servicesLifecycleStatus(client: NineDeployClient, idStr: string, opts: { retry?: boolean } = {}): Promise<void> {
-  const id = Number(idStr);
+  const id = resourceId(idStr);
   if (!Number.isSafeInteger(id) || id < 1) return error('Usage: ninedeploy services lifecycle <id> [--retry]');
   try {
     const result = opts.retry ? await client.services.retryLifecycle(id) : await client.services.lifecycle(id);
@@ -182,7 +183,7 @@ export async function servicesLifecycleStatus(client: NineDeployClient, idStr: s
 
 /** `ninedeploy services delete <id>` */
 export async function servicesDelete(client: NineDeployClient, idStr: string): Promise<void> {
-  const id = Number(idStr);
+  const id = resourceId(idStr);
   if (!id) return error('Usage: ninedeploy services delete <id>');
   const confirmText = await prompt(`Type the service ID (${id}) to confirm deletion`);
   if (confirmText !== String(id)) return error('Cancelled.');
@@ -198,7 +199,7 @@ export async function servicesSticky(
   idStr: string,
   opts: { enable?: boolean; disable?: boolean } = {},
 ): Promise<{ id: number; enabled: boolean; active: boolean }> {
-  const id = Number(idStr);
+  const id = resourceId(idStr);
   if (!id) throw new Error('Usage: ninedeploy services sticky <id> --enable|--disable');
   if (opts.enable === undefined && opts.disable === undefined) {
     throw new Error('Specify either --enable or --disable');
@@ -240,7 +241,7 @@ export async function servicesPorts(
   specs: string[] = [],
   opts: { clear?: boolean } = {},
 ): Promise<{ id: number; mappings: PortMapping[]; changed: boolean }> {
-  const id = Number(idStr);
+  const id = resourceId(idStr);
   if (!id) throw new Error('Usage: ninedeploy services ports <id> [mapping...] [--clear]');
   if (opts.clear && specs.length > 0) throw new Error('Give mappings or --clear, not both');
   if (!opts.clear && specs.length === 0) {
@@ -286,7 +287,7 @@ export async function servicesDeployHook(
   idStr: string,
   opts: { enable?: boolean; disable?: boolean } = {},
 ): Promise<{ enabled: boolean; url: string | null; mine: boolean; changed: boolean }> {
-  const id = Number(idStr);
+  const id = resourceId(idStr);
   if (!id) throw new Error('Usage: ninedeploy services deploy-hook <id> [--enable|--disable]');
   if (opts.enable && opts.disable) throw new Error('Specify only one of --enable or --disable');
   if (opts.enable) return { ...(await client.services.deployHook.enable(id)), changed: true };
@@ -320,7 +321,7 @@ export async function servicesDeployHookAction(client: NineDeployClient, idStr: 
 
 /** `ninedeploy services export <id>` */
 export async function servicesExport(client: NineDeployClient, idStr: string): Promise<void> {
-  const id = Number(idStr);
+  const id = resourceId(idStr);
   if (!id) return error('Usage: ninedeploy services export <id>');
   const { writeFileSync } = await import('node:fs');
   const { authedFetch } = await import('../client.js');
@@ -344,7 +345,7 @@ export async function servicesExport(client: NineDeployClient, idStr: string): P
 
 /** `ninedeploy services compose <id>` */
 export async function servicesCompose(client: NineDeployClient, idStr: string): Promise<void> {
-  const id = Number(idStr);
+  const id = resourceId(idStr);
   if (!id) return error('Usage: ninedeploy services compose <id>');
   header('Runtime Docker Compose Manifest');
   try {
@@ -360,7 +361,7 @@ export async function servicesCompose(client: NineDeployClient, idStr: string): 
 
 /** `ninedeploy services inspect <id>` */
 export async function servicesInspect(client: NineDeployClient, idStr: string): Promise<void> {
-  const id = Number(idStr);
+  const id = resourceId(idStr);
   if (!id) return error('Usage: ninedeploy services inspect <id>');
   header('Container Runtime Inspection');
   try {
@@ -394,7 +395,7 @@ export async function servicesSourceMaps(
   args: string[],
   opts: { release?: string },
 ): Promise<void> {
-  const id = Number(idStr);
+  const id = resourceId(idStr);
   if (!id) return error('Usage: ninedeploy services source-maps <id> [files...] --release <commit-sha>');
   try {
     if (args.length === 0 && !opts.release) {

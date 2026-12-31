@@ -37,8 +37,7 @@ export function RunSection({
           value={value?.port ?? ''}
           placeholder="3000"
           onChange={(e) => {
-            const raw = e.target.value;
-            const n = raw ? Number.parseInt(raw, 10) : undefined;
+            const n = e.target.valueAsNumber;
             update({ port: Number.isFinite(n) ? n : undefined });
           }}
         />

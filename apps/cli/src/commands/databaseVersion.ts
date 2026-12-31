@@ -14,6 +14,7 @@
  * watches the container for a few seconds, one the server does not stay up
  * in is undone, and the release can be named again.
  */
+import { resourceId } from '../lib/resourceId.js';
 import type { NineDeployClient } from '../client.js';
 import { prompt } from '../prompts.js';
 import { c, error, header, info, kv, spinner, success } from '../lib/format.js';
@@ -25,7 +26,7 @@ const fail = (err: unknown): void => {
   process.exitCode = 1;
 };
 const num = (v: string | undefined, usage: string): number | null => {
-  const n = Number(v);
+  const n = resourceId(v);
   if (!Number.isInteger(n) || n <= 0) {
     error(usage);
     process.exitCode = 1;

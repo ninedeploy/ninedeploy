@@ -1,3 +1,4 @@
+import { resourceId } from '../lib/resourceId.js';
 import type { AiFixProposal } from '@ninedeploy/schemas';
 import type { NineDeployClient } from '../client.js';
 import { c, error, header, info, kv, spinner, success } from '../lib/format.js';
@@ -34,7 +35,7 @@ export async function deploysDiagnose(
   depRaw: string,
   opts: { apply?: boolean; json?: boolean } = {},
 ): Promise<void> {
-  const depId = Number(depRaw);
+  const depId = resourceId(depRaw);
   if (!Number.isInteger(depId) || depId <= 0) {
     error('<deployId> must be a positive integer');
     return;

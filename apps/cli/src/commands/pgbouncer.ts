@@ -10,11 +10,12 @@
  *   - status  : print the current sidecar state and the
  *               pooled connection string.
  */
+import { resourceId } from '../lib/resourceId.js';
 import type { NineDeployClient } from '../client.js';
 import { c, error, header, info, spinner, success } from '../lib/format.js';
 
 const num = (v: string, usage: string): number => {
-  const n = Number(v);
+  const n = resourceId(v);
   if (Number.isNaN(n)) {
     error(usage);
     throw new Error(usage);

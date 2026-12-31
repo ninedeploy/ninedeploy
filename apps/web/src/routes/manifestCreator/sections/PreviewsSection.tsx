@@ -71,7 +71,7 @@ export function PreviewsSection({
           value={value?.maxActive ?? 5}
           disabled={!enabled}
           onChange={(e) => {
-            const n = Number.parseInt(e.target.value, 10);
+            const n = e.target.valueAsNumber;
             onChange({
               enabled: true,
               pattern: value?.pattern ?? DEFAULT_PATTERN,

@@ -33,6 +33,7 @@
  * and after three automatic failovers of one database in a day the standby
  * built again is left unarmed. Those waits can be set.
  */
+import { resourceId } from '../lib/resourceId.js';
 import type { NineDeployClient } from '../client.js';
 import type { DatabaseStandbyAutoFailover, DatabaseStandbyInfo, StandbyStatus } from '@ninedeploy/schemas';
 import { prompt } from '../prompts.js';
@@ -69,7 +70,7 @@ export function waitsOf(opts: { goneAfter?: string; silentAfter?: string; pauseA
   return out;
 }
 const num = (v: string | undefined, usage: string): number | null => {
-  const n = Number(v);
+  const n = resourceId(v);
   if (!Number.isInteger(n) || n <= 0) {
     error(usage);
     process.exitCode = 1;

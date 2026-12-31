@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity, Bell, Check, ChevronDown, ChevronRight, Cloud, Cpu, Edit2, Eye, EyeOff, GitBranch, Globe, HardDrive, KeyRound, Package, Plus, RefreshCw, Search, Shield, Trash2,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type { ConfigItem } from '@ninedeploy/sdk';
 import { Button, Card, CardBody, ConfirmDialog, ErrorCard, Input, Modal, Select, Skeleton, cn } from '../../components/ui.js';
 import { usePanelLayout } from '../../lib/layout.js';
@@ -63,6 +63,7 @@ function resolvePluginMeta(item: ConfigItem, t: Translate): PluginMeta {
 }
 
 export function ConfigCenterSection() {
+  const formId = useId();
   const t = useT();
   const { isCompact } = usePanelLayout();
   const { user } = useAuth();
@@ -394,7 +395,9 @@ export function ConfigCenterSection() {
                                   // destroy the stored secret. An unrevealed
                                   // secret starts blank; blank keeps the current
                                   // value (server-side keep-current).
-                                  setEditValue(formatConfigValue(item.value) === SECRET_MASK ? '' : formatConfigValue(item.value));
+                                  const text = formatConfigValue(item.value);
+                                  const json = item.type === 'json' && item.value !== undefined;
+                                  setEditValue(text === SECRET_MASK ? '' : json ? JSON.stringify(item.value) : text);
                                 }}
                                 className="rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-200 transition-colors"
                                 title={t('Edit Value')}
@@ -446,8 +449,9 @@ export function ConfigCenterSection() {
         >
           <div className="space-y-4">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-400">{t('Value ({type})', { type: editingItem.type })}</label>
-              <Input aria-label={t('Value ({type})', { type: editingItem.type })}
+              <label htmlFor={`${formId}-edit-value`} className="mb-1 block text-xs font-medium text-slate-400">{t('Value ({type})', { type: editingItem.type })}</label>
+              <Input
+                id={`${formId}-edit-value`}
                 type={editingItem.isSecret && !revealSecrets ? 'password' : 'text'}
                 value={editValue}
                 onChange={(e) => setEditValue(e.target.value)}
@@ -476,8 +480,21 @@ export function ConfigCenterSection() {
                   /* v8 ignore start */
                   const keepCurrent = editingItem.isSecret && editValue === '';
                   let val: unknown = editValue;
-                  if (editingItem.type === 'number') val = Number(editValue);
-                  if (editingItem.type === 'boolean') val = editValue === 'true' || editValue === '1';
+                  if (!keepCurrent && editingItem.type === 'number') {
+                    if (!editValue.trim() || !Number.isFinite(Number(editValue))) {
+                      toast(t('Enter a finite number.'), 'error');
+                      return;
+                    }
+                    val = Number(editValue);
+                  }
+                  if (!keepCurrent && editingItem.type === 'boolean') {
+                    const flag = editValue.trim().toLowerCase();
+                    if (!['true', 'false', '1', '0'].includes(flag)) {
+                      toast(t('Enter true, false, 1 or 0.'), 'error');
+                      return;
+                    }
+                    val = flag === 'true' || flag === '1';
+                  }
                   if (editingItem.type === 'json') {
                     try {
                       val = JSON.parse(editValue);
@@ -511,8 +528,9 @@ export function ConfigCenterSection() {
         >
           <div className="space-y-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-400">{t('Key Name')}</label>
-              <Input aria-label={t('Key Name')}
+              <label htmlFor={`${formId}-key`} className="mb-1 block text-xs font-medium text-slate-400">{t('Key Name')}</label>
+              <Input
+                id={`${formId}-key`}
                 type="text"
                 placeholder={t('e.g. system.custom_timeout or plugin:traefik:idle_timeout')}
                 value={newKey}
@@ -520,8 +538,9 @@ export function ConfigCenterSection() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-400">{t('Value')}</label>
-              <Input aria-label={t('Value')}
+              <label htmlFor={`${formId}-new-value`} className="mb-1 block text-xs font-medium text-slate-400">{t('Value')}</label>
+              <Input
+                id={`${formId}-new-value`}
                 type={newIsSecret ? 'password' : 'text'}
                 placeholder={t('Setting value')}
                 value={newValue}
@@ -530,8 +549,9 @@ export function ConfigCenterSection() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-400">{t('Target Plugin')}</label>
-                <select aria-label={t('Target Plugin')}
+                <label htmlFor={`${formId}-plugin`} className="mb-1 block text-xs font-medium text-slate-400">{t('Target Plugin')}</label>
+                <select
+                  id={`${formId}-plugin`}
                   value={newPluginId}
                   onChange={(e) => setNewPluginId(e.target.value)}
                   className="w-full rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
@@ -548,8 +568,9 @@ export function ConfigCenterSection() {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-400">{t('Category')}</label>
-                <Input aria-label={t('Category')}
+                <label htmlFor={`${formId}-category`} className="mb-1 block text-xs font-medium text-slate-400">{t('Category')}</label>
+                <Input
+                  id={`${formId}-category`}
                   type="text"
                   placeholder="general, security, network..."
                   value={newCategory}
@@ -569,8 +590,9 @@ export function ConfigCenterSection() {
               </label>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-400">{t('Description (optional)')}</label>
-              <Input aria-label={t('Description (optional)')}
+              <label htmlFor={`${formId}-description`} className="mb-1 block text-xs font-medium text-slate-400">{t('Description (optional)')}</label>
+              <Input
+                id={`${formId}-description`}
                 type="text"
                 placeholder={t('Brief description of this setting')}
                 value={newDescription}
@@ -578,8 +600,9 @@ export function ConfigCenterSection() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-400">{t('Tags (comma-separated)')}</label>
-              <Input aria-label={t('Tags (comma-separated)')}
+              <label htmlFor={`${formId}-tags`} className="mb-1 block text-xs font-medium text-slate-400">{t('Tags (comma-separated)')}</label>
+              <Input
+                id={`${formId}-tags`}
                 type="text"
                 placeholder="e.g. timeout, critical, cloudflare"
                 value={newTags}

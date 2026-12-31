@@ -1,5 +1,5 @@
 import { createDecipheriv, scrypt as scryptCb } from 'node:crypto';
-import { createReadStream, createWriteStream, renameSync, unlinkSync } from 'node:fs';
+import { createReadStream, renameSync, unlinkSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -55,11 +55,16 @@ export async function decryptPanelBackup(input: string, output: string, passphra
   // The plaintext goes to a sibling file and replaces `output` only once the tag has verified: a wrong
   // passphrase must not destroy a file already at `output` (or the sealed input, when it is the same path).
   const partial = `${output}.${process.pid}.partial`;
+  // Only the restore that acquired this path may remove it on failure.
+  const destination = await open(partial, 'wx', 0o600).catch(() => {
+    throw new Error(PANEL_BACKUP_DECRYPT_ERROR);
+  });
   try {
     const source = dataEnd < headerBytes ? Readable.from([]) : createReadStream(input, { start: headerBytes, end: dataEnd });
-    await pipeline(source, decipher, createWriteStream(partial, { mode: 0o600, flags: 'wx' }));
+    await pipeline(source, decipher, destination.createWriteStream());
     renameSync(partial, output);
   } catch {
+    await destination.close().catch(() => {});
     // Nothing unauthenticated may be left behind for someone to import.
     try { unlinkSync(partial); } catch { /* absent */ }
     throw new Error(PANEL_BACKUP_DECRYPT_ERROR);

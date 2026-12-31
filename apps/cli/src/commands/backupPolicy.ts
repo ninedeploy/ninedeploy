@@ -76,7 +76,7 @@ export function mergePolicyInput(current: BackupPolicy, opts: BackupPolicySetOpt
   if (opts.cron && opts.preset) throw new Error('Use either --cron or --preset, not both');
   let cron = opts.cron ?? current.cron ?? undefined;
   if (opts.preset) {
-    cron = BACKUP_CRON_PRESETS[opts.preset];
+    cron = Object.hasOwn(BACKUP_CRON_PRESETS, opts.preset) ? BACKUP_CRON_PRESETS[opts.preset] : undefined;
     if (!cron) throw new Error(`--preset must be one of: ${Object.keys(BACKUP_CRON_PRESETS).join(', ')}`);
   }
   if (!cron) throw new Error('No schedule yet: pass --cron "<5-field expression>" or --preset daily|6h|weekly');
@@ -90,7 +90,7 @@ export function mergePolicyInput(current: BackupPolicy, opts: BackupPolicySetOpt
     } else if (d === 'active' || d === 'default') {
       localOnly = false;
       destinationId = null;
-    } else if (CANONICAL_ID.test(d)) {
+    } else if (CANONICAL_ID.test(d) && Number.isSafeInteger(Number(d))) {
       localOnly = false;
       destinationId = Number(d);
     } else {

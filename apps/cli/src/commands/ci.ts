@@ -1,3 +1,4 @@
+import { resourceId } from '../lib/resourceId.js';
 import { readFileSync } from 'node:fs';
 import type { CiJobView, CiRunnerView } from '@ninedeploy/schemas';
 import type { NineDeployClient } from '../client.js';
@@ -27,8 +28,8 @@ const load = <T>(json: boolean | undefined, msg: string, fn: () => Promise<T>): 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const LIVE = ['awaiting_approval', 'queued', 'running'];
 
-function positive(raw: string, what: string): number | null {
-  const n = Number(raw);
+function positive(raw: string, what: string, parse: typeof resourceId = Number): number | null {
+  const n = parse(raw);
   if (!Number.isInteger(n) || n <= 0) {
     error(`${what} must be a positive integer`);
     return null;
@@ -89,7 +90,7 @@ export async function ciRunnersAdd(client: NineDeployClient, name: string, opts:
 
 /** `ninedeploy ci runners revoke <id>` (operator) */
 export async function ciRunnersRevoke(client: NineDeployClient, rawId: string): Promise<void> {
-  const id = positive(rawId, 'The runner id');
+  const id = positive(rawId, 'The runner id', resourceId);
   if (id === null) return;
   try {
     await spinner('Revoking', () => client.ci.runners.revoke(id));
@@ -230,7 +231,7 @@ export async function ciLog(
   rawJob: string,
   opts: { attempt?: string; follow?: boolean; pollMs?: number } = {},
 ): Promise<void> {
-  const jobId = positive(rawJob, 'The job id');
+  const jobId = positive(rawJob, 'The job id', resourceId);
   if (jobId === null) return;
   try {
     const id = await resolveServiceRef(client, ref);
@@ -258,7 +259,7 @@ export async function ciLog(
 
 /** `ninedeploy ci approve|cancel <service> <job>` */
 export async function ciDecide(client: NineDeployClient, decision: 'approve' | 'cancel', ref: string, rawJob: string): Promise<void> {
-  const jobId = positive(rawJob, 'The job id');
+  const jobId = positive(rawJob, 'The job id', resourceId);
   if (jobId === null) return;
   try {
     const id = await resolveServiceRef(client, ref);

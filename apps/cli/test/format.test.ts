@@ -105,6 +105,18 @@ describe('spinner', () => {
 });
 
 describe('table', () => {
+  it('can measure more rows than fit in one function call', () => {
+    let printed = 0;
+    const log = console.log;
+    try {
+      console.log = () => { printed++; };
+      table(Array(200_000).fill({ id: 1 }));
+    } finally {
+      console.log = log;
+    }
+    expect(printed).toBe(200_003);
+  });
+
   it('prints a placeholder for an empty table', () => {
     table([]);
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('(empty)'));
@@ -282,6 +294,14 @@ describe('fmtBytes', () => {
 });
 
 describe('fmtTime', () => {
+  it('distinguishes scheduled times from past events', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 0, 1));
+    expect(fmtTime('2026-01-01T02:00:00Z')).toBe('in 2h');
+    expect(fmtTime('2026-01-01T00:05:00Z')).toBe('in 5m');
+    // A row made now by a server whose clock is a few seconds ahead.
+    expect(fmtTime('2026-01-01T00:00:05Z')).toBe('just now');
+  });
+
   it('prints never for missing timestamps', () => {
     expect(fmtTime(null)).toContain('never');
     expect(fmtTime('')).toContain('never');

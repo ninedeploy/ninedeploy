@@ -3,6 +3,7 @@
  * own scheduled, passphrase-sealed backup (0.12). `decrypt` works offline: it
  * is the restore path on a new server (decrypt, then `ninedeploy system import`).
  */
+import { resourceId } from '../lib/resourceId.js';
 import type { PanelBackupSettingsPatch, PanelBackupStatus } from '@ninedeploy/sdk';
 import type { NineDeployClient } from '../client.js';
 import { error, fmtBytes, fmtTime, header, info, kv, success, table } from '../lib/format.js';
@@ -61,7 +62,7 @@ export async function panelBackupSetBody(
   if (opts.disable) body.enabled = false;
   if (opts.cron !== undefined) body.cron = opts.cron;
   if (opts.destination !== undefined) {
-    const id = Number(opts.destination);
+    const id = resourceId(opts.destination);
     if (!Number.isInteger(id) || id <= 0) return '--destination must be a backup destination id';
     body.destinationId = id;
   }
@@ -130,7 +131,7 @@ export async function panelBackupNowAction(
 
 export async function panelBackupListAction(client: NineDeployClient, opts: { destination?: string }): Promise<void> {
   header('Panel backups');
-  const id = opts.destination === undefined ? undefined : Number(opts.destination);
+  const id = opts.destination === undefined ? undefined : resourceId(opts.destination);
   if (id !== undefined && (!Number.isInteger(id) || id <= 0)) return error('--destination must be a backup destination id');
   try {
     const { items } = await client.system.panelBackup.list(id);

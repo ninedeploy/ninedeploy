@@ -23,11 +23,12 @@ const byNumber = (field: string, names: readonly string[], first: number) =>
 function parseField(field: string, min: number, max: number): Set<number> | null {
   const values = new Set<number>();
   for (const part of field.split(',')) {
-    // Each comma-separated piece: "*", "n", "a-b", optionally "/step".
+    // Croner allows a step on a wildcard or range, never on a single number.
     const match = part.match(/^(?:(\*)|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/);
     if (!match) return null;
     const step = match[4] ? Number(match[4]) : 1;
-    if (step < 1) return null;
+    const fieldSize = max === 7 ? 7 : max - min + 1; // Sunday has two spellings.
+    if (step < 1 || step > fieldSize) return null;
     let start = min;
     let end = max;
     if (!match[1]) {
@@ -36,8 +37,8 @@ function parseField(field: string, min: number, max: number): Set<number> | null
         start = lo;
         end = Number(match[3]);
       } else {
-        start = lo;
-        end = match[4] ? max : lo; // "5/15" means "starting at 5, every 15"
+        if (match[4]) return null;
+        start = end = lo;
       }
     }
     if (start < min || end > max || start > end) return null;
@@ -65,7 +66,7 @@ export function parseCron(expr: string): CronParts | null {
   const daysOfMonth = parseField(dom, 1, 31);
   const months = parseField(byNumber(mon, MONTH_NAMES, 1), 1, 12);
   // Most implementations accept Sunday as both 0 and 7; normalize 7 → 0.
-  const weekdays = parseField(byNumber(dow, DAY_NAMES, 0), 0, 7);
+  const weekdays = parseField(byNumber(dow.replace(/-SUN\b/gi, '-7'), DAY_NAMES, 0), 0, 7);
   if (!minutes || !hours || !daysOfMonth || !months || !weekdays) return null;
   if (weekdays.has(7)) {
     weekdays.delete(7);
@@ -119,6 +120,8 @@ export function nextCronRun(expr: string, from: Date = new Date()): Date | null 
 
   // ~2y horizon guards impossible dates (e.g. Feb 30 in any year).
   const limitYear = y + 3;
+  // Croner treats an explicit 1-31 as a restriction for the day OR rule.
+  const domRestricted = expr.trim().split(/\s+/)[2] !== '*';
 
   while (y < limitYear) {
     if (!parts.months.has(mo + 1)) {
@@ -135,7 +138,6 @@ export function nextCronRun(expr: string, from: Date = new Date()): Date | null 
       mi = 0;
       continue;
     }
-    const domRestricted = parts.daysOfMonth.size !== 31;
     const dowRestricted = parts.weekdays != null;
     const dateMatches = parts.daysOfMonth.has(d);
     const dowMatches = parts.weekdays?.has(new Date(y, mo, d).getDay()) ?? true;
@@ -195,7 +197,13 @@ export function nextCronRun(expr: string, from: Date = new Date()): Date | null 
       }
       continue;
     }
-    return new Date(y, mo, d, h, mi, 0, 0);
+    const candidate = new Date(y, mo, d, h, mi, 0, 0);
+    // Date chooses the first occurrence of a repeated local time. If we are
+    // already in the second occurrence, keep the offset in effect at from.
+    if (candidate <= from) {
+      return new Date(candidate.getTime() + (from.getTimezoneOffset() - candidate.getTimezoneOffset()) * 60_000);
+    }
+    return candidate;
   }
   return null;
 }
@@ -239,7 +247,7 @@ export function describeCron(expr: string, t: Translate = (text, vars) => transl
 
   const trivialDom = parts.daysOfMonth.size === 31;
   const trivialMon = parts.months.size === 12;
-  const trivialDow = parts.weekdays == null;
+  const trivialDow = parts.weekdays == null || (trivialDom && expr.trim().split(/\s+/)[2] !== '*');
 
   const minuteStep = uniformStep(parts.minutes, 0, 59);
   const hourStep = uniformStep(parts.hours, 0, 23);

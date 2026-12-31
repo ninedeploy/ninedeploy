@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, Globe, Pencil, Plus, Radio, Shield, Trash2, Wand2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useId, useEffect, useState } from 'react';
 import { DomainRedirects } from './DomainRedirects.js';
 import { ComposeRouteRow } from './ComposeRoutesCard.js';
 import { PortMappingsCard } from './PortMappingsCard.js';
@@ -230,8 +230,8 @@ function DirectPortCard({ serviceId, svc }: { serviceId: number; svc?: Service |
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              const p = Number.parseInt(portInput.trim(), 10);
-              if (p >= 1 && p <= 65535) {
+              const p = Number(portInput);
+              if (Number.isInteger(p) && p >= 1 && p <= 65535) {
                 update.mutate(p);
               } else {
                 toast(t('Please enter a valid port between 1 and 65535'), 'error');
@@ -474,6 +474,7 @@ export function DomainItemRow({
   onReplaced?: (created: CreatedDomain) => void;
   initialEditing?: boolean;
 }) {
+  const formId = useId();
   const t = useT();
   const { isCompact } = usePanelLayout();
   const qc = useQueryClient();
@@ -817,8 +818,9 @@ export function DomainItemRow({
         <div className={cn('space-y-3', isCompact ? 'mb-4 rounded-xl bg-surface p-4' : 'border-t border-white/5 bg-slate-950/40 p-3')}>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
             <div>
-              <label className="block text-slate-400 font-medium mb-1">{t('Basic Auth (user:pass or htpasswd)')}</label>
-              <Input aria-label={t('Basic Auth (user:pass or htpasswd)')}
+              <label htmlFor={`${formId}-basic-auth`} className="block text-slate-400 font-medium mb-1">{t('Basic Auth (user:pass or htpasswd)')}</label>
+              <Input
+                id={`${formId}-basic-auth`}
                 value={basicAuth}
                 onChange={(e) => setBasicAuth(e.target.value)}
                 placeholder={t("admin:password or ['user:hash']")}
@@ -826,8 +828,9 @@ export function DomainItemRow({
               />
             </div>
             <div>
-              <label className="block text-slate-400 font-medium mb-1">{t('IP Allowlist (CIDR comma-separated)')}</label>
-              <Input aria-label={t('IP Allowlist (CIDR comma-separated)')}
+              <label htmlFor={`${formId}-allowlist`} className="block text-slate-400 font-medium mb-1">{t('IP Allowlist (CIDR comma-separated)')}</label>
+              <Input
+                id={`${formId}-allowlist`}
                 value={ipAllowlist}
                 onChange={(e) => setIpAllowlist(e.target.value)}
                 placeholder="192.168.1.0/24, 10.0.0.1"
@@ -835,8 +838,9 @@ export function DomainItemRow({
               />
             </div>
             <div>
-              <label className="block text-slate-400 font-medium mb-1">{t('Rate Limit (Average req/sec)')}</label>
-              <Input aria-label={t('Rate Limit (Average req/sec)')}
+              <label htmlFor={`${formId}-average`} className="block text-slate-400 font-medium mb-1">{t('Rate Limit (Average req/sec)')}</label>
+              <Input
+                id={`${formId}-average`}
                 type="number"
                 min={0}
                 value={rateLimitAvg}
@@ -846,8 +850,9 @@ export function DomainItemRow({
               />
             </div>
             <div>
-              <label className="block text-slate-400 font-medium mb-1">{t('Rate Limit (Burst peak)')}</label>
-              <Input aria-label={t('Rate Limit (Burst peak)')}
+              <label htmlFor={`${formId}-burst`} className="block text-slate-400 font-medium mb-1">{t('Rate Limit (Burst peak)')}</label>
+              <Input
+                id={`${formId}-burst`}
                 type="number"
                 min={0}
                 value={rateLimitBurst}

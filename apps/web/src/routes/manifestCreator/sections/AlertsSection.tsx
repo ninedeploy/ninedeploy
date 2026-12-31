@@ -74,7 +74,7 @@ export function AlertsSection({
                   max={600000}
                   value={alert.thresholdMs ?? 1000}
                   onChange={(e) => {
-                    const n = Number.parseInt(e.target.value, 10);
+                    const n = e.target.valueAsNumber;
                     update({ ...alert, thresholdMs: Number.isFinite(n) ? n : 1000 });
                   }}
                 />
@@ -87,7 +87,7 @@ export function AlertsSection({
                   max={100}
                   value={alert.thresholdPct ?? 90}
                   onChange={(e) => {
-                    const n = Number.parseInt(e.target.value, 10);
+                    const n = e.target.valueAsNumber;
                     update({ ...alert, thresholdPct: Number.isFinite(n) ? n : 90 });
                   }}
                 />
