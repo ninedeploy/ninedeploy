@@ -896,7 +896,7 @@ export function redirectRegexProblem(regex: string): string | null {
     new RegExp(regex);
   } catch (err) {
     // RegExp only ever throws a SyntaxError here.
-    if (!/\(\?<?[=!]/.test(regex)) return `not a valid regular expression (${(err as Error).message})`;
+    return `not a valid regular expression (${(err as Error).message})`;
   }
   return re2Problem(regex);
 }

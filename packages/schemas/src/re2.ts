@@ -34,9 +34,8 @@ const SCRIPTS = new Set(`
 
 const isUnicodeClass = (name: string): boolean => CATEGORY.test(name) || SCRIPTS.has(name);
 
-class Refused extends Error {}
 const refuse = (reason: string): never => {
-  throw new Refused(reason);
+  throw new Error(reason);
 };
 
 /** One parsed piece: how often it is repeated (1 when it is not), and what is in it. */
@@ -75,9 +74,9 @@ export function re2Problem(regex: string): string | null {
 
   /** An escape that stands for one character: its code point. */
   const charEscape = (): number => {
-    const hex = take(/\\x(?:([0-9A-Fa-f]{2})|\{([0-9A-Fa-f]+)\})/y);
+    const hex = take(/\\x(?:[0-9A-Fa-f]{2}|\{[0-9A-Fa-f]+\})/y);
     if (hex) {
-      const code = Number.parseInt(hex[1] ?? hex[2] ?? '', 16);
+      const code = Number.parseInt(hex[0].replace(/[^0-9A-Fa-f]/g, ''), 16);
       if (code > 0x10ffff) refuse(`${hex[0]} is above the last Unicode character`);
       return code;
     }
@@ -87,21 +86,18 @@ export function re2Problem(regex: string): string | null {
     if (letter) return { a: 7, f: 12, t: 9, n: 10, r: 13, v: 11 }[letter[1] as 'a'];
     const mark = take(/\\([\0-/:-@[-`{-\x7f])/y);
     if (mark) return mark[0].charCodeAt(1);
-    const bad = /\\[\s\S]?/uy;
-    bad.lastIndex = at;
-    const text = bad.exec(regex)?.[0] ?? '\\';
+    const text = regex.slice(at).replace(/^(\\[\s\S]?)[\s\S]*$/u, '$1');
     if (text === '\\x') refuse('\\x must be followed by two hex digits or {hex} (Traefik uses Go RE2)');
     return refuse(`${text} is not an escape Go RE2 knows (Traefik uses Go RE2)`);
   };
 
-  /** One character of a bracket expression, `lo` or `hi` of a range. */
+  /** One character of a bracket expression, `lo` or `hi` of a range. There is one: `bracket` looked. */
   const classChar = (): number => {
-    if (at >= regex.length) refuse('a [ is not closed');
     if (regex[at] === '\\') {
       if (/^\\[bBAzQE]/.test(regex.slice(at))) refuse(`${regex.slice(at, at + 2)} is not allowed inside [ ] (Traefik uses Go RE2)`);
       return charEscape();
     }
-    const code = regex.codePointAt(at) ?? 0;
+    const code = regex.codePointAt(at) as number;
     at += code > 0xffff ? 2 : 1;
     return code;
   };
@@ -111,9 +107,9 @@ export function re2Problem(regex: string): string | null {
     // The first `]` is a character of the set, so `[]` and `[^]` are open.
     for (let first = true; first || regex[at] !== ']'; first = false) {
       if (at >= regex.length) refuse('a [ is not closed (Go RE2 reads a ] right after [ or [^ as a character)');
-      const posix = take(/\[:([\s\S]*?):\]/y);
+      const posix = take(/\[:[\s\S]*?:\]/y);
       if (posix) {
-        if (!POSIX_CLASSES.has((posix[1] ?? '').replace(/^\^/, ''))) refuse(`${posix[0]} is not a POSIX class Go RE2 knows`);
+        if (!POSIX_CLASSES.has(posix[0].replace(/^\[:\^?|:\]$/g, ''))) refuse(`${posix[0]} is not a POSIX class Go RE2 knows`);
         continue;
       }
       if (unicodeClass() || take(/\\[dDsSwW]/y)) continue;
@@ -199,7 +195,7 @@ export function re2Problem(regex: string): string | null {
     alternatives();
     return at < regex.length ? 'a ) closes nothing' : null;
   } catch (err) {
-    if (err instanceof Refused) return err.message;
-    throw err;
+    // Only `refuse` throws here; anything else is a reason not to accept it too.
+    return (err as Error).message;
   }
 }
