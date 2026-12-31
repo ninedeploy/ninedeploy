@@ -1,5 +1,5 @@
 import { createCipheriv, randomBytes, scryptSync } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -80,6 +80,24 @@ describe('offline decrypt (NDPB1)', () => {
     await decryptPanelBackup(path.join(dir, 'k.ndpb'), path.join(dir, 'k.tar.gz'), 'recovery phrase');
     expect(readFileSync(path.join(dir, 'k.tar.gz'), 'utf8')).toBe('secret db');
     expect(readdirSync(dir).filter((n) => n.endsWith('.partial'))).toEqual([]);
+  });
+
+  it('a verified backup whose output path is a directory is not reported as a wrong passphrase', async () => {
+    writeFileSync(path.join(dir, 'dir.ndpb'), seal(Buffer.from('secret db'), 'recovery phrase'));
+    const out = path.join(dir, 'restore-here');
+    mkdirSync(out);
+    try {
+      // The tag verified; only placing the file failed. That is an output problem,
+      // never "the passphrase is wrong, or the file is damaged" (F: round 2).
+      const rejection = await decryptPanelBackup(path.join(dir, 'dir.ndpb'), out, 'recovery phrase').then(() => null, (err: Error) => err.message);
+      expect(rejection).not.toBeNull();
+      expect(rejection).not.toContain('passphrase is wrong');
+      expect(rejection).toContain(out);
+      expect(existsSync(out)).toBe(true);
+      expect(readdirSync(dir).filter((n) => n.includes('.partial'))).toEqual([]);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
   });
 
   it('refuses files that are not panel backups', async () => {

@@ -54,6 +54,29 @@ describe('portMappingsOverlap', () => {
     expect(portMappingsOverlap(a, { hostPort: 111, containerPort: 1 })).toBe(false);
     expect(portMappingsOverlap({ hostPort: 120, containerPort: 1 }, a)).toBe(false);
   });
+
+  it('reads every spelling of one IPv6 address as the same socket (hostPort/doctor call this across services)', () => {
+    const one = { hostPort: 53, containerPort: 53, protocol: 'udp' as const };
+    for (const [left, right] of [
+      ['2001:db8::1', '2001:db8:0:0:0:0:0:1'],
+      ['2001:db8::1', '2001:0db8::1'],
+      ['::1', '0:0:0:0:0:0:0:1'],
+      ['::ffff:203.0.113.7', '::ffff:cb00:7107'],
+      ['::1.2.3.4', '::102:304'],
+    ] as const) {
+      // The kernel binds one socket however the address was written; so must the
+      // check that is meant to refuse the second mapping at save time.
+      expect(portMappingsOverlap({ ...one, hostIp: left }, { ...one, hostIp: right })).toBe(true);
+      expect(portMappingsProblem([{ ...one, hostIp: left }, { ...one, hostIp: right }])).toMatch(/overlaps/);
+    }
+    // Different addresses, and the two socket families, stay apart.
+    expect(portMappingsOverlap({ ...one, hostIp: '2001:db8::1' }, { ...one, hostIp: '2001:db8::2' })).toBe(false);
+    expect(portMappingsOverlap({ ...one, hostIp: '::ffff:203.0.113.7' }, { ...one, hostIp: '203.0.113.7' })).toBe(false);
+    // Not addresses at all: kept as written, so junk never equals other junk.
+    expect(portMappingsOverlap({ ...one, hostIp: '1::2::3' }, { ...one, hostIp: '1::2::3' })).toBe(true);
+    expect(portMappingsOverlap({ ...one, hostIp: '1::2::3' }, { ...one, hostIp: '1::2::4' })).toBe(false);
+    expect(portMappingsOverlap({ ...one, hostIp: 'g::1' }, { ...one, hostIp: 'h::1' })).toBe(false);
+  });
 });
 
 describe('portMappingsProblem', () => {
@@ -138,6 +161,46 @@ describe('redirectRegexProblem', () => {
     expect(redirectRegexProblem('(?<=a)b')).toMatch(/lookahead/);
     expect(redirectRegexProblem('(a)\\1')).toMatch(/backreferences/);
     expect(redirectRegexProblem('[a-')).toMatch(/not a valid regular expression/);
+  });
+
+  it('refuses what JavaScript accepts and Go RE2, which Traefik compiles with, refuses', () => {
+    // Escapes JavaScript treats as identity escapes or its own; RE2 knows none of them.
+    for (const re of ['\\u0041', '\\cA', '\\e', '\\G', '\\R', '\\y', '\\Z', '\\k<n>', '(?<n>x)\\k<n>']) {
+      expect(redirectRegexProblem(re)).toMatch(/not an escape Go RE2 knows/);
+      expect(redirectRule.safeParse({ regex: re, replacement: 'https://b/' }).success).toBe(false);
+    }
+    // \x needs its two hex digits, or {hex}.
+    expect(redirectRegexProblem('\\x')).toMatch(/two hex digits/);
+    expect(redirectRegexProblem('\\x4')).toMatch(/two hex digits/);
+    expect(redirectRegexProblem('\\x{41}')).toBeNull();
+    // RE2's repeat limit is 1000, on either bound.
+    expect(redirectRegexProblem('a{1001}')).toMatch(/above Go RE2's limit/);
+    expect(redirectRegexProblem('a{1002,}')).toMatch(/above Go RE2's limit/);
+    expect(redirectRegexProblem('a{0,1002}')).toMatch(/above Go RE2's limit/);
+    expect(redirectRegexProblem('a{2,}')).toBeNull();
+    expect(redirectRegexProblem('a{3,7}')).toBeNull();
+    // Only the POSIX classes RE2 knows, negated ones included.
+    expect(redirectRegexProblem('[[:foo:]]')).toMatch(/not a POSIX class/);
+    expect(redirectRegexProblem('[[:^alpha:]]')).toBeNull();
+    // A Unicode class RE2 has no name for; one it has.
+    expect(redirectRegexProblem('\\p{Foo}')).toMatch(/not a Unicode class/);
+    expect(redirectRegexProblem('\\p{L}')).toBeNull();
+    // An escaped backslash before a literal is not an escape.
+    expect(redirectRegexProblem('\\\\u0041')).toBeNull();
+  });
+
+  it('agrees with Go regexp.Compile (measured with Go 1.27; a rule refused by mistake would silently stop redirecting)', () => {
+    const accepted = [
+      '\\p{Greek}', '\\p{^Greek}', '\\p{^L}', '\\P{Lu}', '\\pL', '\\p{Any}', '\\p{Old_Italic}', '\\p{Thai}', '\\p{L}\\-x', '\\p{L}{2}',
+      '\\x{2014}', '\\x41', 'a{1000}', 'a{,1001}', '[{1001}]', 'x\\{1001}', '[[:word:]]', '\\-', '\\_', '\\/', '\\A', '\\z', '(?<n>x)',
+      '^https?://a\\.b/(.*)$',
+    ];
+    for (const re of accepted) expect([re, redirectRegexProblem(re)]).toEqual([re, null]);
+    const refused = [
+      '\\pX', '\\p', '\\p{Lu', '\\p{Foo}', '\\p{Grek}', '\\p{Alphabetic}', '\\C', '[\\b]', '[a[:foo:]]', '[[:alpha:][:foo:]]', '\\\\\\u0041',
+      '\\x{41}{1001}',
+    ];
+    for (const re of refused) expect([re, redirectRegexProblem(re)]).toEqual([re, expect.any(String)]);
   });
 
   it('the rule schema reports the problem on the regex', () => {

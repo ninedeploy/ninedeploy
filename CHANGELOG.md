@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Private network with Swarm:** the next deploy of a Swarm service makes an encrypted network for its project (`nd-projnet-<project id>`) and puts the project's Docker services of the panel server on it without a restart. A plain container on a node stays out, and the deploy log names it: Docker cannot start a container on such a network while the panel server is down.
 
+### Fixed
+
+- **Restoring a panel backup with the CLI:** when the decrypted file cannot be saved to the place you gave, the message says so. It said that the passphrase was wrong or the file damaged.
+- **Port mappings:** two spellings of one IPv6 address, such as `2001:db8::1` and `2001:db8:0:0:0:0:0:1`, count as the same address. Two mappings of one port could be saved, and the second service then did not start.
+- **Redirect rules:** more expressions that Traefik does not accept are refused when you save them, with the reason. One of them could stop every domain of its configuration file.
+
 ### Security
 
 - **Private network of a new project:** a project that takes the short name of a deleted one gets a network of its own. Before, containers the deleted project left running could share it until they were deployed again, even across workspaces. Existing projects keep their network, so nothing loses its connection.

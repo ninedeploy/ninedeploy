@@ -62,11 +62,20 @@ export async function decryptPanelBackup(input: string, output: string, passphra
   try {
     const source = dataEnd < headerBytes ? Readable.from([]) : createReadStream(input, { start: headerBytes, end: dataEnd });
     await pipeline(source, decipher, destination.createWriteStream());
-    renameSync(partial, output);
   } catch {
     await destination.close().catch(() => {});
     // Nothing unauthenticated may be left behind for someone to import.
     try { unlinkSync(partial); } catch { /* absent */ }
     throw new Error(PANEL_BACKUP_DECRYPT_ERROR);
+  }
+  // The tag verified; only placing the plaintext at `output` is left, and that
+  // fails on its own (a directory at the path, a file another program holds on
+  // Windows). It is not a wrong passphrase: reporting it as one told an
+  // operator restoring a good backup that it was damaged.
+  try {
+    renameSync(partial, output);
+  } catch (cause) {
+    try { unlinkSync(partial); } catch { /* absent */ }
+    throw new Error(`The backup decrypted, but it could not be saved to ${output}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
   }
 }

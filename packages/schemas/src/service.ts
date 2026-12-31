@@ -178,12 +178,51 @@ export const mappedPortCount = (m: Pick<PortMapping, 'hostPort' | 'hostPortEnd'>
   Math.max(1, (m.hostPortEnd ?? m.hostPort) - m.hostPort + 1);
 
 /**
+ * The one spelling of an IPv6 address: `::` expanded, leading zeros dropped,
+ * lower case, an embedded IPv4 tail as its two groups — so `2001:db8::1`,
+ * `2001:0db8::1` and `2001:db8:0:0:0:0:0:1` all read the same. Anything that
+ * is not such an address is returned in lower case and nothing more.
+ */
+function canonicalIpv6(ip: string): string {
+  const text = ip.toLowerCase();
+  const at = text.indexOf('::');
+  // More than one `::` is not an address: keep it as written.
+  if (text.indexOf('::', at + 1) !== -1) return text;
+  const groupsOf = (part: string): string[] => {
+    if (part === '') return [];
+    const cut = part.lastIndexOf(':') + 1;
+    const last = part.slice(cut);
+    // An embedded IPv4 tail is two groups: its bytes in hex.
+    if (IPV4.test(last)) {
+      const o = last.split('.').map(Number);
+      return [
+        ...groupsOf(cut === 0 ? '' : part.slice(0, cut - 1)),
+        ((Number(o[0]) << 8) | Number(o[1])).toString(16),
+        ((Number(o[2]) << 8) | Number(o[3])).toString(16),
+      ];
+    }
+    return part.split(':');
+  };
+  const head = groupsOf(at === -1 ? text : text.slice(0, at));
+  const tail = at === -1 ? [] : groupsOf(text.slice(at + 2));
+  const groups = at === -1 ? head : [...head, ...Array<string>(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail];
+  // A group that is not hex is kept as it is, so two different malformed
+  // spellings never read as one address.
+  return groups.map((g) => (/^[0-9a-f]{1,4}$/.test(g) ? Number.parseInt(g, 16).toString(16) : g)).join(':');
+}
+
+/** The address a mapping binds, in one spelling: IPv6 canonicalized, IPv4 lower case. */
+const hostIpKey = (ip: string): string => (ip.includes(':') ? canonicalIpv6(ip) : ip.toLowerCase());
+
+/**
  * Whether two mappings would bind the same host socket: same protocol,
- * overlapping ports, and the same IP (or either on every address).
+ * overlapping ports, and the same IP (or either on every address). Every
+ * spelling of one address is one socket — the kernel does not care how it was
+ * written, so a compressed and an expanded form must not slip past this check.
  */
 export function portMappingsOverlap(a: PortMappingLike, b: PortMappingLike): boolean {
   if ((a.protocol ?? 'tcp') !== (b.protocol ?? 'tcp')) return false;
-  if (a.hostIp && b.hostIp && a.hostIp.toLowerCase() !== b.hostIp.toLowerCase()) return false;
+  if (a.hostIp && b.hostIp && hostIpKey(a.hostIp) !== hostIpKey(b.hostIp)) return false;
   return a.hostPort <= (b.hostPortEnd ?? b.hostPort) && b.hostPort <= (a.hostPortEnd ?? a.hostPort);
 }
 
@@ -844,14 +883,70 @@ export const domainCutoverResult = z.object({
 export type DomainCutoverResult = z.infer<typeof domainCutoverResult>;
 
 /**
+ * The letter escapes Go's RE2 knows (regexp/syntax): any other `\` + letter
+ * (`\u`, `\c`, `\e`, `\k`, `\G`, `\R`, `\Z` …) is one JavaScript accepts and
+ * Traefik refuses. `\x` and `\p`/`\P` take an argument, checked below.
+ */
+const RE2_LETTER_ESCAPES = new Set('aftnrvdswDSWbBAzpPxQE');
+/** The POSIX classes Go's RE2 knows inside a bracket expression. */
+const RE2_POSIX_CLASSES = new Set(['alnum', 'alpha', 'ascii', 'blank', 'cntrl', 'digit', 'graph', 'lower', 'print', 'punct', 'space', 'upper', 'word', 'xdigit']);
+/** Go's regexp refuses a repeat count above this. */
+const RE2_MAX_REPEAT = 1000;
+/** The general categories RE2 knows, by their short names (Go before 1.25 knows no long ones), and `Any`. */
+const RE2_CATEGORY = /^(?:Any|C[cfos]?|L[lmotu]?|M[cen]?|N[dlo]?|P[cdefios]?|S[ckmo]?|Z[lps]?)$/;
+/** The scripts whose full name has four letters. Any other name of four is an ISO code, which RE2 does not know. */
+const RE2_FOUR_LETTER_SCRIPTS = new Set(['Ahom', 'Cham', 'Kawi', 'Lisu', 'Miao', 'Modi', 'Newa', 'Thai', 'Toto']);
+
+/** Whether RE2 has a Unicode class of this name: a general category, or a script by its full name, which JavaScript knows too. */
+function isRe2UnicodeClass(name: string): boolean {
+  if (RE2_CATEGORY.test(name)) return true;
+  if (name.length === 4 && !RE2_FOUR_LETTER_SCRIPTS.has(name)) return false;
+  try {
+    new RegExp(`\\p{Script=${name}}`, 'u');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Why a redirect regex cannot go to Traefik, or null. Traefik compiles it
  * with Go's RE2, which has no lookaround and no backreferences — and a regex
  * Traefik refuses takes the whole dynamic config file down with it, so these
- * are refused when saved. The rest is checked by compiling it here.
+ * are refused when saved. JavaScript's grammar is not RE2's: it accepts many
+ * an escape, repeat and class RE2 refuses, so the known differences are
+ * checked explicitly before the regex is compiled here for the rest.
  */
 export function redirectRegexProblem(regex: string): string | null {
   if (/\(\?<?[=!]/.test(regex)) return 'lookahead / lookbehind are not supported (Traefik uses Go RE2)';
   if (/\\[1-9]/.test(regex)) return 'backreferences such as \\1 are not supported (Traefik uses Go RE2)';
+  // Escapes of a non-letter (an escaped backslash, `\.`) stand for a literal:
+  // dropped, so `\\u0041` is not read as the `\u` escape it does not contain.
+  const bare = regex.replace(/\\[^A-Za-z]/g, 'x');
+  let badEscape = '';
+  bare.replace(/\\([A-Za-z])/g, (match, letter: string) => {
+    if (!RE2_LETTER_ESCAPES.has(letter)) badEscape = letter;
+    return match;
+  });
+  if (badEscape) return `\\${badEscape} is not an escape Go RE2 knows (Traefik uses Go RE2)`;
+  if (/\\x(?![0-9A-Fa-f]{2}|\{[0-9A-Fa-f]+\})/.test(bare)) return '\\x must be followed by two hex digits or {hex} (Traefik uses Go RE2)';
+  // `\p{Greek}`, `\p{^Lu}`, `\pL`: a class without a name is none.
+  for (const [match, braced, letter] of bare.matchAll(/\\[pP](?:\{\^?(\w+)\}|([A-Za-z]))?/g)) {
+    if (!isRe2UnicodeClass(braced ?? letter ?? '')) return `${match} is not a Unicode class Go RE2 knows`;
+  }
+  // The braces of `\x{2014}` are a character's, not a repeat's.
+  const unescaped = bare.replace(/\\x\{[0-9A-Fa-f]+\}/g, 'x');
+  const bracket = /\[\^?\]?(?:\[:\^?[a-z]+:\]|[^\]])*\]/g;
+  for (const [set] of unescaped.matchAll(bracket)) {
+    const badName = [...set.slice(1).matchAll(/\[:\^?([a-z]+):\]/g)].find(([, name]) => !RE2_POSIX_CLASSES.has(name ?? ''));
+    if (badName) return `${badName[0]} is not a POSIX class Go RE2 knows`;
+    const anchor = /\\[bBAz]/.exec(set);
+    if (anchor) return `${anchor[0]} is not allowed inside [ ] (Traefik uses Go RE2)`;
+  }
+  // Braces inside a bracket expression are literal characters.
+  for (const [repeat, lo, hi] of unescaped.replace(bracket, 'x').matchAll(/\{(\d+)(?:,(\d*))?\}/g)) {
+    if (Number(lo) > RE2_MAX_REPEAT || Number(hi ?? 0) > RE2_MAX_REPEAT) return `the repeat count ${repeat} is above Go RE2's limit of ${RE2_MAX_REPEAT}`;
+  }
   try {
     new RegExp(regex);
   } catch (err) {
