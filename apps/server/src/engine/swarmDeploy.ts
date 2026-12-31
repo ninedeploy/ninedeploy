@@ -208,6 +208,10 @@ export function createSwarmBuilder(db: DB, slug: string, deps: SwarmBuilderDeps 
       if (info.nodeId) await updateNodeLabel(info.nodeId, '--label-add', `${SWARM_MEMBER_LABEL}=1`);
       const constraints = [SWARM_MEMBER_CONSTRAINT, ...(image.local ? await preloadImage(db, ctx, image, deps, info.nodeId) : [])];
       const network = await ensureSwarmNetwork(slug, log);
+      // X4: a project's private network is a bridge of one host, and a task may run on any.
+      for (const project of ctx.projectNetworks ?? []) {
+        log(`⚠ Swarm: this service does not join the private network of project "${project}": the project's other services cannot reach it by name.`);
+      }
       // File mounts (ROADMAP item 10): each file as a Swarm secret, mounted read-only at its path.
       const fileSecrets = await ensureSwarmFileSecrets(swarmStackName(slug), await loadNodeServiceFiles(db, service.id), log);
 

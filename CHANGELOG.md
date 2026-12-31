@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Numbers in forms:** ports, replicas, preview counts, hours and the fields of the Manifest Creator read `8e3` as 8000, not as 8. Out of range is said beside the field for replicas and previews.
 - **Settings store:** a number or a true/false value that is not one is refused; it was saved as nothing or as false. A JSON value opens as JSON.
 - **Next run of a schedule** in the panel follows the server's own rules, for example with `FRI-SUN`, with a day of the month and a day of the week together, and in the hour that repeats when summer time ends.
+- **Private network of a project:** the panel says that only Docker services join it, and the deploy log of a Swarm service says that it did not. Nothing said so before.
 - **Forms:** clicking a label moves to its field, and screen readers name it, on the Domains, Firewall, Log drains, Plugins, Storage and Settings store pages.
 - **CLI:** an ID has to be written as a plain number. `1e2`, `0x10` or one too large to be exact could reach another service or database. Lists show a time ahead as `in 2h`, and very long lists no longer fail.
 - **`panel-backup decrypt`** no longer deletes a file that another decryption is writing.

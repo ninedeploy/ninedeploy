@@ -431,6 +431,35 @@ describe('the Swarm builder (design §7.4)', () => {
     expect(specs[0]?.services[0]).toMatchObject({ image: 'ninedeploy/web:abc1234-b9', port: 3000, env: { PORT: '9182', TARGET_ENV: 'production' } });
     expect(runtime).toMatchObject({ imageDigest: imageId, artifactBuild: { builtWithNixpacks: true, builtStatic: false } });
   });
+  it('a promoted artifact reaches every ready member first, or the service stays as it is', async () => {
+    h.exists = true;
+    const imageId = `sha256:${'a'.repeat(64)}`;
+    const svc = await svcRow({ image: null, repoUrl: 'https://github.com/acme/web.git' });
+    const [worker] = await db.insert(servers).values({ name: 'edge', host: 'h', port: 1, tokenEncrypted: 'x', swarmNodeId: WRK1 } as never).returning();
+    h.nodes = [
+      `{"ID":"${MGR}","Hostname":"panel","ManagerStatus":"Leader","Availability":"Active","Status":"Ready"}`,
+      `{"ID":"${WRK1}","Hostname":"edge","ManagerStatus":"","Availability":"Active","Status":"Ready"}`,
+    ].join('\n');
+    const promoted = () => ctxFor(svc, { prebuiltImage: { tag: imageId, imageId }, requireSwarmMembers: true });
+    const { driver, specs } = fakeDriver();
+    const ship = vi.fn(async () => ({ method: 'stream', ref: 'x', imageId, bytes: 1, sha256: 'y', durationMs: 1 }));
+    await createSwarmBuilder(db, 'web', { driver, ship: ship as never }).buildAndRun(promoted());
+    // By a tag of its own, never by the bare id a worker could not resolve.
+    expect(ship).toHaveBeenCalledWith(db, expect.objectContaining({ target: worker!.id, tag: 'ninedeploy/web:abc1234-b9', imageId }), expect.anything());
+    expect(specs[0]!.services[0]).toMatchObject({ image: 'ninedeploy/web:abc1234-b9', constraints: ['node.labels.nd.member==1', `node.labels.nd.preload.web.g0==${'a'.repeat(64)}`] });
+
+    const refused = fakeDriver();
+    const down = vi.fn(async () => { throw new Error('agent unreachable'); });
+    await expect(createSwarmBuilder(db, 'web', { driver: refused.driver, ship: down as never }).buildAndRun(promoted()))
+      .rejects.toThrow(/preparation failed for edge: agent unreachable; the current service spec is unchanged/);
+    expect(refused.driver.deployStack).not.toHaveBeenCalled();
+  });
+
+  it('says that a Swarm service does not join its project\'s private network', async () => {
+    const ctx = ctxFor(await svcRow(), { projectNetworks: ['shop'] });
+    await createSwarmBuilder(db, 'web', { driver: fakeDriver().driver }).buildAndRun(ctx);
+    expect(lines(ctx as never)).toMatch(/does not join the private network of project "shop"/);
+  });
   it('refuses a mismatched artifact tag before any stack or placement change', async () => {
     h.exists = true; h.imageId = 'sha256:' + 'b'.repeat(64);
     const svc = await svcRow({ image: null, repoUrl: 'https://github.com/acme/web.git' });
