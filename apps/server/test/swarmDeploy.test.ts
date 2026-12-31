@@ -458,7 +458,7 @@ describe('the Swarm builder (design §7.4)', () => {
   it('X4: a Swarm service takes its project\'s overlay under its slug, beside its own', async () => {
     const { driver, specs } = fakeDriver();
     await db.insert(projects).values({ name: 'Shop', slug: 'shop', privateNetwork: true } as never);
-    const ctx = ctxFor(await svcRow(), { projectNetworks: ['shop'] });
+    const ctx = ctxFor(await svcRow(), { projectNetworks: ['1_shop'] });
     await createSwarmBuilder(db, 'web', { driver }).buildAndRun(ctx);
     expect(specs[0]!.services[0]).toMatchObject({ networks: ['nd-swarm-web', 'nd-projnet-1'], networkAliases: { 'nd-projnet-1': 'web' } });
     expect(specs[0]!.networks).toEqual([

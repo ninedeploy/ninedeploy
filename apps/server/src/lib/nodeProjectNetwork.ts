@@ -2,7 +2,7 @@ import { ne } from 'drizzle-orm';
 import { and, eq, or, projects, serviceProjects, serviceTargets, services, type DB } from '@ninedeploy/db';
 import { capabilityRefusal } from './agentCapabilities.js';
 import { agentOp } from './agentClient.js';
-import { projectBridgeName } from './projectNetwork.js';
+import { projectBridgeName, projectNetworkKey } from './projectNetwork.js';
 import type { NodeNetworkCaller } from './nodeServiceBridge.js';
 
 /**
@@ -50,12 +50,12 @@ const tail = (lines: readonly string[]): string => lines.join(' ').replace(/\s+/
  */
 export async function nodeProjectJoins(
   agent: NodeNetworkCaller,
-  projectSlugs: readonly string[],
+  projectKeys: readonly string[],
   alias: string,
   opts: { label: string; sealed: boolean },
   log: (line: string) => void,
 ): Promise<NodeProjectJoin[]> {
-  if (projectSlugs.length === 0) return [];
+  if (projectKeys.length === 0) return [];
   const refusal = await capabilityRefusal(agent, opts.label, opts.sealed, { cap: 'docker.networkAlias', feature: NODE_PROJECT_NETWORK_FEATURE, sealedRequired: true })
     .catch((err: unknown) => ({ message: err instanceof Error ? err.message : String(err) }));
   if (refusal) {
@@ -63,8 +63,8 @@ export async function nodeProjectJoins(
     return [];
   }
   const joins: NodeProjectJoin[] = [];
-  for (const projectSlug of projectSlugs) {
-    const name = projectBridgeName(projectSlug);
+  for (const projectKey of projectKeys) {
+    const name = projectBridgeName(projectKey);
     const lines: string[] = [];
     let made = false;
     let failure: string | null = null;
@@ -90,13 +90,13 @@ export async function nodeProjectJoins(
 }
 
 /**
- * The slugs of the projects whose bridge a node needs: private network on, and
+ * The network keys of the projects whose bridge a node needs: private network on, and
  * a Docker service of the project placed there, as its primary or as a fan-out
  * target. `leaving` is a service on its way off the node, not counted.
  */
 export async function nodeProjectsInUse(db: DB, serverId: number, leaving?: number): Promise<Set<string>> {
   const rows = await db
-    .select({ slug: projects.slug })
+    .select({ id: projects.id, slug: projects.slug, networkById: projects.networkById })
     .from(projects)
     .innerJoin(serviceProjects, eq(serviceProjects.projectId, projects.id))
     .innerJoin(services, eq(services.id, serviceProjects.serviceId))
@@ -107,7 +107,7 @@ export async function nodeProjectsInUse(db: DB, serverId: number, leaving?: numb
       or(eq(services.serverId, serverId), eq(serviceTargets.serverId, serverId)),
       leaving === undefined ? undefined : ne(services.id, leaving),
     ));
-  return new Set(rows.map((row) => row.slug));
+  return new Set(rows.map(projectNetworkKey));
 }
 
 /**
@@ -122,12 +122,12 @@ export async function nodeProjectsInUse(db: DB, serverId: number, leaving?: numb
 export async function removeNodeProjectBridges(
   db: DB,
   serverId: number,
-  projectSlugs: readonly string[],
+  projectKeys: readonly string[],
   log: (line: string) => void,
   leaving: number,
   agent: NodeNetworkCaller = (op, params, sink, options) => agentOp(db, serverId, op, params, sink, options),
 ): Promise<void> {
-  if (projectSlugs.length === 0) return;
+  if (projectKeys.length === 0) return;
   const note = (text: string) => log(`node #${serverId}: ${text}`);
   let needed: Set<string>;
   try {
@@ -136,9 +136,9 @@ export async function removeNodeProjectBridges(
     note(`the project bridges stay: could not read which services need them: ${err instanceof Error ? err.message : String(err)}`);
     return;
   }
-  for (const projectSlug of projectSlugs) {
-    const name = projectBridgeName(projectSlug);
-    if (needed.has(projectSlug)) {
+  for (const projectKey of projectKeys) {
+    const name = projectBridgeName(projectKey);
+    if (needed.has(projectKey)) {
       note(`the project's bridge ${name} stays: another service of the project is on this node`);
       continue;
     }

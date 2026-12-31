@@ -113,6 +113,7 @@ export interface NodeNetworkOwners { services: ReadonlySet<string>; projects: Re
 
 /** The kind of a network the panel makes on a node and whose it is; null for any other. */
 function panelNetwork(name: string): { project: boolean; slug: string } | null {
+  // The slug of a project's network is its key (`projectNetworkKey`), as the owners give it.
   if (name.startsWith('nd-proj-')) return { project: true, slug: name.slice('nd-proj-'.length) };
   if (name.startsWith('nd-svc-')) return { project: false, slug: name.slice('nd-svc-'.length) };
   // `ndcmp-<slug>_<network>`; a slug has no underscore.

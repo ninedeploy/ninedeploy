@@ -8,7 +8,7 @@ void cryptoNotNeeded;
 const auditMocks = vi.hoisted(() => ({ audit: vi.fn(async () => undefined) }));
 vi.mock('../src/lib/audit.js', () => auditMocks);
 const projectMocks = vi.hoisted(() => ({ removeProjectBridgeIfEmpty: vi.fn(async () => undefined) }));
-vi.mock('../src/lib/projectNetwork.js', () => projectMocks);
+vi.mock('../src/lib/projectNetwork.js', async (original) => ({ ...(await original<typeof import('../src/lib/projectNetwork.js')>()), ...projectMocks }));
 
 const projectRow = (over: Record<string, unknown> = {}) => ({
   id: 1,

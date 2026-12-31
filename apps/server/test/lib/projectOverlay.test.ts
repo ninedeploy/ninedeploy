@@ -87,8 +87,8 @@ describe('the name', () => {
 
 describe('which projects', () => {
   it('those with the private network on and a Swarm service of their own', async () => {
-    expect([...(await projectsWithSwarmService(db))]).toEqual([[1, 'shop']]);
-    expect(await deploymentProjectOverlays(db, ['shop', 'off'])).toEqual([SHOP]);
+    expect([...(await projectsWithSwarmService(db))]).toEqual([[1, { id: 1, slug: 'shop', key: '1_shop' }]]);
+    expect(await deploymentProjectOverlays(db, ['1_shop', '2_off'])).toEqual([SHOP]);
     expect(await deploymentProjectOverlays(db, [])).toEqual([]);
   });
 });
@@ -99,7 +99,7 @@ describe('a Swarm deploy', () => {
     h.containers.set(String(ids['edge-api']), 'edge-api-3\n');
     h.containers.set(String(ids['api-pr-1']), 'api-pr-1-4\n');
     h.joined.set('api-7-r2', '{"nd-projnet-1":{}}');
-    expect(await prepareSwarmProjectOverlays(db, ['shop'], sink)).toEqual(['nd-projnet-1']);
+    expect(await prepareSwarmProjectOverlays(db, ['1_shop'], sink)).toEqual(['nd-projnet-1']);
     expect(h.calls).toEqual([
       'network create --driver overlay --opt encrypted --attachable nd-projnet-1',
       'network connect --alias api --gw-priority -1 nd-projnet-1 api-7',
@@ -109,18 +109,20 @@ describe('a Swarm deploy', () => {
 
   it('leaves the service without it when it cannot be made, or when a network of that name is not ours', async () => {
     h.fail = /network create/;
-    expect(await prepareSwarmProjectOverlays(db, ['shop'], sink)).toEqual([]);
+    expect(await prepareSwarmProjectOverlays(db, ['1_shop'], sink)).toEqual([]);
     expect(log.join('\n')).toMatch(/does not join the private network of project "shop"/);
     h.networks.set('nd-projnet-1', 'overlay|{}');
-    expect(await prepareSwarmProjectOverlays(db, ['shop'], sink)).toEqual([]);
+    expect(await prepareSwarmProjectOverlays(db, ['1_shop'], sink)).toEqual([]);
     expect(log.at(-1)).toMatch(/WITHOUT data-plane encryption/);
   });
 
   it('a new project that takes a deleted one\'s slug gets a network of its own', async () => {
-    await prepareSwarmProjectOverlays(db, ['shop'], sink);
+    await prepareSwarmProjectOverlays(db, ['1_shop'], sink);
     await db.delete(projects);
     await db.insert(projects).values({ name: 'Shop', slug: 'shop', privateNetwork: true } as never);
-    const [name] = await prepareSwarmProjectOverlays(db, ['shop'], sink);
+    const [now] = await db.select().from(projects);
+    expect(await prepareSwarmProjectOverlays(db, ['1_shop'], sink)).toEqual([]);
+    const [name] = await prepareSwarmProjectOverlays(db, [`${now!.id}_shop`], sink);
     expect(name).toMatch(/^nd-projnet-\d+$/);
     expect(name).not.toBe('nd-projnet-1');
   });
@@ -128,7 +130,7 @@ describe('a Swarm deploy', () => {
   it('goes on when one container cannot join', async () => {
     h.containers.set(String(ids['api']), 'api-7\napi-8\n');
     h.fail = / api-7$/;
-    expect(await prepareSwarmProjectOverlays(db, ['shop'], sink)).toEqual(['nd-projnet-1']);
+    expect(await prepareSwarmProjectOverlays(db, ['1_shop'], sink)).toEqual(['nd-projnet-1']);
     expect(h.calls.at(-1)).toMatch(/ api-8$/);
     expect(log.join('\n')).toMatch(/api-7 could not join nd-projnet-1/);
   });

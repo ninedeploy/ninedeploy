@@ -7,6 +7,7 @@
  * map from argv to its answer; the database is the shared fake.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { slug } from '@ninedeploy/schemas';
 import { createFakeDb } from '../helpers.js';
 
 const execState = vi.hoisted(() => ({
@@ -36,6 +37,7 @@ import {
   joinProjectNetworks,
   privateNetworkProjects,
   projectBridgeName,
+  projectNetworkKey,
   removeProjectBridgeIfEmpty,
 } from '../../src/lib/projectNetwork.js';
 
@@ -57,6 +59,21 @@ afterEach(() => {
 describe('projectBridgeName', () => {
   it('names the bridge after the project', () => {
     expect(projectBridgeName('shop')).toBe('nd-proj-shop');
+  });
+});
+
+describe('F2504: projectNetworkKey', () => {
+  it('carries the id, so a later project of the same slug has a bridge of its own', () => {
+    const first = projectNetworkKey({ id: 12, slug: 'shop', networkById: true });
+    const second = projectNetworkKey({ id: 31, slug: 'shop', networkById: true });
+    expect(projectBridgeName(first)).toBe('nd-proj-12_shop');
+    expect(second).not.toBe(first);
+  });
+
+  it('a project from before keeps its bridge, and no new project can be named into it', () => {
+    expect(projectNetworkKey({ id: 12, slug: 'shop', networkById: false })).toBe('shop');
+    // An underscore is in every new key and in no slug.
+    expect(slug.safeParse(projectNetworkKey({ id: 12, slug: 'shop', networkById: true })).success).toBe(false);
   });
 });
 

@@ -29,6 +29,7 @@ import { type DB, projects, serviceProjects, services } from '@ninedeploy/db';
 import { ensureEncryptedOverlay, overlayNetworkState } from '../kernel/drivers/swarmOrchestrator.js';
 import { capture, run } from './exec.js';
 import { networkContainers } from './inventory.js';
+import { projectNetworkKey } from './projectNetwork.js';
 
 const swallow = (): void => undefined;
 const reason = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -44,20 +45,20 @@ export const projectOverlayName = (projectId: number): string => `${PROJECT_OVER
 const notPreview = and(eq(services.type, 'docker'), or(isNull(services.isEphemeralPreview), eq(services.isEphemeralPreview, false)), isNull(services.previewParentServiceId));
 
 /** The projects (private network on) that hold a Swarm service. */
-export async function projectsWithSwarmService(db: DB): Promise<Map<number, string>> {
+export async function projectsWithSwarmService(db: DB): Promise<Map<number, OverlayProject & { key: string }>> {
   const rows = await db
-    .select({ id: projects.id, slug: projects.slug })
+    .select({ id: projects.id, slug: projects.slug, networkById: projects.networkById })
     .from(projects)
     .innerJoin(serviceProjects, eq(serviceProjects.projectId, projects.id))
     .innerJoin(services, eq(services.id, serviceProjects.serviceId))
     .where(and(eq(projects.privateNetwork, true), eq(services.orchestrator, 'swarm'), notPreview));
-  return new Map(rows.map((row) => [row.id, row.slug]));
+  return new Map(rows.map((row) => [row.id, { id: row.id, slug: row.slug, key: projectNetworkKey(row) }]));
 }
 
-/** Of the projects a deployment joins the networks of, those whose overlay it joins too. */
-export async function deploymentProjectOverlays(db: DB, projectSlugs: readonly string[]): Promise<OverlayProject[]> {
-  if (projectSlugs.length === 0) return [];
-  return [...(await projectsWithSwarmService(db))].map(([id, slug]) => ({ id, slug })).filter((project) => projectSlugs.includes(project.slug));
+/** Of the projects a deployment joins the networks of (`projectNetworkKey`), those whose overlay it joins too. */
+export async function deploymentProjectOverlays(db: DB, projectKeys: readonly string[]): Promise<OverlayProject[]> {
+  if (projectKeys.length === 0) return [];
+  return [...(await projectsWithSwarmService(db)).values()].filter((project) => projectKeys.includes(project.key)).map(({ id, slug }) => ({ id, slug }));
 }
 
 /** The project's plain Docker services, by where they run. */
@@ -110,10 +111,14 @@ export async function joinProjectOverlays(overlayProjects: readonly OverlayProje
  * task finds them by name. Returns the overlays the service itself takes. One
  * that cannot be made is said and left out; the service runs without it.
  */
-export async function prepareSwarmProjectOverlays(db: DB, projectSlugs: readonly string[], log: (line: string) => void): Promise<string[]> {
+export async function prepareSwarmProjectOverlays(db: DB, projectKeys: readonly string[], log: (line: string) => void): Promise<string[]> {
   const ready: string[] = [];
-  if (projectSlugs.length === 0) return ready;
-  const found = await db.select({ id: projects.id, slug: projects.slug }).from(projects).where(inArray(projects.slug, [...projectSlugs]));
+  if (projectKeys.length === 0) return ready;
+  // A key ends in the project's slug, which narrows the read; the key itself decides.
+  const slugs = projectKeys.map((key) => key.slice(key.indexOf('_') + 1));
+  const found = (await db.select({ id: projects.id, slug: projects.slug, networkById: projects.networkById }).from(projects).where(inArray(projects.slug, slugs)))
+    .filter((project) => projectKeys.includes(projectNetworkKey(project)));
+  if (found.length < projectKeys.length) log('⚠ Swarm: a project of this service was deleted meanwhile; the service does not join its private network.');
   for (const { id, slug: projectSlug } of found) {
     const name = projectOverlayName(id);
     try {

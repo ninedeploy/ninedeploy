@@ -26,6 +26,7 @@ import type {
 import type { SlugRow, SlugTable } from '../lib/slugAudit.js';
 import { auditSlugRows, slugTableInfo } from '../lib/slugAudit.js';
 import { eq, gt } from 'drizzle-orm';
+import { projectNetworkKey } from '../lib/projectNetwork.js';
 import { PROJECT_OVERLAY_PREFIX, projectsWithSwarmService } from '../lib/projectOverlay.js';
 import { readWorkspaceLimits } from '../lib/workspaceLimits.js';
 import { getDiskUsage, executeAutoPrune } from './autoPrune.js';
@@ -651,15 +652,15 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
     /* daemon hiccup — network findings are best-effort */
   }
   const serviceSlugs = new Set(svcs.map((s) => s.slug));
-  // X4: a project's own bridge (`nd-proj-<slug>`, lib/projectNetwork.ts) belongs
+  // X4: a project's own bridge (`nd-proj-<key>`, lib/projectNetwork.ts) belongs
   // to a project whose private network is on; with the project gone, or the
   // network off, it is a leftover.
   let networkProjects = new Set<string>();
   // The overlay its Swarm services share (`nd-projnet-<project id>`, lib/projectOverlay.ts) needs one of them besides.
   const overlayProjects = await projectsWithSwarmService(db).catch(() => null);
   try {
-    const rows = await db.select({ slug: projects.slug, on: projects.privateNetwork }).from(projects);
-    networkProjects = new Set(rows.filter((row) => row.on).map((row) => row.slug));
+    const rows = await db.select({ id: projects.id, slug: projects.slug, networkById: projects.networkById, on: projects.privateNetwork }).from(projects);
+    networkProjects = new Set(rows.filter((row) => row.on).map(projectNetworkKey));
   } catch {
     /* best-effort, as the network findings are */
   }

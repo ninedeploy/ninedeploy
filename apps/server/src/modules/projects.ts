@@ -21,7 +21,7 @@ import {
   roleAtLeast,
 } from '../lib/resourceAccess.js';
 import { badRequest, conflict, parseId } from '../lib/errors.js';
-import { removeProjectBridgeIfEmpty } from '../lib/projectNetwork.js';
+import { projectNetworkKey, removeProjectBridgeIfEmpty } from '../lib/projectNetwork.js';
 import { removeProjectOverlayIfUnused } from '../lib/projectOverlay.js';
 import { iso } from '../lib/serialize.js';
 import { slugify } from '../lib/slug.js';
@@ -191,7 +191,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     });
     // X4: the project's bridge goes when nothing runs on it; a service still
     // on it keeps it until its next deploy, and the Doctor names it then.
-    if (row.privateNetwork) await removeProjectBridgeIfEmpty(row.slug, (line) => req.log.info({ bridge: row.slug }, line));
+    if (row.privateNetwork) await removeProjectBridgeIfEmpty(projectNetworkKey(row), (line) => req.log.info({ bridge: row.slug }, line));
     await removeProjectOverlayIfUnused(app.db, id, (line) => req.log.info({ projectId: id }, line));
     void audit(app.db, req.user!.id, 'project.delete', row.name);
     return { ok: true };

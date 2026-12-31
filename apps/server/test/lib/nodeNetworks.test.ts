@@ -114,7 +114,7 @@ describe('with the database', () => {
     await c.db.insert(servers).values([row(4, 'edge'), row(5, 'far'), row(6, 'old', { agentCaps: ['docker.runSpec'] }), row(7, 'down', { status: 'offline' as const })]);
     await c.db.insert(workspaces).values({ id: 1, name: 'W', slug: 'w', ownerId: 1 });
     await c.db.insert(projects).values([
-      { id: 1, workspaceId: 1, name: 'Shop', slug: 'shop', privateNetwork: true },
+      { id: 1, workspaceId: 1, name: 'Shop', slug: 'shop', privateNetwork: true, networkById: false },
       { id: 2, workspaceId: 1, name: 'Open', slug: 'open', privateNetwork: false },
     ]);
     await c.db.insert(services).values({ id: 1, ownerUserId: 1, name: 'Web', slug: 'web', type: 'docker', serverId: 4, status: 'stopped' });

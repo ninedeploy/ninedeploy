@@ -360,8 +360,15 @@ export const projects = sqliteTable('projects', {
   name: text('name').notNull(),
   slug: text('slug').notNull().unique(),
   description: text('description'),
-  /** X4: on, the project's services reach each other by service name over the project's own bridge (`nd-proj-<slug>`). */
+  /** X4: on, the project's services reach each other by service name over the project's own bridge (`lib/projectNetwork.ts`). */
   privateNetwork: integer('private_network', { mode: 'boolean' }).notNull().default(false),
+  /**
+   * F2504: the bridge carries the project's id (`nd-proj-<id>_<slug>`), so a
+   * later project of the same slug never gets it. False only for a project
+   * made before migration 0145: its containers are on `nd-proj-<slug>` already.
+   * The column's own SQL default is false for that reason; Drizzle writes this one into every insert.
+   */
+  networkById: integer('network_by_id', { mode: 'boolean' }).notNull().default(true),
   createdAt: ts('created_at'),
   updatedAt: tsUpdatable('updated_at'),
 });

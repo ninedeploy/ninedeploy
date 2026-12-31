@@ -123,10 +123,10 @@ describe("a project's bridge leaves the node with the service", () => {
   /** A project with its private network on, the service in it. */
   const privateProject = async () => {
     await c.db.insert(workspaces).values({ name: 'W', slug: 'w', ownerId: 1 });
-    await c.db.insert(projects).values({ id: 3, workspaceId: 1, name: 'Shop', slug: 'shop', privateNetwork: true });
+    await c.db.insert(projects).values({ id: 3, workspaceId: 1, name: 'Shop', slug: 'shop', privateNetwork: true, networkById: true });
     await c.db.insert(serviceProjects).values({ projectId: 3, serviceId: 1 });
   };
-  const projectRms = () => asked.filter(([, op, params]) => op === 'docker.networkRm' && (params as { name: string }).name === 'nd-proj-shop');
+  const projectRms = () => asked.filter(([, op, params]) => op === 'docker.networkRm' && (params as { name: string }).name === 'nd-proj-3_shop');
 
   it('deleting the service takes it off every node it ran on, after each service bridge', async () => {
     await privateProject();
@@ -135,10 +135,10 @@ describe("a project's bridge leaves the node with the service", () => {
     const response = await (await app()).inject({ method: 'DELETE', url: '/1', headers: asUser() });
 
     expect(response.statusCode).toBe(204);
-    expect(projectRms()).toEqual([[4, 'docker.networkRm', { name: 'nd-proj-shop' }], [5, 'docker.networkRm', { name: 'nd-proj-shop' }]]);
+    expect(projectRms()).toEqual([[4, 'docker.networkRm', { name: 'nd-proj-3_shop' }], [5, 'docker.networkRm', { name: 'nd-proj-3_shop' }]]);
     for (const serverId of [4, 5]) {
       const rms = asked.filter(([id, op]) => id === serverId && op === 'docker.networkRm').map(([, , params]) => (params as { name: string }).name);
-      expect(rms).toEqual(['nd-svc-web', 'nd-proj-shop']);
+      expect(rms).toEqual(['nd-svc-web', 'nd-proj-3_shop']);
     }
     expect(opsOn(6)).toEqual([]);
   });
@@ -149,7 +149,7 @@ describe("a project's bridge leaves the node with the service", () => {
     const response = await (await app()).inject({ method: 'PATCH', url: '/1', headers: asUser(), payload: { serverId: 5 } });
 
     expect(response.statusCode, response.body).toBe(200);
-    expect(projectRms()).toEqual([[4, 'docker.networkRm', { name: 'nd-proj-shop' }]]);
+    expect(projectRms()).toEqual([[4, 'docker.networkRm', { name: 'nd-proj-3_shop' }]]);
     expect(opsOn(4).filter((op) => op === 'docker.networkRm')).toHaveLength(2);
     expect(opsOn(5)).not.toContain('docker.networkRm');
   });
@@ -161,7 +161,7 @@ describe("a project's bridge leaves the node with the service", () => {
     const response = await (await app()).inject({ method: 'PATCH', url: '/1/targets', headers: asUser(), payload: { serverIds: [6] } });
 
     expect(response.statusCode).toBe(200);
-    expect(projectRms()).toEqual([[5, 'docker.networkRm', { name: 'nd-proj-shop' }]]);
+    expect(projectRms()).toEqual([[5, 'docker.networkRm', { name: 'nd-proj-3_shop' }]]);
     expect(opsOn(6)).not.toContain('docker.networkRm');
     expect(opsOn(4)).not.toContain('docker.networkRm');
   });
@@ -184,7 +184,7 @@ describe("a project's bridge leaves the node with the service", () => {
     // On node 6 nothing else of the project runs: the delete takes the bridge away there.
     const deleted = await (await app()).inject({ method: 'DELETE', url: '/1', headers: asUser() });
     expect(deleted.statusCode).toBe(204);
-    expect(projectRms()).toEqual([[6, 'docker.networkRm', { name: 'nd-proj-shop' }]]);
+    expect(projectRms()).toEqual([[6, 'docker.networkRm', { name: 'nd-proj-3_shop' }]]);
   });
 
   it('a project with its network off names no bridge, on any exit', async () => {

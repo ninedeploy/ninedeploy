@@ -25,7 +25,7 @@ import { NETWORK, TRAEFIK_CONTAINER } from '../engine/proxy.js';
  *   `lib/serviceBridge.ts`. Each managed service runs on exactly one of
  *   these; deleting it would either break Traefik routing (still possible,
  *   Traefik auto-discovers) or break the service's own DB connectivity.
- * - `nd-proj-<slug>` / `ndcmp-<slug>_<network>`: see {@link isJoinableManagedNetwork}.
+ * - `nd-proj-<project id>_<slug>` / `ndcmp-<slug>_<network>`: see {@link isJoinableManagedNetwork}.
  */
 export const MANAGED_NETWORKS: ReadonlySet<string> = new Set([NETWORK]);
 const PER_SERVICE_BRIDGE_PREFIX = /^nd-svc-/;

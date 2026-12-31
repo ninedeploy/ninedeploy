@@ -19,7 +19,7 @@ import { capture, run } from './exec.js';
 // closes a cycle whose top-level `RESERVED_NETWORKS` evaluation crashed
 // the server on boot with a temporal-dead-zone ReferenceError.
 import { NETWORK, TRAEFIK_CONTAINER } from '../engine/dockerNames.js';
-import { projectBridgeName } from './projectNetwork.js';
+import { projectBridgeName, projectNetworkKey } from './projectNetwork.js';
 
 const swallow = (): void => undefined;
 
@@ -201,8 +201,8 @@ export async function projectBridgeCidrs(db: DB, projectId: number): Promise<str
     if (row.serverId != null) continue;
     cidrs.push(...(await subnetsOf(serviceBridgeName(row.slug))));
   }
-  const project = await db.query.projects.findFirst({ where: eq(projects.id, projectId), columns: { slug: true, privateNetwork: true } });
-  if (project?.privateNetwork) cidrs.push(...(await subnetsOf(projectBridgeName(project.slug))));
+  const project = await db.query.projects.findFirst({ where: eq(projects.id, projectId), columns: { id: true, slug: true, privateNetwork: true, networkById: true } });
+  if (project?.privateNetwork) cidrs.push(...(await subnetsOf(projectBridgeName(projectNetworkKey(project)))));
   return cidrs;
 }
 

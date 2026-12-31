@@ -1378,8 +1378,8 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
     // X4: and the project bridges it joined on the panel host, when nothing else runs on them
     // (on its nodes the loop above took them).
     if (svc.serverId == null) {
-      for (const projectSlug of projectNetworks) {
-        await removeProjectBridgeIfEmpty(projectSlug, (line) => req.log.info({ bridge: projectSlug }, line));
+      for (const projectKey of projectNetworks) {
+        await removeProjectBridgeIfEmpty(projectKey, (line) => req.log.info({ bridge: projectKey }, line));
       }
       for (const project of overlayProjects) {
         await removeProjectOverlayIfUnused(app.db, project.id, (line) => req.log.info({ projectId: project.id }, line));

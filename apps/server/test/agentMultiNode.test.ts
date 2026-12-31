@@ -757,6 +757,11 @@ describe('docker.runSpec (§1.6): a validated spec, never an argv', () => {
     expect(() => parseRunSpec({ ...base, extraNetworks: [entry] })).toThrow(/extra network/);
   });
 
+  it('F2504: takes the bridge of a project named by its id', () => {
+    const network = `nd-proj-4294967296_${'a'.repeat(63)}`;
+    expect(parseRunSpec({ ...base, extraNetworks: [{ network, alias: 'web' }] }).extraNetworks).toEqual([{ network, alias: 'web' }]);
+  });
+
   it('X4: refuses the same network named twice, as a name and as a named join', () => {
     expect(() => parseRunSpec({ ...base, extraNetworks: ['nd-proj-shop', { network: 'nd-proj-shop', alias: 'web' }] })).toThrow(/duplicate/);
     expect(parseRunSpec({ ...base, extraNetworks: ['nd-dbnet-pg', { network: 'nd-proj-shop', alias: 'web' }] }).extraNetworks).toEqual([

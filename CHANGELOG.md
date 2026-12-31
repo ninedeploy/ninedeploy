@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Private network with Swarm:** the next deploy of a Swarm service makes an encrypted network for its project (`nd-projnet-<project id>`) and puts the project's Docker services of the panel server on it without a restart. A plain container on a node stays out, and the deploy log names it: Docker cannot start a container on such a network while the panel server is down.
 
+### Security
+
+- **Private network of a new project:** a project that takes the short name of a deleted one gets a network of its own. Before, containers the deleted project left running could share it until they were deployed again, even across workspaces. Existing projects keep their network, so nothing loses its connection.
+
 ## [0.24.18] - 2026-12-31
 
 **Highlights**

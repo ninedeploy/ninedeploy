@@ -2,7 +2,7 @@
  * A project's private network (X4).
  *
  * Off by default. On, every Docker service of the project joins a second
- * bridge, `nd-proj-<project slug>`, where its process starts,
+ * bridge, `nd-proj-<project id>_<project slug>`, where its process starts,
  * under an alias that is the service's slug — so `http://<service slug>:<port>`
  * reaches it from the project's other services, and from nowhere else. The
  * service's own bridge (`nd-svc-<slug>`, `lib/serviceBridge.ts`) stays its
@@ -33,24 +33,38 @@ import { networkContainers } from './inventory.js';
 const swallow = (): void => undefined;
 const reason = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
-/** Canonical name of a project's bridge. */
-export const projectBridgeName = (projectSlug: string): string => `nd-proj-${projectSlug}`;
+/** What names a project's bridge. */
+export interface ProjectNetworkOwner { id: number; slug: string; networkById: boolean | null }
 
 /**
- * The slugs of a service's projects whose private network is on — the bridges
+ * The key a project's bridge is named by. A slug is free again once its
+ * project is deleted, while containers may still be on the bridge; a new
+ * project of that slug, perhaps of another workspace, would have joined them
+ * (F2504). So the key carries the id, which is never given out twice, and an
+ * underscore no slug can hold. A project from before keeps its bare slug: its
+ * running containers are on that bridge, and would lose each other one deploy
+ * at a time if it were renamed.
+ */
+export const projectNetworkKey = (project: ProjectNetworkOwner): string => (project.networkById ? `${project.id}_${project.slug}` : project.slug);
+
+/** Name of the bridge of a project network key ({@link projectNetworkKey}). */
+export const projectBridgeName = (key: string): string => `nd-proj-${key}`;
+
+/**
+ * The network keys of a service's projects whose private network is on — the bridges
  * its containers join.
  */
 export async function privateNetworkProjects(db: DB, serviceId: number): Promise<string[]> {
   const rows = await db
-    .select({ slug: projects.slug })
+    .select({ id: projects.id, slug: projects.slug, networkById: projects.networkById })
     .from(serviceProjects)
     .innerJoin(projects, eq(projects.id, serviceProjects.projectId))
     .where(and(eq(serviceProjects.serviceId, serviceId), eq(projects.privateNetwork, true)));
-  return rows.map((row) => row.slug);
+  return rows.map(projectNetworkKey);
 }
 
 /**
- * The project slugs a deployment joins the networks of. Never a preview's —
+ * The project network keys a deployment joins the bridges of. Never a preview's —
  * an ephemeral one or a kept fork: it must not reach the parent's services —
  * nor a service another builder than the docker one runs. On the panel host
  * the docker builder joins each bridge as it starts a container; on a node
@@ -65,9 +79,9 @@ export async function deploymentProjectNetworks(
   return privateNetworkProjects(db, service.id);
 }
 
-/** Make `nd-proj-<slug>` if it is not there. The proxy never joins it. */
-export async function ensureProjectBridge(projectSlug: string, log: (line: string) => void): Promise<string> {
-  const name = projectBridgeName(projectSlug);
+/** Make the bridge of a project network key if it is not there. The proxy never joins it. */
+export async function ensureProjectBridge(projectKey: string, log: (line: string) => void): Promise<string> {
+  const name = projectBridgeName(projectKey);
   const list = await capture('docker', ['network', 'ls', '--filter', `name=^${name}$`, '--format', '{{.Name}}']);
   if (!list.includes(name)) {
     log(`creating the project's bridge ${name}`);
@@ -82,15 +96,15 @@ export async function ensureProjectBridge(projectSlug: string, log: (line: strin
  * its own bridge; a daemon without the flag joins without it.
  */
 export async function joinProjectBridge(
-  projectSlug: string,
+  projectKey: string,
   container: string,
   alias: string,
   log: (line: string) => void,
 ): Promise<void> {
-  const name = projectBridgeName(projectSlug);
+  const name = projectBridgeName(projectKey);
   const state = await capture('docker', ['inspect', container, '--format', '{{json .NetworkSettings.Networks}}']).catch(() => '');
   if (state && state.includes(`"${name}"`)) return;
-  await ensureProjectBridge(projectSlug, log);
+  await ensureProjectBridge(projectKey, log);
   log(`joining ${container} to ${name} as "${alias}"`);
   try {
     await run('docker', ['network', 'connect', '--alias', alias, '--gw-priority', '-1', name, container], {}, swallow);
@@ -106,15 +120,15 @@ export async function joinProjectBridge(
  * cannot be reached by name from the project's other services.
  */
 export async function joinProjectNetworks(
-  projectSlugs: readonly string[],
+  projectKeys: readonly string[],
   container: string,
   alias: string,
   log: (line: string) => void,
 ): Promise<void> {
-  for (const projectSlug of projectSlugs) {
-    const name = projectBridgeName(projectSlug);
+  for (const projectKey of projectKeys) {
+    const name = projectBridgeName(projectKey);
     try {
-      await joinProjectBridge(projectSlug, container, alias, log);
+      await joinProjectBridge(projectKey, container, alias, log);
     } catch (err) {
       const failure = reason(err);
       const poolsFull = /predefined address pools|fully subnetted/i.test(failure);
@@ -135,8 +149,8 @@ export async function joinProjectNetworks(
  * a stopped one too — Docker would let the bridge go, and the container could
  * not start again. Safe to call when the bridge is already gone. Never throws.
  */
-export async function removeProjectBridgeIfEmpty(projectSlug: string, log: (line: string) => void): Promise<void> {
-  const name = projectBridgeName(projectSlug);
+export async function removeProjectBridgeIfEmpty(projectKey: string, log: (line: string) => void): Promise<void> {
+  const name = projectBridgeName(projectKey);
   let held: string[];
   try {
     held = await networkContainers(name);
