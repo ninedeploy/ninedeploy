@@ -4745,8 +4745,8 @@ export const TR: Readonly<Record<string, string>> = {
     'Proje silindi — içindeki servisler kaldırılmadı, ayrıldı',
   'Could not delete the project': 'Proje silinemedi',
   'Private network': 'Özel ağ',
-  'The Docker services of this project reach each other by service name (http://<service slug>:<port>). Each one joins at its next deploy. Compose stacks and Swarm services do not join.':
-    'Bu projenin Docker servisleri birbirlerine servis adıyla ulaşır (http://<servis slug>:<port>). Her biri bir sonraki dağıtımında katılır. Compose yığınları ve Swarm servisleri katılmaz.',
+  'The Docker services of this project reach each other by service name (http://<service slug>:<port>) on the same server, and its Swarm services reach each other and those on the panel server. Each one joins at its next deploy. Compose stacks do not join.':
+    'Bu projenin aynı sunucudaki Docker servisleri birbirlerine servis adıyla ulaşır (http://<servis slug>:<port>); Swarm servisleri birbirlerine ve panel sunucusundakilere ulaşır. Her biri bir sonraki dağıtımında katılır. Compose yığınları katılmaz.',
   'Group services and shared environment variables by purpose. A service can be tagged into many projects.':
     'Servisleri ve paylaşılan ortam değişkenlerini amaca göre gruplayın. Bir servis birçok projeye etiketlenebilir.',
   'New project': 'Yeni proje',

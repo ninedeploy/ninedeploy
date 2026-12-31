@@ -201,7 +201,7 @@ export function Projects() {
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-slate-200">{t('Private network')}</div>
                   <div className="text-xs text-slate-500 mt-0.5">
-                    {t('The Docker services of this project reach each other by service name (http://<service slug>:<port>). Each one joins at its next deploy. Compose stacks and Swarm services do not join.')}
+                    {t('The Docker services of this project reach each other by service name (http://<service slug>:<port>) on the same server, and its Swarm services reach each other and those on the panel server. Each one joins at its next deploy. Compose stacks do not join.')}
                   </div>
                 </div>
                 <Switch checked={privateNetwork} onChange={setPrivateNetwork} label={t('Private network')} />

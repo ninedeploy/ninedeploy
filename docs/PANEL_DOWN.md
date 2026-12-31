@@ -23,6 +23,7 @@ is needed for a running container to answer.
 | Traefik, and every domain routed through it | Traefik runs `unless-stopped` and reads its routing from the dynamic configuration files the panel wrote — routing needs no panel in the path. A domain without forward auth keeps answering. | `engine/proxy.ts` |
 | A published host port | Answered by the container and Docker directly. | — |
 | A service on a node, and its node's other containers | The node's containers run `unless-stopped`, applied by the agent the same way the panel host applies it. | `agent.ts` (the agent image's service start and compose applier) |
+| A Swarm service | Its running tasks keep answering. But the panel host is the only manager: when a member reboots while the panel **host** (not only the panel) is down, its tasks do not run there while the panel host is away. | `engine/swarmDeploy.ts`, `lib/projectOverlay.ts` |
 | The node agent itself | Its container runs `--restart unless-stopped`; it keeps listening for the panel's calls, which simply do not come while the panel is down. | `packages/schemas/src/agentCommand.ts` |
 | A database a service reaches by name | The data path is container-to-container on a bridge; the panel resolved the name into the environment at deploy time. | `engine/builders/remoteRun.ts` (the connection string is environment, not a lookup) |
 

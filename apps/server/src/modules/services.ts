@@ -91,6 +91,7 @@ import { writeDynamicConfig } from '../engine/proxy.js';
 import { removeServiceBridgeIfEmpty, serviceBridgeName } from '../lib/serviceBridge.js';
 import { removeNodeServiceBridge } from '../lib/nodeServiceBridge.js';
 import { privateNetworkProjects, removeProjectBridgeIfEmpty } from '../lib/projectNetwork.js';
+import { deploymentProjectOverlays, removeProjectOverlayIfUnused } from '../lib/projectOverlay.js';
 import { removeNodeProjectBridges } from '../lib/nodeProjectNetwork.js';
 import { removeSwarmStack, restartSwarmService, scaleSwarmService, swarmRuntimeOf } from '../lib/swarm.js';
 import { applyDefaultTags, defaultWorkspaceIdsForUser, replaceServiceTags } from './serviceTags.js';
@@ -1285,6 +1286,7 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
     // X4: the projects whose private network it joined, read while the row still
     // names them — each bridge goes, on its host, when nothing else runs on it.
     const projectNetworks = svc.type === 'docker' ? await privateNetworkProjects(app.db, id).catch(() => []) : [];
+    const overlayProjects = await deploymentProjectOverlays(app.db, projectNetworks).catch(() => []);
     let orphanLogs: Array<{ id: number }> = [];
     try {
       orphanLogs = await app.db.select({ id: deployments.id }).from(deployments).where(eq(deployments.serviceId, id));
@@ -1378,6 +1380,9 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
     if (svc.serverId == null) {
       for (const projectSlug of projectNetworks) {
         await removeProjectBridgeIfEmpty(projectSlug, (line) => req.log.info({ bridge: projectSlug }, line));
+      }
+      for (const project of overlayProjects) {
+        await removeProjectOverlayIfUnused(app.db, project.id, (line) => req.log.info({ projectId: project.id }, line));
       }
     }
     // G4.4: its buildpacks cache volumes on the panel host, after the runtime

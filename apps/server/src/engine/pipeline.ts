@@ -80,6 +80,7 @@ import { nodeRpsAutoscalingAccepted } from '../lib/autoscaler.js';
 import { canarySkipReason, runCanary } from './canary.js';
 import { ensurePreviewDatabaseCopies } from '../lib/previewDatabases.js';
 import { deploymentProjectNetworks } from '../lib/projectNetwork.js';
+import { deploymentProjectOverlays } from '../lib/projectOverlay.js';
 import { canaryActive, canaryOwnedBy, endCanary } from './canaryState.js';
 import { primaryCanaryTraffic } from './primaryCanaryTraffic.js';
 import { preflightNodeCanary } from './nodeCanaryPreflight.js';
@@ -1535,6 +1536,7 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
         await db.update(deployments).set({ artifact: captured }).where(eq(deployments.id, deploymentId));
       });
     };
+    const projectNetworks = await deploymentProjectNetworks(db, service);
     const ctx: BuildContext = {
       ...(onSwarm ? { prepareSwarmTransition: async (stack: Parameters<NonNullable<BuildContext['prepareSwarmTransition']>>[0], candidate: DeployRuntime, auth?: { username: string; password: string; server?: string }) => {
         const initialSnapshot = JSON.stringify({ ...JSON.parse(configSnapshot), port: candidate.port });
@@ -1606,7 +1608,8 @@ async function runDeploymentCore(db: DB, deploymentId: number, dep: typeof deplo
       // ── end 0.16 T6 ──
       // ── X4 ── the projects whose private network is on; the local docker builder joins each container to
       // their bridges under the service's slug (never a preview's, never a node service's).
-      projectNetworks: await deploymentProjectNetworks(db, service),
+      projectNetworks,
+      projectOverlays: service.serverId == null && !onSwarm ? await deploymentProjectOverlays(db, projectNetworks) : [],
     };
 
     await preflightNodeCanary(db, ctx.service, /^Rollback to #/.test(dep.message ?? ''), async () => {

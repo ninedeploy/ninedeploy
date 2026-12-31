@@ -34,7 +34,7 @@ export async function managedSwarmServiceSpec(stack: StackSpec): Promise<Managed
   for (const name of service.networks) {
     const id = (await capture('docker', ['network', 'inspect', '--format', '{{.Id}}', name], { timeoutMs: 30_000, maxOutputBytes: 1024 })).trim();
     if (!/^[a-z0-9]{25}$/.test(id)) throw new Error('Swarm overlay network identity is unconfirmed');
-    networks.push({ Target: id, Aliases: ['web'] });
+    networks.push({ Target: id, Aliases: [service.networkAliases?.[name] ?? 'web'] });
   }
   if (!networks.length) throw new Error('Managed Swarm service requires its encrypted overlay');
   const container: Record<string, unknown> = {

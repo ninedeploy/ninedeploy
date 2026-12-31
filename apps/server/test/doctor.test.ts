@@ -408,6 +408,16 @@ describe('doctor scan', () => {
     expect(f?.detail).toContain('next deploy');
   });
 
+  it('X4: a project\'s Swarm network is kept while the project has a Swarm service, and named once it has none', async () => {
+    host.networks = 'nd-projnet-1\toverlay\n';
+    host.networkMembers['nd-projnet-1'] = '';
+    const kept = await scanDoctor(createFakeDb({ select: { projects: [{ id: 1, slug: 'shop', name: 'Shop', on: true }] } }));
+    expect(kept.findings.filter((f) => f.kind === 'orphan_network')).toEqual([]);
+    const f = (await scanDoctor(createFakeDb())).findings.find((x) => x.kind === 'orphan_network');
+    expect(f).toMatchObject({ id: 'orphan_network:nd-projnet-1', action: 'remove_network' });
+    expect(f?.detail).toContain('no Swarm service any more');
+  });
+
   it('F2244: a network a stopped container needs is named, not offered for removal', async () => {
     host.networks = 'nd-proj-shop\tbridge\n';
     host.networkMembers['nd-proj-shop'] = '';

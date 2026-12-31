@@ -235,6 +235,22 @@ describe('D7: the Swarm driver (design §0.2, §7.3)', () => {
     expect(surface(c, w)).toContain(created!.name);
   });
 
+  it('X4: a shared network is joined under its alias, but neither made nor recorded for removal with the stack', async () => {
+    await orchestrator().deployStack(
+      spec(
+        { networks: [{ name: 'nd-swarm-web', driver: 'overlay', attachable: true }, { name: 'nd-projnet-shop', driver: 'overlay', attachable: true, shared: true }] },
+        { networks: ['nd-swarm-web', 'nd-projnet-shop'], networkAliases: { 'nd-projnet-shop': 'web' } },
+      ) as never,
+    );
+    expect(h.calls.flat().filter((x) => x === 'nd-projnet-shop')).toEqual([]);
+    const file = h.writes.find((w) => w.path.endsWith('/stack.yml') || w.path.endsWith('\\stack.yml'));
+    const doc = JSON.parse(file!.data) as { services: { web: { networks: unknown } }; networks: unknown };
+    expect(doc.services.web.networks).toEqual({ 'nd-swarm-web': null, 'nd-projnet-shop': { aliases: ['web'] } });
+    expect(doc.networks).toMatchObject({ 'nd-projnet-shop': { external: true } });
+    const state = h.writes.filter((w) => /stack\.json$/.test(w.path)).at(-1)!;
+    expect((JSON.parse(state.data) as { networks: string[] }).networks).toEqual(['nd-swarm-web']);
+  });
+
   it('D7f: a local-only image deploys without registry resolution and with the preload placement constraint', async () => {
     await orchestrator().deployStack(
       spec({ resolveImage: 'never' }, { image: 'ninedeploy/web:abc1234-b7', constraints: ['node.labels.nd.preload.web!=0'] }) as never,

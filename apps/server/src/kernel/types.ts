@@ -399,6 +399,8 @@ export interface StackServiceSpec {
   env: Record<string, string>;
   /** Names of networks (from `StackSpec.networks`) this service attaches to. */
   networks: string[];
+  /** The one name the service answers to on a network, in place of its name in the stack (X4: its slug on a project's overlay). */
+  networkAliases?: Record<string, string>;
   /** Names of secrets (from `StackSpec.secrets`) this service mounts. */
   secrets: string[];
   /** Names of configs (from `StackSpec.configs`) this service mounts. */
@@ -440,6 +442,8 @@ export interface StackNetworkSpec {
   name: string;
   driver: 'bridge' | 'overlay';
   attachable: boolean;
+  /** Shared with others and there already: the driver neither makes it nor removes it with the stack. */
+  shared?: boolean;
 }
 
 export interface StackSecretSpec {

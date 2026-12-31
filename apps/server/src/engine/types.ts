@@ -131,6 +131,8 @@ export interface BuildContext {
    * filled for a preview, a service on a node, or another builder.
    */
   projectNetworks?: string[];
+  /** X4: those of `projectNetworks` that hold a Swarm service: a container joins their overlay too (`lib/projectOverlay.ts`). */
+  projectOverlays?: Array<{ id: number; slug: string }>;
   /** Append a log line (persisted + broadcast to subscribers). */
   log: (line: string) => void;
   /**

@@ -26,6 +26,7 @@ import type {
 import type { SlugRow, SlugTable } from '../lib/slugAudit.js';
 import { auditSlugRows, slugTableInfo } from '../lib/slugAudit.js';
 import { eq, gt } from 'drizzle-orm';
+import { PROJECT_OVERLAY_PREFIX, projectsWithSwarmService } from '../lib/projectOverlay.js';
 import { readWorkspaceLimits } from '../lib/workspaceLimits.js';
 import { getDiskUsage, executeAutoPrune } from './autoPrune.js';
 import { isReplicaEngine } from './redisStandby.js';
@@ -654,6 +655,8 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
   // to a project whose private network is on; with the project gone, or the
   // network off, it is a leftover.
   let networkProjects = new Set<string>();
+  // The overlay its Swarm services share (`nd-projnet-<project id>`, lib/projectOverlay.ts) needs one of them besides.
+  const overlayProjects = await projectsWithSwarmService(db).catch(() => null);
   try {
     const rows = await db.select({ slug: projects.slug, on: projects.privateNetwork }).from(projects);
     networkProjects = new Set(rows.filter((row) => row.on).map((row) => row.slug));
@@ -662,8 +665,10 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
   }
   for (const net of userNetworks) {
     if (net.name === SHARED_NETWORK || BUILT_IN_NETWORKS.has(net.name)) continue;
-    const project = net.name.startsWith('nd-proj-') ? net.name.slice('nd-proj-'.length) : null;
-    if (project !== null && networkProjects.has(project)) continue;
+    const overlay = net.name.startsWith(PROJECT_OVERLAY_PREFIX) ? net.name.slice(PROJECT_OVERLAY_PREFIX.length) : null;
+    if (overlay !== null && (overlayProjects === null || overlayProjects.has(Number(overlay)))) continue;
+    const project = overlay ?? (net.name.startsWith('nd-proj-') ? net.name.slice('nd-proj-'.length) : null);
+    if (overlay === null && project !== null && networkProjects.has(project)) continue;
     // Compose networks are `ndcmp-<slug>_<network>` (`_default`, and every one
     // the file names; a slug has no underscore) — strip the suffix before the
     // ownership check or a healthy compose stack reads as an orphan, and a
@@ -696,7 +701,9 @@ export async function scanDoctor(db: DB): Promise<DoctorReport> {
             : `Containers (${held}) still sit on it; they leave it at their next deploy, or when the project's services are deployed again with its private network off.`
           : project === null
             ? 'An empty leftover from a deleted service or compose project.'
-            : 'An empty leftover: the project is gone, or its private network is off.',
+            : overlay === null
+              ? 'An empty leftover: the project is gone, or its private network is off.'
+              : 'An empty leftover: the project is gone, its private network is off, or it has no Swarm service any more.',
       target: { type: 'network', name: net.name, id: null },
       action: members.length ? null : 'remove_network',
     });

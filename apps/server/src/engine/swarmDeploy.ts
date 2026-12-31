@@ -29,6 +29,7 @@ import { unusedSwarmPreloadLabel } from './swarmPreload.js';
 import { verifySwarmTaskImages } from './swarmArtifact.js';
 import { SwarmRecoveryPending } from './swarmRecovery.js';
 import { pinSwarmImage } from './swarmImage.js';
+import { prepareSwarmProjectOverlays } from '../lib/projectOverlay.js';
 import { loadNodeServiceFiles } from '../lib/serviceFiles.js';
 import { ensureSwarmFileSecrets, pruneUnusedFileSecrets } from '../lib/swarmFileSecrets.js';
 
@@ -208,10 +209,8 @@ export function createSwarmBuilder(db: DB, slug: string, deps: SwarmBuilderDeps 
       if (info.nodeId) await updateNodeLabel(info.nodeId, '--label-add', `${SWARM_MEMBER_LABEL}=1`);
       const constraints = [SWARM_MEMBER_CONSTRAINT, ...(image.local ? await preloadImage(db, ctx, image, deps, info.nodeId) : [])];
       const network = await ensureSwarmNetwork(slug, log);
-      // X4: a project's private network is a bridge of one host, and a task may run on any.
-      for (const project of ctx.projectNetworks ?? []) {
-        log(`⚠ Swarm: this service does not join the private network of project "${project}": the project's other services cannot reach it by name.`);
-      }
+      // X4: a project's bridge is one host's; the project's Swarm services share an overlay, under their slug.
+      const projectOverlays = await prepareSwarmProjectOverlays(db, ctx.projectNetworks ?? [], log);
       // File mounts (ROADMAP item 10): each file as a Swarm secret, mounted read-only at its path.
       const fileSecrets = await ensureSwarmFileSecrets(swarmStackName(slug), await loadNodeServiceFiles(db, service.id), log);
 
@@ -229,7 +228,8 @@ export function createSwarmBuilder(db: DB, slug: string, deps: SwarmBuilderDeps 
             replicas: clampReplicas(service.replicas),
             port: ctx.service.port ?? null,
             env: ctx.env,
-            networks: [network],
+            networks: [network, ...projectOverlays],
+            ...(projectOverlays.length > 0 ? { networkAliases: Object.fromEntries(projectOverlays.map((name) => [name, slug])) } : {}),
             secrets: [],
             configs: [],
             healthPath: ctx.service.healthPath ?? '/',
@@ -250,7 +250,10 @@ export function createSwarmBuilder(db: DB, slug: string, deps: SwarmBuilderDeps 
             ...(containerOptions ? { containerOptions } : {}),
           },
         ],
-        networks: [{ name: network, driver: 'overlay', attachable: true }],
+        networks: [
+          { name: network, driver: 'overlay', attachable: true },
+          ...projectOverlays.map((name) => ({ name, driver: 'overlay' as const, attachable: true, shared: true })),
+        ],
         secrets: [],
         configs: [],
         volumes: [],

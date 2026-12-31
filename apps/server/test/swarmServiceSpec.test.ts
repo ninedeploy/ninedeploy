@@ -17,6 +17,15 @@ describe('managed Swarm ServiceSpec', () => {
         Networks: [{ Target: NETWORK, Aliases: ['web'] }], Placement: { Constraints: ['node.labels.nd.member==1'] }, Resources: { Limits: { NanoCPUs: 1_500_000_000, MemoryBytes: 134217728 } } },
       Mode: { Replicated: { Replicas: 2 } }, UpdateConfig: { Order: 'start-first', FailureAction: 'rollback' }, RollbackConfig: { Order: 'start-first' } });
   });
+  it('X4: answers to its slug on a project\'s overlay, and to "web" on its own', async () => {
+    const PROJECT = 'net0000000000000000000002';
+    h.capture.mockImplementation(async (_cmd?: string, args?: string[]) => (args?.includes('nd-projnet-shop') ? PROJECT : NETWORK));
+    const plain = swarmSpecFingerprint(await managedSwarmServiceSpec(input()));
+    const stack = input(); stack.services[0]!.networks.push('nd-projnet-shop'); stack.services[0]!.networkAliases = { 'nd-projnet-shop': 'shop-web' };
+    const spec = await managedSwarmServiceSpec(stack);
+    expect((spec.TaskTemplate as { Networks: unknown }).Networks).toEqual([{ Target: NETWORK, Aliases: ['web'] }, { Target: PROJECT, Aliases: ['shop-web'] }]);
+    expect(swarmSpecFingerprint(spec)).not.toBe(plain);
+  });
   it('uses the existing ten-second stop default and keeps the image command and healthcheck inherited', async () => {
     const stack = input(); delete stack.services[0]!.command; delete stack.services[0]!.healthCommand; delete stack.services[0]!.stopGraceSeconds;
     const spec = await managedSwarmServiceSpec(stack), container = (spec.TaskTemplate as { ContainerSpec: Record<string, unknown> }).ContainerSpec;

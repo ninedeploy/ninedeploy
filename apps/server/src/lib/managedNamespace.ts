@@ -31,6 +31,8 @@ export const MANAGED_NETWORKS: ReadonlySet<string> = new Set([NETWORK]);
 const PER_SERVICE_BRIDGE_PREFIX = /^nd-svc-/;
 /** 0.16 T7 (security review L3): each Swarm service's encrypted overlay `nd-swarm-<slug>`. */
 const SWARM_OVERLAY_PREFIX = /^nd-swarm-/;
+/** X4: the overlay a project's Swarm services share (`lib/projectOverlay.ts`). */
+const PROJECT_OVERLAY_PREFIX = /^nd-projnet-/;
 
 /** A project's private bridge (`lib/projectNetwork.ts`) and a compose stack's networks. */
 const JOINABLE_NETWORK_PREFIX = /^(?:nd-proj-|ndcmp-)/;
@@ -53,6 +55,7 @@ export function isManagedNetwork(name: string): boolean {
   if (MANAGED_NETWORKS.has(name)) return true;
   if (PER_SERVICE_BRIDGE_PREFIX.test(name)) return true;
   if (SWARM_OVERLAY_PREFIX.test(name)) return true;
+  if (PROJECT_OVERLAY_PREFIX.test(name)) return true;
   return isJoinableManagedNetwork(name);
 }
 

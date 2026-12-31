@@ -13,6 +13,7 @@ import { NETWORK } from '../proxy.js';
 import { MAX_REPLICAS, deploymentLabels, replicaNames } from '../dockerNames.js';
 import { connectContainerToServiceBridge, ensureServiceBridge } from '../../lib/serviceBridge.js';
 import { joinProjectNetworks } from '../../lib/projectNetwork.js';
+import { joinProjectOverlays } from '../../lib/projectOverlay.js';
 import { buildWithBuildKit } from './buildkit.js';
 import { buildStaticSite } from './staticSite.js';
 import { buildProbeUrl, safeProbePath } from '../../lib/probeUrl.js';
@@ -1515,6 +1516,7 @@ export const dockerBuilder: Builder = {
             { heartbeatMs: DEPLOY_HEARTBEAT_MS, heartbeatLabel: `Preparing application container ${name}` }, log);
           if (portHandoff) await stopPreviousForPorts();
           await joinProjectNetworks(projectNetworks, name, service.slug, log);
+          await joinProjectOverlays(ctx.projectOverlays ?? [], name, service.slug, log);
           log(`Starting prepared container ${name} …`);
         }
         await run(
@@ -1529,6 +1531,7 @@ export const dockerBuilder: Builder = {
             { heartbeatMs: DEPLOY_HEARTBEAT_MS, heartbeatLabel: `Preparing application container ${name}` }, log);
           if (portHandoff) await stopPreviousForPorts();
           await joinProjectNetworks(projectNetworks, name, service.slug, log);
+          await joinProjectOverlays(ctx.projectOverlays ?? [], name, service.slug, log);
           log(`Starting prepared container ${name} …`);
         }
         await run(
@@ -1641,6 +1644,7 @@ export const dockerBuilder: Builder = {
                 log,
               );
               await joinProjectNetworks(projectNetworks, replicaName, service.slug, log);
+              await joinProjectOverlays(ctx.projectOverlays ?? [], replicaName, service.slug, log);
             }
             await run(
               'docker',
@@ -1657,6 +1661,7 @@ export const dockerBuilder: Builder = {
                 log,
               );
               await joinProjectNetworks(projectNetworks, replicaName, service.slug, log);
+              await joinProjectOverlays(ctx.projectOverlays ?? [], replicaName, service.slug, log);
             }
             await run(
               'docker',

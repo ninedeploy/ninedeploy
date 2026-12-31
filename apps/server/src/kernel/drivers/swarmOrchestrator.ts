@@ -140,7 +140,10 @@ function renderService(
   if (svc.command && svc.command.length > 0) out['command'] = svc.command;
   const envFile = refs.envFiles[svc.name];
   if (envFile) out['env_file'] = [envFile];
-  out['networks'] = svc.networks;
+  const aliases = svc.networkAliases ?? {};
+  out['networks'] = Object.keys(aliases).length > 0
+    ? Object.fromEntries(svc.networks.map((n) => [n, aliases[n] ? { aliases: [aliases[n]] } : null]))
+    : svc.networks;
   if (svc.secrets.length > 0) out['secrets'] = svc.secrets.map((s) => ({ source: s, target: s }));
   if (svc.configs.length > 0) out['configs'] = svc.configs.map((c) => ({ source: c, target: `/${c}` }));
   if (typeof svc.stopGraceSeconds === 'number' && svc.stopGraceSeconds >= 0) out['stop_grace_period'] = `${Math.min(Math.floor(svc.stopGraceSeconds), 300)}s`;
@@ -288,7 +291,7 @@ export class SwarmOrchestrator implements IOrchestrator {
     if (!opts.nativeApply && stack.services.some((s) => s.containerOptions)) {
       throw new Error('Container options on Swarm need the journalled native service apply');
     }
-    for (const n of stack.networks) await ensureNetwork(n.name, n.driver, n.attachable, log);
+    for (const n of stack.networks) if (!n.shared) await ensureNetwork(n.name, n.driver, n.attachable, log);
 
     const secretNames: Record<string, string> = {};
     for (const s of stack.secrets) secretNames[s.name] = await ensureObject('secret', stack.name, s.name, s.data, dir);
@@ -324,7 +327,7 @@ export class SwarmOrchestrator implements IOrchestrator {
     }
     const state: SwarmStackState = {
       name: stack.name,
-      networks: stack.networks.map((n) => n.name),
+      networks: stack.networks.filter((n) => !n.shared).map((n) => n.name),
       secrets: Object.values(secretNames),
       configs: Object.values(configNames),
       serviceNames: stack.services.map((s) => `${stack.name}_${s.name}`),

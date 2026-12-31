@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDb, type DB, databaseAttachments, databases, runMigrations, servers, services, serviceTargets, serviceVolumeAttachments, settings } from '@ninedeploy/db';
+import { createDb, type DB, databaseAttachments, databases, projects, runMigrations, servers, services, serviceTargets, serviceVolumeAttachments, settings } from '@ninedeploy/db';
 
 /**
  * Multi-node T7, the Swarm deploy flow (engine/swarmDeploy.ts, design §7.1,
@@ -455,10 +455,25 @@ describe('the Swarm builder (design §7.4)', () => {
     expect(refused.driver.deployStack).not.toHaveBeenCalled();
   });
 
-  it('says that a Swarm service does not join its project\'s private network', async () => {
+  it('X4: a Swarm service takes its project\'s overlay under its slug, beside its own', async () => {
+    const { driver, specs } = fakeDriver();
+    await db.insert(projects).values({ name: 'Shop', slug: 'shop', privateNetwork: true } as never);
     const ctx = ctxFor(await svcRow(), { projectNetworks: ['shop'] });
-    await createSwarmBuilder(db, 'web', { driver: fakeDriver().driver }).buildAndRun(ctx);
-    expect(lines(ctx as never)).toMatch(/does not join the private network of project "shop"/);
+    await createSwarmBuilder(db, 'web', { driver }).buildAndRun(ctx);
+    expect(specs[0]!.services[0]).toMatchObject({ networks: ['nd-swarm-web', 'nd-projnet-1'], networkAliases: { 'nd-projnet-1': 'web' } });
+    expect(specs[0]!.networks).toEqual([
+      { name: 'nd-swarm-web', driver: 'overlay', attachable: true },
+      { name: 'nd-projnet-1', driver: 'overlay', attachable: true, shared: true },
+    ]);
+    // The proxy joins the service's own overlay alone.
+    expect(h.docker.some((a) => a[1] === 'connect' && a.includes('nd-projnet-1'))).toBe(false);
+  });
+  it('X4: a service of no such project keeps the spec it had', async () => {
+    const { driver, specs } = fakeDriver();
+    await createSwarmBuilder(db, 'web', { driver }).buildAndRun(ctxFor(await svcRow()));
+    expect(specs[0]!.services[0]!.networks).toEqual(['nd-swarm-web']);
+    expect(specs[0]!.services[0]).not.toHaveProperty('networkAliases');
+    expect(specs[0]!.networks).toEqual([{ name: 'nd-swarm-web', driver: 'overlay', attachable: true }]);
   });
   it('refuses a mismatched artifact tag before any stack or placement change', async () => {
     h.exists = true; h.imageId = 'sha256:' + 'b'.repeat(64);

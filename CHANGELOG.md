@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- Swarm services join the private network of their project. They reach each other, and the project's Docker services on the panel server, by service name on every member.
+
+**Action needed:** No.
+
+### Added
+
+- **Private network with Swarm:** the next deploy of a Swarm service makes an encrypted network for its project (`nd-projnet-<project id>`) and puts the project's Docker services of the panel server on it without a restart. A plain container on a node stays out, and the deploy log names it: Docker cannot start a container on such a network while the panel server is down.
+
 ## [0.24.18] - 2026-12-31
 
 **Highlights**
