@@ -1827,8 +1827,15 @@ function escapeRegexp(s: string): string {
   return s.replace(/[.+*?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** Escape a value for a double-quoted YAML scalar (backslash + quote). */
-function yamlDoubleQuoted(value: string): string {
-  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+/**
+ * Escape a value for a double-quoted YAML scalar: backslash, quote, and every
+ * character YAML does not take as it is. One raw control character makes the
+ * whole dynamic file unreadable, and Traefik then keeps no route of it.
+ */
+export function yamlDoubleQuoted(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/[\p{Cc}\u2028\u2029\ufeff\ufffe\uffff]/gu, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }
 

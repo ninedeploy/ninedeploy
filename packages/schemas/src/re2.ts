@@ -13,20 +13,26 @@ const POSIX_CLASSES = new Set(['alnum', 'alpha', 'ascii', 'blank', 'cntrl', 'dig
 const MAX_REPEAT = 1000;
 /** The general categories RE2 knows, by their short names (Go before 1.25 knows no long ones), and `Any`. */
 const CATEGORY = /^(?:Any|C[cfos]?|L[lmotu]?|M[cen]?|N[dlo]?|P[cdefios]?|S[ckmo]?|Z[lps]?)$/;
-/** The scripts whose full name has four letters. Any other name of four is an ISO code, which RE2 does not know. */
-const FOUR_LETTER_SCRIPTS = new Set(['Ahom', 'Cham', 'Kawi', 'Lisu', 'Miao', 'Modi', 'Newa', 'Thai', 'Toto']);
+/**
+ * The scripts of Go's `unicode.Scripts` up to Go 1.24 (Unicode 15.0), by their
+ * full names. A fixed list: the engine this runs in knows newer scripts, and
+ * short codes such as `Grek`, that the Go of an older Traefik refuses.
+ */
+const SCRIPTS = new Set(`
+  Adlam Ahom Anatolian_Hieroglyphs Arabic Armenian Avestan Balinese Bamum Bassa_Vah Batak Bengali Bhaiksuki Bopomofo Brahmi Braille Buginese Buhid
+  Canadian_Aboriginal Carian Caucasian_Albanian Chakma Cham Cherokee Chorasmian Common Coptic Cuneiform Cypriot Cypro_Minoan Cyrillic Deseret
+  Devanagari Dives_Akuru Dogra Duployan Egyptian_Hieroglyphs Elbasan Elymaic Ethiopic Georgian Glagolitic Gothic Grantha Greek Gujarati Gunjala_Gondi
+  Gurmukhi Han Hangul Hanifi_Rohingya Hanunoo Hatran Hebrew Hiragana Imperial_Aramaic Inherited Inscriptional_Pahlavi Inscriptional_Parthian Javanese
+  Kaithi Kannada Katakana Kawi Kayah_Li Kharoshthi Khitan_Small_Script Khmer Khojki Khudawadi Lao Latin Lepcha Limbu Linear_A Linear_B Lisu Lycian
+  Lydian Mahajani Makasar Malayalam Mandaic Manichaean Marchen Masaram_Gondi Medefaidrin Meetei_Mayek Mende_Kikakui Meroitic_Cursive
+  Meroitic_Hieroglyphs Miao Modi Mongolian Mro Multani Myanmar Nabataean Nag_Mundari Nandinagari New_Tai_Lue Newa Nko Nushu Nyiakeng_Puachue_Hmong
+  Ogham Ol_Chiki Old_Hungarian Old_Italic Old_North_Arabian Old_Permic Old_Persian Old_Sogdian Old_South_Arabian Old_Turkic Old_Uyghur Oriya Osage
+  Osmanya Pahawh_Hmong Palmyrene Pau_Cin_Hau Phags_Pa Phoenician Psalter_Pahlavi Rejang Runic Samaritan Saurashtra Sharada Shavian Siddham
+  SignWriting Sinhala Sogdian Sora_Sompeng Soyombo Sundanese Syloti_Nagri Syriac Tagalog Tagbanwa Tai_Le Tai_Tham Tai_Viet Takri Tamil Tangsa Tangut
+  Telugu Thaana Thai Tibetan Tifinagh Tirhuta Toto Ugaritic Vai Vithkuqi Wancho Warang_Citi Yezidi Yi Zanabazar_Square
+`.trim().split(/\s+/));
 
-/** Whether RE2 has a Unicode class of this name: a general category, or a script by its full name, which JavaScript knows too. */
-function isUnicodeClass(name: string): boolean {
-  if (CATEGORY.test(name)) return true;
-  if (!/^\w+$/.test(name) || (name.length === 4 && !FOUR_LETTER_SCRIPTS.has(name))) return false;
-  try {
-    new RegExp(`\\p{Script=${name}}`, 'u');
-    return true;
-  } catch {
-    return false;
-  }
-}
+const isUnicodeClass = (name: string): boolean => CATEGORY.test(name) || SCRIPTS.has(name);
 
 class Refused extends Error {}
 const refuse = (reason: string): never => {
@@ -180,7 +186,9 @@ export function re2Problem(regex: string): string | null {
       const hi = sign[4] ? Number(sign[4]) : lo;
       if (lo > MAX_REPEAT || hi > MAX_REPEAT) refuse(`the repeat count ${sign[1]} is above Go RE2's limit of ${MAX_REPEAT}`);
       if (hi < lo) refuse(`the repeat ${sign[1]} ends before it starts`);
-      const repeated: Piece = { repeat: hi, inner: [piece] };
+      // `{0,}` repeats what is in it, where `{0}` drops it: only the latter ends the count.
+      const open = sign[3] !== undefined && !sign[4];
+      const repeated: Piece = { repeat: open ? Math.max(lo, 1) : hi, inner: [piece] };
       if (!fitsRepeatLimit(repeated, MAX_REPEAT)) refuse(`nested repeats multiply to more than Go RE2's limit of ${MAX_REPEAT}`);
       pieces.push(repeated);
     }

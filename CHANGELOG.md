@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Restoring a panel backup with the CLI:** when the decrypted file cannot be saved to the place you gave, the message says so. It said that the passphrase was wrong or the file damaged.
 - **Port mappings:** two spellings of one IPv6 address, such as `2001:db8::1` and `2001:db8:0:0:0:0:0:1`, count as the same address. Two mappings of one port could be saved, and the second service then did not start.
-- **Redirect rules:** more expressions that Traefik does not accept are refused when you save them, with the reason. One of them could stop every domain of its configuration file.
+- **Redirect rules:** more expressions that Traefik does not accept are refused when you save them, with the reason. A control character in a rule no longer makes the configuration file unreadable, which could stop every domain in it.
 
 ### Security
 
