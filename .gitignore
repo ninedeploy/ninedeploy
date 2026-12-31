@@ -42,9 +42,7 @@ volumes
 backups
 
 .wrongstack/
-!/.wrongstack/
 /.wrongstack/*
-!/.wrongstack/project.json
 
 .zcode/
 # test coverage artifacts
@@ -88,3 +86,6 @@ AUDIT-*.md
 .agent-proxy/
 .agent-token
 .claude/
+acp-sessions/
+!/.wrongstack/
+!/.wrongstack/project.json
