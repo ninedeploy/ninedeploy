@@ -1467,6 +1467,96 @@ async function rollbackChecks({ sidecar }) {
   step(`rollback: ${sidecar} kept running on the older release; the runbook command removed it`);
 }
 
+/** 0.24.0: a project's private network (X4). 0.24.19: a new project's bridge carries the project id (F2504). */
+const PROJECT_NETWORK_IN = [0, 24, 0];
+const PROJECT_NETWORK_BY_ID_IN = [0, 24, 19];
+
+/** A project with its private network on. */
+async function privateProject(token, name, workspaceId) {
+  const proj = await api('/v1/projects', { method: 'POST', token, body: { name, workspaceId } });
+  const id = proj.json?.id ?? proj.json?.project?.id;
+  if (!id) fail(`project ${name} answered ${proj.status} ${proj.text.slice(0, 200)}`);
+  const on = await api(`/v1/projects/${id}`, { method: 'PATCH', token, body: { privateNetwork: true } });
+  if (on.status !== 200) fail(`turning on the private network of project #${id} answered ${on.status} ${on.text.slice(0, 200)}`);
+  const row = (await api('/v1/projects', { token })).json?.find((p) => p.id === id);
+  if (row?.privateNetwork !== true) fail(`project #${id} reads ${JSON.stringify(row)} (wanted privateNetwork true)`);
+  return { id, slug: row.slug, workspaceId };
+}
+
+/** A running service in that project. */
+async function serviceInProject(token, name, project, label) {
+  const svc = await api('/v1/services', { method: 'POST', token, body: { name, type: 'docker', image: 'nginx:1.27-alpine', port: 80 } });
+  const id = svc.json?.id ?? svc.json?.service?.id;
+  if (!id) fail(`${label}: service ${name} answered ${svc.status} ${svc.text.slice(0, 200)}`);
+  const put = await api(`/v1/services/${id}/tags`, { method: 'PUT', token, body: { projectIds: [project.id], workspaceIds: [project.workspaceId], labelIds: [] } });
+  if (put.status !== 200) fail(`${label}: tagging service #${id} answered ${put.status} ${put.text.slice(0, 200)}`);
+  await redeployed(token, id, label);
+  return { id, slug: (await api(`/v1/services/${id}`, { token })).json?.slug };
+}
+
+/** Deploy a service and wait for that deploy to serve. */
+async function redeployed(token, id, label) {
+  const known = new Set((await deploysOf(token, id)).map((d) => d.id));
+  await api(`/v1/services/${id}/deploys`, { method: 'POST', token, body: {} });
+  const d = await waitDeploy(token, id, (all) => all.find((x) => !known.has(x.id)), label);
+  if (d.status !== 'running') fail(`${label}: deploy #${d.id} of service #${id} ended as '${d.status}'`);
+}
+
+/** The service's running container and the project networks it is on. */
+function projectNetworksOf(serviceId) {
+  const name = dindRun(['ps', '--filter', 'label=ninedeploy.managed=service', '--filter', `label=ninedeploy.service=${serviceId}`, '--format', '{{.Names}}']).stdout.split(/\s+/)[0];
+  if (!name) fail(`service #${serviceId} has no running container`);
+  const nets = Object.keys(JSON.parse(dindRun(['inspect', name, '--format', '{{json .NetworkSettings.Networks}}']).stdout || '{}'));
+  return { name, nets: nets.filter((n) => n.startsWith('nd-proj')) };
+}
+/** Whether a container reads the other service's page by its name. */
+const reachesByName = (container, slug) => {
+  const r = dindRun(['exec', container, 'wget', '-q', '-T', '5', '-O', '-', `http://${slug}/`]);
+  return r.status === 0 && r.stdout.includes('Welcome to nginx');
+};
+function wantPair(a, b, bridge, label) {
+  for (const [from, to] of [[a, b], [b, a]]) {
+    const { name, nets } = projectNetworksOf(from.id);
+    if (nets.join() !== bridge) fail(`${label}: ${name} is on ${nets.join(', ') || 'no project network'} (wanted ${bridge})`);
+    if (!reachesByName(name, to.slug)) fail(`${label}: ${name} does not reach http://${to.slug}/ over ${bridge}`);
+  }
+}
+
+/** Two services of one project, talking over the bridge the FROM release made. */
+async function seedProjectNetwork(token, workspaceId) {
+  const project = await privateProject(token, `upgrade-net-${suffix.slice(0, 8)}`, workspaceId);
+  const a = await serviceInProject(token, 'upgrade-net-a', project, FROM);
+  const b = await serviceInProject(token, 'upgrade-net-b', project, FROM);
+  const bridge = projectNetworksOf(a.id).nets.join();
+  if (!bridge) fail(`${FROM}: service #${a.id} joined no project network`);
+  wantPair(a, b, bridge, FROM);
+  step(`seeded project #${project.id} with its private network on: ${a.slug} and ${b.slug} reach each other over ${bridge}`);
+  return { project, a, b, bridge };
+}
+
+/**
+ * After the upgrade the pair keeps its bridge, also when only one of the two
+ * is deployed again. A new project of the same slug, made once the old one is
+ * deleted while its containers run on, gets a bridge of its own (F2504).
+ */
+async function projectNetworkChecks(token, { project, a, b, bridge }) {
+  wantPair(a, b, bridge, `${TO}: before any deploy`);
+  await redeployed(token, a.id, TO);
+  wantPair(a, b, bridge, `${TO}: one of the two deployed again`);
+  step(`project network: ${a.slug}, deployed again on ${TO}, and ${b.slug}, from ${FROM}, still reach each other over ${bridge}`);
+  if (olderThan(TO, PROJECT_NETWORK_BY_ID_IN)) return;
+  const del = await api(`/v1/projects/${project.id}`, { method: 'DELETE', token });
+  if (del.status !== 200 && del.status !== 204) fail(`${TO}: deleting project #${project.id} answered ${del.status} ${del.text.slice(0, 200)}`);
+  const heir = await privateProject(token, `upgrade-net-${suffix.slice(0, 8)}`, project.workspaceId);
+  if (heir.slug !== project.slug) fail(`${TO}: the new project's slug is ${heir.slug} (wanted ${project.slug} again: the check proves nothing otherwise)`);
+  const c = await serviceInProject(token, 'upgrade-net-c', heir, TO);
+  const { name, nets } = projectNetworksOf(c.id);
+  if (nets.join() !== `nd-proj-${heir.id}_${heir.slug}`) fail(`${TO}: ${name} is on ${nets.join(', ') || 'no project network'} (wanted nd-proj-${heir.id}_${heir.slug})`);
+  if (!reachesByName(projectNetworksOf(a.id).name, b.slug)) fail(`${TO}: the deleted project's containers no longer run side by side: the check proves nothing`);
+  if (reachesByName(name, a.slug) || reachesByName(name, b.slug)) fail(`${TO}: a service of the new project #${heir.id} reaches the deleted project's containers`);
+  step(`project network: project #${heir.id} took the slug ${heir.slug} of the deleted #${project.id}, got ${nets.join()} and reaches neither ${a.slug} nor ${b.slug}`);
+}
+
 async function main() {
   console.log(`Upgrade smoke: ${image('from')} → ${image('to')}`);
   step(`topology: network ${NET}, dind ${DIND}, panel ${PANEL} (:${PANEL_PORT}), volume ${VOLUME}`);
@@ -1575,6 +1665,10 @@ async function main() {
   // 0.15 seed, only on a FROM that has it (the rollback rehearsal, or a
   // 0.15.x → 0.15.y upgrade): analytics on, a guest grant, an open shell.
   const seeded015 = olderThan(FROM, OPERATIONS_IN) ? null : await seedOperations(token, serviceId);
+
+  // 0.24 seed: a project whose services talk over its private network. The
+  // bridge must outlive the upgrade under its own name.
+  const seededNet = olderThan(FROM, PROJECT_NETWORK_IN) ? null : await seedProjectNetwork(token, wsId);
 
   // The 0.10.35 project-delete left project-scoped secrets behind; r541's
   // migration must clean exactly these up.
@@ -1768,6 +1862,7 @@ async function main() {
   const redeploy = await waitDeploy(token, serviceId, (all) => all.find((d) => d.id !== first.id), TO);
   if (redeploy.status !== 'running') fail(`${TO}: redeploy ended as '${redeploy.status}'`);
   step(`redeploy #${redeploy.id} green on ${TO}`);
+  if (seededNet && !olderThan(TO, PROJECT_NETWORK_IN)) await projectNetworkChecks(token, seededNet);
   if (!olderThan(TO, SWARM_IN)) await swarmChecks(token, serviceId);
   if (!olderThan(TO, CATALOG_IN)) await catalogChecks(token);
   if (!olderThan(TO, UPTIME_IN)) await uptimeChecks(token, serviceId);

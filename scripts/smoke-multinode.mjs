@@ -1343,7 +1343,8 @@ async function swarmChecks(ctx) {
   const status = await api('/v1/swarm');
   if (!status.json?.nodes?.some((nd) => nd.serverId === ctx.serverId && nd.role === 'worker') || status.json.nodes.length < 2) fail(`${label}: GET /v1/swarm after the join: ${status.text.slice(0, 400)}`);
   if ((await serverEntry(ctx.serverId)).swarmNodeId !== join.json.nodeId) fail(`${label}: GET /v1/servers does not record swarm node ${join.json.nodeId}`);
-  await swarmWorkerTaskChecks(ctx, { svcId, stack });
+  const projectNetwork = candidateHas(SWARM_PROJECT_NETWORK_IN) ? await swarmProjectNetworkChecks({ svcId, stack }) : null;
+  await swarmWorkerTaskChecks(ctx, { svcId, stack, projectNetwork });
   const del = await api(`/v1/servers/${ctx.serverId}?force=true`, { method: 'DELETE' });
   if (del.status !== 409) fail(`${label}: deleting a member server answered ${short(del)} (wanted 409)`);
   const leave = await api(`/v1/servers/${ctx.serverId}/swarm/leave`, { method: 'POST' });
@@ -1357,13 +1358,77 @@ async function swarmChecks(ctx) {
   return { svcId, hostname, stack };
 }
 
+/** The first release whose Swarm services join their project's private network. */
+const SWARM_PROJECT_NETWORK_IN = '0.24.19';
+
+/**
+ * A project's private network with a Swarm service in it: the deploy makes the
+ * project's encrypted overlay, puts the project's running Docker service of the
+ * panel host on it without a restart, and each reaches the other by name.
+ * `onWorker` asks the same of tasks that run on the worker.
+ */
+async function swarmProjectNetworkChecks({ svcId, stack }) {
+  const label = 'Swarm project network';
+  const workspaceId = (await api('/v1/workspaces')).json?.[0]?.id;
+  const made = await api('/v1/projects', { method: 'POST', body: { name: `mn-net-${suffix.slice(0, 8)}`, workspaceId } });
+  const projectId = made.json?.id ?? made.json?.project?.id;
+  if (!projectId) fail(`${label}: project create answered ${short(made)}`);
+  const on = await api(`/v1/projects/${projectId}`, { method: 'PATCH', body: { privateNetwork: true } });
+  if (on.status !== 200) fail(`${label}: turning on the private network answered ${short(on)}`);
+  const plainId = await createService({ name: `mn-net-plain-${suffix.slice(0, 8)}`, type: 'docker', image: APP_IMAGE, port: 80 }, label);
+  for (const id of [svcId, plainId]) {
+    const put = await api(`/v1/services/${id}/tags`, { method: 'PUT', body: { projectIds: [projectId], workspaceIds: [workspaceId], labelIds: [] } });
+    if (put.status !== 200) fail(`${label}: tagging service #${id} answered ${short(put)}`);
+  }
+  await deploy(plainId, `${label}: the Docker service`, { ms: SWARM_DEPLOY_MS });
+  const plainSlug = (await serviceRow(plainId)).slug;
+  const swarmSlug = (await serviceRow(svcId)).slug;
+  const plain = panelDaemon(['ps', '--filter', `label=ninedeploy.service=${plainId}`, '--format', '{{.Names}}']).stdout.split(/\s+/)[0];
+  if (!plain) fail(`${label}: the Docker service has no running container`);
+  const started = () => panelDaemon(['inspect', plain, '--format', '{{.Id}} {{.State.StartedAt}}']).stdout;
+  const before = started();
+  await swarmDeploy(svcId, `${label}: the Swarm service`);
+
+  const overlay = `nd-projnet-${projectId}`;
+  const net = JSON.parse(panelDaemon(['network', 'inspect', overlay]).stdout || '[]')[0];
+  if (net?.Driver !== 'overlay' || net.Attachable !== true || !('encrypted' in (net.Options ?? {}))) fail(`${label}: ${overlay} reads ${JSON.stringify(net)?.slice(0, 400) ?? 'missing'} (wanted an encrypted, attachable overlay)`);
+  if (started() !== before) fail(`${label}: ${plain} was restarted or replaced when it joined ${overlay} (${before} → ${started()})`);
+  const reads = (daemon, container, slug) => {
+    const r = daemon(['exec', container, 'wget', '-q', '-T', '5', '-O', '-', `http://${slug}/`]);
+    return r.status === 0 && r.stdout.includes('Welcome to nginx');
+  };
+  // A name answers once the task's endpoint is known on the other member: seconds, not a deploy.
+  const reached = (daemon, container, slug, what) => until(() => reads(daemon, container, slug), { ms: 60_000, every: 2000 }).then((ok) => {
+    if (!ok) fail(`${label}: ${what}: ${container} does not read http://${slug}/: ${daemon(['exec', container, 'wget', '-T', '5', '-O', '-', `http://${slug}/`]).all.slice(0, 300)}`);
+  });
+  await reached(panelDaemon, plain, swarmSlug, 'Docker service → Swarm service');
+  const tasksOn = (daemon) => daemon(['ps', '--filter', `label=com.docker.swarm.service.name=${stack}_web`, '--format', '{{.Names}}']).stdout.split(/\s+/).filter(Boolean);
+  let asked = 0;
+  for (const daemon of [panelDaemon, nodeDaemon]) for (const task of tasksOn(daemon)) { await reached(daemon, task, plainSlug, 'Swarm task → Docker service'); asked++; }
+  if (asked === 0) fail(`${label}: no task of ${stack}_web is running`);
+  // A service outside the project resolves neither name.
+  const outsider = await createService({ name: `mn-net-out-${suffix.slice(0, 8)}`, type: 'docker', image: APP_IMAGE, port: 80 }, label);
+  await deploy(outsider, `${label}: a service outside the project`, { ms: SWARM_DEPLOY_MS });
+  const out = panelDaemon(['ps', '--filter', `label=ninedeploy.service=${outsider}`, '--format', '{{.Names}}']).stdout.split(/\s+/)[0];
+  if (!out) fail(`${label}: the outside service has no running container`);
+  for (const slug of [swarmSlug, plainSlug]) if (reads(panelDaemon, out, slug)) fail(`${label}: ${out}, outside the project, reads http://${slug}/`);
+  step(`${label}: ${overlay} (encrypted, attachable); ${plain} joined it without a restart and reads ${swarmSlug}; ${asked} task(s) read ${plainSlug}; a service outside the project reads neither`);
+  return {
+    async onWorker(tasks) {
+      for (const task of tasks) await reached(nodeDaemon, task, plainSlug, 'task on the worker → Docker service on the panel host');
+      await reached(panelDaemon, plain, swarmSlug, 'Docker service on the panel host → tasks on the worker');
+      step(`${label}: with every task on the worker, ${tasks.length} task(s) read ${plainSlug} on the panel host, and ${plain} reads ${swarmSlug}`);
+    },
+  };
+}
+
 /**
  * P1 (docs/plans/COMPETITIVE_ROADMAP_2026-11.md): a Swarm replica on a worker
  * that joined through NineDeploy is reached through that node's agent for a
  * terminal, inspect and files; a task that moves is never reached by a session
  * opened for the old one.
  */
-async function swarmWorkerTaskChecks(ctx, { svcId, stack }) {
+async function swarmWorkerTaskChecks(ctx, { svcId, stack, projectNetwork = null }) {
   const label = 'P1 Swarm task on the worker';
   const svcName = `${stack}_web`;
   const tasksOn = (daemon) => daemon(['ps', '--filter', `label=com.docker.swarm.service.name=${svcName}`, '--format', '{{.Names}}']).stdout.split(/\s+/).filter(Boolean).sort();
@@ -1376,6 +1441,7 @@ async function swarmWorkerTaskChecks(ctx, { svcId, stack }) {
   if (!moved) fail(`${label}: the tasks never moved to the worker (worker: ${tasksOn(nodeDaemon).join(', ') || 'none'}; panel host: ${tasksOn(panelDaemon).join(', ') || 'none'})`);
   const first = moved.find((n) => n.startsWith(`${svcName}.1.`));
   if (!first) fail(`${label}: no replica 1 among ${moved.join(', ')}`);
+  if (projectNetwork) await projectNetwork.onWorker(moved);
 
   // Metrics over every running task: measured through the worker's agent, and unknown (absent), never
   // zero or the panel host's share, while that agent cannot answer.
