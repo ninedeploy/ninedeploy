@@ -64,11 +64,16 @@ function tokenUserinfo(token: string, type?: string): string {
   return `${user}:${encodeURIComponent(token)}@`;
 }
 
-/** Inject a token into an HTTPS URL as basic-auth userinfo. */
-function injectToken(url: string, token: string, type?: string): string {
+/** Inject a token into an HTTPS URL as basic-auth userinfo. Pure and exported for testing. */
+export function injectToken(url: string, token: string, type?: string): string {
   const m = /^(https?:\/\/)([^/]+)(\/.*)$/.exec(url);
   if (!m) return url;
-  return `${m[1]}${tokenUserinfo(token, type)}${m[2]}${m[3]}`;
+  // A stored address may carry its own userinfo (F388). The configured source supplies the
+  // credential — as the GitHub App path insists — so that userinfo goes, to its LAST `@`
+  // (F389), before the token is put in front. Left in place, git read the whole run as one
+  // userinfo and sent `tok@user:pass` as the password; the clone failed far from the cause.
+  const authority = m[2]!.replace(/^[^/]*@/, '');
+  return `${m[1]}${tokenUserinfo(token, type)}${authority}${m[3]}`;
 }
 
 /**
@@ -103,18 +108,21 @@ function scrubInjectedUserinfo(dir: string, userinfo: string): void {
   walk(path.join(dir, '.git', 'modules'));
 }
 
-/** Hide any embedded credentials before logging. */
-function maskUrl(url: string): string {
-  return url.replace(/\/\/[^/@]+@/, '//***@');
+/** Hide any embedded credentials before logging. Pure and exported for testing. */
+export function maskUrl(url: string): string {
+  // The userinfo runs to the LAST `@` before the path (F389): a password holding a raw `@`
+  // is one secret, and stopping at the first `@` wrote its tail into every deploy's log line.
+  return url.replace(/\/\/[^/\s'"]+@/, '//***@');
 }
 
 /** A remote URL with any userinfo removed and a trailing `.git`/slash dropped. */
 function canonicalRemote(url: string): string {
-  return url.trim().replace(/\/\/[^/@]+@/, '//').replace(/\/+$/, '').replace(/\.git$/, '');
+  // Same rule: a scrubbed origin must still equal a configured URL whose password holds `@`.
+  return url.trim().replace(/\/\/[^/\s'"]+@/, '//').replace(/\/+$/, '').replace(/\.git$/, '');
 }
 
-/** Whether the checkout's current origin is (either form of) `repoUrl`. */
-function sameRemote(current: string, repoUrl: string): boolean {
+/** Whether the checkout's current origin is (either form of) `repoUrl`. Pure and exported for testing. */
+export function sameRemote(current: string, repoUrl: string): boolean {
   const c = canonicalRemote(current);
   return c === canonicalRemote(repoUrl) || c === canonicalRemote(toSshUrl(repoUrl));
 }

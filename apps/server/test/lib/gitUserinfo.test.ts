@@ -1,0 +1,48 @@
+/** A repository URL's userinfo runs to the last `@` before the path (F389): every mask and comparison honours it. */
+import { describe, expect, it } from 'vitest';
+import { injectToken, maskUrl, sameRemote } from '../../src/lib/git.js';
+import { displayRepoUrl } from '../../src/lib/cloneFailure.js';
+
+const RAW = 'https://user:p@ss@example.invalid/org/repo';
+
+describe('a repository password holding a raw @', () => {
+  it('control: a password without an @ is masked, compared and displayed as before', () => {
+    expect(maskUrl('https://user:secret@example.invalid/org/repo')).toBe('https://***@example.invalid/org/repo');
+    expect(sameRemote('https://example.invalid/org/repo', 'https://user:secret@example.invalid/org/repo.git/')).toBe(true);
+    expect(sameRemote('https://example.invalid/org/repo', 'git@example.invalid:org/other-repo.git')).toBe(false);
+    expect(displayRepoUrl('https://user:secret@example.invalid/org/repo')).toBe('https://example.invalid/org/repo');
+  });
+
+  it('the deploy log line hides the whole password', () => {
+    expect(maskUrl(RAW)).toBe('https://***@example.invalid/org/repo');
+    expect(maskUrl(RAW)).not.toContain('ss@');
+  });
+
+  it('a scrubbed origin still matches the configured URL, so a deploy does not re-clone every time', () => {
+    expect(sameRemote('https://example.invalid/org/repo', RAW)).toBe(true);
+    expect(sameRemote('https://example.invalid/org/repo', `${RAW}.git/`)).toBe(true);
+    expect(sameRemote('https://example.invalid/org/other-repo', RAW)).toBe(false);
+  });
+
+  it('a displayed URL that the URL parser refuses hides the whole password too', () => {
+    expect(displayRepoUrl('https://user:p@ss@exa mple.invalid/org/repo')).toBe('https://exa mple.invalid/org/repo');
+  });
+});
+
+describe('injectToken: the credential git sends is the configured one', () => {
+  /** What git/curl will send: the userinfo as a URL parser reads it (to the last `@`). */
+  const sent = (cloneUrl: string) => {
+    const u = new URL(cloneUrl);
+    return { user: decodeURIComponent(u.username), pass: decodeURIComponent(u.password), host: u.host, path: u.pathname };
+  };
+
+  it('control: a URL without userinfo gets the token, percent-encoded, with the source type\'s user', () => {
+    expect(sent(injectToken('https://github.com/org/repo.git', 'tok'))).toEqual({ user: 'x-access-token', pass: 'tok', host: 'github.com', path: '/org/repo.git' });
+    expect(sent(injectToken('https://gitlab.com/org/repo.git', 'p@ss:w', 'gitlab'))).toEqual({ user: 'oauth2', pass: 'p@ss:w', host: 'gitlab.com', path: '/org/repo.git' });
+  });
+
+  it('a URL that already carries credentials sends the configured token instead', () => {
+    expect(sent(injectToken('https://user:pass@github.com/org/repo.git', 'tok'))).toEqual({ user: 'x-access-token', pass: 'tok', host: 'github.com', path: '/org/repo.git' });
+    expect(sent(injectToken('https://user:p@ss@github.com/org/repo.git', 'tok'))).toEqual({ user: 'x-access-token', pass: 'tok', host: 'github.com', path: '/org/repo.git' });
+  });
+});

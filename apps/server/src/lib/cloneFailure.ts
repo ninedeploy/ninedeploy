@@ -18,7 +18,8 @@ export function displayRepoUrl(repoUrl: string): string {
     url.password = '';
     return url.toString().slice(0, 200);
   } catch {
-    return repoUrl.replace(/\/\/[^/@]+@/, '//').slice(0, 200);
+    // The URL parser refused it; the userinfo, to its last `@`, still goes (F389).
+    return repoUrl.replace(/\/\/[^/\s'"]+@/, '//').slice(0, 200);
   }
 }
 
@@ -36,7 +37,10 @@ export function repoAddress(repoUrl: string): string {
 
 /** git's stderr for a log, with any credential this checkout used removed. */
 export function redactGitOutput(text: string, creds: CloneCreds | undefined): string {
-  let out = text.replace(/\/\/[^/@\s'"]+@/g, '//***@');
+  // The userinfo runs to the LAST `@` before the path, as git/curl and URL parsing read it
+  // (F389): a password holding a raw `@` is one secret, and stopping at the first `@`
+  // left its tail (`//***@ss@host`) in the deploy log.
+  let out = text.replace(/\/\/[^/\s'"]+@/g, '//***@');
   const token = creds?.token;
   if (token) {
     for (const piece of [encodeURIComponent(token), token]) out = out.split(piece).join('[redacted]');
