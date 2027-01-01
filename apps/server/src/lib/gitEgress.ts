@@ -118,6 +118,16 @@ export async function vetCloneTarget(repoUrl: string): Promise<CloneTargetPin | 
   if (authority && /[\\?#\p{Cc}]/u.test(authority)) {
     throw new EgressBlockedError(repoUrl, 'it has a "\\", "?", "#" or control character before its path');
   }
+  // git's host_end() takes the first `@[` of the WHOLE address, path included, as the start of
+  // the host: `ssh://github.com/x@[10.0.0.5]/y`. So it may stand only where the host does.
+  // http(s) too, since a deploy key turns that address into an ssh one.
+  if (authority !== undefined) {
+    const http = /^https?:/i.test(repoUrl);
+    const opens = (http ? /@\[/ : /(?:@|%40)(?:\[|%5b)/i).exec(repoUrl.slice(repoUrl.indexOf('://') + 3));
+    if (opens && opens.index !== authority.lastIndexOf('@')) {
+      throw new EgressBlockedError(repoUrl, 'it has a "@[" that is not before its host');
+    }
+  }
   // git decodes an ssh:// or git:// address before it looks for the host (connect.c), so
   // `ssh://10.0.0.5%2F@github.com/x` dials 10.0.0.5. A user name may hold an encoded `@`:
   // ssh splits at the last one. The host itself never needs an escape.

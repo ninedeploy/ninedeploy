@@ -130,6 +130,18 @@ describe('gate parses remotes the way git dials them (F352/F353)', () => {
     },
   );
 
+  it.each(['ssh://github.com/x@[10.0.0.5]/y', 'ssh://git@github.com/x%40%5B10.0.0.5%5D/y', 'git://github.com/x@[169.254.169.254]/y', 'https://github.com/x@[10.0.0.5]/y'])(
+    'refuses %s: git takes a "@[" in the path as the start of the host',
+    async (remote) => {
+      await expect(vetCloneTarget(remote)).rejects.toThrow(/not before its host/);
+    },
+  );
+
+  it('still takes an IPv6 host behind a user name', async () => {
+    await expect(vetCloneTarget('ssh://git@[2606:4700:4700::1111]/a/b.git')).resolves.toBeNull();
+    await expect(vetCloneTarget('ssh://git@[::1]/a/b.git')).rejects.toThrow(/loopback|private|internal/i);
+  });
+
   it.each(['ssh+git://git@10.0.0.5/x', 'git+ssh://git@10.0.0.5/x', 'ftp://10.0.0.5/x'])('vets %s, which a submodule may name', async (remote) => {
     await expect(vetCloneTarget(remote)).rejects.toBeInstanceOf(EgressBlockedError);
   });
