@@ -1,6 +1,6 @@
 {
   "name": "@ninedeploy/schemas",
-  "version": "0.24.19",
+  "version": "0.24.20",
   "description": "Shared VLD schemas and validation types for NineDeploy",
   "license": "MIT",
   "repository": {

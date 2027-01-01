@@ -8,6 +8,8 @@ Before that, **0.24.1** (December 23, 2026) held the 145 fixes of the December a
 
 **0.24.19** (January 1, 2027) follows with the private network of a project for its Swarm services (`375f5425`), a private network that a new project never shares with a deleted one (F2504, `7efd6899`), and the checks of redirect rules, IPv6 port mappings and restored panel backups (`c2f16530` to `17d9891f`).
 
+**0.24.20** (January 1, 2027) is a security release: a repository address is checked as git reads it (`f7a70e43` to `0949d4c5`). With it come the checks of values Traefik cannot read (`86c4b4e7`), the audit fixes F2504 to F2514 (`807e41cb`, `6d4c8cb0`), and MongoDB without leftover volumes (`4f4d15a1`).
+
 The stable channel offered **v0.24.3** on December 31, 2026; 0.24.18 is marked as a security release, so the next daily run offers it. 0.24.17's seven days end on January 6, 2027. Work that exists only in an uncommitted working tree is not described here.
 
 This is the current status summary. [SUPPORT_MATRIX.md](SUPPORT_MATRIX.md) is generated from the same evaluators and guards used by service settings, database APIs, preview creation and build admission. Older roadmap and acceptance documents retain their dated evidence; their open-item lists and numerical inventories describe their original checkpoint.

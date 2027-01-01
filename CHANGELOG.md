@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.20] - 2027-01-01
+
 **Highlights**
 
 - Security: a repository address made to be read two ways can no longer point a clone at a server inside your private network. Such an address is refused.

@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.24.20",
+    "date": "2027-01-01",
+    "title": "Repository addresses checked the way git reads them",
+    "changes": [
+      "Security: a repository address made to be read two ways can no longer point a clone at a server inside your private network. Such an address is refused.",
+      "Values that Traefik cannot read (rare characters in a response header, an ACME email that starts with an apostrophe, a mis-typed IP allowlist entry) no longer stop a domain.",
+      "Stopping, starting or deleting a MongoDB database no longer leaves an empty Docker volume behind.",
+      "The deploy log names the .ninedeploy fields that are not applied, and where to set them instead.",
+      "A service that is asleep stays wakeable when Docker refuses to stop it."
+    ]
+  },
+  {
     "version": "0.24.19",
     "date": "2027-01-01",
     "title": "One private network per project, with Swarm too",

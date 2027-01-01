@@ -1,6 +1,6 @@
 {
   "name": "ninedeploy",
-  "version": "0.24.19",
+  "version": "0.24.20",
   "description": "Interactive CLI for NineDeploy self-hosted PaaS",
   "license": "MIT",
   "repository": {
