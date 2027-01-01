@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { injectToken, maskUrl, sameRemote } from '../../src/lib/git.js';
 import { displayRepoUrl } from '../../src/lib/cloneFailure.js';
+import { vetCloneTarget } from '../../src/lib/gitEgress.js';
 
 const RAW = 'https://user:p@ss@example.invalid/org/repo';
 
@@ -42,10 +43,12 @@ describe('injectToken: the credential git sends is the configured one', () => {
     expect(sent(injectToken('https://gitlab.com/org/repo.git', 'p@ss:w', 'gitlab'))).toEqual({ user: 'oauth2', pass: 'p@ss:w', host: 'gitlab.com', path: '/org/repo.git' });
   });
 
-  it('refuses an address whose host the egress gate reads differently, so the token cannot go to a host nobody vetted', () => {
+  it('refuses an address whose host the egress gate reads differently, so the token cannot go to a host nobody vetted', async () => {
     for (const url of ['https://github.com\\owner\\repo?@evil.example/x', 'https://github.com#@evil.example/x', 'https://github.com?@evil.example/x']) {
       expect(new URL(url).host, url).toBe('github.com');
       expect(() => injectToken(url, 'tok'), url).toThrow(/percent-encoded/);
+      // The gate itself refuses it, so a clone without a token and a submodule are covered.
+      await expect(vetCloneTarget(url), url).rejects.toThrow(/before its path/);
     }
   });
 

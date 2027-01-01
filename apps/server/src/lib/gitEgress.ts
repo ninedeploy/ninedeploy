@@ -112,6 +112,12 @@ function scpStyleHost(remote: string): string | null {
  * the panel-side gate there is advisory and is not pinned either.
  */
 export async function vetCloneTarget(repoUrl: string): Promise<CloneTargetPin | null> {
+  // The URL parser below ends the host at these, git may read on to the last `@`: the host
+  // vetted must be the one dialled, with or without a credential, in a submodule too.
+  const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/]*)/i.exec(repoUrl)?.[1];
+  if (authority && /[\\?#\p{Cc}]/u.test(authority)) {
+    throw new EgressBlockedError(repoUrl, 'it has a "\\", "?", "#" or control character before its path');
+  }
   if (privateEgressAllowed()) return null;
   if (/^https?:\/\//i.test(repoUrl)) {
     let url: URL;
