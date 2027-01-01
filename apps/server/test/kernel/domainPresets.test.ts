@@ -261,6 +261,28 @@ describe('DomainPresetsPlugin', () => {
     expect(provider.createRecord).toHaveBeenCalledWith('z1', expect.objectContaining({ type: 'CNAME', content: 'target.example.net' }));
   });
 
+  it('F2514: IPv4-shaped content outside the IPv4 range is not an A record', async () => {
+    const provider = cloudflareProvider();
+    const { kernel, plugin } = newKernel(
+      provider,
+      { dns_records_provider: 'cloudflare-zone', dns_records_content: '999.999.999.999' },
+    );
+    plugin.init(kernel as unknown as never);
+    await fireDomainAdd(kernel, 'app.example.com');
+    expect(provider.createRecord).toHaveBeenCalledWith('z1', expect.objectContaining({ type: 'CNAME', content: '999.999.999.999' }));
+  });
+
+  it('F2514 neighbour: IPv6 content is an AAAA record', async () => {
+    const provider = cloudflareProvider();
+    const { kernel, plugin } = newKernel(
+      provider,
+      { dns_records_provider: 'cloudflare-zone', dns_records_content: '2001:db8::10' },
+    );
+    plugin.init(kernel as unknown as never);
+    await fireDomainAdd(kernel, 'app.example.com');
+    expect(provider.createRecord).toHaveBeenCalledWith('z1', expect.objectContaining({ type: 'AAAA', content: '2001:db8::10' }));
+  });
+
   it('publishes domain.preset.failed when no provider is configured', async () => {
     const { kernel, plugin, emitted } = newKernel(
       null,

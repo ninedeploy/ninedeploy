@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NamecheapProvider } from '../../src/kernel/drivers/namecheapProvider.js';
+import { getNamecheapHosts } from '../../src/lib/namecheap.js';
 
 const fetchMock = vi.fn();
 globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -16,6 +17,11 @@ beforeEach(() => fetchMock.mockReset());
 afterEach(() => fetchMock.mockReset());
 
 const newProvider = (c: typeof creds | null) => new NamecheapProvider(async () => c);
+
+const recordRefHostId = (recordId: string): string => {
+  expect(recordId.startsWith('nc1.')).toBe(true);
+  return JSON.parse(Buffer.from(recordId.slice(4), 'base64url').toString('utf8')).id;
+};
 
 describe('NamecheapProvider (IDomainProvider)', () => {
   it('exposes a stable, vendor-prefixed name', () => {
@@ -122,7 +128,9 @@ describe('NamecheapProvider (IDomainProvider)', () => {
       type: 'A',
       content: '1.1.1.1',
     });
-    expect(result).toEqual({ recordId: '51', hostname: 'www', type: 'A' });
+    expect(recordRefHostId(result.recordId)).toBe('51');
+    expect(result.hostname).toBe('www');
+    expect(result.type).toBe('A');
 
     // setHosts call (the second fetch) should have both entries.
     const setHostsUrl = fetchMock.mock.calls[1]![0] as string;
@@ -158,47 +166,11 @@ describe('NamecheapProvider (IDomainProvider)', () => {
       type: 'A',
       content: '1.1.1.1',
     });
-    expect(result.recordId).toBe('61');
+    expect(recordRefHostId(result.recordId)).toBe('61');
     const params = new URL(fetchMock.mock.calls[1]![0] as string).searchParams;
     expect(params.get('MXPref1')).toBe('5');
     expect(params.get('EmailType')).toBe('MX');
     expect(params.get('HostName2')).toBe('app');
-  });
-
-  it('createRecord de-duplicates on (name, type) so a re-add replaces the old row', async () => {
-    fetchMock.mockResolvedValueOnce(
-      xmlResponse(
-        '<ApiResponse Status="OK"><CommandResponse><DomainDNSGetHostsResult>' +
-          '<hosts>' +
-          '<host HostId="50" Name="www" Type="A" Address="1.1.1.1" TTL="1800" />' +
-          '</hosts></DomainDNSGetHostsResult></CommandResponse></ApiResponse>',
-      ),
-    );
-    fetchMock.mockResolvedValueOnce(
-      xmlResponse('<ApiResponse Status="OK"><CommandResponse /></ApiResponse>'),
-    );
-    fetchMock.mockResolvedValueOnce(
-      xmlResponse(
-        '<ApiResponse Status="OK"><CommandResponse><DomainDNSGetHostsResult>' +
-          '<hosts>' +
-          '<host HostId="99" Name="www" Type="A" Address="2.2.2.2" TTL="1800" />' +
-          '</hosts></DomainDNSGetHostsResult></CommandResponse></ApiResponse>',
-      ),
-    );
-    const result = await newProvider(creds).createRecord('example.com', {
-      hostname: 'www',
-      type: 'A',
-      content: '2.2.2.2',
-    });
-    expect(result.recordId).toBe('99');
-    // The merged list passed to setHosts should have ONE entry — the
-    // old host was de-duped, not appended alongside.
-    const setHostsUrl = fetchMock.mock.calls[1]![0] as string;
-    const params = new URL(setHostsUrl).searchParams;
-    expect(params.get('HostName1')).toBe('www');
-    expect(params.get('Address1')).toBe('2.2.2.2');
-    // The de-duped entry has no HostId (so Namecheap creates fresh).
-    expect(params.get('HostId1')).toBeNull();
   });
 
   it('createRecord throws when the re-read does not return the new entry', async () => {
@@ -259,6 +231,166 @@ describe('NamecheapProvider (IDomainProvider)', () => {
     await newProvider(creds).deleteRecord('example.com', '99');
     // Only the getHosts call; no setHosts because nothing changed.
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('NamecheapProvider — F2510-F2513 zone reads and writes', () => {
+  const prevEgress = process.env['NINEDEPLOY_ALLOW_PRIVATE_EGRESS'];
+  beforeEach(() => {
+    process.env['NINEDEPLOY_ALLOW_PRIVATE_EGRESS'] = '1';
+  });
+  afterEach(() => {
+    if (prevEgress === undefined) delete process.env['NINEDEPLOY_ALLOW_PRIVATE_EGRESS'];
+    else process.env['NINEDEPLOY_ALLOW_PRIVATE_EGRESS'] = prevEgress;
+  });
+
+  it('F2510: reads the capital <Host> rows of Namecheap\'s documented response before rewriting the zone', async () => {
+    fetchMock.mockResolvedValueOnce(
+      xmlResponse(
+        '<ApiResponse Status="OK"><CommandResponse><DomainDNSGetHostsResult>' +
+          '<Host HostId="50" Name="mail" Type="CNAME" Address="mx.example.net" TTL="1800" />' +
+          '</DomainDNSGetHostsResult></CommandResponse></ApiResponse>',
+      ),
+    );
+    fetchMock.mockResolvedValueOnce(xmlResponse('<ApiResponse Status="OK"><CommandResponse /></ApiResponse>'));
+    fetchMock.mockResolvedValueOnce(
+      xmlResponse(
+        '<ApiResponse Status="OK"><CommandResponse><DomainDNSGetHostsResult>' +
+          '<Host HostId="50" Name="mail" Type="CNAME" Address="mx.example.net" TTL="1800" />' +
+          '<Host HostId="51" Name="www" Type="A" Address="1.1.1.1" TTL="1800" />' +
+          '</DomainDNSGetHostsResult></CommandResponse></ApiResponse>',
+      ),
+    );
+
+    const result = await newProvider(creds).createRecord('example.com', {
+      hostname: 'www.example.com',
+      type: 'A',
+      content: '1.1.1.1',
+    });
+
+    expect(recordRefHostId(result.recordId)).toBe('51');
+    const params = new URL(fetchMock.mock.calls[1]![0] as string).searchParams;
+    expect(params.get('HostId1')).toBe('50');
+    expect(params.get('HostName1')).toBe('mail');
+    expect(params.get('HostName2')).toBe('www');
+  });
+
+  it('F2511: splits example.co.uk into SLD example and TLD co.uk', async () => {
+    fetchMock.mockResolvedValueOnce(
+      xmlResponse('<ApiResponse Status="OK"><CommandResponse><DomainDNSGetHostsResult /></CommandResponse></ApiResponse>'),
+    );
+
+    await getNamecheapHosts(creds, 'example.co.uk');
+
+    const params = new URL(fetchMock.mock.calls[0]![0] as string).searchParams;
+    expect(params.get('SLD')).toBe('example');
+    expect(params.get('TLD')).toBe('co.uk');
+  });
+
+  it('F2511 neighbours: keeps a one-part TLD split and accepts a trailing dot', async () => {
+    for (const [domain, sld, tld] of [
+      ['example.com', 'example', 'com'],
+      ['example.co.uk.', 'example', 'co.uk'],
+    ] as const) {
+      fetchMock.mockResolvedValueOnce(
+        xmlResponse('<ApiResponse Status="OK"><CommandResponse><DomainDNSGetHostsResult /></CommandResponse></ApiResponse>'),
+      );
+      await getNamecheapHosts(creds, domain);
+      const params = new URL(fetchMock.mock.calls.at(-1)![0] as string).searchParams;
+      expect(params.get('SLD')).toBe(sld);
+      expect(params.get('TLD')).toBe(tld);
+    }
+  });
+
+  it('F2512: create preserves an existing record of the same name and type', async () => {
+    fetchMock.mockResolvedValueOnce(
+      xmlResponse(
+        '<ApiResponse Status="OK"><CommandResponse><DomainDNSGetHostsResult>' +
+          '<host HostId="50" Name="www" Type="A" Address="1.1.1.1" TTL="1800" />' +
+          '</DomainDNSGetHostsResult></CommandResponse></ApiResponse>',
+      ),
+    );
+    fetchMock.mockResolvedValueOnce(xmlResponse('<ApiResponse Status="OK"><CommandResponse /></ApiResponse>'));
+    fetchMock.mockResolvedValueOnce(
+      xmlResponse(
+        '<ApiResponse Status="OK"><CommandResponse><DomainDNSGetHostsResult>' +
+          '<host HostId="50" Name="www" Type="A" Address="1.1.1.1" TTL="1800" />' +
+          '<host HostId="99" Name="www" Type="A" Address="2.2.2.2" TTL="1800" />' +
+          '</DomainDNSGetHostsResult></CommandResponse></ApiResponse>',
+      ),
+    );
+
+    const result = await newProvider(creds).createRecord('example.com', {
+      hostname: 'www.example.com',
+      type: 'A',
+      content: '2.2.2.2',
+    });
+
+    expect(recordRefHostId(result.recordId)).toBe('99');
+    const params = new URL(fetchMock.mock.calls[1]![0] as string).searchParams;
+    expect(params.get('HostId1')).toBe('50');
+    expect(params.get('Address1')).toBe('1.1.1.1');
+    expect(params.get('HostName2')).toBe('www');
+    expect(params.get('Address2')).toBe('2.2.2.2');
+    expect(params.get('HostId2')).toBeNull();
+  });
+
+  it('F2512 neighbour: an exact record that already exists is adopted without a duplicate write', async () => {
+    fetchMock.mockResolvedValueOnce(
+      xmlResponse(
+        '<ApiResponse Status="OK"><CommandResponse><DomainDNSGetHostsResult>' +
+          '<host HostId="50" Name="www" Type="A" Address="1.1.1.1" TTL="1800" />' +
+          '</DomainDNSGetHostsResult></CommandResponse></ApiResponse>',
+      ),
+    );
+
+    const result = await newProvider(creds).createRecord('example.com', {
+      hostname: 'www.example.com',
+      type: 'A',
+      content: '1.1.1.1',
+    });
+
+    expect(recordRefHostId(result.recordId)).toBe('50');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('F2513: delete still finds its record when another write changed Namecheap\'s HostIds', async () => {
+    fetchMock.mockResolvedValueOnce(
+      xmlResponse('<ApiResponse Status="OK"><CommandResponse><DomainDNSGetHostsResult /></CommandResponse></ApiResponse>'),
+    );
+    fetchMock.mockResolvedValueOnce(xmlResponse('<ApiResponse Status="OK"><CommandResponse /></ApiResponse>'));
+    fetchMock.mockResolvedValueOnce(
+      xmlResponse(
+        '<ApiResponse Status="OK"><CommandResponse><DomainDNSGetHostsResult>' +
+          '<host HostId="100" Name="www" Type="A" Address="1.1.1.1" TTL="1800" />' +
+          '</DomainDNSGetHostsResult></CommandResponse></ApiResponse>',
+      ),
+    );
+    // Another writer replaced the zone without HostId values, so Namecheap
+    // assigned the same records new ids.
+    fetchMock.mockResolvedValueOnce(
+      xmlResponse(
+        '<ApiResponse Status="OK"><CommandResponse><DomainDNSGetHostsResult>' +
+          '<host HostId="200" Name="www" Type="A" Address="1.1.1.1" TTL="1800" />' +
+          '<host HostId="201" Name="api" Type="A" Address="9.9.9.9" TTL="1800" />' +
+          '</DomainDNSGetHostsResult></CommandResponse></ApiResponse>',
+      ),
+    );
+    fetchMock.mockResolvedValueOnce(xmlResponse('<ApiResponse Status="OK"><CommandResponse /></ApiResponse>'));
+
+    const created = await newProvider(creds).createRecord('example.com', {
+      hostname: 'www.example.com',
+      type: 'A',
+      content: '1.1.1.1',
+    });
+    await newProvider(creds).deleteRecord('example.com', created.recordId);
+
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    const params = new URL(fetchMock.mock.calls[4]![0] as string).searchParams;
+    expect(params.get('Command')).toBe('namecheap.domains.dns.setHosts');
+    expect(params.get('HostId1')).toBe('201');
+    expect(params.get('HostName1')).toBe('api');
+    expect(params.get('HostName2')).toBeNull();
   });
 });
 

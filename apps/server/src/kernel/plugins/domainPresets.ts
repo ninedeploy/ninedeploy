@@ -172,7 +172,7 @@ export class DomainPresetsPlugin implements KernelPlugin {
       const configured = await readSingletonSetting(ctx.db, 'dns_records_content');
       const content = configured && configured.length > 0 ? configured : await detectPublicIp();
       // F917: an IPv6 address is an AAAA record, never a CNAME target.
-      const type: 'A' | 'AAAA' | 'CNAME' = /^\d{1,3}(\.\d{1,3}){3}$/.test(content)
+      const type: 'A' | 'AAAA' | 'CNAME' = isIP(content) === 4
         ? 'A'
         : isIP(content) === 6
           ? 'AAAA'

@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CLI, `alerts create --service` and `deploys watch`:** an id that is not a plain number in range is refused. A very long one created an alert for the whole host, and `1e1` watched service 10. A finished watch no longer keeps its Ctrl-C handler.
 - **`.ninedeploy`:** the deploy log says that `env.aliases` and `volume.mount` are not applied, and where to set them instead. Before, they were read by nothing and nothing said so.
 - **MongoDB:** stopping, starting or deleting a database no longer leaves an empty Docker volume behind each time. The data volume is kept as before. On a node this needs its agent on this version. Volumes left earlier stay.
+- **Namecheap DNS driver (still marked not usable yet):** a zone read in the form Namecheap documents no longer looks empty, domains such as `example.co.uk` are split correctly, a record of the same name and type is kept when another is added, and a record can still be deleted when another write has changed Namecheap's own ids.
+- **Domain presets:** a record target such as `999.999.999.999` is no longer mistaken for an IPv4 address when a domain is added automatically. It is treated as a name, as the manual apply route already did.
 
 ## [0.24.19] - 2027-01-01
 

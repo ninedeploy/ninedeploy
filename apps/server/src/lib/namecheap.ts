@@ -120,7 +120,7 @@ export interface NamecheapHost {
 }
 
 function parseHosts(hostsEl: ReturnType<typeof parseXml>): NamecheapHost[] {
-  return findChildren(hostsEl, 'host').map((h) => ({
+  return hostsEl.children.filter((h) => h.name.toLowerCase() === 'host').map((h) => ({
     hostId: h.attrs['HostId'],
     name: h.attrs['Name'] ?? '',
     type: h.attrs['Type'] ?? 'A',
@@ -257,16 +257,20 @@ export async function setNamecheapHosts(
   await namecheapRequest(creds, params);
 }
 
-/** Split a domain into its second-level + TLD pair. `example.co.uk` is
- *  NOT handled correctly by the simple split — Namecheap accepts the
- *  multi-part TLD via repeated `TLD` keys in some endpoints, but for
- *  the common case of `.com` / `.net` / `.org` / `.io` this is enough. */
+/** Split a domain into its second-level + TLD pair at the first dot:
+ *  `example.com` → `example` / `com`, and `example.co.uk` →
+ *  `example` / `co.uk`. Namecheap's zones are registered domains, so
+ *  everything after the first label belongs to the TLD parameter. */
+function domainParts(domain: string): string[] {
+  return domain.replace(/\.$/, '').split('.');
+}
+
 function sldOf(domain: string): string {
-  const parts = domain.split('.');
-  return parts.length >= 2 ? parts.slice(0, -1).join('.') : domain;
+  const parts = domainParts(domain);
+  return parts.length >= 2 ? parts[0]! : domain;
 }
 
 function tldOf(domain: string): string {
-  const parts = domain.split('.');
-  return parts.length >= 2 ? parts[parts.length - 1]! : '';
+  const parts = domainParts(domain);
+  return parts.length >= 2 ? parts.slice(1).join('.') : '';
 }

@@ -4,6 +4,7 @@ import {
   listNamecheapDomains,
   setNamecheapHosts,
   type NamecheapCredentials,
+  type NamecheapHost,
 } from '../../lib/namecheap.js';
 import type {
   DomainRecordResult,
@@ -98,16 +99,22 @@ export class NamecheapProvider implements IDomainProvider {
     const name = relativeHostName(spec.hostname, zoneId);
     // 1. Read the current host list (and email type) so we can append to it.
     const { hosts: existing, emailType } = await readNamecheapHostList(creds, zoneId);
-    // 2. Drop any existing row that matches the new one on (name, type).
-    //    A re-add of the same record is the desired terminal state —
-    //    Namecheap will reject the request if the same logical record
-    //    appears twice, so we de-dup by content first.
-    const filtered = existing.filter((h) => !(h.name === name && h.type === spec.type));
+    const wantedTtl = namecheapTtl(spec.ttl);
+    const sameRecord = (h: (typeof existing)[number]) =>
+      h.name === name && h.type === spec.type && h.address === spec.content && h.ttl === wantedTtl;
+    const alreadyThere = existing.find(sameRecord);
+    if (alreadyThere?.hostId) {
+      return { recordId: encodeRecordRef(alreadyThere), hostname: spec.hostname, type: spec.type };
+    }
+    // 2. Append the new row without dropping the zone's other records —
+    //    several A or TXT rows may share one name, and `setHosts` replaces
+    //    every row it is not sent.
+    const filtered = [...existing];
     filtered.push({
       name,
       type: spec.type,
       address: spec.content,
-      ttl: namecheapTtl(spec.ttl),
+      ttl: wantedTtl,
     });
     // 3. Push the merged list. Namecheap's `setHosts` is the only
     //    mutation endpoint; the new entry's `HostId` is assigned by
@@ -117,11 +124,12 @@ export class NamecheapProvider implements IDomainProvider {
     //    a `recordId`; without a second `getHosts` the caller has no
     //    way to address the record later for `deleteRecord`.
     const { hosts: reread } = await readNamecheapHostList(creds, zoneId);
-    const created = reread.find((h) => h.name === name && h.type === spec.type);
+    const beforeIds = new Set(existing.map((h) => h.hostId).filter((id): id is string => typeof id === 'string'));
+    const created = reread.find((h) => sameRecord(h) && (!h.hostId || !beforeIds.has(h.hostId)));
     if (!created || !created.hostId) {
       throw new Error(`Namecheap setHosts did not return a HostId for ${spec.hostname}`);
     }
-    return { recordId: created.hostId, hostname: spec.hostname, type: spec.type };
+    return { recordId: encodeRecordRef(created), hostname: spec.hostname, type: spec.type };
   }
 
   async deleteRecord(zoneId: string, recordId: string): Promise<void> {
@@ -132,12 +140,63 @@ export class NamecheapProvider implements IDomainProvider {
 
   private async deleteRecordLocked(creds: NamecheapCredentials, zoneId: string, recordId: string): Promise<void> {
     const { hosts: existing, emailType } = await readNamecheapHostList(creds, zoneId);
-    const filtered = existing.filter((h) => h.hostId !== recordId);
+    const ref = decodeRecordRef(recordId);
+    const byId = existing.findIndex((h) => h.hostId === (ref?.id ?? recordId));
+    const target = byId >= 0
+      ? byId
+      : ref
+        ? existing.findIndex((h) => h.name === ref.name && h.type === ref.type && h.address === ref.address && h.ttl === ref.ttl)
+        : -1;
     // If nothing matched, the desired terminal state is already
     // reached; do not push a redundant `setHosts` round-trip.
-    if (filtered.length === existing.length) return;
+    if (target < 0) return;
+    const filtered = existing.filter((_, i) => i !== target);
     await setNamecheapHosts(creds, zoneId, filtered, { emailType });
   }
+}
+
+interface NamecheapRecordRef {
+  id: string;
+  name: string;
+  type: string;
+  address: string;
+  ttl: string;
+}
+
+const RECORD_REF_PREFIX = 'nc1.';
+
+/** Namecheap can assign a row a new HostId when another writer replaces the
+ *  zone without ids. The id the driver returns therefore carries the row's
+ *  public DNS identity beside its current HostId; delete uses the HostId
+ *  first and this identity only when the id no longer exists. */
+function encodeRecordRef(host: NamecheapHost): string {
+  const ref: NamecheapRecordRef = {
+    id: host.hostId ?? '',
+    name: host.name,
+    type: host.type,
+    address: host.address,
+    ttl: host.ttl,
+  };
+  return RECORD_REF_PREFIX + Buffer.from(JSON.stringify(ref), 'utf8').toString('base64url');
+}
+
+function decodeRecordRef(recordId: string): NamecheapRecordRef | null {
+  if (!recordId.startsWith(RECORD_REF_PREFIX)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(recordId.slice(RECORD_REF_PREFIX.length), 'base64url').toString('utf8')) as Partial<NamecheapRecordRef>;
+    if (
+      typeof parsed.id === 'string' && parsed.id.length > 0 &&
+      typeof parsed.name === 'string' &&
+      typeof parsed.type === 'string' &&
+      typeof parsed.address === 'string' &&
+      typeof parsed.ttl === 'string'
+    ) {
+      return { id: parsed.id, name: parsed.name, type: parsed.type, address: parsed.address, ttl: parsed.ttl };
+    }
+  } catch {
+    // Not one of this driver's references: treat it as a raw HostId below.
+  }
+  return null;
 }
 
 /**
