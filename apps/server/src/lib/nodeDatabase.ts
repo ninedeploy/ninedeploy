@@ -15,6 +15,7 @@ import {
   resolveVolumePath,
   type RetainedVolumeAdoption,
   withDatabaseOperationLock,
+  dropsAnonymousVolumes,
 } from '../engine/database.js';
 import { agentVersionAtLeast, assertNodeCapability } from './agentCapabilities.js';
 import { agentOp } from './agentClient.js';
@@ -200,6 +201,8 @@ export function nodeDatabaseRuntime(db: DB, d: Database, deps: NodeDatabaseDeps 
   const agent: NodeDatabaseAgent = deps.agent ?? ((op, params, opts) => agentOp(db, serverId, op, params, opts?.onLine ?? (() => undefined), opts));
   const openStream = deps.openStream ?? ((dbArg, id, kind, params) => openAgentStream(dbArg, id, kind, params));
   const container = nodeContainerOf(d);
+  // An agent from before 0.24.20 does not read the flag and keeps the volume, as it did.
+  const removal = { name: container, ...(dropsAnonymousVolumes(d.engine) ? { anonymousVolumes: true } : {}) };
   const volume = nodeVolumeOf(d);
   const network = nodeDatabaseNetwork(d.slug);
   const password = () => decrypt(d.passwordEncrypted);
@@ -288,7 +291,7 @@ export function nodeDatabaseRuntime(db: DB, d: Database, deps: NodeDatabaseDeps 
       await agent('docker.pull', { image }, { onLine: log });
       if (archiving) await archiveOp('prepare');
       // Remove a stale (stopped) container of the same name; the volume keeps the data.
-      await agent('docker.rm', { name: container }).catch(() => undefined);
+      await agent('docker.rm', removal).catch(() => undefined);
       const pw = password();
       const vars = cfg.env(pw);
       let envFile: string | undefined;
@@ -323,7 +326,7 @@ export function nodeDatabaseRuntime(db: DB, d: Database, deps: NodeDatabaseDeps 
           log(`${container} is running despite the run failure — adopting it`);
           return;
         }
-        await agent('docker.rm', { name: container }).catch(() => undefined);
+        await agent('docker.rm', removal).catch(() => undefined);
         throw err;
       } finally {
         if (envFile) await agent('file.deleteEnv', { name: container }).catch(() => undefined);
@@ -333,7 +336,7 @@ export function nodeDatabaseRuntime(db: DB, d: Database, deps: NodeDatabaseDeps 
     /** Remove the container; the volume (the data) stays. Throws when the node cannot be reached. */
     async stop(log: (line: string) => void): Promise<void> {
       log(`Stopping ${container} on node #${serverId} (volume retained) …`);
-      await agent('docker.rm', { name: container });
+      await agent('docker.rm', removal);
     },
 
     async restart(log: (line: string) => void): Promise<void> {
@@ -447,7 +450,7 @@ export function nodeDatabaseRuntime(db: DB, d: Database, deps: NodeDatabaseDeps 
     /** Delete: the container and the bridge; the volume only with `purgeVolume`. */
     async remove(opts: { purgeVolume: boolean }, log: (line: string) => void): Promise<void> {
       log(`Removing ${container} on node #${serverId} …`);
-      await agent('docker.rm', { name: container });
+      await agent('docker.rm', removal);
       await agent('docker.networkRm', { name: network }).catch(() => undefined);
       if (opts.purgeVolume) {
         log(`Deleting volume ${volume} on node #${serverId} …`);

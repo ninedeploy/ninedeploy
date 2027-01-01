@@ -255,6 +255,11 @@ describe('nodeDatabaseRuntime.start', () => {
 });
 
 describe('nodeDatabaseRuntime: stop, restart, logs, size, probes, state', () => {
+  it('asks the node to drop the anonymous volumes of a MongoDB container', async () => {
+    await nd.nodeDatabaseRuntime(fakeDb, row({ engine: 'mongo' })).stop(() => undefined);
+    expect(h.agentOps.map((o) => [o.op, o.params])).toEqual([['docker.rm', { name: 'nd-db-orders', anonymousVolumes: true }]]);
+  });
+
   it('stop and restart reach the node; the default agent is agentOp on the row node', async () => {
     const rt = nd.nodeDatabaseRuntime(fakeDb, row());
     const { lines, log } = logs();

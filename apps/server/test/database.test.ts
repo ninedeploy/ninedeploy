@@ -575,6 +575,14 @@ describe('stopDatabase', () => {
     expect(h.run).toHaveBeenCalledWith('docker', ['rm', '-f', 'c'], {}, expect.any(Function));
   });
 
+  it('takes the anonymous volumes of a MongoDB container along, and of no other engine', async () => {
+    await stopDatabase(dbRow({ engine: 'mongo' }), vi.fn());
+    expect(h.run).toHaveBeenCalledWith('docker', ['rm', '-f', '-v', 'c'], {}, expect.any(Function));
+    h.run.mockClear();
+    await stopDatabase(dbRow({ engine: 'mysql' }), vi.fn());
+    expect(h.run).toHaveBeenCalledWith('docker', ['rm', '-f', 'c'], {}, expect.any(Function));
+  });
+
   it('does nothing when there is no container name', async () => {
     const log = vi.fn();
     await stopDatabase(dbRow({ containerName: null }), log);

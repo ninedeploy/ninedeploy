@@ -215,7 +215,7 @@ warning, not a failure, because the value may come from the image itself
 (§6.2).
 
 `aliases` is **not applied**: the deploy pipeline validates it and never reads
-it, and it gives no warning. To choose the variable a database is injected
+it, and the deploy log says so. To choose the variable a database is injected
 under, set `database.env` for the manifest-attached database (§4.13), or the
 env alias of the attachment in the panel (Service → Databases).
 
@@ -327,7 +327,7 @@ volume:
     retention: 14                     # 1–365 days (default 7; not applied per service)
 ```
 
-`mount` must be 1–200 characters made of letters, digits, `.`, `_`, `/` and `-`, with no `.` or `..` segment. The deploy pipeline does not read it, and it gives no warning: give the service a data volume in the panel instead (§6.3).
+`mount` must be 1–200 characters made of letters, digits, `.`, `_`, `/` and `-`, with no `.` or `..` segment. The deploy pipeline does not read it, and the deploy log says so: give the service a data volume in the panel instead (§6.3).
 
 The backup schedule is a standard 5-field cron expression; snapshots are written to the workspace's configured S3-compatible destination.
 
@@ -539,8 +539,8 @@ The remaining stubbed sections (also emitted as deploy warnings) are:
 
 - `static`, `network` — configure these through the panel for now
 
-Two more fields are read by nothing and give no warning: `env.aliases` (§4.5)
-and `volume.mount` (§4.12).
+- `env.aliases` (§4.5) and `volume.mount` (§4.12) — the rest of their sections
+  is applied
 
 (`watch` is wired: on every deploy of a repository that carries a non-empty
 `paths` list, the paths replace the watch-path filter of the service's active

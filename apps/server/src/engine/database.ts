@@ -609,7 +609,7 @@ export async function startDatabase(
   // Remove any stale (stopped) container of the same name so `docker run` does
   // not fail with a name conflict; the retained volume preserves the data.
   if (!opts.requireFreshVolume) {
-    await run('docker', ['rm', '-f', d.containerName], {}, swallow).catch(() => undefined);
+    await run('docker', databaseRemovalArgs(d.engine, d.containerName), {}, swallow).catch(() => undefined);
   }
 
   const password = decrypt(d.passwordEncrypted);
@@ -961,11 +961,23 @@ export async function adoptRetainedVolume(
 }
 
 
+/**
+ * Whether removing a database's container takes its anonymous volumes along.
+ * Only MongoDB: its image declares `/data/configdb` beside the data directory,
+ * a standalone server writes nothing there, and every start and stop left one
+ * more such volume behind. The data is in a named volume, which `rm -v` keeps.
+ */
+export const dropsAnonymousVolumes = (engine: string): boolean => engine === 'mongo';
+
+function databaseRemovalArgs(engine: string, name: string): string[] {
+  return ['rm', '-f', ...(dropsAnonymousVolumes(engine) ? ['-v'] : []), name];
+}
+
 /** Stop + remove the database container, but KEEP its volume so data survives. */
 export async function stopDatabase(d: Database, log: (line: string) => void): Promise<void> {
   if (d.containerName) {
     log(`Stopping ${d.containerName} (volume retained) …`);
-    await run('docker', ['rm', '-f', d.containerName], {}, () => {}).catch(() => undefined);
+    await run('docker', databaseRemovalArgs(d.engine, d.containerName), {}, () => {}).catch(() => undefined);
   }
 }
 

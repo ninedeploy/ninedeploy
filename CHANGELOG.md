@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Highlights**
 
-- A custom response header holding one of two rare characters no longer makes the Traefik configuration file unreadable, which could stop every domain in it.
-- An ACME email that starts with an apostrophe is refused when you save it. Written as it was, Traefik could not read its configuration file and did not start.
+- Security: a repository address made to be read two ways can no longer point a clone at a server inside your private network. Such an address is refused.
+- A custom response header holding one of two rare characters, or an ACME email that starts with an apostrophe, no longer makes a Traefik configuration file unreadable, which could stop every domain.
 - An IP allowlist with a mis-typed address or range, such as `10.0.0.0/33`, is refused when you save it, naming the entry. Saved as it was, Traefik could not build the allowlist and the domain's router was not served.
 
 **Action needed:** No.
@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Stopping a sleeping service:** when Docker refuses the stop, the service keeps its sleep state. Before, it was shown as running and a visit did not wake it.
 - **S3 destinations behind a login page:** a delete that is answered with a web page is reported as failed, in the connection test and when old backups are removed. Before, it counted as done and the file stayed.
 - **CLI, `alerts create --service` and `deploys watch`:** an id that is not a plain number in range is refused. A very long one created an alert for the whole host, and `1e1` watched service 10. A finished watch no longer keeps its Ctrl-C handler.
+- **`.ninedeploy`:** the deploy log says that `env.aliases` and `volume.mount` are not applied, and where to set them instead. Before, they were read by nothing and nothing said so.
+- **MongoDB:** stopping, starting or deleting a database no longer leaves an empty Docker volume behind each time. The data volume is kept as before. On a node this needs its agent on this version. Volumes left earlier stay.
 
 ## [0.24.19] - 2027-01-01
 

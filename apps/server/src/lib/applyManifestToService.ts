@@ -148,6 +148,17 @@ export async function applyManifestToService(
     );
   }
 
+  if (Object.keys(manifest.env?.aliases ?? {}).length > 0) {
+    result.warnings.push(
+      'env.aliases: declared but not applied. To choose the variable a database is injected under, set database.env, or the alias of the attachment in the panel (Service → Databases).',
+    );
+  }
+  if (manifest.volume?.mount) {
+    result.warnings.push(
+      `volume.mount="${manifest.volume.mount}": declared but not applied, so what the service writes there is lost at the next deploy unless a volume is mounted there. Add one in the panel (Service → Volumes).`,
+    );
+  }
+
   return result;
 }
 

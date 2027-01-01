@@ -144,6 +144,16 @@ const ADDED_BACKUP_OPERATIONS = new Set(['clickhouse backup', 'clickhouse restor
 const MAJOR_MISMATCH_ADOPTIONS = new Set(['postgres adopt retained volume', 'postgres:16 adopt retained volume', 'postgres:vector adopt retained volume']);
 const exempt = (name: string) => ADDED_BACKUP_OPERATIONS.has(name) || MAJOR_MISMATCH_ADOPTIONS.has(name);
 
+/**
+ * The one removal that changed since: a MongoDB container goes with its
+ * anonymous volumes (`rm -f -v nd-db-…`), and every other argv stays as recorded.
+ */
+function withMongoRemoval(value: unknown): unknown {
+  if (!Array.isArray(value)) return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withMongoRemoval(v)])) : value;
+  if (value.length === 3 && value[0] === 'rm' && value[1] === '-f' && /^nd-db-mongo/.test(String(value[2]))) return ['rm', '-f', '-v', value[2]];
+  return value.map(withMongoRemoval);
+}
+
 /** A panel-host database row as v0.15.0 writes it. */
 function row(engineName: string, version: string | null, extra: Partial<Database> = {}): Database {
   const slug = `${engineName}${version ? `-${version}` : ''}`.replace(/[^a-z0-9-]/g, '');
@@ -356,7 +366,7 @@ describe('v0.15.0 database argv fixture (panel host)', () => {
     if (RECORD) writeFileSync(FIXTURE, `${JSON.stringify(got, null, 2)}\n`);
     const fixture = JSON.parse(readFileSync(FIXTURE, 'utf8')) as typeof got;
     expect(Object.keys(got)).toEqual(Object.keys(fixture));
-    for (const name of Object.keys(fixture)) if (!exempt(name)) expect(got[name], name).toEqual(fixture[name]);
+    for (const name of Object.keys(fixture)) if (!exempt(name)) expect(got[name], name).toEqual(withMongoRemoval(fixture[name]));
     for (const name of MAJOR_MISMATCH_ADOPTIONS) {
       expect(got[name]!.events, name).toEqual(got[name]!.events.filter((e) => !JSON.stringify(e).includes('--single')));
       expect((got[name]!.outcome as { error?: string }).error, name).toMatch(/holds PostgreSQL 17 data .*set to PostgreSQL 1[68]/);
@@ -367,7 +377,7 @@ describe('v0.15.0 database argv fixture (panel host)', () => {
     const got = await recordArgv(runtimeImpl);
     const fixture = JSON.parse(readFileSync(FIXTURE, 'utf8')) as typeof got;
     expect(Object.keys(got)).toEqual(Object.keys(fixture));
-    for (const name of Object.keys(fixture)) if (!exempt(name)) expect(got[name], name).toEqual(fixture[name]);
+    for (const name of Object.keys(fixture)) if (!exempt(name)) expect(got[name], name).toEqual(withMongoRemoval(fixture[name]));
   });
 
   it('keeps the six newly supported backup operations equivalent through panel dispatch', async () => {

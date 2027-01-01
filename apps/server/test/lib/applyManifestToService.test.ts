@@ -724,6 +724,16 @@ describe('applyManifestToService — deferred sections emit warnings', () => {
     expect(result.warnings.some((w) => w.startsWith('network: '))).toBe(true);
   });
 
+  it('says that env.aliases and volume.mount are not applied', async () => {
+    const result = await applyManifestToService(db, serviceId, m({ env: { required: ['A'], aliases: { POSTGRES_URL: 'DATABASE_URL' } }, volume: { mount: '/data' } }));
+    expect(result.warnings).toEqual([expect.stringMatching(/^env\.aliases: /), expect.stringMatching(/^volume\.mount="\/data": /)]);
+  });
+
+  it('does not warn about an env section without aliases', async () => {
+    const result = await applyManifestToService(db, serviceId, m({ env: { required: ['A'], aliases: {} } }));
+    expect(result.warnings).toEqual([]);
+  });
+
   it('produces no warnings for a minimal manifest', async () => {
     const result = await applyManifestToService(db, serviceId, m({}));
     expect(result.warnings).toEqual([]);
