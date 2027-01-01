@@ -19,9 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Point-in-time recovery on a node:** **Recover to a point in time…**, `ninedeploy databases pitr recover` and the API now work for a PostgreSQL database on a node with its agent on this version. The base backup and the WAL stay on the node, the source keeps running, and a connection that drops does not stop the recovery. When it fails, or the panel restarts meanwhile, everything it made on the node is removed, and a node that is off is asked again until it answers. With an older agent the card says to update it.
 
+- **PHP, Ruby and Java repositories:** the deploy page, the CLI and the Framework tab recognise Laravel, Symfony, Rails, Sinatra and Spring Boot, and plain PHP, Ruby and Java projects, with the port, the version and what to set before the first start. The build is left to Nixpacks. Before, they were "Unknown", and a Laravel or Rails app with a `package.json` for its assets was taken for a Vite site. The notes say what Nixpacks needs: a Ruby version in the repository, or Gradle's wrapper.
+
 ### Fixed
 
 - **Starting a database on a node:** when Docker there has no address range left for the database's network, the log says so. Before, it said only that the network was not found.
+- **Namecheap DNS driver (still marked not usable yet):** a record you made yourself is left alone. Before, an equal one was taken over, and deleted with the domain.
 - **Databases named like a standby:** a new database cannot have a name that ends in `standby`. A database called `<name>-standby` and the standby of `<name>` used the same container name, so the later one removed the other's container. A database that has such a name already keeps it, and no standby is built over it.
 - **Panel restart during a point-in-time recovery:** a base backup that was still being unpacked is stopped too, so its volume can be removed.
 

@@ -102,9 +102,9 @@ export class NamecheapProvider implements IDomainProvider {
     const wantedTtl = namecheapTtl(spec.ttl);
     const sameRecord = (h: (typeof existing)[number]) =>
       h.name === name && h.type === spec.type && h.address === spec.content && h.ttl === wantedTtl;
-    const alreadyThere = existing.find(sameRecord);
-    if (alreadyThere?.hostId) {
-      return { recordId: encodeRecordRef(alreadyThere), hostname: spec.hostname, type: spec.type };
+    // The same record, whatever its TTL: the owner made it. Taken over, it would be deleted with the domain; added again, it would be there twice.
+    if (existing.some((h) => h.name === name && h.type === spec.type && h.address === spec.content)) {
+      throw new Error(`Namecheap already has this ${spec.type} record for ${spec.hostname}; it was left unchanged`);
     }
     // 2. Append the new row without dropping the zone's other records —
     //    several A or TXT rows may share one name, and `setHosts` replaces

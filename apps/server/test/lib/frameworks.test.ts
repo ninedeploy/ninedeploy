@@ -1,7 +1,9 @@
 ﻿import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { repoInsights } from '@ninedeploy/schemas';
 import { analyzeRepo, summarizeInsights } from '../../src/lib/frameworks.js';
 
 let dir: string;
@@ -255,6 +257,62 @@ describe('analyzeRepo — non-Node stacks', () => {
     } finally {
       rmSync(staticDir, { recursive: true, force: true });
     }
+  });
+
+  describe('PHP, Ruby and Java', () => {
+    const composer = (pkg: string, v: string) => JSON.stringify({ require: { php: '^8.2', [pkg]: v } });
+    const pom = '<project>\n  <parent>\n    <groupId>org.springframework.boot</groupId>\n    <artifactId>spring-boot-starter-parent</artifactId>\n    <version>4.2.1</version>\n  </parent>\n  <version>0.0.1</version>\n</project>';
+    it.each<[string, Record<string, string>, { id: string; version: string | null; language: string; port: number }]>([
+      ['Laravel', { 'composer.json': composer('laravel/framework', '^12.4') }, { id: 'laravel', version: '12.4', language: 'php', port: 8080 }],
+      ['Symfony', { 'composer.json': composer('symfony/framework-bundle', '7.3.*') }, { id: 'symfony', version: '7.3', language: 'php', port: 8080 }],
+      ['plain PHP', { 'index.php': '<?php echo 1;' }, { id: 'php', version: null, language: 'php', port: 8080 }],
+      ['Rails, with the locked version', { Gemfile: 'source "https://rubygems.org"\ngem "rails", "~> 8.1.0"\n', 'Gemfile.lock': 'GEM\n  specs:\n    rails (8.1.3)\n      railties (= 8.1.3)\n' }, { id: 'rails', version: '8.1.3', language: 'ruby', port: 3000 }],
+      ['Rails without a lock', { Gemfile: "gem 'rails', '~> 7.2'\n" }, { id: 'rails', version: '7.2', language: 'ruby', port: 3000 }],
+      ['Sinatra', { Gemfile: "gem 'sinatra'\n" }, { id: 'sinatra', version: null, language: 'ruby', port: 3000 }],
+      ['plain Ruby: a gem that only starts with rails is not Rails', { Gemfile: "gem 'rails-i18n'\n" }, { id: 'ruby', version: null, language: 'ruby', port: 3000 }],
+      ['Spring Boot with Maven', { 'pom.xml': pom }, { id: 'spring', version: '4.2.1', language: 'java', port: 8080 }],
+      ['Spring Boot with Gradle', { 'build.gradle': "plugins {\n  id 'java'\n  id 'org.springframework.boot' version '3.5.2'\n}\n" }, { id: 'spring', version: '3.5.2', language: 'java', port: 8080 }],
+      ['Spring Boot with Kotlin Gradle', { 'build.gradle.kts': 'plugins {\n  id("org.springframework.boot") version "3.5.2"\n}\n' }, { id: 'spring', version: '3.5.2', language: 'java', port: 8080 }],
+      ['plain Java', { 'pom.xml': '<project/>' }, { id: 'java', version: null, language: 'java', port: 8080 }],
+    ])('detects %s, and leaves the commands to Nixpacks', (_name, files, want) => {
+      for (const [file, text] of Object.entries(files)) writeFileSync(path.join(dir, file), text);
+      const got = analyzeRepo(dir);
+      expect(got).toMatchObject({ language: want.language, frameworkVersion: want.version, framework: { id: want.id, port: want.port, category: 'backend', installCmd: null, buildCmd: null, startCmd: null } });
+      expect(repoInsights.parse(got)).toBeTruthy();
+    });
+
+    it('comes before the package.json of its assets, as Nixpacks builds it', () => {
+      const write = (file: string, text: string) => writeFileSync(path.join(dir, file), text);
+      write('package.json', JSON.stringify({ devDependencies: { vite: '^7.0.0' } }));
+      expect(analyzeRepo(dir).framework.id).toBe('vite');
+      // Gradle without its wrapper: Nixpacks passes over it and builds the Node app.
+      write('build.gradle', "id 'org.springframework.boot' version '3.5.2'\n");
+      expect(analyzeRepo(dir).framework.id).toBe('vite');
+      write('Gemfile', "gem 'rails'\n");
+      expect(analyzeRepo(dir).framework.id).toBe('rails');
+      write('composer.json', composer('laravel/framework', '^12.0'));
+      expect(analyzeRepo(dir).framework.id).toBe('laravel');
+      write('gradlew', '#!/bin/sh\n');
+      expect(analyzeRepo(dir)).toMatchObject({ framework: { id: 'spring' }, packageManager: null, scripts: {} });
+    });
+
+    it('says what stops Nixpacks: a Ruby without a version, a Gradle without its wrapper', () => {
+      const notes = () => analyzeRepo(dir).framework.notes.join(' ');
+      writeFileSync(path.join(dir, 'Gemfile'), "gem 'rails'\n");
+      expect(notes()).toContain('.ruby-version');
+      writeFileSync(path.join(dir, 'Gemfile'), "ruby '3.4.1'\ngem 'rails'\n");
+      expect(notes()).not.toContain('.ruby-version');
+      writeFileSync(path.join(dir, 'build.gradle'), "plugins { id 'java' }\n");
+      rmSync(path.join(dir, 'Gemfile'));
+      expect(notes()).toContain('commit gradlew');
+    });
+
+    it('recognises the starters of this repository', () => {
+      const starter = (name: string) => analyzeRepo(fileURLToPath(new URL(`../../../../examples/${name}`, import.meta.url)));
+      expect(starter('laravel')).toMatchObject({ framework: { id: 'laravel' }, frameworkVersion: expect.stringMatching(/^\d+\.\d+/) });
+      expect(starter('rails')).toMatchObject({ framework: { id: 'rails', port: 3000 }, frameworkVersion: expect.stringMatching(/^8\./) });
+      expect(starter('spring')).toMatchObject({ framework: { id: 'spring', port: 8080 }, frameworkVersion: expect.stringMatching(/^4\./) });
+    });
   });
 
   it('returns a usable unknown preset for an empty directory', () => {

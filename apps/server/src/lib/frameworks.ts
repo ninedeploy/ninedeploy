@@ -512,6 +512,132 @@ function detectPythonFramework(dir: string, marker: string): Preset {
   };
 }
 
+/**
+ * A stack Nixpacks builds by its own plan: no command is suggested, as for Go
+ * and Rust — a wrong one would replace a right plan. What the notes say of a
+ * plan was read from `nixpacks plan` of the pinned 1.41.0.
+ */
+interface ServerStack {
+  language: 'php' | 'ruby' | 'java';
+  /** Nixpacks cannot build it as it is (Gradle without its wrapper): a package.json beside it is then what gets built. */
+  unbuildable?: boolean;
+  version: string | null;
+  preset: Preset;
+}
+
+const nixpacksPreset = (p: Pick<Preset, 'id' | 'name' | 'emoji' | 'port' | 'env' | 'notes'>): Preset => ({
+  ...p, category: 'backend', installCmd: null, buildCmd: null, startCmd: null,
+});
+
+/** The first line of a marker file that names `what`; lines, not one pattern over the file (F127). */
+const lineWith = (text: string | null, what: RegExp): string | undefined => text?.split(/\r?\n/).find((line) => line.length <= 1000 && what.test(line));
+
+function detectPhp(dir: string, probe: (file: string) => boolean): ServerStack | null {
+  const composer = probe('composer.json');
+  if (!composer && !probe('index.php')) return null;
+  const raw = composer ? readJson(path.join(dir, 'composer.json')) : null;
+  const require = stringRecord(raw && typeof raw === 'object' ? (raw as { require?: unknown }).require : undefined) ?? {};
+  if (require['laravel/framework']) {
+    return {
+      language: 'php', version: versionOf(require['laravel/framework']),
+      preset: nixpacksPreset({
+        id: 'laravel', name: 'Laravel', emoji: '🔺', port: 8080,
+        env: [
+          { key: 'APP_ENV', value: 'production', description: 'Production mode for Laravel' },
+          { key: 'LOG_CHANNEL', value: 'stderr', description: 'Write the log where NineDeploy shows it' },
+        ],
+        notes: [
+          'Nixpacks detects composer.json and serves public/ with nginx and PHP-FPM on $PORT; the PHP version is the one composer.json requires.',
+          'Set APP_KEY (php artisan key:generate --show) and APP_URL in the environment before the first visit.',
+          'Uploads and a SQLite file live in the container: give storage/ a volume, or use a managed database.',
+        ],
+      }),
+    };
+  }
+  if (require['symfony/framework-bundle']) {
+    return {
+      language: 'php', version: versionOf(require['symfony/framework-bundle']),
+      preset: nixpacksPreset({
+        id: 'symfony', name: 'Symfony', emoji: '🎼', port: 8080,
+        env: [{ key: 'APP_ENV', value: 'prod', description: 'Production mode for Symfony' }],
+        notes: ['Nixpacks detects composer.json and runs nginx and PHP-FPM on $PORT; set NIXPACKS_PHP_ROOT_DIR to /app/public.', 'Set APP_SECRET in the environment.'],
+      }),
+    };
+  }
+  return {
+    language: 'php', version: null,
+    preset: nixpacksPreset({ id: 'php', name: 'PHP', emoji: '🐘', port: 8080, env: [], notes: ['Nixpacks runs nginx and PHP-FPM on $PORT; set NIXPACKS_PHP_ROOT_DIR when the web root is not the repository root.'] }),
+  };
+}
+
+function detectRuby(dir: string, probe: (file: string) => boolean): ServerStack | null {
+  if (!probe('Gemfile')) return null;
+  const gemfile = readText(path.join(dir, 'Gemfile'));
+  const lock = readText(path.join(dir, 'Gemfile.lock'));
+  const gem = (name: string) => lineWith(gemfile, new RegExp(`^[ \\t]*gem[ \\t(]+['"]${name}['"]`));
+  const version = (name: string, line: string) => versionOf(lineWith(lock, new RegExp(`^    ${name} \\(`)) ?? line.slice(line.indexOf(',') + 1));
+  // Without one Nixpacks stops before it builds anything.
+  const versioned = existsSync(path.join(dir, '.ruby-version')) || lineWith(gemfile, /^[ \t]*ruby[ \t(]/) !== undefined || lineWith(lock, /^RUBY VERSION/) !== undefined;
+  const needsVersion = versioned ? [] : ['Nixpacks needs the Ruby version and the repository names none: add a .ruby-version file, or a ruby line to the Gemfile.'];
+  const rails = gem('rails');
+  if (rails) {
+    return {
+      language: 'ruby', version: version('rails', rails),
+      preset: nixpacksPreset({
+        id: 'rails', name: 'Ruby on Rails', emoji: '💎', port: 3000,
+        env: [
+          { key: 'RAILS_ENV', value: 'production', description: 'The start command names it, and nothing else sets it' },
+        ],
+        notes: [
+          ...needsVersion,
+          'Nixpacks detects the Gemfile and starts bin/rails server on $PORT; for compiled assets, set the build command to bundle exec rails assets:precompile.',
+          'Set RAILS_MASTER_KEY (config/master.key) or SECRET_KEY_BASE in the environment; the first start needs one.',
+        ],
+      }),
+    };
+  }
+  const sinatra = gem('sinatra');
+  return {
+    language: 'ruby', version: sinatra ? version('sinatra', sinatra) : null,
+    preset: nixpacksPreset({
+      id: sinatra ? 'sinatra' : 'ruby', name: sinatra ? 'Sinatra' : 'Ruby', emoji: '💎', port: 3000, env: [],
+      notes: [...needsVersion, 'Nixpacks detects the Gemfile and starts a config.ru with rackup on $PORT; without one, name the start command in the service settings.'],
+    }),
+  };
+}
+
+function detectJava(dir: string, probe: (file: string) => boolean): ServerStack | null {
+  const marker = ['pom.xml', 'build.gradle', 'build.gradle.kts'].find((file) => probe(file));
+  if (!marker) return null;
+  const text = readText(path.join(dir, marker));
+  const tool = marker === 'pom.xml' ? 'Maven' : 'Gradle';
+  const unbuildable = tool === 'Gradle' && !existsSync(path.join(dir, 'gradlew'));
+  const build = [
+    ...(unbuildable ? ['Nixpacks builds a Gradle project only with its wrapper: commit gradlew and gradle/wrapper.'] : []),
+    `Nixpacks builds the jar with ${tool} on JDK 17; set NIXPACKS_JDK_VERSION (up to 21) for another.`,
+  ];
+  if (lineWith(text, /org\.springframework\.boot/)) {
+    let version: string | null = null;
+    if (marker === 'pom.xml') {
+      // The parent's own version follows its artifactId.
+      const lines = text!.split(/\r?\n/);
+      const at = lines.findIndex((line) => line.includes('spring-boot-starter-parent'));
+      if (at >= 0) version = versionOf(lines.slice(at, at + 3).find((line) => line.includes('<version>'))?.slice(0, 200));
+    } else version = versionOf(lineWith(text, /org\.springframework\.boot['")]+[ \t]*version/));
+    return {
+      language: 'java', unbuildable, version,
+      preset: nixpacksPreset({
+        id: 'spring', name: 'Spring Boot', emoji: '🍃', port: 8080, env: [],
+        notes: [...build, 'The server is started with server.port set to $PORT.', 'The JVM sizes its heap from the memory limit: give the service at least 512 MB.'],
+      }),
+    };
+  }
+  return {
+    language: 'java', unbuildable, version: null,
+    preset: nixpacksPreset({ id: 'java', name: `Java (${tool})`, emoji: '☕', port: 8080, env: [], notes: [...build, 'The jar is run as it is; listen on $PORT.'] }),
+  };
+}
+
 function baseFacts(
   language: string,
   hasDockerfile: boolean,
@@ -735,6 +861,12 @@ function analyzeFramework(dir: string, baseDir?: string, commitSha?: string): Re
   const hasComposeFile = COMPOSE_FILES.some((f) => probe(f));
   const monorepoMarkers = ['pnpm-workspace.yaml', 'turbo.json', 'lerna.json'];
 
+  // ── Java / PHP / Ruby: Nixpacks asks for them in this order, before Node ──
+  const java = detectJava(dir, probe);
+  const server = java && !java.unbuildable ? java : (detectPhp(dir, probe) ?? detectRuby(dir, probe) ?? java);
+  const serverInsights = (s: ServerStack) => finalize(s.preset, { ...baseFacts(s.language, hasDockerfile, hasComposeFile, detectedFiles, baseDir, commitSha), frameworkVersion: s.version });
+  if (server && !server.unbuildable) return serverInsights(server);
+
   // ── Node ecosystem ────────────────────────────────────────────────────────
   const pkgRaw = toPackageJson(readJson(path.join(dir, 'package.json')));
   if (pkgRaw) {
@@ -790,6 +922,8 @@ function analyzeFramework(dir: string, baseDir?: string, commitSha?: string): Re
       baseFacts('python', hasDockerfile, hasComposeFile, detectedFiles, baseDir, commitSha),
     );
   }
+
+  if (server) return serverInsights(server);
 
   // ── Go / Rust / static HTML ───────────────────────────────────────────────
   if (probe('go.mod')) {

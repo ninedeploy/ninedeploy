@@ -335,22 +335,16 @@ describe('NamecheapProvider — F2510-F2513 zone reads and writes', () => {
     expect(params.get('HostId2')).toBeNull();
   });
 
-  it('F2512 neighbour: an exact record that already exists is adopted without a duplicate write', async () => {
+  it.each(['1800', '300'])('a record the owner already made (TTL %s) is left alone, never taken over', async (ttl) => {
     fetchMock.mockResolvedValueOnce(
       xmlResponse(
         '<ApiResponse Status="OK"><CommandResponse><DomainDNSGetHostsResult>' +
-          '<host HostId="50" Name="www" Type="A" Address="1.1.1.1" TTL="1800" />' +
+          `<host HostId="50" Name="www" Type="A" Address="1.1.1.1" TTL="${ttl}" />` +
           '</DomainDNSGetHostsResult></CommandResponse></ApiResponse>',
       ),
     );
 
-    const result = await newProvider(creds).createRecord('example.com', {
-      hostname: 'www.example.com',
-      type: 'A',
-      content: '1.1.1.1',
-    });
-
-    expect(recordRefHostId(result.recordId)).toBe('50');
+    await expect(newProvider(creds).createRecord('example.com', { hostname: 'www.example.com', type: 'A', content: '1.1.1.1' })).rejects.toThrow(/left unchanged/);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
