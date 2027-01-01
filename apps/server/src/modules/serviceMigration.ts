@@ -24,8 +24,9 @@ import {
   type PortableReport,
   type PortableServiceSettings,
 } from '../lib/portableSettings.js';
-import { basicAuthForDisplay, basicAuthForStorage } from '../lib/htpasswd.js';
-import { parseHeaders } from '../engine/proxy.js';
+import { basicAuthForDisplay, basicAuthForStorage, basicAuthProblem } from '../lib/htpasswd.js';
+import { domainAllowlistForStorage } from '../lib/ipAllowlist.js';
+import { parseHeaders, routedPath } from '../engine/proxy.js';
 import { hostsCollide, normalizeHost, ownZoneClaimRefusal } from '../lib/domainVerification.js';
 
 // What a bundle carries beside the fields it always had: each optional, so one
@@ -506,16 +507,23 @@ async function claimBundleDomains(
       const refusal = await ownZoneClaimRefusal(db, 0, hostname);
       if (refusal) throw conflict(`Bundle domain ${hostname} ${refusal} — ${retry}`);
     }
-    const { headers, basicAuth, redirects, ...limits } = parsed.data.routing ?? {};
+    const { headers, basicAuth, ipAllowlist, redirects, ...limits } = parsed.data.routing ?? {};
+    const authProblem = basicAuthProblem(basicAuth);
+    if (authProblem) throw badRequest(`Invalid bundle: domain ${hostname} — ${authProblem}`, 'invalid_basic_auth');
     out.push({
       hostname, path: parsed.data.path, ssl: parsed.data.ssl, ...limits,
       ...(headers ? { headers: JSON.stringify(parseHeaders(headers)) } : {}),
       ...(basicAuth ? { basicAuth: basicAuthForStorage(basicAuth) } : {}),
+      ...(ipAllowlist ? { ipAllowlist: domainAllowlistForStorage(ipAllowlist) } : {}),
       ...(redirects?.length ? { redirects } : {}),
     });
   }
   return out;
 }
 
-const bundleDomain = createDomain.pick({ hostname: true, path: true, ssl: true }).extend({ routing: bundleRouting.optional() });
+const bundleDomain = createDomain.pick({ hostname: true, ssl: true }).extend({
+  // A path saved before `routablePath` is carried over as the one the old panel's proxy routed (`/api/*` as `/api/`).
+  path: z.string().max(200).regex(/^\//, 'must start with "/"').default('/').transform((p) => routedPath(p)),
+  routing: bundleRouting.optional(),
+});
 type ClaimedDomain = Pick<typeof domains.$inferInsert, 'hostname' | 'path' | 'ssl' | 'redirectWww' | 'headers' | 'basicAuth' | 'ipAllowlist' | 'rateLimitAverage' | 'rateLimitBurst' | 'redirects'>;

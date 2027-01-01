@@ -1,5 +1,6 @@
 import { inArray } from 'drizzle-orm';
 import { services } from '@ninedeploy/db';
+import { acmeEmail } from '@ninedeploy/schemas';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from '@oxog/vld';
 import { audit } from '../lib/audit.js';
@@ -59,7 +60,7 @@ const autoUrlPatch = z
       ctx.addIssue({ code: 'custom', path: ['domain'], message: 'Use the sslip.io mode for sslip.io names' });
     }
   });
-const emailPatch = z.object({ email: z.union([z.string().email().max(254), z.literal('')]) });
+const emailPatch = z.object({ email: z.union([acmeEmail, z.literal('')]) });
 const domainPatch = z.object({
   domain: z.union([z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9.-]*[a-zA-Z0-9]$/).max(255), z.literal('')]),
 });

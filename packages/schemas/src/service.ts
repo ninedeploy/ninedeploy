@@ -6,7 +6,7 @@ export const SLEEP_AFTER_MIN = 5;
 export const SLEEP_AFTER_MAX = 1440;
 import { canaryConfig } from './canary.js';
 import { dockerLabels } from './dockerLabels.js';
-import { containerPath, dockerVolumeName, envVarName, gitBranch, gitRepoUrl, httpPath, providerBaseUrl, repoBaseDir, repoRelativePath, slug } from './common.js';
+import { containerPath, dockerVolumeName, envVarName, gitBranch, gitRepoUrl, httpPath, memoryLimitMb, providerBaseUrl, repoBaseDir, repoRelativePath, routablePath, slug } from './common.js';
 import { databaseImportStatus } from './databaseImport.js';
 import { re2Problem } from './re2.js';
 import { volumeImportStatus } from './volumeImport.js';
@@ -364,7 +364,7 @@ export const createService = z.object({
   cpuShares: z.number().int().min(0).max(262144).optional(),
   /** Hard CPU cap in millicores (500 = 0.5 cores); maps to docker --cpus. */
   cpuLimitMilli: z.number().int().min(0).max(512_000).optional(),
-  memLimitMb: z.number().int().min(0).optional(),
+  memLimitMb: memoryLimitMb().optional(),
   /** Horizontal replica count for docker services (Traefik load-balances). */
   replicas: z.number().int().min(1).max(10).optional(),
   healthPath: httpPath.optional(),
@@ -457,7 +457,7 @@ export const updateService = z.object({
   cpuShares: z.number().int().min(0).max(262144).optional(),
   /** Hard CPU cap in millicores (500 = 0.5 cores); maps to docker --cpus. */
   cpuLimitMilli: z.number().int().min(0).max(512_000).optional(),
-  memLimitMb: z.number().int().min(0).optional(),
+  memLimitMb: memoryLimitMb().optional(),
   /** Horizontal replica count for docker services (Traefik load-balances). */
   replicas: z.number().int().min(1).max(10).optional(),
   healthPath: httpPath.optional(),
@@ -845,9 +845,10 @@ export type QueueResponse = z.infer<typeof queueResponse>;
 // ── Domains (Traefik routing) ─────────────────────────────────────────────
 export const createDomain = z.object({
   hostname: z.string().min(3).max(253),
-  // r473: aligned with the manifest's route.path rule — the consumer strips
-  // it downstream anyway, but the boundary should not depend on that.
-  path: z.string().min(1).max(200).regex(/^\/.*$/).default('/'),
+  // The path the proxy routes verbatim (routablePath): the boundary used to accept
+  // anything starting with "/" and the proxy stripped what a rule cannot carry, so
+  // `/my%20app` routed `/my20app` — another service's path (r630, for paths).
+  path: routablePath.default('/'),
   // Default matches the DB column default and the CLI (`ssl !== false`):
   // HTTPS everywhere unless explicitly disabled.
   ssl: z.boolean().default(true),
@@ -1001,7 +1002,7 @@ export const createDatabase = z.object({
    * `PATCH /v1/databases/:id/limits`.
    */
   cpuLimitMilli: z.number().int().min(0).max(512_000).optional(),
-  memLimitMb: z.number().int().min(0).optional(),
+  memLimitMb: memoryLimitMb().optional(),
 });
 export type CreateDatabaseInput = z.input<typeof createDatabase>;
 export const createEmptyDatabase = createDatabase.pick({ name: true, engine: true, version: true });
@@ -1147,7 +1148,7 @@ export type ServiceVolumeAttachment = z.infer<typeof serviceVolumeAttachment>;
 // ── Resource limits ───────────────────────────────────────────────────────
 export const setLimits = z.object({
   cpuShares: z.number().int().min(0).max(262144).nullable().optional(),
-  memLimitMb: z.number().int().min(0).nullable().optional(),
+  memLimitMb: memoryLimitMb().nullable().optional(),
   /** Hard CPU cap in millicores (500 = 0.5 cores), unlike the relative
    * cpuShares weight. Maps to docker --cpus. */
   cpuLimitMilli: z.number().int().min(0).max(512_000).nullable().optional(),
@@ -1388,7 +1389,7 @@ export const deployTemplate = z.object({
   cpuShares: z.number().int().min(0).max(262144).optional(),
   /** Hard CPU cap in millicores (500 = 0.5 cores); maps to docker --cpus. */
   cpuLimitMilli: z.number().int().min(0).max(512_000).optional(),
-  memLimitMb: z.number().int().min(0).optional(),
+  memLimitMb: memoryLimitMb().optional(),
   /** Optional tag override for the template's image — SAME repository only
    *  (e.g. directus/directus:11.5 instead of :latest). Validated server-side
    *  against the template image; digest references and cross-repository

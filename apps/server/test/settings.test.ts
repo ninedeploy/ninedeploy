@@ -238,6 +238,21 @@ describe('settings routes (admin-only)', () => {
     await app.close();
   });
 
+  it('rejects an ACME email that starts with an apostrophe with 400: go-yaml would read the static config as a quote that never closes', async () => {
+    const db = createFakeDb();
+    const app = await buildTestApp({ db });
+    await app.register(settingsRoutes);
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/acme-email',
+      headers: asUser(),
+      payload: { email: "'acme@example.com" },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(settingsMock.setSettingString).not.toHaveBeenCalledWith(expect.anything(), 'acme_email', "'acme@example.com");
+    await app.close();
+  });
+
   it('saves and clears the template registry source', async () => {
     const db = createFakeDb();
     const app = await buildTestApp({ db });

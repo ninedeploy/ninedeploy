@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  acmeEmail,
   oidcAllowedDomain,
   alertRuleCreate,
   alertRulePatch,
@@ -54,6 +55,7 @@ import {
   service,
   serviceType,
   serviceVolumeAttachment as serviceVolumeAttachmentSchema,
+  routablePath,
   session,
   setLimits,
   sameImageRepository,
@@ -204,6 +206,25 @@ describe('common', () => {
   });
 });
 
+describe('a route path the proxy carries verbatim', () => {
+  it('accepts letters, digits, ".", "-", "_" and "/" under a leading slash', () => {
+    for (const path of ['/', '/a', '/v1.0-beta_x/', '/a/b-c']) expect(routablePath.safeParse(path).success, path).toBe(true);
+  });
+
+  it('refuses every byte the proxy would strip before writing the rule, and says what a path may hold', () => {
+    for (const path of ['/my%20app', '/my app', '/a~b', '/a?b', '/a#b', '/a+b', 'a/b', '']) {
+      expect(routablePath.safeParse(path).success, path).toBe(false);
+    }
+    expect(() => routablePath.parse('/my%20app')).toThrow(/letters, digits/);
+  });
+
+  it('governs the domain route, which used to accept anything starting with "/"', () => {
+    expect(createDomain.safeParse({ hostname: 'app.example.com', path: '/my%20app' }).success).toBe(false);
+    expect(createDomain.safeParse({ hostname: 'app.example.com', path: '/my20app' }).success).toBe(true);
+    expect(createDomain.parse({ hostname: 'app.example.com' }).path).toBe('/');
+  });
+});
+
 describe('auth', () => {
   describe('register', () => {
     it('accepts a full registration', () => {
@@ -230,6 +251,18 @@ describe('auth', () => {
     expect(setup.safeParse({ ...base, acmeEmail: 'not-an-email' }).success).toBe(false);
     // register keeps no ACME email (it is not a setup-only field there).
     expect(register.parse({ ...base, acmeEmail: 'certs@b.co' })).not.toHaveProperty('acmeEmail');
+  });
+
+  it('an ACME email starts the way the plain YAML scalar of the static config reads', () => {
+    const base = { email: 'a@b.co', password: 'password123' };
+    for (const good of ['certs@b.co', '+certs@b.co', '-certs@b.co', '_certs@b.co']) {
+      expect(acmeEmail.safeParse(good).success, good).toBe(true);
+      expect(setup.safeParse({ ...base, acmeEmail: good }).success, good).toBe(true);
+    }
+    // go-yaml v3 (Traefik) reads a leading apostrophe as a quoted scalar that never closes,
+    // and refuses the whole file: Traefik would not start.
+    expect(acmeEmail.safeParse("'certs@b.co").success).toBe(false);
+    expect(setup.safeParse({ ...base, acmeEmail: "'certs@b.co" }).success).toBe(false);
   });
 
   describe('login', () => {

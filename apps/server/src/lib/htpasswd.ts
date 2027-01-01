@@ -18,12 +18,23 @@ import { createHash, randomBytes } from 'node:crypto';
 
 const ITOA64 = './0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 
-/** Secret prefixes go-http-auth (Traefik's htpasswd checker) recognises. */
-const HASH_PREFIXES = ['$apr1$', '$1$', '$2a$', '$2b$', '$2x$', '$2y$', '{SHA}'];
+/**
+ * Secret forms go-http-auth (Traefik's htpasswd checker) verifies, by the SHAPE its
+ * comparer reads — never by prefix alone. `CheckSecret` dispatches on the prefix and then
+ * parses: the MD5 comparer needs four `$`-parts (`$apr1$<salt ≤8>$<22>`), the SHA comparer
+ * the 28-character base64 body of a digest, bcrypt its cost and 53-character body. A password
+ * that merely starts like one of these (`$apr1$nothash`) is not a hash: kept as one, it was
+ * stored unhashed, shown in the clear, and nobody could ever sign in with it.
+ */
+const HASH_SHAPES: readonly RegExp[] = [
+  /^\$(?:apr1|1)\$[./0-9A-Za-z]{1,8}\$[./0-9A-Za-z]{22}$/,
+  /^\$2[abxy]\$\d{2}\$[./A-Za-z0-9]{53}$/,
+  /^\{SHA\}[A-Za-z0-9+/]{27}=$/,
+];
 
 /** True when the secret half of a `user:secret` entry is already a hash Traefik accepts. */
 export function isHtpasswdHash(secret: string): boolean {
-  return HASH_PREFIXES.some((p) => secret.startsWith(p));
+  return HASH_SHAPES.some((shape) => shape.test(secret));
 }
 
 function to64(value: number, count: number): string {
@@ -117,6 +128,21 @@ export function parseBasicAuth(raw: string | null | undefined): string[] {
     }
   }
   return out;
+}
+
+/**
+ * Why a submitted basicAuth field cannot be stored, or null. An entry whose secret
+ * is empty (`admin:`) would be hashed like any other, and Traefik — which only
+ * compares the hash — would then let anyone in with an empty password. Refused and
+ * named, like an allowlist that allows every address. An entry that already is a
+ * hash is the operator's own paste and stays theirs to judge.
+ */
+export function basicAuthProblem(raw: string | null | undefined): string | null {
+  for (const entry of parseBasicAuth(raw)) {
+    const idx = entry.indexOf(':');
+    if (entry.slice(idx + 1) === '') return `basicAuth: "${entry.slice(0, idx)}" has an empty password — anyone could sign in with it`;
+  }
+  return null;
 }
 
 /**

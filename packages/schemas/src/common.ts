@@ -7,6 +7,19 @@ export const slug = z
   .max(63)
   .regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/, 'lowercase letters, digits and hyphens');
 
+/** The smallest memory limit Docker's daemon takes ("Minimum memory limit allowed is 6MB"); 0 means no limit. */
+export const DOCKER_MIN_MEMORY_MB = 6;
+const MEMORY_LIMIT_MESSAGE = `must be 0 (no limit) or at least ${DOCKER_MIN_MEMORY_MB} MiB, the smallest limit Docker accepts`;
+/**
+ * A memory limit in MiB as every builder hands it to Docker (`--memory ${n}m`, compose
+ * `mem_limit`, Swarm `MemoryBytes`) whenever it is above 0 — so a value the daemon refuses
+ * is refused at save, not at deploy.
+ */
+export function memoryLimitMb(max?: number) {
+  const number = z.number().int().min(0);
+  return (max === undefined ? number : number.max(max)).refine((v) => v === 0 || v >= DOCKER_MIN_MEMORY_MB, MEMORY_LIMIT_MESSAGE);
+}
+
 /** Derive the slug used for resource names and their runtime DNS labels. */
 export function slugifyResourceName(input: string): string {
   const derived = input
@@ -38,6 +51,20 @@ export const envVarName = z
   );
 
 export const id = z.number().int().positive();
+
+/**
+ * A route path the proxy carries into a Traefik `PathPrefix(...)` rule byte for byte:
+ * letters, digits, `.`, `-`, `_` and `/`, starting with `/` — exactly the set the
+ * renderer keeps (engine/proxy.ts PATH_RE). Anything else (`%`, a space, `~`, `?`, `#`…)
+ * used to be stripped on the way into the rule, so `/my%20app` silently routed
+ * `/my20app` and could land on another service's path. Refused here instead, the way a
+ * hostname is (r630); a row stored before this is still routed as it was.
+ */
+export const routablePath = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^\/[A-Za-z0-9._/-]*$/, 'may contain only letters, digits, ".", "-", "_" and "/"');
 
 /**
  * An absolute HTTP path (health checks, probe targets).

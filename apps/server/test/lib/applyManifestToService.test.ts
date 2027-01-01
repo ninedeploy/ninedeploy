@@ -105,6 +105,32 @@ describe('applyManifestToService — routes', () => {
     expect(r.rateLimitBurst).toBe(100);
   });
 
+  it('skips a route whose allow-list Traefik cannot load, naming the entry; the other routes and a stored row stay', async () => {
+    await applyManifestToService(db, serviceId, m({ routes: [{ host: 'kept.example.com', path: '/', ipAllowlist: ['10.0.0.0/8'] }] }));
+    const res = await applyManifestToService(db, serviceId, m({ routes: [
+      { host: 'kept.example.com', path: '/', ipAllowlist: ['10.0.0.0/33'] },
+      { host: 'locked.example.com', path: '/', ipAllowlist: ['0.0.0.0/0'] },
+      { host: 'fine.example.com', path: '/' },
+    ] }));
+    expect(res.routesUpserted).toBe(1);
+    expect(res.warnings.join(' ')).toContain('10.0.0.0/33');
+    expect(res.warnings.join(' ')).toContain('0.0.0.0/0');
+    const rows = await db.query.domains.findMany({ where: eq(domains.serviceId, serviceId) });
+    expect(rows.map((r) => [r.hostname, r.ipAllowlist]).sort()).toEqual([['fine.example.com', null], ['kept.example.com', '10.0.0.0/8']]);
+  });
+
+  it('skips a new route whose path the proxy would rewrite; a row stored with one before is still updated', async () => {
+    await db.insert(domains).values({ serviceId, hostname: 'old.example.com', path: '/api/*', ssl: true, status: 'active' });
+    const res = await applyManifestToService(db, serviceId, m({ routes: [
+      { host: 'old.example.com', path: '/api/*', ssl: false },
+      { host: 'new.example.com', path: '/my%20app' },
+    ] }));
+    expect(res.routesUpserted).toBe(1);
+    expect(res.warnings.join(' ')).toContain('new.example.com/my%20app skipped');
+    const rows = await db.query.domains.findMany({ where: eq(domains.serviceId, serviceId) });
+    expect(rows.map((r) => [r.hostname, r.ssl])).toEqual([['old.example.com', false]]);
+  });
+
   it('normalises the hostname to lowercase (DNS is case-insensitive)', async () => {
     await applyManifestToService(
       db,

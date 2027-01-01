@@ -1159,7 +1159,7 @@ describe('DNS-01 challenge (wildcard SSL)', () => {
           hostname: 'secure.example.com', status: 'active',
           path: '/',
           ssl: false,
-          basicAuth: JSON.stringify(['admin:$apr1$xyz', 'user:pass']),
+          basicAuth: JSON.stringify(['admin:$apr1$abcdefgh$h9FWgUz3n9YxylKLlR5SQ/', 'user:pass']),
           ipAllowlist: '1.2.3.4/32, 10.0.0.0/8',
           rateLimitAverage: 50,
           rateLimitBurst: 100,
@@ -1173,7 +1173,7 @@ describe('DNS-01 challenge (wildcard SSL)', () => {
     const yaml = readFileSync(path.join(traefikDir, 'dynamic', 'ninedeploy.yml'), 'utf8');
     expect(yaml).toContain('mw_web_1_auth:');
     expect(yaml).toContain('basicAuth:');
-    expect(yaml).toContain('- "admin:$apr1$xyz"');
+    expect(yaml).toContain('- "admin:$apr1$abcdefgh$h9FWgUz3n9YxylKLlR5SQ/"');
     // r636: a plaintext entry is rendered hashed — Traefik refuses plaintext.
     expect(yaml).not.toContain('user:pass');
     expect(yaml).toMatch(/- "user:\$apr1\$[./0-9A-Za-z]{1,8}\$[./0-9A-Za-z]{22}"/);

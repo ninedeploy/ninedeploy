@@ -4,7 +4,8 @@ import { audit } from '../lib/audit.js';
 import { deployments, domains, serviceTargets, type Domain, type Service } from '@ninedeploy/db';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { createDomain, cutoverDomain, cutoverDomainQuery, domainPatch, verifyDomainQuery, type DomainCutoverResult } from '@ninedeploy/schemas';
-import { getAcmeEmail, parseHeaders, writeDynamicConfig } from '../engine/proxy.js';
+import { DNS_PROVIDERS, getAcmeEmail, getDnsConfig, parseHeaders, writeDynamicConfig } from '../engine/proxy.js';
+import { hostsFullyCovered, refreshCustomCertificates } from '../lib/customCertificates.js';
 import { autoHostFor } from '../lib/autoUrl.js';
 import { createDnsRecord, deleteDnsRecord, detectPublicIp, getDnsRecordsConfig, listDnsRecordsByName } from '../lib/cloudflare.js';
 import { loadServiceForUser } from '../lib/serviceAccess.js';
@@ -12,6 +13,7 @@ import { assertServiceRole, roleAtLeast, serviceRole } from '../lib/resourceAcce
 import { badRequest, conflict, HttpError, isUniqueViolation, networkReason, notFound, parseId as num } from '../lib/errors.js';
 import { getSettingString } from '../lib/settings.js';
 import { deleteOwnedSettings } from '../lib/ownedSettings.js';
+import { domainAllowlistForStorage } from '../lib/ipAllowlist.js';
 import { allCutoverAddressesMatch, classifyResolution, resolveCutoverAddresses, resolveHostAddresses } from '../lib/dnsStatus.js';
 import {
   challengeRecordName,
@@ -28,7 +30,7 @@ import {
   wwwCompanionHost,
 } from '../lib/domainVerification.js';
 import { domainCapRefusal, getDomainPolicy } from '../lib/domainPolicy.js';
-import { basicAuthForDisplay, basicAuthForStorage } from '../lib/htpasswd.js';
+import { basicAuthForDisplay, basicAuthForStorage, basicAuthProblem } from '../lib/htpasswd.js';
 
 type AppInstance = Parameters<FastifyPluginAsync>[0];
 type RequestUser = NonNullable<FastifyRequest['user']>;
@@ -205,6 +207,24 @@ function challengeFor(d: Domain): { recordName: string; recordType: 'TXT'; recor
 export const domainsRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('onRequest', app.authenticate);
 
+  /**
+   * Why a wildcard hostname cannot be saved with SSL, or null. A wildcard certificate is
+   * issued only through the DNS-01 challenge, for the panel's own apex (the renderer's
+   * wildcard block), and Traefik derives none from a HostRegexp router — the renderer's own
+   * comments say so. So a `*.apex` row is served securely only when that block covers its
+   * apex, or an uploaded certificate covers the host. Saved otherwise, the panel showed it
+   * as secure while every visit got the default certificate.
+   */
+  async function wildcardSslProblem(hostname: string): Promise<string | null> {
+    if (!hostname.startsWith('*.')) return null;
+    const apex = hostname.slice(2);
+    const dns = await getDnsConfig(app.db);
+    const dnsReady = !!(dns.provider && dns.token && DNS_PROVIDERS[dns.provider]);
+    if (dnsReady && (await getAcmeEmail(app.db)) && dns.wildcardApex === apex) return null;
+    if (hostsFullyCovered([hostname], await refreshCustomCertificates(app.db))) return null;
+    return `"${hostname}" is a wildcard: its certificate is issued only through the DNS challenge for ${apex} (System → Domains), or comes from an uploaded wildcard certificate. Without one it would be shown as secure while serving the default certificate — turn SSL off here, or set up the DNS challenge first`;
+  }
+
   app.get('/:id/domains', async (req) => {
     const id = num((req.params as { id: string }).id);
     const svc = await loadServiceForUser(app.db, id, req.user!);
@@ -327,6 +347,16 @@ export const domainsRoutes: FastifyPluginAsync = async (app) => {
       needsProof = false;
       verificationToken = token;
     }
+    // An entry with an empty password would let anyone in (Traefik only compares the
+    // hash): refused and named, like an allowlist that allows every address.
+    const authProblem = basicAuthProblem(input.basicAuth);
+    if (authProblem) throw badRequest(authProblem, 'invalid_basic_auth');
+    // A wildcard with SSL must be one the panel can serve securely; the renderer can
+    // obtain a wildcard certificate in no other way.
+    if (input.ssl) {
+      const wildcardProblem = await wildcardSslProblem(hostname);
+      if (wildcardProblem) throw badRequest(wildcardProblem, 'wildcard_needs_dns_challenge');
+    }
 
     const [d] = await app.db
       .insert(domains)
@@ -339,7 +369,7 @@ export const domainsRoutes: FastifyPluginAsync = async (app) => {
         headers: input.headers ?? null,
         // r636: Traefik only accepts hashed htpasswd secrets.
         basicAuth: basicAuthForStorage(input.basicAuth),
-        ipAllowlist: input.ipAllowlist ?? null,
+        ipAllowlist: domainAllowlistForStorage(input.ipAllowlist),
         rateLimitAverage: input.rateLimitAverage ?? null,
         rateLimitBurst: input.rateLimitBurst ?? null,
         status: needsProof ? 'pending' : 'active',
@@ -610,6 +640,12 @@ export const domainsRoutes: FastifyPluginAsync = async (app) => {
     }
     // Validate early so a malformed headers array never reaches Traefik.
     const values: Partial<typeof domains.$inferInsert> = {};
+    if (input.ssl === true && !current.ssl) {
+      // Only the off→on transition: a wildcard already saved with SSL keeps rendering as
+      // it did; turning SSL on anew must be servable.
+      const wildcardProblem = await wildcardSslProblem(current.hostname);
+      if (wildcardProblem) throw badRequest(wildcardProblem, 'wildcard_needs_dns_challenge');
+    }
     if (input.ssl !== undefined) values.ssl = input.ssl;
     if (input.redirectWww !== undefined) values.redirectWww = input.redirectWww;
     if (input.headers !== undefined) {
@@ -617,8 +653,12 @@ export const domainsRoutes: FastifyPluginAsync = async (app) => {
       values.headers = JSON.stringify(parsed);
     }
     // r636: hash on write; already-hashed entries (what GET shows) are kept.
-    if (input.basicAuth !== undefined) values.basicAuth = basicAuthForStorage(input.basicAuth);
-    if (input.ipAllowlist !== undefined) values.ipAllowlist = input.ipAllowlist;
+    if (input.basicAuth !== undefined) {
+      const authProblem = basicAuthProblem(input.basicAuth);
+      if (authProblem) throw badRequest(authProblem, 'invalid_basic_auth');
+      values.basicAuth = basicAuthForStorage(input.basicAuth);
+    }
+    if (input.ipAllowlist !== undefined) values.ipAllowlist = domainAllowlistForStorage(input.ipAllowlist);
     if (input.rateLimitAverage !== undefined) values.rateLimitAverage = input.rateLimitAverage;
     if (input.rateLimitBurst !== undefined) values.rateLimitBurst = input.rateLimitBurst;
     // 0.16.1: validated by the schema (Go-RE2-compatible regex, one-line

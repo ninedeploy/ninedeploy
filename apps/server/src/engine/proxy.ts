@@ -118,6 +118,21 @@ function auditRenderRefusal(db: DB, d: { id: number; serviceId: number; hostname
   });
 }
 
+/** The path as a rule carries it: what PATH_RE does not allow is dropped. */
+export function routedPath(stored: string | null): string {
+  return String(stored ?? '').replace(PATH_RE, '');
+}
+
+/** Whether another rendered row of the same host routes `path`: one that stores it as it is, or an older one that also becomes it. */
+function routedPathTaken(
+  d: { id: number; hostname: string | null },
+  path: string,
+  rendered: readonly { id: number; hostname: string | null; path: string | null }[],
+): boolean {
+  const host = String(d.hostname ?? '').trim();
+  return rendered.some((o) => o.id !== d.id && String(o.hostname ?? '').trim() === host && (o.path === path || (o.id < d.id && routedPath(o.path) === path)));
+}
+
 /** Atomically replace `file`'s contents: write to a sibling temp file then rename. */
 function writeAtomic(file: string, content: string, mode?: number): void {
   // Unique temp name per write: both writes are fully synchronous (no yield
@@ -1273,7 +1288,15 @@ export async function renderDynamicConfig(
       auditRenderRefusal(db, d, 'hostname contains characters a Traefik rule cannot carry; it was never routable as stored');
       continue;
     }
-    const cleanPath = String(d.path ?? '').replace(PATH_RE, '');
+    // r630, for paths: new rows hold a path the rule carries verbatim (`routablePath`).
+    // A row from before is still served as it always was: `/api/*` renders as `/api/` and
+    // must keep loading after an upgrade. Only when another row this
+    // render routes has that very path does it yield, so two rows never render as one rule.
+    const cleanPath = routedPath(d.path);
+    if (cleanPath !== String(d.path ?? '') && routedPathTaken(d, cleanPath, all.filter((o) => o.status === 'active' && !!servicesById.get(o.serviceId)?.port && !!servicesById.get(o.serviceId)?.runtimeId))) {
+      auditRenderRefusal(db, d, `path would be routed as ${cleanPath}, which another domain row of this host already has`);
+      continue;
+    }
     const entry = d.ssl ? 'websecure' : 'web';
     // Per-domain middlewares: www→apex redirect + custom response headers + basicAuth + ipAllowlist + rateLimit.
     const mwList: string[] = [];
@@ -1360,8 +1383,10 @@ export async function renderDynamicConfig(
     if (headerList.length > 0) {
       const mw = `mw_${key}_headers`;
       mwList.push(mw);
+      // The value takes the same quoting as every other field: parseHeaders strips what a
+      // header may not carry, but go-yaml v3 also refuses U+FFFE and U+FFFF written raw.
       const lines = headerList
-        .map((h) => `          ${yamlKey(h.name)}: "${yamlValue(h.value)}"`)
+        .map((h) => `          ${yamlKey(h.name)}: "${yamlDoubleQuoted(h.value)}"`)
         .join('\n');
       middlewares.push(`    ${mw}:\n      headers:\n        customResponseHeaders:\n${lines}\n`);
     }
@@ -1816,10 +1841,6 @@ export function parseIpAllowlist(raw: string | null | undefined): string[] {
 /** Header names become YAML keys — quote anything that could be misread. */
 function yamlKey(name: string): string {
   return `"${name}"`;
-}
-
-function yamlValue(value: string): string {
-  return value;
 }
 
 /** Escape regex metacharacters in a (already sanitized) domain suffix. */

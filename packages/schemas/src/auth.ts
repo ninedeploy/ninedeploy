@@ -4,6 +4,18 @@ import { z } from '@oxog/vld';
 const EMAIL_MAX = 255;
 const accountEmail = z.email().max(EMAIL_MAX).meta({ maxLength: EMAIL_MAX });
 
+/**
+ * The Let's Encrypt account address, as the static Traefik config writes it: a plain
+ * YAML scalar whose bytes are frozen (a change recreates every install's proxy on
+ * upgrade), so it has to start the way a plain scalar reads. go-yaml v3 takes a leading
+ * `'` as the start of a quoted scalar that never closes, and refuses the whole file.
+ */
+export const acmeEmail = z
+  .email()
+  .max(EMAIL_MAX)
+  .regex(/^[A-Za-z0-9+_-]/, 'must start with a letter, a digit, +, - or _')
+  .meta({ maxLength: EMAIL_MAX });
+
 export const register = z.object({
   email: accountEmail,
   password: z.string().min(8).max(128),
@@ -19,7 +31,7 @@ export type Register = z.infer<typeof register>;
  * already configured.
  */
 export const setup = register.extend({
-  acmeEmail: accountEmail.optional(),
+  acmeEmail: acmeEmail.optional(),
 });
 export type Setup = z.infer<typeof setup>;
 

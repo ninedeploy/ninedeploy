@@ -11,7 +11,7 @@ import {
   webhooks,
   type DB,
 } from '@ninedeploy/db';
-import type { NinedeployManifest, Notifications, Previews, Route, Watch } from '@ninedeploy/schemas';
+import { type NinedeployManifest, type Notifications, type Previews, type Route, routablePath, type Watch } from '@ninedeploy/schemas';
 import { Cron } from 'croner';
 import { ensureAlertState } from './alerting.js';
 import { databaseRole, isOperator, roleAtLeast } from './resourceAccess.js';
@@ -26,6 +26,7 @@ import {
 import { domainCapRefusal, getDomainPolicy } from './domainPolicy.js';
 import { getSettingString } from './settings.js';
 import { previewPatternError } from './previewDomain.js';
+import { normaliseAllowlistText } from './ipAllowlist.js';
 
 /**
  * Apply a `.ninedeploy` manifest's operational sections onto an existing
@@ -468,7 +469,15 @@ async function syncRoutes(
     const hostname = route.host.toLowerCase();
     const path = route.path;
     const headers = route.headers ? JSON.stringify(toHeaderRows(route.headers)) : null;
-    const ipAllowlist = route.ipAllowlist ? route.ipAllowlist.join(', ') : null;
+    // Refused here and not by the manifest's schema or a throw: either would drop the rest
+    // of the manifest with it, build settings included. The stored row stays as it was.
+    let ipAllowlist: string | null;
+    try {
+      ipAllowlist = normaliseAllowlistText((route.ipAllowlist ?? []).join(', ')) || null;
+    } catch (err) {
+      result.warnings.push(`routes: ${hostname}${path} skipped — ${(err as Error).message}.`);
+      continue;
+    }
     const rateAverage = route.rateLimit?.average ?? null;
     const rateBurst = route.rateLimit?.burst ?? null;
 
@@ -501,6 +510,12 @@ async function syncRoutes(
         })
         .where(eq(domains.id, match.id));
     } else {
+      // The proxy would route another path than the one written (`/my%20app` as `/my20app`).
+      // A row stored before this rule is matched above and goes on as it was.
+      if (!routablePath.safeParse(path).success) {
+        result.warnings.push(`routes: ${hostname}${path} skipped — a path may contain only letters, digits, ".", "-", "_" and "/"; it covers everything below it without a "*".`);
+        continue;
+      }
       // The uniqueness is global: a (hostname, path) another service already
       // registered is claimed. Skip it with a warning — the same graceful
       // refusal `assertHostnameClaimable` gives the panel flow — instead of

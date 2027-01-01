@@ -173,6 +173,10 @@ describe('what a bundle carries of a service', () => {
     expect(d).toMatchObject({ status: 'active', redirectWww: false, ...kept });
     expect(d!.basicAuth).toMatch(/^\["ops:\$apr1\$/);
     expect(res.json().settings.skipped).toEqual([{ setting: 'admin.example.com www redirect', reason: expect.stringContaining('turn it on') }]);
+    for (const routing of [{ ipAllowlist: '10.0.0.0/33' }, { basicAuth: 'admin:' }]) {
+      const refused = await importBundle(bundle({ domains: [{ hostname: 'x.example.com', path: '/', ssl: true, routing }] }));
+      expect(refused.statusCode, refused.body).toBe(400);
+    }
     const bad = await importBundle(bundle({ domains: [{ hostname: 'x.example.com', path: '/', ssl: true, routing: { ipAllowlist: 5 } }] }));
     expect(bad.statusCode).toBe(400);
   });

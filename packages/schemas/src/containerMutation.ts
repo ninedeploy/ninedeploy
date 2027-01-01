@@ -1,4 +1,5 @@
 import { z } from '@oxog/vld';
+import { memoryLimitMb } from './common.js';
 import { utf8Length } from './serviceFiles.js';
 const requestId = z.string().regex(/^[a-f0-9]{32}$/);
 const positive = z.number().int().positive();
@@ -79,7 +80,7 @@ export const containerLimitsRequest = z.object({ requestId, serviceId: positive,
   timeoutMs: z.number().int().min(1).max(60_000), targets: z.array(target).min(1).max(10).refine(distinct, 'Duplicate limit target'),
   cpuShares: z.number().int().min(0).max(262_144).optional(),
   cpuLimitMilli: z.number().int().min(0).max(512_000).optional(),
-  memLimitMb: z.number().int().min(0).max(Math.floor(Number.MAX_SAFE_INTEGER / 1_048_576)).optional(),
+  memLimitMb: memoryLimitMb(Math.floor(Number.MAX_SAFE_INTEGER / 1_048_576)).optional(),
 }).strict().refine(input => (input.cpuShares ?? 0) > 0 || (input.cpuLimitMilli ?? 0) > 0 || (input.memLimitMb ?? 0) > 0, 'At least one positive limit is required');
 export const containerLimitsReply = z.object({ requestId, serviceId: positive, revision: positive, complete: z.literal(true),
   items: z.array(target).min(1).max(10).refine(distinct, 'Duplicate limit receipt identity'),

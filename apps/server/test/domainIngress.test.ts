@@ -145,7 +145,9 @@ describe('r630: hostnames are validated at the boundary and re-checked at render
       ['*.customer.example.net', '*.customer.example.net', operator()],
     ];
     for (const [input, stored, headers] of cases) {
-      const res = await addDomain(a, alpha, { hostname: input }, headers);
+      // The wildcard is accepted as a hostname shape; SSL on it needs the DNS challenge
+      // for its apex, which is its own suite (domainWildcardSsl.test.ts).
+      const res = await addDomain(a, alpha, input.startsWith('*.') ? { hostname: input, ssl: false } : { hostname: input }, headers);
       expect(res.statusCode, input).toBe(200);
       expect(res.json().hostname).toBe(stored);
     }
@@ -169,6 +171,62 @@ describe('r630: hostnames are validated at the boundary and re-checked at render
     await renderDynamicConfig(db, { serverId: null });
     await settle();
     expect(await auditActions('domain.render_skipped')).toHaveLength(1);
+  });
+});
+
+// ── r630, for paths ───────────────────────────────────────────────────────
+describe('a path is validated at the boundary and re-checked at render, like a hostname', () => {
+  it('refuses a path the proxy would have rewritten into another path', async () => {
+    const a = await app();
+    for (const path of ['/my%20app', '/my app', '/a~b', '/a?b', '/a#b', 'a/b']) {
+      const res = await addDomain(a, alpha, { hostname: 'alpha.apps.example.com', path });
+      expect(res.statusCode, path).toBe(400);
+      expect(res.json().error.code, path).toBe('validation_error');
+    }
+    expect(await row('alpha.apps.example.com')).toBeUndefined();
+  });
+
+  it('accepts the shapes the proxy routes byte for byte', async () => {
+    const a = await app();
+    const cases: Array<[string, string]> = [['one.apps.example.com', '/'], ['two.apps.example.com', '/v1.0-beta_x/'], ['three.apps.example.com', '/a/b-c']];
+    for (const [hostname, path] of cases) {
+      const res = await addDomain(a, alpha, { hostname, path });
+      expect(res.statusCode, path).toBe(200);
+      expect(res.json().path).toBe(path);
+    }
+  });
+
+  it('keeps routing a row stored before the rule as it always was, so an upgrade takes no site down', async () => {
+    await db.insert(domains).values([
+      { serviceId: alpha, hostname: 'alpha.apps.example.com', path: '/api/*', ssl: false, status: 'active' },
+      // Not routed yet, so it takes nothing from the row that is.
+      { serviceId: bravo, hostname: 'alpha.apps.example.com', path: '/api/', ssl: false, status: 'pending' },
+    ]);
+    const yaml = await renderDynamicConfig(db, { serverId: null });
+    expect(yaml).toContain('Host(`alpha.apps.example.com`) && PathPrefix(`/api/`)');
+    await settle();
+    expect(await auditActions('domain.render_skipped')).toHaveLength(0);
+  });
+
+  it('skips and audits such a row when another row of the host has the path it would become', async () => {
+    // The stacking checks saw `/my%20app` and `/my20app` as two paths; the proxy rendered
+    // both as `/my20app` — one rule, two routers. The row that says so itself keeps it.
+    await db.insert(domains).values([
+      { serviceId: alpha, hostname: 'one.apps.example.com', path: '/my%20app', ssl: false, status: 'active' },
+      { serviceId: bravo, hostname: 'one.apps.example.com', path: '/my20app', ssl: false, status: 'active' },
+      { serviceId: alpha, hostname: 'two.apps.example.com', path: '/docs?', ssl: false, status: 'active' },
+      { serviceId: bravo, hostname: 'two.apps.example.com', path: '/docs#', ssl: false, status: 'active' },
+      { serviceId: bravo, hostname: 'three.apps.example.com', path: '/docs', ssl: false, status: 'active' },
+    ]);
+    const yaml = await renderDynamicConfig(db, { serverId: null });
+    const rules = (rule: string) => yaml.split(rule).length - 1;
+    expect(rules('Host(`one.apps.example.com`) && PathPrefix(`/my20app`)')).toBe(1);
+    expect(rules('Host(`two.apps.example.com`) && PathPrefix(`/docs`)')).toBe(1);
+    expect(rules('Host(`three.apps.example.com`) && PathPrefix(`/docs`)')).toBe(1);
+    expect(() => load(yaml)).not.toThrow();
+    await settle();
+    const audits = await auditActions('domain.render_skipped');
+    expect(audits.map((r) => r.entity).sort()).toEqual(['one.apps.example.com', 'two.apps.example.com']);
   });
 });
 

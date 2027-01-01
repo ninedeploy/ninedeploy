@@ -9,6 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- A custom response header holding one of two rare characters no longer makes the Traefik configuration file unreadable, which could stop every domain in it.
+- An ACME email that starts with an apostrophe is refused when you save it. Written as it was, Traefik could not read its configuration file and did not start.
+- An IP allowlist with a mis-typed address or range, such as `10.0.0.0/33`, is refused when you save it, naming the entry. Saved as it was, Traefik could not build the allowlist and the domain's router was not served.
+
+**Action needed:** No.
+
+### Fixed
+
+- **Custom response headers:** a header value holding one of the two characters U+FFFE or U+FFFF no longer makes the Traefik configuration file unreadable, which could stop every domain in it. Header values now take the same quoting as every other field of the file.
+- **ACME email:** an address that starts with an apostrophe, such as `'ops@example.com`, is refused by the settings route and by setup. The static Traefik configuration writes the address as it is, and go-yaml reads the apostrophe as the start of a quoted value that never ends: the whole file was unreadable and Traefik did not start.
+- **Domain IP allowlist:** every entry is now checked where it is saved (on a domain, in a manifest's routes and in an imported service), with the same rule as a database's public access list, and stored in canonical form. Before, a mis-typed entry such as `10.0.0.0/33` was saved as typed and written into Traefik's `ipAllowList`, which refused the middleware, so the domain's router was not served and nothing said why. A manifest route with such an entry is skipped with a note in the deploy log, and a domain it saved earlier stays as it was. A range that allows every address (`/0`) is refused too: leave the list empty instead.
+- **Domain basic auth:** an entry with an empty password, such as `admin:`, is refused when you save it, naming the entry. It was hashed like any other secret and Traefik, which only compares the hash, then let anyone in who sent that username with an empty password.
+- **Domain path:** a path with a character the proxy cannot carry into its routing rule — `%20`, `~`, `?`, `#`, `*` — is refused when you save it, as a hostname is. Before, the proxy silently dropped those characters, so `/my%20app` routed `/my20app` and did not load, and on a shared host it could become another service's path. A domain saved earlier keeps working as it did (`/api/*` still serves everything under `/api/`), unless another domain of the same host has the very path it would become: that one is left out and audited. In a manifest, such a new route is skipped with a note in the deploy log.
+- **Domain basic auth, a password that starts like a hash:** a password such as `$apr1$nothash` or `{SHA}summer` is now hashed like any other. It was taken for a hash by its first characters, so it was stored and shown as plaintext, and Traefik — which only compares hashes — refused it, and nobody could sign in with it. A hash Traefik accepts is still kept as pasted.
+- **CLI, `import apply`:** a refusal the panel answers while an import is applied is cleaned before it is written to the receipt and shown, like every other command cleans the text a provider returns. A crafted import file could put a forged line or a terminal escape into the message the panel echoes back.
+- **CLI, every error line:** the `✗` line itself now cleans the text it prints, so a panel or provider error that echoes a crafted name can no longer put a terminal escape or a forged status line on the screen. About sixty commands printed such text as it came; the commands that already cleaned it keep doing so.
+- **CLI, every table and key-value block:** a service, database or project name is printed without terminal escapes or control characters in `list` and `show` output — a name holding a newline and `✓ deployed` could forge a table row — while the CLI's own colours stay.
+- **Clone with a token source, a repository address that already carries credentials:** the source's token is the credential git sends. Before, the token was put in front of the address's own `user:password@`, git read the whole run as one login, and the clone failed with an authentication error that named neither cause. The GitHub App path already refused such an address; every other token source now replaces its credentials.
+- **Wildcard domain with SSL:** a `*.example.com` domain is refused with SSL on when the panel cannot issue its certificate — Let's Encrypt issues a wildcard only over the DNS challenge for that apex (System → Domains), or it comes from an uploaded wildcard certificate. Before, it was saved and shown as secure while every visit got the default certificate. Turning SSL on for an existing wildcard domain is held to the same rule; one that already has it on stays as it is.
+- **Repository URL with `@` in the password, everywhere else:** the same cut at the first `@` was in the "Cloning …" line written to every deploy's log, in the comparison that decides whether the checkout's origin still is the configured URL (so every deploy re-cloned), and in a repository address shown when the URL cannot be parsed. All three now read the userinfo to its last `@`.
+- **Memory limit under 6 MiB:** a service, database, template or node limit of 1 to 5 MiB is refused when you save it, where 0 still means no limit. Docker's daemon refuses anything under 6 MiB, so the deploy failed at `docker run` with "Minimum memory limit allowed is 6MB".
+- **Deploy log, a repository password with `@` in it:** when a clone fails, git's message is written to the deploy log with the credential removed. A password holding a raw `@` (`https://user:p@ss@host/repo`, which git accepts) was cut at its first `@`, so the rest of it stayed in the log. The whole userinfo is removed now, as the address shown elsewhere already was.
+
 ## [0.24.19] - 2027-01-01
 
 **Highlights**

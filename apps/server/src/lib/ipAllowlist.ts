@@ -113,3 +113,38 @@ export function normaliseAllowlist(entries: readonly string[]): string[] {
   return out;
 }
 
+/** The entries of a stored or submitted list: a JSON array, which older rows hold and the proxy reads, or separated text. */
+function allowlistEntries(raw: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed.map(String);
+  } catch {
+    /* plain text */
+  }
+  return raw.split(/[\n,]+/);
+}
+
+/**
+ * A domain's allow-list as the API and the manifest store it: comma-separated, every
+ * entry canonical, in the order given, duplicates dropped. Anything that is not
+ * exactly an address or a CIDR is refused and named — never "cleaned" by stripping
+ * characters, which is how `10.0.0.0/33` reached Traefik and took the router down.
+ */
+export function normaliseAllowlistText(raw: string): string {
+  const out: string[] = [];
+  for (const entry of allowlistEntries(raw)) {
+    const text = entry.trim();
+    if (!text) continue;
+    const n = normaliseAllowlistEntry(text);
+    if (!out.includes(n)) out.push(n);
+  }
+  return out.join(', ');
+}
+
+/** A domain's stored allow-list: null or '' (no list) stay as given; a list is canonical; a bad entry is refused. */
+export function domainAllowlistForStorage(raw: string | null | undefined): string | null {
+  if (raw == null) return null;
+  const text = normaliseAllowlistText(raw);
+  return text === '' ? '' : text;
+}
+

@@ -288,6 +288,11 @@ describe('ninedeployManifest', () => {
         rateLimit: { average: 50, burst: 100 },
       });
     });
+    it('takes a path the proxy would rewrite: refusing one value would drop the whole manifest, so the server skips that route instead', () => {
+      ok(route, { ...baseRoute, path: '/v1.0-beta_x/' });
+      ok(route, { ...baseRoute, path: '/api/*' });
+      bad(route, { ...baseRoute, path: 'api' });
+    });
     it('rejects an invalid host', () => {
       bad(route, { host: '-bad-.com' });
       bad(route, { host: 'no_underscore.com' });

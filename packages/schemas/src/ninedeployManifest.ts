@@ -183,6 +183,8 @@ export const route = z
         /^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*$/,
         'must be a valid hostname',
       ),
+    // Looser than `routablePath` on purpose: one value refused here drops the whole manifest,
+    // build settings included. The server skips such a route with a note in the deploy log.
     path: z
       .string()
       .min(1)
