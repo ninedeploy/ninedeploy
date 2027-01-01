@@ -43,6 +43,21 @@ export async function liveStandby(db: DB, databaseId: number): Promise<DatabaseS
   return (await db.query.databaseStandbys.findFirst({ where: and(eq(databaseStandbys.databaseId, databaseId), inArray(databaseStandbys.status, [...LIVE_STATUSES])) })) ?? null;
 }
 
+/**
+ * A database named `<x>-standby` and the standby of `<x>` have one container
+ * name, and whichever starts later removes the other by it. So neither may
+ * come while the other is there.
+ */
+export async function assertNotStandbyName(db: DB, slug: string): Promise<void> {
+  if (!slug.endsWith('-standby')) return;
+  const primary = await db.query.databases.findFirst({ where: eq(databases.slug, slug.slice(0, -'-standby'.length)) });
+  if (primary && (await liveStandby(db, primary.id))) throw new HttpError(409, 'standby_name_taken', `The standby of "${primary.name}" runs under this name; pick another name.`);
+}
+export async function assertStandbyNameFree(db: DB, slug: string): Promise<void> {
+  const other = await db.query.databases.findFirst({ where: eq(databases.slug, `${slug}-standby`) });
+  if (other) throw new HttpError(409, 'standby_name_taken', `The database "${other.name}" already runs under the name a standby of this one would take, so none can be built beside it.`);
+}
+
 export const asRefusal = (e: HttpError): { code: string; message: string } => ({ code: e.code ?? 'conflict', message: e.message });
 /** A failure as the page shows it: the server's own refusal, or a conflict that says what went wrong. */
 export const refusalOf = (err: unknown): HttpError => (err instanceof HttpError ? err : conflict(message(err)));

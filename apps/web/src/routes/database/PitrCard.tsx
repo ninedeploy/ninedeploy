@@ -102,7 +102,7 @@ export function PitrCard({ db }: { db: DatabaseDetail }) {
       {title}
       <CardBody className="space-y-4">
         <p className="text-xs text-slate-400">
-          {s.recoveryUnavailableReason || t('Archives every change of this database, so it can be recovered to any second inside the window, into a new database. A base backup is taken daily; the archive and the base backups use disk on the panel host.')}
+          {s.recoveryUnavailableReason || t('Archives every change of this database, so it can be recovered to any second inside the window, into a new database. A base backup is taken daily; the archive and the base backups use disk on the host the database runs on.')}
         </p>
         {!s.available ? (
           <p className="text-sm text-slate-500">{s.unavailableReason}</p>

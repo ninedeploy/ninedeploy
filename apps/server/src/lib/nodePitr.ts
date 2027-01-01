@@ -90,7 +90,7 @@ export async function nodePitrWal(db: DB, d: Database, names: string[], dir: str
 export async function assertNodePitrRecoverable(db: DB, d: Database): Promise<void> {
   await assertNodeCapability(db, d.serverId!, { cap: ['db.manage', 'docker.runSpec', 'volume.manage', NODE_PITR_CAPABILITY, NODE_PITR_RECOVER_CAPABILITY], feature: NODE_PITR_RECOVER_FEATURE, sealedRequired: true });
 }
-const recoveryTarget = (d: Database): NodePitrRecoveryTarget => ({ databaseId: d.id, slug: d.slug, volume: nodeVolumeOf(d) });
+const recoveryTarget = (d: Database): NodePitrRecoveryTarget => ({ databaseId: d.id, slug: d.slug, container: nodeContainerOf(d), volume: nodeVolumeOf(d) });
 const recoverCall = <T>(db: DB, d: Database, params: Record<string, unknown>, shape: z.ZodType<T>, timeoutMs: number) =>
   agentReplyCall(db, d.serverId!, 'db.pitr.recover', params, { prefix: NODE_PITR_REPLY, shape, timeoutMs, unconfirmed: { code: 'node_pitr_unconfirmed', message: 'The node did not confirm the PostgreSQL recovery operation' } });
 const recoveryStatus = z.object({
@@ -140,10 +140,9 @@ export async function recoverOnNode(db: DB, source: Database, target: Database, 
 /** Remove everything a recovery that failed made on the node: the container, its bridge, the replay and the volume. Throws when the node did not confirm it. */
 export async function discardOnNode(db: DB, target: Database, log: (line: string) => void): Promise<void> {
   const serverId = target.serverId!;
-  const gone = await agentOp(db, serverId, 'docker.inspect', { name: nodeContainerOf(target) }, () => undefined, { tolerateExit: true });
-  if (gone.exitCode === 0) await agentOp(db, serverId, 'docker.rm', { name: nodeContainerOf(target) }, () => undefined);
-  await agentOp(db, serverId, 'docker.networkRm', { name: nodeDatabaseNetwork(target.slug) }, () => undefined, { tolerateExit: true });
   const { removed } = await recoverCall(db, target, { action: 'discard', target: recoveryTarget(target) }, z.object({ removed: z.boolean() }), 3 * 60_000);
+  // Docker keeps a bridge that something still uses.
+  await agentOp(db, serverId, 'docker.networkRm', { name: nodeDatabaseNetwork(target.slug) }, () => undefined, { tolerateExit: true });
   log(removed ? `Removed ${nodeVolumeOf(target)} from node #${serverId}` : `${nodeVolumeOf(target)} on node #${serverId} belongs to another database and was left alone`);
 }
 

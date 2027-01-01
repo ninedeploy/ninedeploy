@@ -54,6 +54,13 @@ async function ownedBy(target: NodePitrRecoveryTarget): Promise<boolean> {
     && labels['ninedeploy.database.id'] === String(target.databaseId) && labels['ninedeploy.database.slug'] === target.slug;
 }
 
+/** The labels of the container under the new database's name; null when there is none. Throws when Docker cannot say. */
+async function containerLabels(name: string): Promise<Record<string, string> | null> {
+  const names = await capture('docker', ['ps', '-a', '--format', '{{.Names}}', '--filter', `name=${name}`], { timeoutMs: 30_000 });
+  if (!names.split('\n').some((line) => line.trim() === name)) return null;
+  return (JSON.parse(await capture('docker', ['inspect', '--type', 'container', '--format', '{{json .Config.Labels}}', name], { timeoutMs: 30_000 })) as Record<string, string> | null) ?? {};
+}
+
 async function start(request: Extract<ReturnType<typeof nodePitrRecoverRequest.parse>, { action: 'start' }>): Promise<{ started: true }> {
   const { source, target } = request;
   if (starting || [...jobs.values()].some((job) => job.endedAt === null)) throw busy('Another point-in-time recovery is running on this node. Try again when it finishes.');
@@ -64,6 +71,8 @@ async function start(request: Extract<ReturnType<typeof nodePitrRecoverRequest.p
     if (source.databaseId === target.databaseId || source.volume === target.volume || source.archive === target.volume) throw new HttpError(409, 'node_pitr_identity', 'A recovery writes a new database, never its source');
     if (!(await present(target.volume)) || !(await ownedBy(target))) throw new HttpError(409, 'node_pitr_identity', 'The new data volume is not this database');
     if ((await capture('docker', ['ps', '-a', '-q', '--filter', `volume=${target.volume}`], { timeoutMs: 30_000 })).trim() !== '') throw new HttpError(409, 'node_pitr_identity', 'A container already uses the new data volume');
+    // The start that follows removes whatever has this name: it must be nobody's.
+    if (await containerLabels(target.container)) throw new HttpError(409, 'node_pitr_identity', 'A container with the new database\u2019s name is already on this node; pick another name');
     const job: Job = { databaseId: target.databaseId, controller: new AbortController(), lines: [], dropped: 0, outcome: null, done: Promise.resolve(), endedAt: null };
     const log = (line: string) => {
       job.lines.push(line.slice(0, 500));
@@ -94,6 +103,10 @@ function status(target: NodePitrRecoveryTarget, after: number): Record<string, u
 }
 
 async function discard(target: NodePitrRecoveryTarget): Promise<{ removed: boolean }> {
+  const container = await containerLabels(target.container);
+  if (container?.['ninedeploy.managed'] === 'database' && container['ninedeploy.database.id'] === String(target.databaseId) && container['ninedeploy.database.slug'] === target.slug) {
+    await capture('docker', ['rm', '-f', target.container], { timeoutMs: 60_000 });
+  }
   const known = jobs.get(target.volume);
   // A finished job of an earlier database that had this name says nothing about this one.
   const job = known?.databaseId === target.databaseId ? known : undefined;

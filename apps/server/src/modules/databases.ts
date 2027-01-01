@@ -67,6 +67,7 @@ import { nodeStudioState, clearNodeStudioForMutation, startNodeStudioForDatabase
 import { attachmentHostMismatch, fanoutDatabaseHostRefusal } from '../lib/remoteDatabaseRefusal.js';
 import { assertNoRunningUpgrade } from '../lib/databaseUpgrade.js';
 import { settleNamedVersion } from '../lib/databaseVersion.js';
+import { assertNotStandbyName } from '../lib/standbyJournal.js';
 import { assertNoStandbyPromotion, discardStandby, liveStandby, releaseSynchronousStandby } from '../lib/databaseStandby.js';
 // ── end 0.16 T6 ──
 
@@ -259,6 +260,7 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
       throw workspaceRequiredError('database');
     }
     const slug = slugify(input.name);
+    await assertNotStandbyName(app.db, slug);
     const cfg = ENGINES[input.engine];
     if (!cfg) throw badRequest(`Unknown engine: ${input.engine}`);
     const password = randomToken(18);

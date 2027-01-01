@@ -27,6 +27,7 @@ import { pitrRemoteConfig, pitrStreamState } from './pitrRemoteState.js';
 import { probeDatabaseCredentials, removeVolume, startDatabase, stopDatabase, volumeExists, withDatabaseOperationLock, ENGINES, defaultPort } from '../engine/database.js';
 import { pitrArchiveOf } from '../engine/pitrArchive.js';
 import { liveStandby, pinnedBaseBackups } from './databaseStandby.js';
+import { assertNotStandbyName } from './standbyJournal.js';
 import {
   archivingFailing,
   PitrRefusal,
@@ -93,7 +94,7 @@ export interface PitrDeps {
   prune(d: Database, retentionDays: number, log: (line: string) => void, keepBases?: readonly string[]): Promise<{ removedBases: string[] }>;
   inventory(d: Database): Promise<PitrInventory>;
   archiver(d: Database): Promise<PitrArchiverStats | null>;
-  /** Stop a replay an earlier panel process left running into `volume` (it always runs on the panel host). */
+  /** The panel host: stop a replay an earlier panel process left running into `volume`. */
   stopReplay?(volume: string): Promise<void>;
   recover(source: Database, target: Database, targetTime: Date | null, log: (line: string) => void): Promise<PitrRecoveryOutcome>;
   /** A node: throws the reason when its agent cannot replay an archive. */
@@ -391,6 +392,7 @@ export async function startPitrRecovery(
   try {
     await deps.assertRecoverable?.();
     if (await db.query.databases.findFirst({ where: eq(databases.slug, slug) })) throw conflict('A database already uses this name');
+    await assertNotStandbyName(db, slug);
     if (await deps.volumeExists(volumeName)) throw conflict(`A retained volume ${volumeName} already exists; pick another name.`);
     // N17: the recovered database is a new one in the source's workspace;
     // where that workspace has a limit, the INSERT carries the rule.

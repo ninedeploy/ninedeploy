@@ -37,13 +37,16 @@ const recoverBody = z.object({
   targetTime: z.string().datetime({ offset: true }).nullable().optional(),
 }).strict();
 
+const NODE_RECOVERY_OPERATOR_ONLY = 'Recovering a database on a node is operator-only: it makes a new database there, and a node is an instance resource.';
+
 function serializeRecovery(r: typeof pitrRecoveries.$inferSelect) {
   return {
     id: r.id,
     sourceDatabaseId: r.sourceDatabaseId,
     databaseId: r.databaseId,
     targetTime: r.targetTime ? r.targetTime.toISOString() : null,
-    status: r.status,
+    // Still `running` with an error: it failed, and the node has not yet confirmed that what it made is gone (lib/pitr.ts `sweepNodePitrRecoveries`).
+    status: r.status === 'running' && r.error ? 'failed' : r.status,
     error: r.error,
     baseBackup: r.baseBackup,
     recoveredTo: r.recoveredTo,
@@ -67,7 +70,9 @@ export const pitrRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Params: { id: string } }>('/:id/pitr', async (req) => {
     const d = await load(req.params.id, req.user!, 'viewer');
     // N12: while point-in-time recovery is off after having been on, the answer says since when and which upgrade ran after that.
-    return { databaseId: d.id, ...(await pitrStatus(d, undefined, app.db)), gap: await pitrGap(app.db, d) };
+    const status = await pitrStatus(d, undefined, app.db);
+    if (d.serverId != null && !req.user!.isOperator) status.recoveryUnavailableReason = NODE_RECOVERY_OPERATOR_ONLY;
+    return { databaseId: d.id, ...status, gap: await pitrGap(app.db, d) };
   });
 
   app.get<{ Params: { id: string } }>('/:id/pitr/remote', { preHandler: app.requireOperator }, async (req) => {
@@ -116,6 +121,8 @@ export const pitrRoutes: FastifyPluginAsync = async (app) => {
 
   app.post<{ Params: { id: string } }>('/:id/pitr/recover', async (req, reply) => {
     const source = await load(req.params.id, req.user!, 'admin');
+    // It makes a database on the node: the rule of POST /databases for a node.
+    if (source.serverId != null && !req.user!.isOperator) throw new HttpError(403, 'node_placement_operator_only', NODE_RECOVERY_OPERATOR_ONLY);
     const body = recoverBody.safeParse(req.body ?? {});
     if (!body.success) throw unprocessable(body.error.issues[0]!.message);
     // The new database lands in the source's project: the same seat rule as POST /databases.

@@ -7244,7 +7244,7 @@ export const TR: Readonly<Record<string, string>> = {
   'An API path, for example: /indexes/movies/documents/1?fields=title': 'Bir API yolu, örneğin: /indexes/movies/documents/1?fields=title',
   // R3: PostgreSQL point-in-time recovery (Database → Backups).
   'Point-in-time recovery': 'Zamana göre kurtarma',
-  'Archives every change of this database, so it can be recovered to any second inside the window, into a new database. A base backup is taken daily; the archive and the base backups use disk on the panel host.': 'Bu veritabanındaki her değişikliği arşivler; böylece pencere içindeki herhangi bir saniyeye, yeni bir veritabanına kurtarılabilir. Her gün bir temel yedek alınır; arşiv ve temel yedekler panel sunucusunda disk kullanır.',
+  'Archives every change of this database, so it can be recovered to any second inside the window, into a new database. A base backup is taken daily; the archive and the base backups use disk on the host the database runs on.': 'Bu veritabanındaki her değişikliği arşivler; böylece pencere içindeki herhangi bir saniyeye, yeni bir veritabanına kurtarılabilir. Her gün bir temel yedek alınır; arşiv ve temel yedekler veritabanının çalıştığı sunucuda disk kullanır.',
   'On': 'Açık',
   'Point-in-time recovery needs access to this database.': 'Zamana göre kurtarma için bu veritabanına erişim gerekir.',
   'Could not load point-in-time recovery.': 'Zamana göre kurtarma yüklenemedi.',

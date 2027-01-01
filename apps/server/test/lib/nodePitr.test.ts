@@ -7,7 +7,7 @@ import { PassThrough, Readable } from 'node:stream';
 import { gzipSync } from 'node:zlib';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { backups, backupDestinations, databases, pitrRecoveries, servers, settings, users, type Database, type DB } from '@ninedeploy/db';
+import { backups, backupDestinations, databases, databaseStandbys, pitrRecoveries, servers, settings, users, type Database, type DB } from '@ninedeploy/db';
 import { MULTI_NODE_CAPABILITIES } from '@ninedeploy/schemas';
 import { migratedDb, closeMigratedDb } from './githubAppKit.js';
 
@@ -80,6 +80,7 @@ import { loadContinuousPitr } from '../../src/lib/pitrContinuous.js';
 import { nodePitrDeps, nodePitrInventory } from '../../src/lib/nodePitr.js';
 import { INTERRUPTED_RECOVERY_ERROR, failInterruptedPitrRecoveries, pitrBusy, startPitrRecovery, sweepNodePitrRecoveries, withPitrArchiveRead } from '../../src/lib/pitr.js';
 import { withNodeDatabaseLifecycle } from '../../src/lib/nodeDatabaseLifecycle.js';
+import { assertNotStandbyName, assertStandbyNameFree } from '../../src/lib/standbyJournal.js';
 import { pitrRoutes } from '../../src/modules/pitr.js';
 import { volumeBackupRoutes } from '../../src/modules/volumeBackups.js';
 import { buildTestApp, asUser } from '../helpers.js';
@@ -247,7 +248,7 @@ describe('O1: recovery of a node database, on its node', () => {
     expect(r.end).toEqual({ status: 'completed', error: null });
     const row = (await copyRow())!;
     expect(row).toMatchObject({ serverId: d.serverId, status: 'running', containerName: null, volumeName: null, nodeContainerName: 'nd-db-copy', nodeVolumeName: 'nd-db-copy-data', internalHost: 'nd-db-copy', internalPort: 5432, pitrEnabled: false });
-    const target = { databaseId: row.id, slug: 'copy', volume: 'nd-db-copy-data' };
+    const target = { databaseId: row.id, slug: 'copy', container: 'nd-db-copy', volume: 'nd-db-copy-data' };
     expect(seen[0]).toMatchObject({ action: 'start', source: { databaseId: d.id, slug: 'main' }, target, targetTime: '2026-11-17T09:05:00.000Z', memLimitMb: 512, cpuLimitMilli: 500, password: decrypt(row.passwordEncrypted) });
     expect(seen.slice(1).map((s) => s['after'])).toEqual([0, 1, 1, 3]);
     expect(r.lines.some((l) => l.endsWith('line 3'))).toBe(true);
@@ -265,7 +266,7 @@ describe('O1: recovery of a node database, on its node', () => {
     const r = await run();
     expect(r.end).toEqual({ status: 'failed', error });
     expect(actions).toEqual(['start', 'status', 'discard']);
-    expect(h.calls.map((c) => c.op)).toEqual(expect.arrayContaining(['docker.rm', 'docker.networkRm']));
+    expect(h.calls.map((c) => c.op)).toEqual(expect.arrayContaining(['docker.networkRm']));
     expect(await copyRow()).toBeUndefined();
     expect(await recovery(r.recoveryId)).toMatchObject({ status: 'failed', error, databaseId: null });
   });
@@ -316,6 +317,31 @@ describe('O1: recovery of a node database, on its node', () => {
       expect(await copyRow()).toBeUndefined();
       expect(pitrBusy.recoveries()).toBe(0);
     } finally { await app.close(); }
+  });
+
+  it('is for an instance operator, as placing any database on a node is; and a recovery that failed reads so while its cleanup waits', async () => {
+    source(3);
+    const app = await buildTestApp({ db }); await app.register(pitrRoutes, { prefix: '/databases' });
+    try {
+      const owner = asUser({ id: actor, isOperator: false });
+      const tried = await app.inject({ method: 'POST', url: `/databases/${d.id}/pitr/recover`, headers: owner, payload: { name: 'copy' } });
+      expect(tried.statusCode).toBe(403);
+      expect(tried.body).toContain('node_placement_operator_only');
+      expect((await app.inject({ method: 'GET', url: `/databases/${d.id}/pitr`, headers: owner })).json()).toMatchObject({ enabled: true, recoveryUnavailableReason: expect.stringContaining('operator-only') });
+      await db.insert(pitrRecoveries).values({ sourceDatabaseId: d.id, databaseId: null, status: 'running', error: 'Pick an earlier time.', requestedBy: actor });
+      const list = (await app.inject({ method: 'GET', url: `/databases/${d.id}/pitr/recoveries`, headers: owner })).json();
+      expect(list[0]).toMatchObject({ status: 'failed', error: 'Pick an earlier time.' });
+    } finally { await app.close(); }
+  });
+
+  it('refuses the name of a live standby', async () => {
+    const [main] = await db.insert(databases).values({ name: 'shop', slug: 'shop', engine: 'postgres', serverId: d.serverId, status: 'running', passwordEncrypted: 'x', ownerUserId: actor }).returning();
+    await db.insert(databaseStandbys).values({ databaseId: main!.id, containerName: 'nd-db-shop-standby', volumeName: 'v', baseBackup: label, status: 'ready' });
+    await expect(startPitrRecovery(db, d, { name: 'shop standby', targetTime: null }, actor, () => undefined)).rejects.toMatchObject({ statusCode: 409, code: 'standby_name_taken' });
+    await expect(assertNotStandbyName(db, 'other-standby')).resolves.toBeUndefined();
+    await db.insert(databases).values({ name: 'Main standby', slug: 'main-standby', engine: 'redis', status: 'running', passwordEncrypted: 'x', ownerUserId: actor });
+    await expect(assertStandbyNameFree(db, 'main')).rejects.toMatchObject({ statusCode: 409, code: 'standby_name_taken' });
+    await expect(assertStandbyNameFree(db, 'shop')).resolves.toBeUndefined();
   });
 
   it('refuses a name whose volume is on the node already', async () => {

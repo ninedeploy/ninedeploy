@@ -213,7 +213,7 @@ export const databasesSpecs: RouteSpecMap = {
     summary: 'Recover the database to a point in time into a NEW database (answered 202; poll the recovery)',
     tag: 'backups',
     description:
-      'R3. On the panel host, or on the database\u2019s own node when its agent advertises db.pitr.recover (0.24.21 or newer; an older one answers 422 node_agent_outdated): the new database is made on the same node, and the archive never leaves it. `targetTime` (ISO 8601 with a zone) or omitted for the latest archived point. The source is never touched: a base backup is restored into the new database and the archived WAL replayed in an isolated helper. A target the archive cannot reach, or a missing or damaged segment, fails the recovery with a fixed reason and removes the new database again.',
+      'R3. On the panel host, or on the database\u2019s own node when its agent advertises db.pitr.recover (0.24.21 or newer; an older one answers 422 node_agent_outdated), for an instance operator: the new database is made on the same node, and the archive never leaves it. `targetTime` (ISO 8601 with a zone) or omitted for the latest archived point. The source is never touched: a base backup is restored into the new database and the archived WAL replayed in an isolated helper. A target the archive cannot reach, or a missing or damaged segment, fails the recovery with a fixed reason and removes the new database again.',
     floor: 'admin',
     localBody: 'pitr.ts#recoverBody',
     responseType: 'PitrRecoveryAdmission',

@@ -100,7 +100,9 @@ import { conflict, type HttpError } from './errors.js';
 import { createLogger } from './log.js';
 import type { DatabaseStandbyInfo } from '@ninedeploy/schemas';
 // The engine-neutral part of a standby's journal (a leaf: this journal and the one of a Redis or Valkey standby share it without loading each other).
-import { asRefusal, attachedSlugs, DAY_MS, type FailoverPatch, type FailoverPlan, type FailoverSettings, failoverPlan, failoverSettings, lookAtPrimary, releaseLeftSynchronous, resetWatch, resetWatches, type KeptVolume, keptVolume, keepSynchronous, LIVE_STATUSES, liveStandby, load, loadDatabase, message, newestKeptPromotion, newestPromotion, newestStandby, refuse, refusalOf, set, standbyInfo, standbyRefusal, type SyncHands } from './standbyJournal.js';
+import {
+  assertStandbyNameFree,
+  asRefusal, attachedSlugs, DAY_MS, type FailoverPatch, type FailoverPlan, type FailoverSettings, failoverPlan, failoverSettings, lookAtPrimary, releaseLeftSynchronous, resetWatch, resetWatches, type KeptVolume, keptVolume, keepSynchronous, LIVE_STATUSES, liveStandby, load, loadDatabase, message, newestKeptPromotion, newestPromotion, newestStandby, refuse, refusalOf, set, standbyInfo, standbyRefusal, type SyncHands } from './standbyJournal.js';
 import { assertNoRunningUpgrade } from './databaseUpgrade.js';
 import { isReplicaEngine } from '../engine/redisStandby.js';
 import {
@@ -455,6 +457,7 @@ export async function createStandby(
   deps?: StandbyDeps,
   opts: { autoFailover?: boolean; synchronous?: boolean; fromBaseBackup?: string; note?: string; settings?: Partial<FailoverSettings>; rewind?: boolean } = {},
 ): Promise<DatabaseStandby> {
+  await assertStandbyNameFree(db, d.slug);
   // A standby of a Redis or Valkey database has its own journal: nothing is copied for it, and its previous volume comes back as any volume would.
   if (isReplicaEngine(d.engine)) return createCacheStandby(db, d, actor, log, deps as unknown as CacheStandbyDeps | undefined, { rewind: opts.rewind, autoFailover: opts.autoFailover, synchronous: opts.synchronous, settings: opts.settings, note: opts.note });
   const row = hostView(d);

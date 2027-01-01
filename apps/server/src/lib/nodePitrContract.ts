@@ -46,14 +46,15 @@ export const nodePitrRequest = z.object({
 const recoveryTarget = z.object({
   databaseId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+  container: z.string().max(128).regex(/^nd-db-[a-z0-9][a-z0-9_.-]*$/),
   volume: z.string().max(128).regex(/^nd-db-[a-z0-9][a-z0-9_.-]*$/),
 }).strict();
 export type NodePitrRecoveryTarget = z.infer<typeof recoveryTarget>;
 /**
  * `db.pitr.recover` (sealed only). `start` begins the replay in the agent and
  * answers at once; `status` says how it stands, with the log lines after
- * `after`; `discard` ends it and removes what it made of the new database's
- * volume. A replay takes as long as its WAL: no request waits for it.
+ * `after`; `discard` ends it and removes the new database's container and
+ * volume, each only when its labels name that database. A replay takes as long as its WAL: no request waits for it.
  */
 export const nodePitrRecoverRequest = z.discriminatedUnion('action', [
   z.object({

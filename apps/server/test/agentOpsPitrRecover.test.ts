@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Labels = Record<string, string>;
 const h = vi.hoisted(() => ({
-  volumes: new Map<string, Record<string, string>>(), users: '' as string, calls: [] as string[][], helpersStopped: 0, inUse: false,
+  volumes: new Map<string, Record<string, string>>(), containers: new Map<string, Record<string, string>>(), users: '' as string, calls: [] as string[][], helpersStopped: 0, inUse: false,
   engine: null as null | ((signal: AbortSignal, log: (line: string) => void) => Promise<unknown>), engineArgs: [] as unknown[][],
 }));
 vi.mock('../src/lib/exec.js', async (original) => ({
@@ -14,7 +14,9 @@ vi.mock('../src/lib/exec.js', async (original) => ({
     if (args[0] === 'volume' && args[1] === 'ls') return [...h.volumes.keys()].join('\n');
     if (args[0] === 'volume' && args[1] === 'inspect') { const l = h.volumes.get(args.at(-1)!); if (!l) throw new Error('no such volume'); return JSON.stringify([{ Labels: l }]); }
     if (args[0] === 'volume' && args[1] === 'rm') { if (h.inUse) throw new Error('volume is in use'); h.volumes.delete(args[2]!); return ''; }
-    if (args[0] === 'ps') return h.users;
+    if (args[0] === 'ps') return args.includes('{{.Names}}') ? [...h.containers.keys()].join('\n') : h.users;
+    if (args[0] === 'rm') { h.containers.delete(args.at(-1)!); return ''; }
+    if (args[0] === 'inspect' && args[1] === '--type') return JSON.stringify(h.containers.get(args.at(-1)!));
     if (args[0] === 'inspect') throw new Error('no such container');
     return '';
   }),
@@ -35,7 +37,7 @@ const outcome = { baseBackup: 'nd-20261117T090000000Z', recoveredTo: 'the end of
 const labels = (id: number, slug: string): Labels => ({ 'ninedeploy.managed': 'database', 'ninedeploy.database.engine': 'postgres', 'ninedeploy.database.id': String(id), 'ninedeploy.database.slug': slug });
 let n = 100;
 /** A new database per test: the jobs of the module outlive a test. */
-const fresh = () => { const id = n++; const t = { databaseId: id, slug: `copy-${id}`, volume: `nd-db-copy-${id}-data` }; h.volumes.set(t.volume, labels(id, t.slug)); return t; };
+const fresh = () => { const id = n++; const t = { databaseId: id, slug: `copy-${id}`, container: `nd-db-copy-${id}`, volume: `nd-db-copy-${id}-data` }; h.volumes.set(t.volume, labels(id, t.slug)); return t; };
 const op = async (params: Record<string, unknown>) => {
   const lines: string[] = [];
   const code = await runRegisteredOp('db.pitr.recover', params, (s) => lines.push(s), { sealed: true });
@@ -46,7 +48,7 @@ const status = (target: object, after = 0) => op({ action: 'status', target, aft
 const discard = (target: object) => op({ action: 'discard', target });
 
 beforeEach(() => {
-  h.volumes.clear(); h.users = ''; h.calls = []; h.helpersStopped = 0; h.inUse = false; h.engineArgs = []; h.engine = async () => outcome;
+  h.volumes.clear(); h.containers.clear(); h.users = ''; h.calls = []; h.helpersStopped = 0; h.inUse = false; h.engineArgs = []; h.engine = async () => outcome;
   h.volumes.set('nd-db-main-data', labels(42, 'main'));
   h.volumes.set('nd-db-main-data-wal', { 'ninedeploy.managed': 'pitr-archive', 'ninedeploy.database.id': '42', 'ninedeploy.database.slug': 'main' });
 });
@@ -97,7 +99,8 @@ describe('db.pitr.recover', () => {
     ['the volume is missing', (t: { volume: string }) => { h.volumes.delete(t.volume); }],
     ['the volume is another database’s', (t: { volume: string }) => { h.volumes.set(t.volume, labels(7, 'other')); }],
     ['a container uses it', () => { h.users = 'abc123'; }],
-  ])('writes nothing when %s', async (_name, arrange) => {
+    ['a container has the new database’s name', (t: { container: string }) => { h.containers.set(t.container, labels(7, 'main')); }],
+  ])('writes nothing when %s', async (_name, arrange: (t: { volume: string; container: string }) => void) => {
     const target = fresh();
     arrange(target);
     expect(await start(target)).toMatchObject({ code: 1, value: { error: { status: 409, code: 'node_pitr_identity' } } });
@@ -105,7 +108,7 @@ describe('db.pitr.recover', () => {
   });
 
   it('never writes the source itself', async () => {
-    expect(await start({ databaseId: 42, slug: 'main', volume: 'nd-db-main-data' })).toMatchObject({ code: 1, value: { error: { code: 'node_pitr_identity' } } });
+    expect(await start({ databaseId: 42, slug: 'main', container: 'nd-db-main', volume: 'nd-db-main-data' })).toMatchObject({ code: 1, value: { error: { code: 'node_pitr_identity' } } });
     expect(h.engineArgs).toEqual([]);
   });
 
@@ -131,6 +134,15 @@ describe('db.pitr.recover', () => {
     h.inUse = true;
     expect(await discard(mine)).toMatchObject({ code: 1, value: { error: { status: 502 } } });
     expect(h.volumes.has(mine.volume)).toBe(true);
+  });
+
+  it('discard removes the new database’s container, and never one that belongs to another (a standby with the same name)', async () => {
+    const mine = fresh(), other = fresh();
+    h.containers.set(mine.container, labels(mine.databaseId, mine.slug));
+    h.containers.set(other.container, { ...labels(42, 'main'), 'ninedeploy.database.standby': '5' });
+    expect((await discard(mine)).value).toEqual({ removed: true });
+    expect((await discard(other)).value).toEqual({ removed: true });
+    expect([...h.containers.keys()]).toEqual([other.container]);
   });
 
   it('a finished job of an earlier database with the same name does not stand in the way', async () => {

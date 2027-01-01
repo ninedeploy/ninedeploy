@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Highlights**
 
-- A PostgreSQL database on a node can be recovered to a chosen moment from the panel, as on the panel host: the new database is made on the same node. The node's agent must be on this version.
+- A PostgreSQL database on a node can be recovered to a chosen moment from the panel, as on the panel host: the new database is made on the same node. The node's agent must be on this version, and you must be an instance operator.
 
 **Action needed:** No.
 
@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Starting a database on a node:** when Docker there has no address range left for the database's network, the log says so. Before, it said only that the network was not found.
+- **Databases named like a standby:** a database called `<name>-standby` can no longer be created while `<name>` has a standby, nor a standby built while such a database exists. Both used the same container name, so the later one removed the other's container.
 - **Panel restart during a point-in-time recovery:** a base backup that was still being unpacked is stopped too, so its volume can be removed.
 
 ## [0.24.20] - 2027-01-01
