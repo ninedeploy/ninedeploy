@@ -457,9 +457,9 @@ export async function createStandby(
   deps?: StandbyDeps,
   opts: { autoFailover?: boolean; synchronous?: boolean; fromBaseBackup?: string; note?: string; settings?: Partial<FailoverSettings>; rewind?: boolean } = {},
 ): Promise<DatabaseStandby> {
-  await assertStandbyNameFree(db, d.slug);
   // A standby of a Redis or Valkey database has its own journal: nothing is copied for it, and its previous volume comes back as any volume would.
   if (isReplicaEngine(d.engine)) return createCacheStandby(db, d, actor, log, deps as unknown as CacheStandbyDeps | undefined, { rewind: opts.rewind, autoFailover: opts.autoFailover, synchronous: opts.synchronous, settings: opts.settings, note: opts.note });
+  await assertStandbyNameFree(db, d.slug);
   const row = hostView(d);
   const why = standbyRefusal(row);
   if (why) throw why;

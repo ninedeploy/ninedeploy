@@ -7,7 +7,7 @@ import { PassThrough, Readable } from 'node:stream';
 import { gzipSync } from 'node:zlib';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { backups, backupDestinations, databases, databaseStandbys, pitrRecoveries, servers, settings, users, type Database, type DB } from '@ninedeploy/db';
+import { backups, backupDestinations, databases, pitrRecoveries, servers, settings, users, type Database, type DB } from '@ninedeploy/db';
 import { MULTI_NODE_CAPABILITIES } from '@ninedeploy/schemas';
 import { migratedDb, closeMigratedDb } from './githubAppKit.js';
 
@@ -80,6 +80,8 @@ import { loadContinuousPitr } from '../../src/lib/pitrContinuous.js';
 import { nodePitrDeps, nodePitrInventory } from '../../src/lib/nodePitr.js';
 import { INTERRUPTED_RECOVERY_ERROR, failInterruptedPitrRecoveries, pitrBusy, startPitrRecovery, sweepNodePitrRecoveries, withPitrArchiveRead } from '../../src/lib/pitr.js';
 import { withNodeDatabaseLifecycle } from '../../src/lib/nodeDatabaseLifecycle.js';
+import { createStandby } from '../../src/lib/databaseStandby.js';
+import { createCacheStandby } from '../../src/lib/cacheStandby.js';
 import { assertNotStandbyName, assertStandbyNameFree } from '../../src/lib/standbyJournal.js';
 import { pitrRoutes } from '../../src/modules/pitr.js';
 import { volumeBackupRoutes } from '../../src/modules/volumeBackups.js';
@@ -334,13 +336,14 @@ describe('O1: recovery of a node database, on its node', () => {
     } finally { await app.close(); }
   });
 
-  it('refuses the name of a live standby', async () => {
-    const [main] = await db.insert(databases).values({ name: 'shop', slug: 'shop', engine: 'postgres', serverId: d.serverId, status: 'running', passwordEncrypted: 'x', ownerUserId: actor }).returning();
-    await db.insert(databaseStandbys).values({ databaseId: main!.id, containerName: 'nd-db-shop-standby', volumeName: 'v', baseBackup: label, status: 'ready' });
-    await expect(startPitrRecovery(db, d, { name: 'shop standby', targetTime: null }, actor, () => undefined)).rejects.toMatchObject({ statusCode: 409, code: 'standby_name_taken' });
-    await expect(assertNotStandbyName(db, 'other-standby')).resolves.toBeUndefined();
-    await db.insert(databases).values({ name: 'Main standby', slug: 'main-standby', engine: 'redis', status: 'running', passwordEncrypted: 'x', ownerUserId: actor });
-    await expect(assertStandbyNameFree(db, 'main')).rejects.toMatchObject({ statusCode: 409, code: 'standby_name_taken' });
+  it('a standby\u2019s name is no new database\u2019s, and no standby is built over a database that has one from before', async () => {
+    await expect(startPitrRecovery(db, d, { name: 'shop standby', targetTime: null }, actor, () => undefined)).rejects.toMatchObject({ statusCode: 422, code: 'database_name_reserved' });
+    expect(pitrBusy.recoveries()).toBe(0);
+    await db.insert(databases).values({ name: 'Secret name', slug: 'main-standby', engine: 'redis', status: 'running', passwordEncrypted: 'x', ownerUserId: actor });
+    await expect(assertNotStandbyName(db, 'main-standby')).resolves.toBeUndefined();
+    const refused = { statusCode: 409, code: 'standby_name_taken', message: expect.not.stringContaining('Secret') };
+    await expect(createStandby(db, d, actor, () => undefined)).rejects.toMatchObject(refused);
+    await expect(createCacheStandby(db, { ...d, engine: 'redis' }, actor, () => undefined)).rejects.toMatchObject(refused);
     await expect(assertStandbyNameFree(db, 'shop')).resolves.toBeUndefined();
   });
 

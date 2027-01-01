@@ -53,6 +53,7 @@ import {
 } from '../engine/redisStandby.js';
 import { standbyContainerName, standbyVolumeName } from '../engine/standbySpec.js';
 import {
+  assertStandbyNameFree,
   asRefusal, attachedSlugs, DAY_MS, type FailoverPlan, type FailoverSettings, failoverPlan, failoverSettings, type KeptVolume, keptVolume, keepSynchronous, LIVE_STATUSES, liveStandby, load, loadDatabase, lookAtPrimary, message,
   newestKeptPromotion, newestPromotion, newestStandby, refuse, refusalOf, releaseLeftSynchronous, resetWatch, set, standbyInfo, standbyRefusal, type WatchedContainer,
 } from './standbyJournal.js';
@@ -278,6 +279,7 @@ export async function createCacheStandby(
   deps?: CacheStandbyDeps,
   opts: { rewind?: boolean; autoFailover?: boolean; synchronous?: boolean; settings?: Partial<FailoverSettings>; note?: string } = {},
 ): Promise<DatabaseStandby> {
+  await assertStandbyNameFree(db, given.slug);
   const d = hostView(given);
   const why = standbyRefusal(d);
   if (why) throw why;

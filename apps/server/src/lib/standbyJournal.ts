@@ -45,17 +45,17 @@ export async function liveStandby(db: DB, databaseId: number): Promise<DatabaseS
 
 /**
  * A database named `<x>-standby` and the standby of `<x>` have one container
- * name, and whichever starts later removes the other by it. So neither may
- * come while the other is there.
+ * name, and whichever starts later removes the other by it. The name is
+ * derived on a node's agent too, so it stays; no new database may take one,
+ * whoever asks and whether or not there is a standby now. One from before this
+ * rule keeps its name, and no standby is built over it.
  */
 export async function assertNotStandbyName(db: DB, slug: string): Promise<void> {
-  if (!slug.endsWith('-standby')) return;
-  const primary = await db.query.databases.findFirst({ where: eq(databases.slug, slug.slice(0, -'-standby'.length)) });
-  if (primary && (await liveStandby(db, primary.id))) throw new HttpError(409, 'standby_name_taken', `The standby of "${primary.name}" runs under this name; pick another name.`);
+  if (!slug.endsWith('-standby') || (await db.query.databases.findFirst({ where: eq(databases.slug, slug) }))) return;
+  throw new HttpError(422, 'database_name_reserved', 'A name that ends in "standby" is kept for the standbys of databases; pick another name.');
 }
 export async function assertStandbyNameFree(db: DB, slug: string): Promise<void> {
-  const other = await db.query.databases.findFirst({ where: eq(databases.slug, `${slug}-standby`) });
-  if (other) throw new HttpError(409, 'standby_name_taken', `The database "${other.name}" already runs under the name a standby of this one would take, so none can be built beside it.`);
+  if (await db.query.databases.findFirst({ where: eq(databases.slug, `${slug}-standby`) })) throw new HttpError(409, 'standby_name_taken', 'A database on this panel already runs under the name the standby of this one would take, so none can be built.');
 }
 
 export const asRefusal = (e: HttpError): { code: string; message: string } => ({ code: e.code ?? 'conflict', message: e.message });
