@@ -247,6 +247,18 @@ describe('nodeDatabaseRuntime.start', () => {
     expect(a.ops().slice(-4)).toEqual(['docker.runSpec', 'docker.inspect', 'docker.rm', 'file.deleteEnv']);
   });
 
+  it('says why the bridge could not be made, and says nothing when it is there already', async () => {
+    for (const [line, told] of [['all predefined address pools have been fully subnetted', true], ['network with name nd-dbnet-orders already exists', false]] as const) {
+      const a = scriptedAgent({
+        'docker.inspect': { exitCode: 1, lines: [] }, 'docker.networkCreate': { exitCode: 1, lines: [line] }, 'docker.volumeInspect': { exitCode: 1, lines: [] },
+        'file.writeEnv': { exitCode: 0, lines: ['wrote .agent-env/nd-db-orders.env'] },
+      });
+      const { lines, log } = logs();
+      await nd.nodeDatabaseRuntime(fakeDb, row(), { agent: a.agent, ...noCaps }).start(log);
+      expect(lines.some((l) => l.includes('Could not create network nd-dbnet-orders') && l.includes(line))).toBe(told);
+    }
+  });
+
   it('the default capability check names the start capabilities', async () => {
     const a = scriptedAgent({ 'docker.inspect': { exitCode: 0, lines: ['running|x'] } });
     await nd.nodeDatabaseRuntime(fakeDb, row(), { agent: a.agent }).start(() => undefined);

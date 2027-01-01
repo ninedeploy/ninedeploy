@@ -24,7 +24,7 @@ function enabled() {
 type InspectedContainer = { Config: { Image: string; Labels?: Record<string, string>; Cmd?: string[] }; Mounts?: Array<{ Name?: string; Destination?: string; RW?: boolean }> };
 
 /** Bind the row id/slug to its labelled data volume, actual PostgreSQL image and mounts. */
-async function bound(input: NodePitrIdentity, archive: boolean, requireContainer = false): Promise<Database> {
+export async function bound(input: NodePitrIdentity, archive: boolean, requireContainer = false): Promise<Database> {
   enabled();
   const data = JSON.parse(await capture('docker', ['volume', 'inspect', input.volume])) as Array<{ Labels?: Record<string, string> }>;
   const labels = data[0]?.Labels;

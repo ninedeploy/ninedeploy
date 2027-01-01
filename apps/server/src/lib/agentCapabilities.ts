@@ -363,11 +363,14 @@ export const AGENT_DB_UPGRADE_VERSION = '0.21.0';
 export const AGENT_STANDBY_STREAMING_VERSION = '0.21.1';
 /** N13: a dump of the application database alone over `db.dump` (`scope: 'application'`) ships in the release after 0.21.1; an older agent refuses the param, so it is told to update. */
 export const AGENT_DUMP_SCOPE_VERSION = '0.22.0';
+/** O1: `db.pitr.recover` (point-in-time recovery replayed on the node) ships in the release after 0.24.20; an older agent keeps archiving and is told to update before a recovery. */
+export const AGENT_PITR_RECOVER_VERSION = '0.24.21';
 export const AGENT_CAPABILITY_VERSION: Readonly<Record<MultiNodeCapability, string>> = {
   'db.upgrade': AGENT_DB_UPGRADE_VERSION,
   // N12: a standby of a node's database ships in the same release as the upgrade.
   'db.standby': AGENT_DB_UPGRADE_VERSION,
   'db.pitr.archive': '0.18.29',
+  'db.pitr.recover': AGENT_PITR_RECOVER_VERSION,
   // ── 0.16 T2 agent transport ──
   stream: AGENT_MULTI_NODE_VERSION,
   'docker.runSpec': AGENT_MULTI_NODE_VERSION,
@@ -488,6 +491,7 @@ export const CAPABILITY_SWITCH: Readonly<Partial<Record<MultiNodeCapability, str
   // N12: a standby of a node's database is a database operation like the rest (the agent's op refuses the archive's switch too).
   'db.standby': 'NINEDEPLOY_AGENT_DATABASES',
   'db.pitr.archive': 'NINEDEPLOY_AGENT_PITR',
+  'db.pitr.recover': 'NINEDEPLOY_AGENT_PITR',
   'db.dump.extra': 'NINEDEPLOY_AGENT_DATABASES',
   'db.dump.scope': 'NINEDEPLOY_AGENT_DATABASES',
   'image.scan': 'NINEDEPLOY_AGENT_IMAGE_SCAN',

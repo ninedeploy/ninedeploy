@@ -95,6 +95,7 @@ try {
     assert.equal(receipt.nodeArchive, true); assert.equal(receipt.nodeLocalDockerUnavailable, true); passed('node archive control and sealed export work with no panel Docker daemon');
     assert.equal(receipt.nodeCheckpointVerified, true); passed('node self-contained checkpoint mode uploads a verified recovery set');
     assert.equal(receipt.nodeKillSwitchRefused, true); passed('live node-owner kill switch refuses production and preserves the verified remote head');
+    assert.equal(receipt.nodeRecovered, true); passed('the node replays its own archive into a new database there, over the sealed transport');
     assert.equal(receipt.nodeDisableVerified, true); passed('disabling node archiving removes only its local archive and preserves SQL data and remote recovery');
     owned(nodeAgent); assert.equal(removeOwnedSmokeResource(cli, 'container', nodeAgent, owner, { removeAnonymousVolumes: true }), 'removed');
   }

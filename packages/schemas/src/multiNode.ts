@@ -105,6 +105,8 @@ export const MULTI_NODE_CAPABILITIES = [
   'docker.networkAlias',
   // X4: the node's Docker networks with their subnets and containers (`docker.networkList`), for the Doctor.
   'docker.networkList',
+  // O1: a point-in-time recovery of a node's PostgreSQL database, replayed on the node into a new database there (agentOps/pitrRecover.ts).
+  'db.pitr.recover',
 ] as const;
 export const multiNodeCapability = z.enum(MULTI_NODE_CAPABILITIES);
 export type MultiNodeCapability = z.infer<typeof multiNodeCapability>;

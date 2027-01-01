@@ -7,12 +7,13 @@ import { PassThrough, Readable } from 'node:stream';
 import { gzipSync } from 'node:zlib';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { backups, backupDestinations, databases, servers, settings, users, type Database, type DB } from '@ninedeploy/db';
+import { backups, backupDestinations, databases, pitrRecoveries, servers, settings, users, type Database, type DB } from '@ninedeploy/db';
 import { MULTI_NODE_CAPABILITIES } from '@ninedeploy/schemas';
 import { migratedDb, closeMigratedDb } from './githubAppKit.js';
 
 const h = vi.hoisted(() => ({ sealed: true, caps: [] as string[], calls: [] as Array<{ op: string; params: Record<string, unknown> }>, streams: [] as Record<string, unknown>[], inventory: {} as unknown, checkpoint: Buffer.alloc(0), fault: '', running: true, archive: true,
-  wal: new Map<string, { file: string; size: number; sha256: string; rawSha256: string }>(), dir: '', baseGate: null as Promise<void> | null, started: null as (() => void) | null }));
+  wal: new Map<string, { file: string; size: number; sha256: string; rawSha256: string }>(), dir: '', baseGate: null as Promise<void> | null, started: null as (() => void) | null,
+  copyVolume: false, recover: (_params: Record<string, unknown>): Record<string, unknown> => ({}) }));
 vi.mock('../../src/lib/exec.js', async (original) => ({ ...await original<typeof import('../../src/lib/exec.js')>(), capture: vi.fn(async () => { throw new Error('Local Docker must never handle node archives'); }), run: vi.fn(async () => { throw new Error('Local Docker must never handle node archives'); }) }));
 vi.mock('../../src/lib/audit.js', () => ({ audit: vi.fn(async () => undefined) }));
 vi.mock('../../src/lib/agentClient.js', async (original) => ({ ...await original<typeof import('../../src/lib/agentClient.js')>(),
@@ -36,6 +37,11 @@ vi.mock('../../src/lib/agentClient.js', async (original) => ({ ...await original
       }
       return { exitCode: 0, lines: [h.fault === 'malformed reply' ? 'ND-PITR {}' : `ND-PITR ${JSON.stringify(value)}`] };
     }
+    if (op === 'db.pitr.recover') {
+      const value = h.recover(params);
+      return { exitCode: 'error' in value ? 1 : 0, lines: [`ND-PITR ${JSON.stringify(value)}`] };
+    }
+    if (op === 'docker.volumeInspect' && String(params['name']).startsWith('nd-db-copy')) return { exitCode: h.copyVolume ? 0 : 1, lines: [] };
     if (op === 'docker.inspect') return { exitCode: 0, lines: [`${h.running ? 'running' : 'exited'}|172.20.0.2`] };
     if (op === 'docker.rm') h.running = false;
     if (op === 'docker.runSpec') h.running = true;
@@ -65,14 +71,14 @@ vi.mock('../../src/lib/agentStream.js', async (original) => ({ ...await original
   },
 }));
 
-import { encrypt } from '../../src/lib/crypto.js';
+import { decrypt, encrypt } from '../../src/lib/crypto.js';
 import { resetNodeCapabilityCache } from '../../src/lib/agentCapabilities.js';
 import { packCheckpoint, hashCheckpointFile, walFileDigest, type CheckpointManifest } from '../../src/engine/pitrCheckpoint.js';
 import { parseArchiveListing } from '../../src/engine/postgresPitr.js';
 import { configureRemotePitr, runRemotePitrCheckpoint, remotePitrStatus } from '../../src/lib/pitrRemote.js';
 import { loadContinuousPitr } from '../../src/lib/pitrContinuous.js';
-import { nodePitrInventory } from '../../src/lib/nodePitr.js';
-import { pitrBusy, withPitrArchiveRead } from '../../src/lib/pitr.js';
+import { nodePitrDeps, nodePitrInventory } from '../../src/lib/nodePitr.js';
+import { INTERRUPTED_RECOVERY_ERROR, failInterruptedPitrRecoveries, pitrBusy, startPitrRecovery, sweepNodePitrRecoveries, withPitrArchiveRead } from '../../src/lib/pitr.js';
 import { withNodeDatabaseLifecycle } from '../../src/lib/nodeDatabaseLifecycle.js';
 import { pitrRoutes } from '../../src/modules/pitr.js';
 import { volumeBackupRoutes } from '../../src/modules/volumeBackups.js';
@@ -93,7 +99,7 @@ function source(end = 4) {
   h.inventory = parseArchiveListing(lines.join('\n'));
 }
 beforeEach(async () => {
-  db = await migratedDb(); h.dir = await mkdtemp(path.join(tmpdir(), 'nd-node-pitr-panel-')); h.calls = []; h.streams = []; h.wal.clear(); h.caps = [...MULTI_NODE_CAPABILITIES]; h.sealed = true; h.fault = ''; h.running = true; h.archive = true; h.baseGate = null; h.started = null; resetNodeCapabilityCache(); objects.clear();
+  db = await migratedDb(); h.dir = await mkdtemp(path.join(tmpdir(), 'nd-node-pitr-panel-')); h.calls = []; h.streams = []; h.wal.clear(); h.caps = [...MULTI_NODE_CAPABILITIES]; h.sealed = true; h.fault = ''; h.running = true; h.archive = true; h.baseGate = null; h.started = null; h.copyVolume = false; h.recover = () => ({}); resetNodeCapabilityCache(); objects.clear();
   actor = (await db.insert(users).values({ email: 'operator@node.test', passwordHash: 'x', isInstanceOperator: true }).returning())[0]!.id;
   const serverId = (await db.insert(servers).values({ name: 'edge', host: '10.0.0.5', tokenEncrypted: encrypt('node-token'), status: 'online' }).returning())[0]!.id;
   d = (await db.insert(databases).values({ name: 'main', slug: 'main', engine: 'postgres', version: '18', serverId, containerName: null, volumeName: null, nodeContainerName: 'nd-db-main', nodeVolumeName: 'nd-db-main-data', status: 'running', pitrEnabled: true, pitrBaseBackupAt: new Date(), username: 'nine', dbName: 'app', passwordEncrypted: encrypt('db-password'), ownerUserId: actor }).returning())[0]!;
@@ -198,17 +204,123 @@ describe('node remote PostgreSQL archives', () => {
     try {
       const response = await app.inject({ method: 'PUT', url: `/databases/${d.id}/pitr`, headers: asUser({ id: actor, isOperator: true }), payload: { enabled: true } });
       expect(response.statusCode).toBe(200); await started;
-      expect(response.json()).toMatchObject({ enabled: true, available: true, recoveryUnavailableReason: expect.stringContaining('offline') });
+      expect(response.json()).toMatchObject({ enabled: true, available: true });
+      expect(response.json().recoveryUnavailableReason).toBeUndefined();
       const spec = h.calls.find((c) => c.op === 'docker.runSpec')!.params;
       expect(spec['volumes']).toContainEqual({ name: 'nd-db-main-data-wal', mount: '/nd-wal-archive' });
       expect(spec['cmd']).toContain('archive_mode=on');
       const status = await app.inject({ method: 'GET', url: `/databases/${d.id}/pitr`, headers: asUser({ id: actor, isOperator: true }) }); expect(status.statusCode).toBe(200);
-      const replay = await app.inject({ method: 'POST', url: `/databases/${d.id}/pitr/recover`, headers: asUser({ id: actor, isOperator: true }), payload: { name: 'new-copy' } }); expect(replay.statusCode).toBe(422); expect(replay.body).toContain('offline');
       release(); await vi.waitFor(() => expect(pitrBusy.baseBackup(d.id)).toBe(false));
       const disabled = await app.inject({ method: 'PUT', url: `/databases/${d.id}/pitr`, headers: asUser({ id: actor, isOperator: true }), payload: { enabled: false } });
       expect(disabled.statusCode).toBe(200); expect(disabled.json().enabled).toBe(false); expect(h.archive).toBe(false);
       const stoppedSpec = h.calls.filter((c) => c.op === 'docker.runSpec').at(-1)!.params;
       expect(stoppedSpec['cmd']).toBeUndefined(); expect(stoppedSpec['volumes']).toEqual([{ name: 'nd-db-main-data', mount: '/var/lib/postgresql' }]);
     } finally { release(); await vi.waitFor(() => expect(pitrBusy.baseBackup(d.id)).toBe(false)); await app.close(); }
+  });
+});
+
+describe('O1: recovery of a node database, on its node', () => {
+  const outcome = { baseBackup: label, recoveredTo: '2026-11-17 09:05:00+00', restoreMs: 1200 };
+  const run = async (watch: Parameters<typeof nodePitrDeps>[2] = { pollMs: 1 }, over: Partial<ReturnType<typeof nodePitrDeps>> = {}) => {
+    let settled!: (o: { status: string; error: string | null }) => void;
+    const done = new Promise<{ status: string; error: string | null }>((resolve) => { settled = resolve; });
+    const lines: string[] = [];
+    const admitted = await startPitrRecovery(db, d, { name: 'copy', targetTime: new Date('2026-11-17T09:05:00Z') }, actor, (l) => lines.push(l), { ...nodePitrDeps(db, d, watch), start: async () => undefined, probe: async () => true, ...over }, settled);
+    return { ...admitted, lines, end: await done };
+  };
+  const copyRow = () => db.query.databases.findFirst({ where: eq(databases.slug, 'copy') });
+  const recovery = (id: number) => db.query.pitrRecoveries.findFirst({ where: eq(pitrRecoveries.id, id) });
+
+  it('starts the replay, follows it over a lost connection, and makes a node database with its own password', async () => {
+    const seen: Record<string, unknown>[] = [];
+    let polls = 0;
+    h.recover = (params) => {
+      seen.push(params);
+      if (params['action'] === 'start') return { started: true };
+      polls++;
+      if (polls === 2) throw new Error('socket hang up');
+      return polls < 4 ? { state: 'running', lines: [`line ${polls}`], next: polls } : { state: 'completed', outcome, lines: [], next: polls };
+    };
+    await db.update(databases).set({ memLimitMb: 512, cpuLimitMilli: 500 }).where(eq(databases.id, d.id));
+    d = (await db.query.databases.findFirst({ where: eq(databases.id, d.id) }))!;
+    const r = await run();
+    expect(r.end).toEqual({ status: 'completed', error: null });
+    const row = (await copyRow())!;
+    expect(row).toMatchObject({ serverId: d.serverId, status: 'running', containerName: null, volumeName: null, nodeContainerName: 'nd-db-copy', nodeVolumeName: 'nd-db-copy-data', internalHost: 'nd-db-copy', internalPort: 5432, pitrEnabled: false });
+    const target = { databaseId: row.id, slug: 'copy', volume: 'nd-db-copy-data' };
+    expect(seen[0]).toMatchObject({ action: 'start', source: { databaseId: d.id, slug: 'main' }, target, targetTime: '2026-11-17T09:05:00.000Z', memLimitMb: 512, cpuLimitMilli: 500, password: decrypt(row.passwordEncrypted) });
+    expect(seen.slice(1).map((s) => s['after'])).toEqual([0, 1, 1, 3]);
+    expect(r.lines.some((l) => l.endsWith('line 3'))).toBe(true);
+    expect(h.calls.find((c) => c.op === 'docker.volumeCreate')!.params).toMatchObject({ name: 'nd-db-copy-data', ifExists: 'fail', labels: { 'ninedeploy.database.id': String(row.id), 'ninedeploy.database.slug': 'copy' } });
+    expect(await recovery(r.recoveryId)).toMatchObject({ status: 'completed', recoveredTo: outcome.recoveredTo, databaseId: row.id });
+  });
+
+  it.each([
+    ['a refusal keeps its words', { state: 'refused', refusal: 'Pick an earlier time.', lines: [], next: 0 }, 'Pick an earlier time.'],
+    ['a failure reads generic', { state: 'failed', lines: [], next: 0 }, 'The recovery failed; the panel log has the details.'],
+    ['an agent that restarted', { state: 'unknown', lines: [], next: 0 }, 'The recovery failed; the panel log has the details.'],
+  ])('%s, and the node is cleaned before the rows go', async (_name, state, error) => {
+    const actions: unknown[] = [];
+    h.recover = (params) => { actions.push(params['action']); return params['action'] === 'start' ? { started: true } : params['action'] === 'discard' ? { removed: true } : state; };
+    const r = await run();
+    expect(r.end).toEqual({ status: 'failed', error });
+    expect(actions).toEqual(['start', 'status', 'discard']);
+    expect(h.calls.map((c) => c.op)).toEqual(expect.arrayContaining(['docker.rm', 'docker.networkRm']));
+    expect(await copyRow()).toBeUndefined();
+    expect(await recovery(r.recoveryId)).toMatchObject({ status: 'failed', error, databaseId: null });
+  });
+
+  it('a node that falls silent: both rows stay until it answers, then the sweep ends them with the first reason', async () => {
+    h.recover = (params) => { if (params['action'] === 'start') return { started: true }; throw new Error('no route to host'); };
+    const r = await run({ pollMs: 1, silenceMs: 5 });
+    expect(r.end.status).toBe('failed');
+    expect(await copyRow()).toMatchObject({ status: 'creating' });
+    expect(await recovery(r.recoveryId)).toMatchObject({ status: 'running', databaseId: r.databaseId });
+    expect(pitrBusy.recoveries()).toBe(0);
+    // Boot does not wait for a node, and a node still silent keeps its rows.
+    expect(await failInterruptedPitrRecoveries(db, () => undefined)).toBe(0);
+    expect(await sweepNodePitrRecoveries(db, () => undefined)).toBe(0);
+    expect(await copyRow()).toBeDefined();
+    h.recover = () => ({ removed: true });
+    expect(await sweepNodePitrRecoveries(db, () => undefined)).toBe(1);
+    expect(await copyRow()).toBeUndefined();
+    expect(await recovery(r.recoveryId)).toMatchObject({ status: 'failed', error: 'The recovery failed; the panel log has the details.', databaseId: null });
+  });
+
+  it('the sweep keeps a database that had already started, and leaves a recovery of this process alone', async () => {
+    const [row] = await db.insert(databases).values({ name: 'copy', slug: 'copy', engine: 'postgres', serverId: d.serverId, status: 'running', passwordEncrypted: 'x', ownerUserId: actor }).returning();
+    const [rec] = await db.insert(pitrRecoveries).values({ sourceDatabaseId: d.id, databaseId: row!.id, status: 'running', requestedBy: actor }).returning();
+    expect(await sweepNodePitrRecoveries(db, () => undefined)).toBe(1);
+    expect(h.calls).toEqual([]);
+    expect(await recovery(rec!.id)).toMatchObject({ status: 'failed', error: INTERRUPTED_RECOVERY_ERROR, databaseId: row!.id });
+    await db.delete(databases).where(eq(databases.id, row!.id));
+
+    let swept = -1;
+    h.recover = (params) => params['action'] === 'start' ? { started: true } : { state: 'completed', outcome, lines: [], next: 0 };
+    const r = await run({ pollMs: 1 }, { start: async () => { swept = await sweepNodePitrRecoveries(db, () => undefined); } });
+    expect(swept).toBe(0);
+    expect(r.end.status).toBe('completed');
+  });
+
+  it('tells the owner of an older agent to update it, in the status and on a try, and changes nothing', async () => {
+    h.caps = h.caps.filter((c) => c !== 'db.pitr.recover'); h.fault = 'missing capability';
+    source(3);
+    const app = await buildTestApp({ db }); await app.register(pitrRoutes, { prefix: '/databases' });
+    try {
+      const headers = asUser({ id: actor, isOperator: true });
+      const status = await app.inject({ method: 'GET', url: `/databases/${d.id}/pitr`, headers });
+      expect(status.json()).toMatchObject({ available: true, enabled: true, recoveryUnavailableReason: expect.stringMatching(/0\.24\.21/) });
+      const tried = await app.inject({ method: 'POST', url: `/databases/${d.id}/pitr/recover`, headers, payload: { name: 'copy' } });
+      expect(tried.statusCode).toBe(422);
+      expect(tried.body).toContain('0.24.21');
+      expect(await copyRow()).toBeUndefined();
+      expect(pitrBusy.recoveries()).toBe(0);
+    } finally { await app.close(); }
+  });
+
+  it('refuses a name whose volume is on the node already', async () => {
+    h.copyVolume = true;
+    await expect(run()).rejects.toThrow(/already exists/);
+    expect(await copyRow()).toBeUndefined();
   });
 });

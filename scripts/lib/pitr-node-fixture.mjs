@@ -19,7 +19,7 @@ if (process.argv[2] === 'agent') {
     if (req.headers['x-fixture-control'] !== input.control) return reply.code(403).send({ error: 'fixture control' });
     const sql = req.body?.sql;
     if (!statements.has(sql)) return reply.code(400).send({ error: 'fixture statement' });
-    const out = await capture('docker', ['exec', '-u', 'postgres', '-e', 'PGPASSWORD=source-only-password', 'nd-db-source', 'psql', '-h', '127.0.0.1', '-U', 'nine', '-d', 'app', '-X', '-Atqc', sql], { timeoutMs: 10000 });
+    const out = await capture('docker', ['exec', '-u', 'postgres', '-e', 'PGPASSWORD=source-only-password', req.body?.recovered === true ? 'nd-db-recovered-here' : 'nd-db-source', 'psql', '-h', '127.0.0.1', '-U', 'nine', '-d', 'app', '-X', '-Atqc', sql], { timeoutMs: 10000 });
     return { out };
   });
   app.post('/fixture/pitr-switch', async (req, reply) => {
@@ -36,7 +36,7 @@ if (process.argv[2] === 'agent') {
   const { capture, sleep } = await import('../../apps/server/dist/lib/exec.js');
   const { agentOp } = await import('../../apps/server/dist/lib/agentClient.js');
   const { databaseRuntime } = await import('../../apps/server/dist/lib/databaseRuntime.js');
-  const { setPitr, pitrBusy, runPitrBaseBackup } = await import('../../apps/server/dist/lib/pitr.js');
+  const { setPitr, pitrBusy, runPitrBaseBackup, startPitrRecovery } = await import('../../apps/server/dist/lib/pitr.js');
   const { nodePitrInventory, nodePitrDeps } = await import('../../apps/server/dist/lib/nodePitr.js');
   const remote = await import('../../apps/server/dist/lib/pitrRemote.js');
   const { s3Request } = await import('../../apps/server/dist/lib/s3.js');
@@ -48,8 +48,8 @@ if (process.argv[2] === 'agent') {
     if (!response.ok) throw new Error(`Fixture control failed (${response.status}): ${await response.text()}`);
     await response.text();
   };
-  const sql = async (statement) => {
-    const response = await fetch('http://127.0.0.1:4600/fixture/sql', { method: 'POST', headers: { 'content-type': 'application/json', 'x-fixture-control': input.control }, body: JSON.stringify({ sql: statement }), signal: AbortSignal.timeout(15000) });
+  const sql = async (statement, recovered = false) => {
+    const response = await fetch('http://127.0.0.1:4600/fixture/sql', { method: 'POST', headers: { 'content-type': 'application/json', 'x-fixture-control': input.control }, body: JSON.stringify({ sql: statement, recovered }), signal: AbortSignal.timeout(15000) });
     if (!response.ok) throw new Error(`Fixture SQL failed (${response.status})`);
     return (await response.json()).out;
   };
@@ -84,13 +84,22 @@ if (process.argv[2] === 'agent') {
     await remote.configureRemotePitr(db, source, { enabled: true, destinationId: receipt.status.settings.destinationId, intervalMinutes: 15, mode: 'checkpoint' }, actor);
     const checkpoint = await remote.runRemotePitrCheckpoint(db, source, log);
     assert.match(checkpoint.key, /\.ndpc$/);
+    // O1: the same archive, replayed on the node over the sealed transport into a new database there.
+    const rowsNow = (await sql("SELECT string_agg(v, ',' ORDER BY v) FROM proof")).trim();
+    await sql('SELECT pg_switch_wal()');
+    await sleep(5000);
+    const recovered = await new Promise((resolve, reject) => {
+      startPitrRecovery(db, source, { name: 'recovered-here', targetTime: null }, actor, log, undefined, resolve).catch(reject);
+    });
+    assert.deepEqual(recovered, { status: 'completed', error: null });
+    assert.equal((await sql("SELECT string_agg(v, ',' ORDER BY v) FROM proof", true)).trim(), rowsNow);
     source = await setPitr(db, source, { enabled: false }, actor, log);
     assert.equal(await nodePitrDeps(db, source).archiveExists(source), false);
     assert.equal((await s3Request(cfg, 'HEAD', receipt.key)).status, 200);
     let rows;
     for (let n = 0; ; n++) { try { rows = (await sql("SELECT string_agg(v, ',' ORDER BY v) FROM proof")).trim(); break; } catch (err) { if (n >= 60) throw err; await sleep(500); } }
     assert.equal(rows, receipt.checkpointRows);
-    Object.assign(receipt, { nodeArchive: true, nodeCheckpointVerified: true, nodeKillSwitchRefused: true, nodeDisableVerified: true, nodeLocalDockerUnavailable: true, nodeCheckpointKey: checkpoint.key });
+    Object.assign(receipt, { nodeArchive: true, nodeCheckpointVerified: true, nodeKillSwitchRefused: true, nodeDisableVerified: true, nodeLocalDockerUnavailable: true, nodeRecovered: true, nodeCheckpointKey: checkpoint.key });
     await writeFile('/tmp/receipt.json', JSON.stringify(receipt, null, 2));
     console.log('NODE_REMOTE_ARCHIVE_VERIFIED');
   } finally { client.close(); }

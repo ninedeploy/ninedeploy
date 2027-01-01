@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Highlights**
+
+- A PostgreSQL database on a node can be recovered to a chosen moment from the panel, as on the panel host: the new database is made on the same node. The node's agent must be on this version.
+
+**Action needed:** No.
+
+### Added
+
+- **Point-in-time recovery on a node:** **Recover to a point in time…**, `ninedeploy databases pitr recover` and the API now work for a PostgreSQL database on a node with its agent on this version. The base backup and the WAL stay on the node, the source keeps running, and a connection that drops does not stop the recovery. When it fails, or the panel restarts meanwhile, everything it made on the node is removed, and a node that is off is asked again until it answers. With an older agent the card says to update it.
+
+### Fixed
+
+- **Starting a database on a node:** when Docker there has no address range left for the database's network, the log says so. Before, it said only that the network was not found.
+- **Panel restart during a point-in-time recovery:** a base backup that was still being unpacked is stopped too, so its volume can be removed.
+
 ## [0.24.20] - 2027-01-01
 
 **Highlights**

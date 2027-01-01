@@ -64,6 +64,7 @@ const FEATURES: Record<MultiNodeCapability, string> = {
   'git.sshkey': 'clone with a deploy key',
   'db.manage': 'host a managed database',
   'db.pitr.archive': 'archive PostgreSQL WAL on a node',
+  'db.pitr.recover': 'recover a PostgreSQL database to a point in time on a node',
   swarm: 'join the Swarm',
   'docker.ports': 'publish port mappings (UDP, port ranges, a host IP)',
   'docker.userLabels': 'set custom Docker labels',

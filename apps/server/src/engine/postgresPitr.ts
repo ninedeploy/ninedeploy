@@ -558,6 +558,18 @@ async function containerLog(name: string): Promise<string[]> {
   return lines;
 }
 
+export interface PitrRecoveryDeps {
+  now?: () => number;
+  pollMs?: number;
+  timeoutMs?: number;
+  /** The new database's password in plain: a node has no master key to read the row's with. */
+  password?: string;
+  /** The caller made the new volume and holds it (a node: the panel creates it with the row's labels). */
+  volumeReady?: boolean;
+  /** Ends the recovery at its next step; the caller removes its helper and the volume. */
+  signal?: AbortSignal;
+}
+
 /**
  * Recover `source`'s archive into `target`'s (new, absent) volume: up to
  * `targetTime`, or to the end of the archive when it is null. On success the
@@ -570,7 +582,7 @@ export async function recoverPostgresToPoint(
   target: Database,
   targetTime: Date | null,
   log: (line: string) => void,
-  deps: { now?: () => number; pollMs?: number; timeoutMs?: number } = {},
+  deps: PitrRecoveryDeps = {},
 ): Promise<PitrRecoveryOutcome> {
   const now = deps.now ?? Date.now;
   const cfg = ENGINES.postgres!;
@@ -580,14 +592,18 @@ export async function recoverPostgresToPoint(
 
   const inv = await readPitrInventory(source);
   const plan = planRecovery(inv, targetTime);
+  deps.signal?.throwIfAborted();
   if ('refusal' in plan) throw new PitrRefusal(plan.refusal);
   const damaged = await damagedSegments(source, plan.segments.map((s) => s.name), log);
   if (damaged.length) {
     throw new PitrRefusal(`Segment ${damaged[0]} in the archive is damaged; replay cannot pass it. Pick an earlier time, or take a new base backup after it.`);
   }
 
-  if (await volumeExists(target.volumeName)) throw new PitrRefusal(`A volume named ${target.volumeName} already exists; pick another name.`);
-  await createDockerVolume(target.volumeName, log, databaseVolumeLabels(target, { 'ninedeploy.database.recovered-from': source.slug }));
+  deps.signal?.throwIfAborted();
+  if (!deps.volumeReady) {
+    if (await volumeExists(target.volumeName)) throw new PitrRefusal(`A volume named ${target.volumeName} already exists; pick another name.`);
+    await createDockerVolume(target.volumeName, log, databaseVolumeLabels(target, { 'ninedeploy.database.recovered-from': source.slug }));
+  }
 
   const mount = resolveVolumePath(cfg, source.version);
   const dataDir = resolveDataDir(cfg, source.version);
@@ -602,11 +618,13 @@ export async function recoverPostgresToPoint(
     '',
   ].join('\n');
   log(`Restoring base backup ${plan.base.label} …`);
+  // Named and labelled like the replay below: whoever ends this recovery (a restart, a discard) finds both on the volume.
+  const role = ['--label', 'ninedeploy.role=pitr-recovery', '--label', `ninedeploy.pitr.source=${source.slug}`];
   await capture(
     'docker',
     [
       // Root only for ownership: a crafted base backup lands in the new volume of its own database.
-      'run', '--rm', '-i', ...PITR_HELPER_FLAGS, ...PITR_OWNERSHIP_CAPS, '--user', '0', '-v', `${target.volumeName}:${mount}`, '-v', archive, '--entrypoint', 'sh', image,
+      'run', '--rm', '-i', '--name', `nd-pitr-${randomUUID()}`, ...role, ...PITR_HELPER_FLAGS, ...PITR_OWNERSHIP_CAPS, '--user', '0', '-v', `${target.volumeName}:${mount}`, '-v', archive, '--entrypoint', 'sh', image,
       '-c', 'set -eu; mkdir -p "$1"; tar -xzf "$2" -C "$1"; touch "$1/recovery.signal"; cat >> "$1/postgresql.auto.conf"; chown -R postgres:postgres "$3"; chmod 700 "$1"',
       'prepare', dataDir, `${PITR_BASE_DIR}/${plan.base.label}/base.tar.gz`, mount,
     ],
@@ -614,11 +632,12 @@ export async function recoverPostgresToPoint(
     Buffer.from(settings),
   );
 
+  deps.signal?.throwIfAborted();
   const helper = `nd-pitr-${randomUUID()}`;
   const started = now();
   try {
     // PostgreSQL itself, as `postgres` from the start (the data directory is its own): no capabilities at all.
-    const args = ['run', '-d', '--name', helper, ...PITR_HELPER_FLAGS, '--user', 'postgres', '--label', 'ninedeploy.role=pitr-recovery', '--label', `ninedeploy.pitr.source=${source.slug}`];
+    const args = ['run', '-d', '--name', helper, ...PITR_HELPER_FLAGS, '--user', 'postgres', ...role];
     if (source.memLimitMb > 0) args.push('--memory', `${source.memLimitMb}m`, '--memory-swap', `${source.memLimitMb}m`);
     if (source.cpuLimitMilli > 0) args.push('--cpus', String(source.cpuLimitMilli / 1000));
     args.push('-v', `${target.volumeName}:${mount}`, '-v', archive, image, '-c', 'listen_addresses=', '-c', 'archive_mode=off');
@@ -628,6 +647,7 @@ export async function recoverPostgresToPoint(
     let promoted = false;
     let lastHeartbeat = started;
     while (now() - started < (deps.timeoutMs ?? PITR_RECOVERY_TIMEOUT_MS)) {
+      deps.signal?.throwIfAborted();
       if (!(await containerRunning(helper))) break;
       try {
         if ((await capture('docker', psqlArgs(source, helper, 'SELECT pg_is_in_recovery()'), { timeoutMs: 15_000 })).trim() === 'f') { promoted = true; break; }
@@ -662,10 +682,10 @@ export async function recoverPostgresToPoint(
     }
 
     // The new database's own credentials; recovery settings out of the cluster.
-    const role = (target.username ?? cfg.username() ?? 'nine').replace(/"/g, '""');
-    const password = decrypt(target.passwordEncrypted).replace(/'/g, "''");
+    const user = (target.username ?? cfg.username() ?? 'nine').replace(/"/g, '""');
+    const password = (deps.password ?? decrypt(target.passwordEncrypted)).replace(/'/g, "''");
     const sql = [
-      `ALTER ROLE "${role}" WITH PASSWORD '${password}' VALID UNTIL 'infinity';`,
+      `ALTER ROLE "${user}" WITH PASSWORD '${password}' VALID UNTIL 'infinity';`,
       'ALTER SYSTEM RESET restore_command;',
       'ALTER SYSTEM RESET recovery_target_time;',
       'ALTER SYSTEM RESET recovery_target_action;',

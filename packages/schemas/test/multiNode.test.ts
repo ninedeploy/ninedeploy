@@ -97,6 +97,7 @@ describe('agent capabilities (multi-node §1.1)', () => {
       'db.dump.scope',
       'docker.networkAlias',
       'docker.networkList',
+      'db.pitr.recover',
     ]);
     expect(multiNodeCapability.parse('db.manage')).toBe('db.manage');
     expect(multiNodeCapability.parse('db.pitr.archive')).toBe('db.pitr.archive');

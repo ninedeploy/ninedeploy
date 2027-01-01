@@ -278,8 +278,9 @@ export function nodeDatabaseRuntime(db: DB, d: Database, deps: NodeDatabaseDeps 
         log(`${container} already running on node #${serverId} — reusing`);
         return;
       }
-      // An existing network is a refused create: harmless.
-      await agent('docker.networkCreate', { name: network, driver: 'bridge' }).catch(() => undefined);
+      // An existing network is a refused create: harmless. Any other reason (a host out of address pools) is said here: the container's own error would only name a missing network.
+      const bridge = await agent('docker.networkCreate', { name: network, driver: 'bridge' }, { tolerateExit: true }).catch(() => null);
+      if (bridge && bridge.exitCode !== 0 && !bridge.lines.some((l) => /already exists/i.test(l))) log(`Could not create network ${network} on node #${serverId}: ${bridge.lines.at(-1) ?? `exit ${bridge.exitCode}`}`);
       const volumeExists = (await agent('docker.volumeInspect', { name: volume }, { tolerateExit: true })).exitCode === 0;
       if (volumeExists) log(`Reusing volume ${volume} on node #${serverId}`);
       else {

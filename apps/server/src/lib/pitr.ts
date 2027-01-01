@@ -20,8 +20,8 @@ import { conflict, HttpError, unprocessable } from './errors.js';
 import { slugify } from './slug.js';
 import { audit } from './audit.js';
 import { getSettingJson } from './settings.js';
-import { nodePitrDeps, assertNodePitrCapable } from './nodePitr.js';
-import { NODE_PITR_REPLAY_REFUSAL } from './nodePitrContract.js';
+import { nodePitrDeps, assertNodePitrCapable, assertNodePitrRecoverable } from './nodePitr.js';
+import { databaseContainerName } from './databaseRuntime.js';
 import { withNodeDatabaseLifecycle } from './nodeDatabaseLifecycle.js';
 import { pitrRemoteConfig, pitrStreamState } from './pitrRemoteState.js';
 import { probeDatabaseCredentials, removeVolume, startDatabase, stopDatabase, volumeExists, withDatabaseOperationLock, ENGINES, defaultPort } from '../engine/database.js';
@@ -52,6 +52,8 @@ export const PITR_MAX_RETENTION_DAYS = 35;
 const baseBackupsRunning = new Set<number>();
 /** Source databases with a recovery running in this process (their archive must not be pruned). */
 const recoveriesRunning = new Set<number>();
+/** The recovery rows this process is working on: the node sweep leaves them alone. */
+const recoveryRowsActive = new Set<number>();
 /** Archives with destructive retention in flight in this process. */
 const prunesRunning = new Set<number>();
 const archiveReaders = new Set<number>();
@@ -67,7 +69,7 @@ export async function withPitrArchiveRead<T>(target: number | Database, read: ()
   }
   finally { archiveReaders.delete(id); }
 }
-/** One recovery at a time on the panel host: a replay is CPU, memory and disk heavy. */
+/** One recovery at a time on this panel, wherever it replays: it is CPU, memory and disk heavy. */
 export const MAX_PITR_RECOVERIES = 1;
 
 export const pitrBusy = {
@@ -94,6 +96,10 @@ export interface PitrDeps {
   /** Stop a replay an earlier panel process left running into `volume` (it always runs on the panel host). */
   stopReplay?(volume: string): Promise<void>;
   recover(source: Database, target: Database, targetTime: Date | null, log: (line: string) => void): Promise<PitrRecoveryOutcome>;
+  /** A node: throws the reason when its agent cannot replay an archive. */
+  assertRecoverable?(): Promise<void>;
+  /** A node: remove everything a failed recovery made there. Throws when the node did not confirm it, and is then asked again. */
+  discard?(target: Database, log: (line: string) => void): Promise<void>;
 }
 
 // Wrappers, not references: a test that mocks the engine modules sees its mocks.
@@ -252,7 +258,7 @@ export async function runPitrBaseBackup(db: DB, d: Database, actor: number | nul
 export interface PitrStatus {
   available: boolean;
   unavailableReason: string | null;
-  /** Node archiving is supported; managed replay remains a separate adapter. */
+  /** Why the archive works but a recovery from it does not (a node whose agent is too old to replay); absent when it can. */
   recoveryUnavailableReason?: string;
   enabled: boolean;
   retentionDays: number;
@@ -319,11 +325,12 @@ export async function pitrStatus(d: Database, deps: PitrDeps = pitrDeps, db?: DB
     offSince: d.pitrDisabledAt ? d.pitrDisabledAt.toISOString() : null,
   };
   if (d.serverId != null && !unavailableReason) {
-    status.recoveryUnavailableReason = NODE_PITR_REPLAY_REFUSAL;
     if (deps === pitrDeps) {
       if (!db) { status.available = false; status.unavailableReason = 'Node archive status requires the panel database context'; return status; }
       try { await assertNodePitrCapable(db, d); deps = nodePitrDeps(db, d); }
       catch (err) { status.available = false; status.unavailableReason = err instanceof Error ? err.message : 'The node archive capability could not be confirmed'; return status; }
+      try { await assertNodePitrRecoverable(db, d); }
+      catch (err) { status.recoveryUnavailableReason = err instanceof Error ? err.message : 'The node could not confirm that it can replay its archive'; }
     }
   }
   if (!d.pitrEnabled || unavailableReason) return status;
@@ -360,10 +367,10 @@ export async function startPitrRecovery(
   input: { name: string; targetTime: Date | null },
   actor: number,
   log: (line: string) => void,
-  deps: PitrDeps = pitrDeps,
+  deps: PitrDeps = source.serverId == null ? pitrDeps : nodePitrDeps(db, source),
   onSettled?: (outcome: { status: 'completed' | 'failed'; error: string | null }) => void,
 ): Promise<{ recoveryId: number; databaseId: number }> {
-  const unavailable = source.serverId != null ? NODE_PITR_REPLAY_REFUSAL : pitrUnavailable(source);
+  const unavailable = pitrUnavailable(source);
   if (unavailable) throw unprocessable(unavailable, 'pitr_unavailable');
   if (!source.pitrEnabled) throw unprocessable('Point-in-time recovery is not enabled for this database.', 'pitr_disabled');
   if (input.targetTime && input.targetTime.getTime() > Date.now()) throw unprocessable('The target time is in the future.', 'pitr_target_future');
@@ -376,10 +383,13 @@ export async function startPitrRecovery(
   const slug = slugify(input.name);
   const volumeName = `nd-db-${slug}-data`;
   const cfg = ENGINES.postgres!;
+  const onNode = source.serverId != null;
+  const containerName = `nd-db-${slug}`;
   recoveriesRunning.add(source.id);
   let target: Database;
   let recoveryId: number;
   try {
+    await deps.assertRecoverable?.();
     if (await db.query.databases.findFirst({ where: eq(databases.slug, slug) })) throw conflict('A database already uses this name');
     if (await deps.volumeExists(volumeName)) throw conflict(`A retained volume ${volumeName} already exists; pick another name.`);
     // N17: the recovered database is a new one in the source's workspace;
@@ -395,8 +405,8 @@ export async function startPitrRecovery(
         engine: 'postgres',
         version: source.version,
         status: 'creating',
-        containerName: `nd-db-${slug}`,
-        volumeName,
+        // A node database keeps its names in its own columns (the panel host's stay null).
+        ...(onNode ? { serverId: source.serverId, containerName: null, volumeName: null, nodeContainerName: containerName, nodeVolumeName: volumeName } : { containerName, volumeName }),
         username: source.username ?? cfg.username() ?? null,
         passwordEncrypted: encrypt(randomToken(18)),
         dbName: source.dbName ?? cfg.dbName() ?? null,
@@ -416,6 +426,7 @@ export async function startPitrRecovery(
       .values({ sourceDatabaseId: source.id, databaseId: target.id, targetTime: input.targetTime, status: 'running', requestedBy: actor })
       .returning({ id: pitrRecoveries.id });
     recoveryId = recovery!.id;
+    recoveryRowsActive.add(recoveryId);
   } catch (err) {
     recoveriesRunning.delete(source.id);
     throw err;
@@ -431,10 +442,10 @@ export async function startPitrRecovery(
       const outcome = await deps.recover(source, target, input.targetTime, runLog);
       await deps.start(target, runLog);
       started = true;
-      if (!(await deps.probe(target))) throw new Error(`${target.containerName} did not accept its credentials after the recovery`);
+      if (!(await deps.probe(target))) throw new Error(`${containerName} did not accept its credentials after the recovery`);
       await db
         .update(databases)
-        .set({ status: 'running', internalHost: target.containerName, internalPort: defaultPort('postgres'), initializedAt: new Date() })
+        .set({ status: 'running', internalHost: databaseContainerName(target), internalPort: defaultPort('postgres'), initializedAt: new Date() })
         .where(eq(databases.id, target.id));
       await db
         .update(pitrRecoveries)
@@ -444,14 +455,27 @@ export async function startPitrRecovery(
       onSettled?.({ status: 'completed', error: null });
     } catch (err) {
       runLog(`recovery failed: ${err instanceof Error ? err.message : String(err)}`);
-      if (started) await deps.stop(target, runLog).catch(() => undefined);
-      await deps.removeVolume(volumeName, runLog).catch(() => undefined);
       const error = recoveryError(err);
+      if (deps.discard) {
+        try {
+          await deps.discard(target, runLog);
+        } catch (left) {
+          // What it made is still on the node: both rows stay, so that the sweep finds it again once the node answers.
+          runLog(`the node did not confirm the cleanup, it is tried again every minute: ${left instanceof Error ? left.message : String(left)}`);
+          await db.update(pitrRecoveries).set({ error }).where(eq(pitrRecoveries.id, recoveryId)).catch(() => undefined);
+          onSettled?.({ status: 'failed', error });
+          return;
+        }
+      } else {
+        if (started) await deps.stop(target, runLog).catch(() => undefined);
+        await deps.removeVolume(volumeName, runLog).catch(() => undefined);
+      }
       await db.update(pitrRecoveries).set({ status: 'failed', error, databaseId: null, completedAt: new Date() }).where(eq(pitrRecoveries.id, recoveryId)).catch(() => undefined);
       await db.delete(databases).where(eq(databases.id, target.id)).catch(() => undefined);
       void audit(db, actor, 'database.pitr_failure', `${source.name} → ${target.name}: recovery failed (#${recoveryId}): ${error}`);
       onSettled?.({ status: 'failed', error });
     } finally {
+      recoveryRowsActive.delete(recoveryId);
       recoveriesRunning.delete(source.id);
     }
   })();
@@ -467,11 +491,16 @@ export const INTERRUPTED_RECOVERY_ERROR = 'The panel restarted during the recove
  * Boot: a recovery row still `running` belongs to a process that is gone.
  * Mark it failed and remove the half-made database it was creating (its row
  * is still `creating`; a database that already reached `running` is kept).
+ * One on a node waits for {@link sweepNodePitrRecoveries}: the boot never
+ * waits for a node.
  */
 export async function failInterruptedPitrRecoveries(db: DB, log: (line: string) => void, deps: PitrDeps = pitrDeps): Promise<number> {
   const stuck = await db.select().from(pitrRecoveries).where(eq(pitrRecoveries.status, 'running'));
+  let failed = 0;
   for (const r of stuck) {
     const target = r.databaseId != null ? await db.query.databases.findFirst({ where: eq(databases.id, r.databaseId) }) : undefined;
+    if (target?.serverId != null) continue;
+    failed++;
     if (target && target.status === 'creating') {
       await deps.stop(target, log).catch(() => undefined);
       if (target.volumeName) {
@@ -485,8 +514,47 @@ export async function failInterruptedPitrRecoveries(db: DB, log: (line: string) 
       .set({ status: 'failed', error: INTERRUPTED_RECOVERY_ERROR, databaseId: target && target.status !== 'creating' ? target.id : null, completedAt: new Date() })
       .where(and(eq(pitrRecoveries.id, r.id), eq(pitrRecoveries.status, 'running')));
   }
-  if (stuck.length) void audit(db, null, 'database.pitr_failure', `${stuck.length} point-in-time recovery(ies) interrupted by a panel restart were marked failed`);
-  return stuck.length;
+  if (failed) void audit(db, null, 'database.pitr_failure', `${failed} point-in-time recovery(ies) interrupted by a panel restart were marked failed`);
+  return failed;
+}
+
+let nodeSweepRunning = false;
+/**
+ * O1: end the recoveries on nodes that no process works on any more: the
+ * panel restarted, or the node did not answer when a failed one was to be
+ * cleaned up. What it made there (a replay may still be running) is removed
+ * first; only then do the rows go. A node that does not answer is asked again
+ * at the next pass, so nothing is left on it without a row that says so.
+ */
+export async function sweepNodePitrRecoveries(db: DB, log: (line: string) => void, depsFor: (target: Database) => PitrDeps = (target) => nodePitrDeps(db, target)): Promise<number> {
+  if (nodeSweepRunning) return 0;
+  nodeSweepRunning = true;
+  let ended = 0;
+  try {
+    for (const r of await db.select().from(pitrRecoveries).where(eq(pitrRecoveries.status, 'running'))) {
+      if (recoveryRowsActive.has(r.id) || r.databaseId == null) continue;
+      const target = await db.query.databases.findFirst({ where: eq(databases.id, r.databaseId) });
+      if (target?.serverId == null) continue;
+      const error = r.error ?? INTERRUPTED_RECOVERY_ERROR;
+      if (target.status === 'creating') {
+        try {
+          await depsFor(target).discard!(target, log);
+        } catch {
+          continue;
+        }
+        await db.delete(databases).where(and(eq(databases.id, target.id), eq(databases.status, 'creating')));
+      }
+      await db
+        .update(pitrRecoveries)
+        .set({ status: 'failed', error, databaseId: target.status === 'creating' ? null : target.id, completedAt: new Date() })
+        .where(and(eq(pitrRecoveries.id, r.id), eq(pitrRecoveries.status, 'running')));
+      void audit(db, null, 'database.pitr_failure', `${target.name}: recovery failed (#${r.id}): ${error}`);
+      ended++;
+    }
+  } finally {
+    nodeSweepRunning = false;
+  }
+  return ended;
 }
 
 /**

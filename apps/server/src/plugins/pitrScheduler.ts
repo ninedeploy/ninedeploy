@@ -1,5 +1,5 @@
 import fp from 'fastify-plugin';
-import { failInterruptedPitrRecoveries, pitrDatabases, pitrMaintenance } from '../lib/pitr.js';
+import { failInterruptedPitrRecoveries, pitrDatabases, pitrMaintenance, sweepNodePitrRecoveries } from '../lib/pitr.js';
 import { drainRemotePitrCheckpoints, remotePitrTick } from '../lib/pitrRemote.js';
 
 /** One pass an hour; the first ten minutes after boot (a restart storm takes no base backups). */
@@ -10,7 +10,8 @@ const FIRST_TICK_MS = 10 * 60_000;
  * R3: point-in-time recovery upkeep for every PostgreSQL database with it on
  * (lib/pitr.ts `pitrMaintenance`): failing-archiving reports, a base backup a
  * day, and the WAL archive retention. One database at a time. At boot it also
- * fails the recoveries a previous process left `running`.
+ * fails the recoveries a previous process left `running`; one on a node ends
+ * within a minute of the node answering (`sweepNodePitrRecoveries`).
  */
 export default fp(
   async (fastify) => {
@@ -42,7 +43,9 @@ export default fp(
     timer.unref?.();
     let remoteTask: Promise<void> | null = null;
     const remoteTimer = setInterval(() => {
-      if (!running || remoteTask) return;
+      if (!running) return;
+      void sweepNodePitrRecoveries(fastify.db, log).catch((err: unknown) => fastify.log.warn({ err }, 'point-in-time recovery: could not sweep the recoveries on nodes'));
+      if (remoteTask) return;
       remoteTask = remotePitrTick(fastify.db, log, () => !running)
         .catch(() => fastify.log.warn('remote PITR scheduler failed; checkpoint status has details'))
         .finally(() => { remoteTask = null; });

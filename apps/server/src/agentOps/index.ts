@@ -17,6 +17,7 @@ import { databaseOps } from './databases.js';
 import { databaseUpgradeOps } from './databaseUpgrade.js';
 import { databaseStandbyOps } from './databaseStandby.js';
 import { pitrOps } from './pitr.js';
+import { pitrRecoverOps } from './pitrRecover.js';
 import { fileMountOps } from './fileMounts.js';
 import { gitKeyOps } from './gitCredential.js';
 import { imageOps } from './images.js';
@@ -115,6 +116,7 @@ export const AGENT_OP_MODULES: readonly AgentOpModule[] = [
   // ── 0.16 T6 node databases ── (agentOps/databases.ts; the db stream kinds are in agentOps/stream.ts)
   databaseOps,
   pitrOps,
+  pitrRecoverOps,
   // ── end 0.16 T6 ──
   // ── 0.16 T7 swarm ── (agentOps/swarm.ts)
   swarmOps,
@@ -192,6 +194,8 @@ export const AGENT_KILL_SWITCHES: Readonly<Partial<Record<MultiNodeCapability, r
   'git.sshkey': ['NINEDEPLOY_AGENT_STATIC_CREDENTIALS'],
   'db.manage': ['NINEDEPLOY_AGENT_DATABASES'],
   'db.pitr.archive': ['NINEDEPLOY_AGENT_DATABASES', 'NINEDEPLOY_AGENT_PITR'],
+  // O1: a recovery reads the archive and writes a new database: both switches, as the archive itself.
+  'db.pitr.recover': ['NINEDEPLOY_AGENT_DATABASES', 'NINEDEPLOY_AGENT_PITR'],
   'db.dump.extra': ['NINEDEPLOY_AGENT_DATABASES'],
   // N13: the application database alone over `db.dump`, a database operation like the rest.
   'db.dump.scope': ['NINEDEPLOY_AGENT_DATABASES'],

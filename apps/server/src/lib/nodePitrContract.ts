@@ -1,11 +1,16 @@
-/** Shared, closed operands for node archive operations. No passwords, S3 credentials or caller argv. */
+/**
+ * Shared, closed operands for node archive operations. No S3 credentials or
+ * caller argv anywhere, and no passwords in `db.pitr`; `db.pitr.recover`
+ * carries one, the new database's own, inside the sealed envelope.
+ */
 import { z } from '@oxog/vld';
 import type { Database } from '@ninedeploy/db';
 import { pitrArchiveVolume } from '../engine/pitrArchive.js';
 
 export const NODE_PITR_CAPABILITY = 'db.pitr.archive' as const;
 export const NODE_PITR_REPLY = 'ND-PITR ';
-export const NODE_PITR_REPLAY_REFUSAL = 'The WAL archive stays on this node until remote archiving is configured. Managed replay from a node archive is not available in this slice. Recover its remote archive with the offline recovery tool on a clean host.';
+export const NODE_PITR_RECOVER_CAPABILITY = 'db.pitr.recover' as const;
+export const NODE_PITR_RECOVER_FEATURE = 'recover a PostgreSQL database to a point in time on a node';
 const singleLine = (value: string) => ![...value].some((c) => [0, 10, 13].includes(c.charCodeAt(0)));
 const segment = z.string().regex(/^[0-9A-F]{24}$/);
 /** A base backup's label, as the archive names it (`nd-20261128T110000000Z`). */
@@ -37,6 +42,32 @@ export const nodePitrRequest = z.object({
 }).strict()
   .refine((v) => v.action === 'prune' ? v.retentionDays !== undefined : v.retentionDays === undefined, 'retentionDays is required only for prune')
   .refine((v) => v.action === 'prune' || v.keepBases === undefined, 'keepBases is given only with prune');
+/** O1: the new database a recovery writes, by its row: the agent binds the volume to it by these labels before anything touches the volume. */
+const recoveryTarget = z.object({
+  databaseId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+  volume: z.string().max(128).regex(/^nd-db-[a-z0-9][a-z0-9_.-]*$/),
+}).strict();
+export type NodePitrRecoveryTarget = z.infer<typeof recoveryTarget>;
+/**
+ * `db.pitr.recover` (sealed only). `start` begins the replay in the agent and
+ * answers at once; `status` says how it stands, with the log lines after
+ * `after`; `discard` ends it and removes what it made of the new database's
+ * volume. A replay takes as long as its WAL: no request waits for it.
+ */
+export const nodePitrRecoverRequest = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('start'),
+    source: nodePitrIdentity,
+    target: recoveryTarget,
+    targetTime: z.string().datetime().nullable(),
+    password: z.string().min(1).max(1024).refine(singleLine, 'Expected a single-line password'),
+    memLimitMb: z.number().int().min(0).max(4_194_304),
+    cpuLimitMilli: z.number().int().min(0).max(1_024_000),
+  }).strict(),
+  z.object({ action: z.literal('status'), target: recoveryTarget, after: z.number().int().min(0).max(1_000_000) }).strict(),
+  z.object({ action: z.literal('discard'), target: recoveryTarget }).strict(),
+]);
 export const nodePitrExport = z.object({
   database: nodePitrIdentity,
   selection: z.discriminatedUnion('kind', [
