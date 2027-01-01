@@ -1,6 +1,6 @@
 {
   "name": "@ninedeploy/web",
-  "version": "0.24.18",
+  "version": "0.24.19",
   "private": true,
   "type": "module",
   "scripts": {

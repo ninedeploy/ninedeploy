@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.24.19",
+    "date": "2027-01-01",
+    "title": "One private network per project, with Swarm too",
+    "changes": [
+      "Swarm services join the private network of their project with their next deploy. They reach the project's Docker services on the panel server by service name, on every member.",
+      "The private network of a new project is always its own. Before, it could be the network of a deleted project with the same short name.",
+      "Redirect rules that Traefik does not accept are refused when you save them, with the reason.",
+      "Two spellings of one IPv6 address count as the same address, so two services can no longer take the same port.",
+      "The CLI says so when a restored panel backup cannot be saved to the place you gave."
+    ]
+  },
+  {
     "version": "0.24.18",
     "date": "2026-12-31",
     "title": "Safer libraries, and the networks of a node",

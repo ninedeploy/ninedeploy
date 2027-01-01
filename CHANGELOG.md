@@ -9,9 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.19] - 2027-01-01
+
 **Highlights**
 
-- Swarm services join the private network of their project. They reach each other, and the project's Docker services on the panel server, by service name on every member.
+- Swarm services join the private network of their project, where it has one. They reach each other, and the project's Docker services on the panel server, by service name on every member.
+- The private network of a new project is always its own, also when the project takes the short name of a deleted one.
+- Redirect rules that Traefik does not accept are refused when you save them, before they can affect other domains.
 
 **Action needed:** No.
 
