@@ -68,6 +68,12 @@ function tokenUserinfo(token: string, type?: string): string {
 export function injectToken(url: string, token: string, type?: string): string {
   const m = /^(https?:\/\/)([^/]+)(\/.*)$/.exec(url);
   if (!m) return url;
+  // The URL parser the egress gate reads the host with ends it at these, git and the regex
+  // above do not: in `https://github.com\x?@other.host/y` the gate vets github.com and the
+  // token would go to other.host.
+  if (/[\\?#\p{Cc}]/u.test(m[2]!)) {
+    throw new Error('The repository address has a "\\", "?", "#" or control character before its path. Write it percent-encoded.');
+  }
   // A stored address may carry its own userinfo (F388). The configured source supplies the
   // credential — as the GitHub App path insists — so that userinfo goes, to its LAST `@`
   // (F389), before the token is put in front. Left in place, git read the whole run as one
@@ -112,13 +118,13 @@ function scrubInjectedUserinfo(dir: string, userinfo: string): void {
 export function maskUrl(url: string): string {
   // The userinfo runs to the LAST `@` before the path (F389): a password holding a raw `@`
   // is one secret, and stopping at the first `@` wrote its tail into every deploy's log line.
-  return url.replace(/\/\/[^/\s'"]+@/, '//***@');
+  return url.replace(/\/\/[^/]+@/, '//***@');
 }
 
 /** A remote URL with any userinfo removed and a trailing `.git`/slash dropped. */
 function canonicalRemote(url: string): string {
   // Same rule: a scrubbed origin must still equal a configured URL whose password holds `@`.
-  return url.trim().replace(/\/\/[^/\s'"]+@/, '//').replace(/\/+$/, '').replace(/\.git$/, '');
+  return url.trim().replace(/\/\/[^/]+@/, '//').replace(/\/+$/, '').replace(/\.git$/, '');
 }
 
 /** Whether the checkout's current origin is (either form of) `repoUrl`. Pure and exported for testing. */

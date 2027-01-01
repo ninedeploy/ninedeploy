@@ -19,7 +19,7 @@ export function displayRepoUrl(repoUrl: string): string {
     return url.toString().slice(0, 200);
   } catch {
     // The URL parser refused it; the userinfo, to its last `@`, still goes (F389).
-    return repoUrl.replace(/\/\/[^/\s'"]+@/, '//').slice(0, 200);
+    return repoUrl.replace(/\/\/[^/]+@/, '//').slice(0, 200);
   }
 }
 

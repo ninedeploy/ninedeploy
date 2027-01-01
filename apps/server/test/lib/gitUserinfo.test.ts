@@ -16,6 +16,7 @@ describe('a repository password holding a raw @', () => {
   it('the deploy log line hides the whole password', () => {
     expect(maskUrl(RAW)).toBe('https://***@example.invalid/org/repo');
     expect(maskUrl(RAW)).not.toContain('ss@');
+    expect(maskUrl('https://user:it\'s "a" pass@example.invalid/org/repo')).toBe('https://***@example.invalid/org/repo');
   });
 
   it('a scrubbed origin still matches the configured URL, so a deploy does not re-clone every time', () => {
@@ -39,6 +40,13 @@ describe('injectToken: the credential git sends is the configured one', () => {
   it('control: a URL without userinfo gets the token, percent-encoded, with the source type\'s user', () => {
     expect(sent(injectToken('https://github.com/org/repo.git', 'tok'))).toEqual({ user: 'x-access-token', pass: 'tok', host: 'github.com', path: '/org/repo.git' });
     expect(sent(injectToken('https://gitlab.com/org/repo.git', 'p@ss:w', 'gitlab'))).toEqual({ user: 'oauth2', pass: 'p@ss:w', host: 'gitlab.com', path: '/org/repo.git' });
+  });
+
+  it('refuses an address whose host the egress gate reads differently, so the token cannot go to a host nobody vetted', () => {
+    for (const url of ['https://github.com\\owner\\repo?@evil.example/x', 'https://github.com#@evil.example/x', 'https://github.com?@evil.example/x']) {
+      expect(new URL(url).host, url).toBe('github.com');
+      expect(() => injectToken(url, 'tok'), url).toThrow(/percent-encoded/);
+    }
   });
 
   it('a URL that already carries credentials sends the configured token instead', () => {
