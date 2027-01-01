@@ -1,8 +1,9 @@
 /** A repository URL's userinfo runs to the last `@` before the path (F389): every mask and comparison honours it. */
 import { describe, expect, it } from 'vitest';
-import { injectToken, maskUrl, sameRemote } from '../../src/lib/git.js';
+import { injectToken, maskUrl, sameRemote, toSshUrl } from '../../src/lib/git.js';
 import { displayRepoUrl } from '../../src/lib/cloneFailure.js';
 import { vetCloneTarget } from '../../src/lib/gitEgress.js';
+import { deployKeyCloneUrl } from '../../src/lib/remoteDeploy.js';
 
 const RAW = 'https://user:p@ss@example.invalid/org/repo';
 
@@ -28,6 +29,13 @@ describe('a repository password holding a raw @', () => {
 
   it('a displayed URL that the URL parser refuses hides the whole password too', () => {
     expect(displayRepoUrl('https://user:p@ss@exa mple.invalid/org/repo')).toBe('https://exa mple.invalid/org/repo');
+  });
+});
+
+describe.each([['on the panel', toSshUrl], ['on a node', deployKeyCloneUrl]])('a deploy key %s dials the host that was vetted', (_where, sshForm) => {
+  it('drops the userinfo, which git would read the host from', () => {
+    expect(sshForm('https://github.com/org/repo.git')).toBe('git@github.com:org/repo.git');
+    for (const user of ['me:pass', '10.0.0.5:x', '[10.0.0.5]', 'a@b']) expect(sshForm(`https://${user}@github.com/org/repo`), user).toBe('git@github.com:org/repo.git');
   });
 });
 

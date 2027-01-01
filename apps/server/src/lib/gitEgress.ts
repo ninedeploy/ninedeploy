@@ -121,10 +121,11 @@ export async function vetCloneTarget(repoUrl: string): Promise<CloneTargetPin | 
   // git decodes an ssh:// or git:// address before it looks for the host (connect.c), so
   // `ssh://10.0.0.5%2F@github.com/x` dials 10.0.0.5. A user name may hold an encoded `@`:
   // ssh splits at the last one. The host itself never needs an escape.
+  // A bracket in the user part opens the host for git too: `ssh://[10.0.0.5]@github.com/x`.
   if (authority && !/^https?:/i.test(repoUrl)) {
     const at = authority.lastIndexOf('@');
-    if (authority.slice(at + 1).includes('%') || /%(?:[01][0-9a-f]|7f|2f|3a|3f|23|5b|5c|5d)/i.test(authority.slice(0, at + 1))) {
-      throw new EgressBlockedError(repoUrl, 'it has an encoded delimiter before its path');
+    if (authority.slice(at + 1).includes('%') || /[[\]]|%(?:[01][0-9a-f]|7f|2f|3a|3f|23|5b|5c|5d)/i.test(authority.slice(0, at + 1))) {
+      throw new EgressBlockedError(repoUrl, 'it has a bracket or an encoded delimiter before its host');
     }
   }
   if (privateEgressAllowed()) return null;
@@ -156,7 +157,8 @@ export async function vetCloneTarget(repoUrl: string): Promise<CloneTargetPin | 
     return null;
   }
 
-  if (repoUrl.startsWith('ssh://')) {
+  // The other spellings git takes for ssh, and ftp: a submodule may name any of them.
+  if (/^(?:ssh|ssh\+git|git\+ssh|ftps?):\/\//i.test(repoUrl)) {
     let url: URL;
     try {
       url = new URL(repoUrl);

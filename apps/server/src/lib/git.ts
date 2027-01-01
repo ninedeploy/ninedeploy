@@ -52,9 +52,13 @@ function isSshUrl(url: string): boolean {
   return url.startsWith('git@') || url.startsWith('ssh://') || url.startsWith('ssh+git://');
 }
 
-/** Convert an HTTPS URL to its SSH form (git@host:path.git). */
-function toSshUrl(url: string): string {
-  const m = /^https?:\/\/([^/]+)\/(.+?)(?:\.git)?\/?$/.exec(url);
+/**
+ * Convert an HTTPS URL to its SSH form (git@host:path.git). Its userinfo goes: the key is the
+ * credential, and git would read the host of `git@10.0.0.5:x@github.com:…` from the user part.
+ * Pure and exported for testing.
+ */
+export function toSshUrl(url: string): string {
+  const m = /^https?:\/\/(?:[^/]*@)?([^/]+)\/(.+?)(?:\.git)?\/?$/.exec(url);
   return m ? `git@${m[1]}:${m[2]}.git` : url;
 }
 

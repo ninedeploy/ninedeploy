@@ -141,9 +141,9 @@ function isSshUrl(url: string): boolean {
   return url.startsWith('git@') || url.startsWith('ssh://') || url.startsWith('ssh+git://');
 }
 
-/** lib/git.ts `toSshUrl`: the SSH form a deploy-key clone uses for an https URL (an SSH URL is unchanged). */
+/** lib/git.ts `toSshUrl`: the SSH form a deploy-key clone uses for an https URL, without its userinfo (an SSH URL is unchanged). */
 export function deployKeyCloneUrl(url: string): string {
-  const m = /^https?:\/\/([^/]+)\/(.+?)(?:\.git)?\/?$/.exec(url);
+  const m = /^https?:\/\/(?:[^/]*@)?([^/]+)\/(.+?)(?:\.git)?\/?$/.exec(url);
   return m ? `git@${m[1]}:${m[2]}.git` : url;
 }
 

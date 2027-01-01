@@ -123,12 +123,16 @@ describe('vetCloneTarget (r355 — the gate returns what it vetted)', () => {
 });
 
 describe('gate parses remotes the way git dials them (F352/F353)', () => {
-  it.each(['ssh://10.0.0.5%2F@github.com/x', 'git://169.254.169.254%2f@github.com/x', 'ssh://github.com%4010.0.0.5/x', 'ssh://git@%5B::1%5D@github.com/x'])(
-    'refuses %s: git decodes the address first and would dial another host',
+  it.each(['ssh://10.0.0.5%2F@github.com/x', 'git://169.254.169.254%2f@github.com/x', 'ssh://github.com%4010.0.0.5/x', 'ssh://git@%5B::1%5D@github.com/x', 'ssh://[10.0.0.5]@github.com/x', 'ssh://git@[10.0.0.5]@github.com/x', 'git://[169.254.169.254]@github.com/x'])(
+    'refuses %s: git would read another host from it',
     async (remote) => {
-      await expect(vetCloneTarget(remote)).rejects.toThrow(/encoded delimiter/);
+      await expect(vetCloneTarget(remote)).rejects.toThrow(/before its host/);
     },
   );
+
+  it.each(['ssh+git://git@10.0.0.5/x', 'git+ssh://git@10.0.0.5/x', 'ftp://10.0.0.5/x'])('vets %s, which a submodule may name', async (remote) => {
+    await expect(vetCloneTarget(remote)).rejects.toBeInstanceOf(EgressBlockedError);
+  });
 
   it('still takes an encoded @ in an ssh user name, and encoded credentials over https', async () => {
     await expect(vetCloneTarget('ssh://me%40corp@github.com/a/b.git')).resolves.toBeNull();
