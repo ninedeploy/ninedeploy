@@ -222,7 +222,7 @@ function progressReporter(): (received: number, total: number) => void {
 export async function databaseImport(client: NineDeployClient, idArg: string, opts: ImportCliOptions = {}): Promise<void> {
   const id = parseId(idArg);
   if (!id) return error(IMPORT_USAGE);
-  if ((opts.file === undefined) === (opts.fromS3 === undefined)) return error(`Pass exactly one of --file or --from-s3.\n  ${IMPORT_USAGE}`);
+  if ((opts.file === undefined) === (opts.fromS3 === undefined)) return error(`Pass exactly one of --file or --from-s3. ${IMPORT_USAGE}`);
   const options = importOptionsFrom(opts);
   const wait = opts.wait !== false;
   header(`Import into database #${id}`);

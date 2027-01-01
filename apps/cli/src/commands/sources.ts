@@ -179,15 +179,8 @@ export async function sourcesAdd(client: NineDeployClient, nameArg?: string, opt
  * every CSI (SGR included), stray escapes, and all C0/DEL/C1 controls
  * (tab/LF/CR too — a newline in a login could forge a second status line).
  */
-const ESC = String.fromCharCode(27);
-const PROVIDER_TEXT_CONTROL = new RegExp(
-  `${ESC}[\\]PX^_][\\s\\S]*?(?:${String.fromCharCode(7)}|${ESC}\\\\|$)` +
-    `|${ESC}\\[[0-?]*[ -/]*[@-~]` +
-    `|${ESC}[\\s\\S]?` +
-    '|[\\u0000-\\u001f\\u007f-\\u009f]',
-  'g',
-);
-export const plain = (value: unknown): string => String(value).replace(PROVIDER_TEXT_CONTROL, '');
+import { plain } from '../lib/terminalText.js';
+export { plain };
 
 /**
  * `ninedeploy sources test [id]` — verify the stored token still authenticates.

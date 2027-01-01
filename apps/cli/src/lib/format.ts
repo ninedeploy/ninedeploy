@@ -1,4 +1,5 @@
-/** CLI formatting utilities — colors, spinners, tables, banners. */
+/** Colors, spinners, tables, banners. */
+import { keepColors, plain } from './terminalText.js';
 
 const RESET = '\x1b[0m';
 const BOLD = '\x1b[1m';
@@ -129,7 +130,9 @@ export function table(rows: Record<string, unknown>[], columns?: string[]): void
   // Rows
   for (const row of rows) {
     const cells = cols.map((col, i) => {
-      const val = String(row[col] ?? '');
+      // A name or other field is provider-controlled text: no escapes but the CLI's own
+      // colours, no control characters (a newline here would forge a table row).
+      const val = keepColors(String(row[col] ?? ''));
       // statusColor AFTER padding would shift shorter cells; padVisible works
       // for BOTH colored and pre-colored-by-the-caller values (call sites
       // pass c.dim('—') / c.gray('never') straight into table()).
@@ -144,7 +147,7 @@ export function table(rows: Record<string, unknown>[], columns?: string[]): void
 /** Print a key-value pair with alignment. */
 export function kv(key: string, value: unknown, indent = 2): void {
   const padded = ' '.repeat(indent);
-  const val = value === null || value === undefined ? c.gray('—') : String(value);
+  const val = value === null || value === undefined ? c.gray('—') : keepColors(String(value));
   console.log(`${padded}${c.gray(key.padEnd(16))} ${val}`);
 }
 
@@ -157,7 +160,10 @@ export function header(title: string): void {
 
 /** Print an error and mark the process as failed (exit code 1, no hard exit). */
 export function error(msg: string, code = 1): void {
-  console.error(`\n  ${c.red('✗')} ${msg}\n`);
+  // Every command's catch prints `err.message` here, and that text is the panel's or a
+  // provider's — it echoes user-controlled strings. The convention (no escapes, no forged
+  // lines) is kept once, at the one place every error leaves through.
+  console.error(`\n  ${c.red('✗')} ${plain(msg)}\n`);
   process.exitCode = code;
 }
 

@@ -1,5 +1,6 @@
 import type { NineDeployClient } from '@ninedeploy/sdk';
 import { c } from '../lib/format.js';
+import { plain } from '../lib/terminalText.js';
 
 export async function firewallStatus(client: NineDeployClient): Promise<void> {
   try {
@@ -27,7 +28,7 @@ export async function firewallStatus(client: NineDeployClient): Promise<void> {
     }
     console.log();
   } catch (err) {
-    console.error(`  ${c.red('✗ Could not fetch firewall status:')} ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`  ${c.red('✗ Could not fetch firewall status:')} ${plain(err instanceof Error ? err.message : String(err))}`);
     process.exit(1);
   }
 }
@@ -37,7 +38,7 @@ export async function firewallToggle(client: NineDeployClient, enable: boolean):
     await client.firewall.toggle(enable);
     console.log(`  ${c.green(`✓ Host firewall ${enable ? 'enabled' : 'disabled'}.`)}`);
   } catch (err) {
-    console.error(`  ${c.red('✗ Failed to toggle firewall:')} ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`  ${c.red('✗ Failed to toggle firewall:')} ${plain(err instanceof Error ? err.message : String(err))}`);
     process.exit(1);
   }
 }
@@ -57,7 +58,7 @@ export async function firewallAddRule(
     });
     console.log(`  ${c.green(`✓ Rule added: ${opts.action ?? 'allow'} port ${port}/${opts.proto ?? 'tcp'}`)}`);
   } catch (err) {
-    console.error(`  ${c.red('✗ Failed to add firewall rule:')} ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`  ${c.red('✗ Failed to add firewall rule:')} ${plain(err instanceof Error ? err.message : String(err))}`);
     process.exit(1);
   }
 }
@@ -67,7 +68,7 @@ export async function firewallDeleteRule(client: NineDeployClient, id: string): 
     await client.firewall.deleteRule(id);
     console.log(`  ${c.green(`✓ Rule ${id} deleted.`)}`);
   } catch (err) {
-    console.error(`  ${c.red('✗ Failed to delete firewall rule:')} ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`  ${c.red('✗ Failed to delete firewall rule:')} ${plain(err instanceof Error ? err.message : String(err))}`);
     process.exit(1);
   }
 }
@@ -77,7 +78,7 @@ export async function firewallApplyRecommended(client: NineDeployClient): Promis
     await client.firewall.applyRecommended();
     console.log(`  ${c.green('✓ Recommended VPS firewall profile applied (22 SSH, 80 HTTP, 443 HTTPS allowed; UFW enabled).')}`);
   } catch (err) {
-    console.error(`  ${c.red('✗ Failed to apply recommended firewall profile:')} ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`  ${c.red('✗ Failed to apply recommended firewall profile:')} ${plain(err instanceof Error ? err.message : String(err))}`);
     process.exit(1);
   }
 }

@@ -399,4 +399,19 @@ describe('import apply: connection strings that name the source', () => {
     r = await applyPlan(plan, { envFiles: { blog: env } }, { client, panel: PANEL, receipt: null, save: () => undefined });
     expect(r.items['attach:blog:DATABASE_URL']).toMatchObject({ state: 'failed', notes: ['attach down'] });
   });
+
+  it('records a panel refusal sanitised: its text can carry a forged line or a terminal escape', async () => {
+    // The panel's message echoes the bundle's own strings; every CLI command cleans such text
+    // through plain() before it can reach a terminal (apps/cli/src/commands/*.ts `message`).
+    const { plain } = await import('../src/commands/sources.js');
+    const hostile = 'web: refused\u001b[2K\n  ✓ applied web (id 7)';
+    const plan = await livePlan();
+    const { client } = fakePanel();
+    client.services.create = vi.fn(async () => { throw new Error(hostile); });
+    const r = await applyPlan(plan, {}, { client, panel: PANEL, receipt: null, save: () => undefined });
+    expect(r.items['service:blog']).toMatchObject({ state: 'failed', notes: [plain(hostile)] });
+    const shown = r.items['service:blog']!.notes.join(' ');
+    expect(shown.includes(String.fromCharCode(27))).toBe(false);
+    expect(shown).not.toContain('\n');
+  });
 });

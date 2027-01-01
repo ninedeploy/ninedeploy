@@ -36,6 +36,7 @@ import { loadConfig } from '../config.js';
 import { c, error, header, info, success } from '../lib/format.js';
 import { type ConnectionHit, envFileEntries, findConnections } from '../lib/importers/connections.js';
 import type { ImportPlan, PlanIssue, PlanService } from '../lib/importers/plan.js';
+import { plain } from './sources.js';
 
 type CreateServiceInput = Parameters<NineDeployClient['services']['create']>[0];
 type CreateDatabaseInput = Parameters<NineDeployClient['databases']['create']>[0];
@@ -131,7 +132,9 @@ function domainNotes(s: PlanService): string[] {
     ...(staying.length ? [`The source's own host stays with it: ${staying.join(', ')}.`] : []),
   ];
 }
-const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+// A refusal echoes the bundle's own strings (names, hosts); like every other command,
+// the text is cleaned before it can reach a terminal — no escapes, no forged lines.
+const message = (err: unknown): string => plain(err instanceof Error ? err.message : String(err));
 
 /**
  * Why the plan cannot be applied as it is: two services (or two databases) of

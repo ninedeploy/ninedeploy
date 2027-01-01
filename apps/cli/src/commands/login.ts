@@ -2,6 +2,7 @@ import { createClient, NineDeployError } from '@ninedeploy/sdk';
 import { loadConfig, saveConfig } from '../config.js';
 import { prompt, promptHidden } from '../prompts.js';
 import { normalizeServerUrl } from '../lib/serverRunner.js';
+import { plain } from '../lib/terminalText.js';
 
 /** `ninedeploy login` — authenticate and persist the access token locally. */
 export async function loginAction(): Promise<void> {
@@ -46,7 +47,7 @@ export async function loginAction(): Promise<void> {
     console.log(`✓ Logged in as ${session.user.email} (${session.user.isOperator ? 'operator' : 'member'})`);
   } catch (err) {
     if (err instanceof NineDeployError) {
-      console.error(`✗ Login failed (${err.status}): ${err.message}`);
+      console.error(`✗ Login failed (${err.status}): ${plain(err.message)}`);
     } else {
       const msg = err instanceof Error ? err.message : String(err);
       console.error('✗ Login failed:', msg);

@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { Command } from 'commander';
 import { credentialKinds, credentialStates } from '@ninedeploy/schemas';
 import { getClient } from './client.js';
+import { plain } from './lib/terminalText.js';
 import { loadConfig, saveConfig } from './config.js';
 import { banner, error } from './lib/format.js';
 import { loginAction } from './commands/login.js';
@@ -1831,6 +1832,6 @@ if (process.argv.length <= 2) {
 }
 
 program.parseAsync().catch((err: unknown) => {
-  console.error(err instanceof Error ? `\n  ✗ ${err.message}\n` : String(err));
+  console.error(err instanceof Error ? `\n  ✗ ${plain(err.message)}\n` : plain(err));
   process.exit(1);
 });

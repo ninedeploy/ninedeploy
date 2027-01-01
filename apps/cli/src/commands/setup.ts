@@ -10,6 +10,7 @@ import {
   waitForServerReady,
 } from '../lib/serverRunner.js';
 import { spinner, success } from '../lib/format.js';
+import { plain } from '../lib/terminalText.js';
 
 /** `ninedeploy setup` — create the first admin user on a fresh instance. */
 export async function setupAction(opts: { setupToken?: string } = {}): Promise<void> {
@@ -37,7 +38,7 @@ export async function setupAction(opts: { setupToken?: string } = {}): Promise<v
             });
             success(`Server is ready at ${baseUrl}\n`);
           } catch (err) {
-            console.error(`  ✗ Failed to start Docker container: ${err instanceof Error ? err.message : String(err)}`);
+            console.error(`  ✗ Failed to start Docker container: ${plain(err instanceof Error ? err.message : String(err))}`);
           }
         }
       }
@@ -79,7 +80,7 @@ export async function setupAction(opts: { setupToken?: string } = {}): Promise<v
     console.log('  Credentials saved — you are logged in.');
   } catch (err) {
     if (err instanceof NineDeployError) {
-      console.error(`✗ Setup failed (${err.status}): ${err.message}`);
+      console.error(`✗ Setup failed (${err.status}): ${plain(err.message)}`);
       if (err.status === 409) console.error('  The instance already has an admin user.');
       if (err.status === 403) console.error('  Pass the setup token the installer printed: ninedeploy setup --setup-token <token>');
     } else {
