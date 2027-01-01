@@ -743,6 +743,13 @@ describe('system export/import', () => {
   });
 });
 
+it.each(['9'.repeat(310), '9007199254740993', '9007199254740992'])('F2507 refuses unsafe alert service ids (%#)', async (service) => {
+  const create = vi.fn().mockResolvedValue({ id: 1, name: 'x' });
+  await alertsCreate({ alerts: { create } } as never, 'x', 'cpu', '>', '80', { service });
+  expect(create).not.toHaveBeenCalled();
+  expect(process.exitCode).toBe(1);
+});
+
 describe('deploys watch', () => {
   function fakeSocket() {
     const handlers: Record<string, (...a: unknown[]) => void> = {};
@@ -895,22 +902,26 @@ describe('deploys watch', () => {
   );
 
   it('F980: an abnormal 1006 close (server crash, network drop) fails the watch (exit 1)', async () => {
+    const listeners = process.listeners('SIGINT');
     const handlers = fakeSocket();
     const pending = deploysWatch('1', '2', 60_000);
     await vi.waitFor(() => expect(handlers['close']).toBeDefined());
     handlers['close']?.(1006, Buffer.alloc(0));
     await pending;
+    expect(process.listeners('SIGINT')).toEqual(listeners);
     expect(process.exitCode).toBe(1);
     expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Log stream ended abnormally (1006)'));
   });
 
   it('F956: a close the CLI started itself (Ctrl-C, server echoes 1005) stays exit 0', async () => {
+    const listeners = process.listeners('SIGINT');
     const handlers = fakeSocket();
     const pending = deploysWatch('1', '2', 60_000);
     await vi.waitFor(() => expect(handlers['close']).toBeDefined());
     process.emit('SIGINT');
     handlers['close']?.(1005, Buffer.alloc(0));
     await pending;
+    expect(process.listeners('SIGINT')).toEqual(listeners);
     expect(process.exitCode).toBe(0);
     expect(errorSpy).not.toHaveBeenCalled();
   });
@@ -1016,6 +1027,19 @@ describe('deploys watch', () => {
       await new Promise((r) => setTimeout(r, 10));
       expect(sys.WebSocket).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('F2508 releases its SIGINT listener on timeout', async () => {
+    const listeners = process.listeners('SIGINT');
+    fakeSocket();
+    await deploysWatch('1', '2', 0);
+    expect(process.listeners('SIGINT')).toEqual(listeners);
+  });
+
+  it.each([['1e1', '2'], ['1', '0x10'], ['9007199254740993', '2']])('F2509 rejects watch ids %s / %s before connecting', async (service, deploy) => {
+    await deploysWatch(service, deploy, 0);
+    expect(sys.WebSocket).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(1);
   });
 
   it('rejects usage without ids', async () => {

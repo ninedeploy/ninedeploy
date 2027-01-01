@@ -246,6 +246,15 @@ describe('start and stop end a sleep', () => {
     expect(h.audit).toHaveBeenCalledWith(expect.anything(), null, 'service.wake', 'web', expect.objectContaining({ trigger: 'start' }));
   });
 
+  it.each([null, new Date(0), new Date(10000)])('F2504 restores the sleep marker %s after a failed stop', async (asleepAt) => {
+    await db.update(services).set({ asleepAt }).where(eq(services.id, 5));
+    h.capture.mockRejectedValueOnce(new Error('Cannot connect to the Docker daemon'));
+    const res = await app.inject({ method: 'POST', url: '/v1/services/5/stop', headers: OWNER });
+    expect(res.statusCode).toBe(503);
+    expect(await row()).toMatchObject({ status: 'running', asleepAt });
+    expect(h.writeDynamicConfig).not.toHaveBeenCalled();
+  });
+
   it('stop clears the sleep and routes the domains back to the service', async () => {
     await db.update(services).set({ asleepAt: new Date(0) });
     const res = await app.inject({ method: 'POST', url: '/v1/services/5/stop', headers: OWNER });

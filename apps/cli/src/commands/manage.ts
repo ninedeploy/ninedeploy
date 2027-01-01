@@ -501,7 +501,7 @@ export async function alertsCreate(client: NineDeployClient, name: string, metri
   if (thresholdStr.trim() === '' || !Number.isFinite(threshold)) return error('Threshold must be a number.');
   // F536: `Number('web')` is NaN, which JSON-serializes to null — the server
   // reads null as "host-wide", so a typoed scope silently watched the host.
-  if (opts.service !== undefined && !CANONICAL_ID.test(opts.service)) return error('--service must be a service id.');
+  if (opts.service !== undefined && (!CANONICAL_ID.test(opts.service) || !Number.isSafeInteger(Number(opts.service)))) return error('--service must be a service id.');
   try {
     const rule = await client.alerts.create({
       name,
@@ -622,7 +622,9 @@ const terminalSafe = (s: string): string => s.replace(TERMINAL_CONTROL, (m) => (
 export async function deploysWatch(serviceIdStr: string, deployIdStr: string, timeoutMs = 30 * 60_000): Promise<void> {
   const serviceId = Number(serviceIdStr);
   const deployId = Number(deployIdStr);
-  if (!serviceId || !deployId) return error('Usage: ninedeploy deploys watch <serviceId> <deployId>');
+  if (!CANONICAL_ID.test(serviceIdStr) || !CANONICAL_ID.test(deployIdStr) || !Number.isSafeInteger(serviceId) || !Number.isSafeInteger(deployId)) {
+    return error('Usage: ninedeploy deploys watch <serviceId> <deployId>');
+  }
   const { loadConfig } = await import('../config.js');
   const { apiUrl, refreshAccessToken, tokenExpiresSoon } = await import('../client.js');
   const { WebSocket } = await import('ws');
@@ -725,15 +727,20 @@ export async function deploysWatch(serviceIdStr: string, deployIdStr: string, ti
   };
   connect(true);
   // Exit when the server closes the stream (deploy finished) or on Ctrl-C.
-  process.on('SIGINT', () => {
+  const interrupt = (): void => {
     closed = true;
     ws?.close();
     process.exitCode = 0;
-  });
-  // Hard cap so a stuck stream can never hang the CLI forever.
-  const deadline = Date.now() + timeoutMs;
-  while (!closed && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 250));
+  };
+  process.on('SIGINT', interrupt);
+  try {
+    // Hard cap so a stuck stream can never hang the CLI forever.
+    const deadline = Date.now() + timeoutMs;
+    while (!closed && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  } finally {
+    process.off('SIGINT', interrupt);
   }
   if (!closed) {
     closed = true; // F956/F980: our own close is not a server rejection

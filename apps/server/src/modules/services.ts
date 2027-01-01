@@ -1819,7 +1819,7 @@ export const servicesRoutes: FastifyPluginAsync = async (app) => {
       try {
         await app.db
           .update(services)
-          .set({ status: svc.status })
+          .set({ status: svc.status, asleepAt: svc.asleepAt })
           .where(and(eq(services.id, svc.id), eq(services.status, 'stopped')));
       } catch (restoreErr) {
         req.log.warn({ err: restoreErr, serviceId: svc.id }, 'could not restore status after a failed stop');

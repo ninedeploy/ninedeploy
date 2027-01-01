@@ -313,6 +313,7 @@ export async function s3GetToFile(
 export async function s3Delete(cfg: S3Config, key: string): Promise<void> {
   const res = await s3Request(cfg, 'DELETE', key);
   if (!res.ok && res.status !== 404) throw new Error(`S3 delete failed (${res.status})`);
+  if (res.ok) assertStorageAnswered('S3 delete failed', await res.text());
 }
 
 /** One object from a bucket listing. */
@@ -367,4 +368,5 @@ export async function s3Test(cfg: S3Config): Promise<void> {
   assertStorageAnswered('S3 upload failed', body);
   const gone = await s3Request(cfg, 'DELETE', marker, undefined, undefined, undefined, AbortSignal.timeout(S3_PROBE_TIMEOUT_MS));
   if (!gone.ok && gone.status !== 404) throw new Error(`S3 delete failed (${gone.status})`);
+  if (gone.ok) assertStorageAnswered('S3 delete failed', await gone.text());
 }

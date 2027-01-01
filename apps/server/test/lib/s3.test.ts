@@ -100,6 +100,19 @@ describe('s3Put/Get/Delete/Test', () => {
     await expect(s3Get(CFG, 'missing')).rejects.toThrow('S3 download failed (404)');
   });
 
+  it.each(['object', 'probe'])('F2505/F2506 checks the DELETE response for %s', async (target) => {
+    vi.stubGlobal('fetch', fetchMock);
+    const remove = (response: Response) => {
+      if (target === 'probe') fetchMock.mockResolvedValueOnce(new Response(''));
+      fetchMock.mockResolvedValueOnce(response);
+      return target === 'probe' ? s3Test(CFG) : s3Delete(CFG, 'key');
+    };
+    await expect(remove(new Response(null, { status: 204 }))).resolves.toBeUndefined();
+    await expect(remove(new Response('', { status: 404 }))).resolves.toBeUndefined();
+    await expect(remove(new Response('<html>Sign in</html>'))).rejects.toThrow('web page');
+    await expect(remove(new Response('  <!DOCTYPE html>'))).rejects.toThrow('web page');
+  });
+
   it('s3Delete tolerates 404 but not 403', async () => {
     fetchMock.mockResolvedValueOnce({ ok: false, status: 404, text: async () => '' });
     vi.stubGlobal('fetch', fetchMock);
