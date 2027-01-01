@@ -123,6 +123,18 @@ describe('vetCloneTarget (r355 — the gate returns what it vetted)', () => {
 });
 
 describe('gate parses remotes the way git dials them (F352/F353)', () => {
+  it.each(['ssh://10.0.0.5%2F@github.com/x', 'git://169.254.169.254%2f@github.com/x', 'ssh://github.com%4010.0.0.5/x', 'ssh://git@%5B::1%5D@github.com/x'])(
+    'refuses %s: git decodes the address first and would dial another host',
+    async (remote) => {
+      await expect(vetCloneTarget(remote)).rejects.toThrow(/encoded delimiter/);
+    },
+  );
+
+  it('still takes an encoded @ in an ssh user name, and encoded credentials over https', async () => {
+    await expect(vetCloneTarget('ssh://me%40corp@github.com/a/b.git')).resolves.toBeNull();
+    await expect(vetCloneTarget('https://me:p%2Fw%3A@github.com/a/b.git')).resolves.toMatchObject({ host: 'github.com' });
+  });
+
   it('F352: blocks scp-style remotes with any user or a bracketed host', async () => {
     // git dials `deploy@10.0.0.5`, `git@::1`, `10.0.0.5` for these — the gate
     // used to recognise only `git@<host>:` and judged `git@[::1]` on host `[`.

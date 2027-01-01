@@ -118,6 +118,15 @@ export async function vetCloneTarget(repoUrl: string): Promise<CloneTargetPin | 
   if (authority && /[\\?#\p{Cc}]/u.test(authority)) {
     throw new EgressBlockedError(repoUrl, 'it has a "\\", "?", "#" or control character before its path');
   }
+  // git decodes an ssh:// or git:// address before it looks for the host (connect.c), so
+  // `ssh://10.0.0.5%2F@github.com/x` dials 10.0.0.5. A user name may hold an encoded `@`:
+  // ssh splits at the last one. The host itself never needs an escape.
+  if (authority && !/^https?:/i.test(repoUrl)) {
+    const at = authority.lastIndexOf('@');
+    if (authority.slice(at + 1).includes('%') || /%(?:[01][0-9a-f]|7f|2f|3a|3f|23|5b|5c|5d)/i.test(authority.slice(0, at + 1))) {
+      throw new EgressBlockedError(repoUrl, 'it has an encoded delimiter before its path');
+    }
+  }
   if (privateEgressAllowed()) return null;
   if (/^https?:\/\//i.test(repoUrl)) {
     let url: URL;
