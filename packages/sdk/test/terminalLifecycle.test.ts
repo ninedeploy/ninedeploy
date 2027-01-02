@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { connectTerminal, type TerminalSocketLike } from '../src/terminal.js';
+import { connectTerminal, terminalAttachInfo, type TerminalSocketLike } from '../src/terminal.js';
 afterEach(() => vi.useRealTimers());
 function setup() {
   vi.useFakeTimers();
@@ -35,4 +35,18 @@ it('retains the bytes submitted before readiness even if the caller reuses the b
   s.ready();
   expect(Array.from(s.sent[0] as Uint8Array)).toEqual([65]);
   s.connection.close();
+});
+it('ignores a size that is not a number', () => {
+  const s = setup();
+  s.ready();
+  const before = s.sent.length;
+  s.connection.resize(Number.NaN, 24);
+  s.connection.resize(80, Number.POSITIVE_INFINITY);
+  expect(s.sent).toHaveLength(before);
+  s.connection.close();
+});
+it('keeps the path of a relative base URL apart from the host', () => {
+  const created = { attachPath: '/v1/terminals/7/attach', ticket: 'a'.repeat(43) } as Parameters<typeof terminalAttachInfo>[1];
+  const page = { protocol: 'https:', host: 'panel.example.com' };
+  for (const base of ['panel', '/panel']) expect(terminalAttachInfo(base, created, page).url).toBe('wss://panel.example.com/panel/v1/terminals/7/attach');
 });
