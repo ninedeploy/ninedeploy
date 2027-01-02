@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.24.21",
+    "date": "2027-01-02",
+    "title": "Point-in-time recovery on a node, and security fixes",
+    "changes": [
+      "A PostgreSQL database on a node can be recovered to a chosen moment from the panel; the new database is made on the same node. Its agent must be on this version.",
+      "Security: a git:// address written in capitals no longer gets past the private network check, a page behind forward auth can no longer send a visitor to another site after signing in, and a crafted panel backup file can no longer use gigabytes of memory.",
+      "A volume import no longer replaces the data of a service that was started while the archive was being verified.",
+      "Uploads of backups go to one active destination, and the page says which.",
+      "PHP, Ruby and Java repositories are recognised on the deploy page."
+    ]
+  },
+  {
     "version": "0.24.20",
     "date": "2027-01-01",
     "title": "Repository addresses checked the way git reads them",

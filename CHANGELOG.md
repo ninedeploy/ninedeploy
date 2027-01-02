@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.21] - 2027-01-02
+
 **Highlights**
 
 - A PostgreSQL database on a node can be recovered to a chosen moment from the panel, as on the panel host: the new database is made on the same node. The node's agent must be on this version, and you must be an instance operator.
