@@ -281,17 +281,24 @@ export type BackupDestinationPatch = z.infer<typeof backupDestinationPatch>;
  * back to the default 4600 (pre-schema behaviour); an out-of-range one is
  * rejected.
  */
+const portWithDefault = (fallback: number) =>
+  z
+    .unknown()
+    .optional()
+    .transform((v) => {
+      if (v === undefined || v === null || v === '') return fallback;
+      const n = Number(v);
+      return Number.isNaN(n) ? fallback : n;
+    })
+    .pipe(z.number().int().min(1).max(65535));
+
 export const serverCreate = z.object({
   name: z.string().trim().min(1).max(100),
   host: z
     .string()
     .trim()
     .regex(/^[A-Za-z0-9][A-Za-z0-9.-]*(:\d+)?$/, 'host must be a hostname or host:port'),
-  port: z
-    .unknown()
-    .optional()
-    .transform((v) => Number(v ?? 4600) || 4600)
-    .pipe(z.number().int().min(1).max(65535)),
+  port: portWithDefault(4600),
 });
 export type ServerCreate = z.infer<typeof serverCreate>;
 
@@ -302,11 +309,7 @@ export const serverAnnounce = z.object({
     .trim()
     .regex(/^[A-Za-z0-9][A-Za-z0-9.-]*(:\d+)?$/, 'host must be a hostname or host:port')
     .optional(),
-  port: z
-    .unknown()
-    .optional()
-    .transform((v) => Number(v ?? 4600) || 4600)
-    .pipe(z.number().int().min(1).max(65535)),
+  port: portWithDefault(4600),
   token: z.string().trim().min(16).max(256),
 });
 export type ServerAnnounce = z.infer<typeof serverAnnounce>;
@@ -338,7 +341,7 @@ const sshHost = z
   .trim()
   .min(1)
   .max(255)
-  .regex(/^[A-Za-z0-9][A-Za-z0-9.:_-]*$/, 'invalid SSH host');
+  .regex(/^(?:[A-Za-z0-9][A-Za-z0-9.:_-]*|::[A-Za-z0-9.:]*)$/, 'invalid SSH host');
 
 /**
  * r661: the host key the operator expects, as OpenSSH prints it
@@ -353,11 +356,7 @@ const sshHostKeyFingerprint = z
 
 export const serverSshTest = z.object({
   host: sshHost,
-  sshPort: z
-    .unknown()
-    .optional()
-    .transform((v) => Number(v ?? 22) || 22)
-    .pipe(z.number().int().min(1).max(65535)),
+  sshPort: portWithDefault(22),
   sshUser,
   authType: sshAuthType.default('key'),
   sshKey: z.string().optional(),
@@ -369,22 +368,14 @@ export type ServerSshTest = z.infer<typeof serverSshTest>;
 export const serverSshBootstrap = z.object({
   name: z.string().trim().min(1).max(100),
   host: sshHost,
-  sshPort: z
-    .unknown()
-    .optional()
-    .transform((v) => Number(v ?? 22) || 22)
-    .pipe(z.number().int().min(1).max(65535)),
+  sshPort: portWithDefault(22),
   sshUser,
   authType: sshAuthType.default('key'),
   sshKey: z.string().optional(),
   sshPassword: z.string().optional(),
   hostKeyFingerprint: sshHostKeyFingerprint,
   installDocker: z.boolean().default(true),
-  agentPort: z
-    .unknown()
-    .optional()
-    .transform((v) => Number(v ?? 4600) || 4600)
-    .pipe(z.number().int().min(1).max(65535)),
+  agentPort: portWithDefault(4600),
   /**
    * ROADMAP item 11: join the node to a Tailscale (or Headscale) tailnet and
    * publish its agent on the tailnet address only. The auth key reaches the

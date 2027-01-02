@@ -17,13 +17,19 @@ export function sanitizeKey(pluginId: string, shortKey: string): string {
   }
 
   const trimmed = shortKey.trim();
+  if (!trimmed) {
+    throw new Error('Config key must be a non-empty string');
+  }
   if (trimmed.includes('..') || trimmed.startsWith('/') || trimmed.startsWith('\\')) {
     throw new Error(`Invalid key "${shortKey}": Path traversal is prohibited in plugin config`);
   }
 
-  // If already prefixed with plugin:<pluginId>:, allow it
+  // If already prefixed with plugin:<pluginId>:, allow it when a non-empty key follows
   const expectedPrefix = `plugin:${pluginId}:`;
   if (trimmed.startsWith(expectedPrefix)) {
+    if (trimmed.length === expectedPrefix.length) {
+      throw new Error('Config key must be a non-empty string');
+    }
     return trimmed;
   }
 

@@ -33,7 +33,7 @@ describe('0.16.8 uptime monitors', () => {
     expect(parseTcpTarget('db.internal:5432')).toEqual({ host: 'db.internal', port: 5432 });
     expect(parseTcpTarget('10.0.0.5:22')).toEqual({ host: '10.0.0.5', port: 22 });
     expect(parseTcpTarget('[::1]:6379')).toEqual({ host: '::1', port: 6379 });
-    for (const bad of ['db.internal', 'db:0', 'db:65536', ':80', 'a b:80', '-x:80']) expect(parseTcpTarget(bad), bad).toBeNull();
+    for (const bad of ['db.internal', 'db:0', 'db:65536', ':80', 'a b:80', '-x:80', 'a..b:80', '[1.2.3.4]:80', '[:::]:80']) expect(parseTcpTarget(bad), bad).toBeNull();
   });
 
   it('checks a target against its kind', () => {

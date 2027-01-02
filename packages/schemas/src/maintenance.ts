@@ -1,17 +1,11 @@
 import { z } from '@oxog/vld';
+import { ipFamily } from './ipFamily.js';
 
 // ── Maintenance mode and custom error pages (G2.2) ─────────────────────────
 // Per service, settings-backed. With maintenance on, the service's domains
 // answer a 503 page from the panel (addresses on the bypass list still reach
 // the app). Custom 502/503/504 pages replace what the proxy shows when the
 // app itself answers with those codes or cannot be reached.
-
-/** 4 for an IPv4 address, 6 for an IPv6 one (shape only; browsers share this package), else 0. */
-function ipFamily(ip: string): 0 | 4 | 6 {
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
-  if (v4) return v4.slice(1).every((o) => Number(o) <= 255) ? 4 : 0;
-  return ip.length <= 45 && ip.includes(':') && /^[0-9a-fA-F:.]+$/.test(ip) && (ip.match(/::/g) ?? []).length <= 1 ? 6 : 0;
-}
 
 /** An IPv4/IPv6 address or CIDR range. */
 const ipOrCidr = z

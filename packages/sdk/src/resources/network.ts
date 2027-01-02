@@ -125,7 +125,7 @@ export function networkApi(t: Transport): NetworkApi {
       status: () => get<any>('/v1/firewall'),
       toggle: (enabled) => send<any>('POST', '/v1/firewall/toggle', { enabled }),
       addRule: (input) => send<any>('POST', '/v1/firewall/rules', input),
-      deleteRule: (id) => request(`/v1/firewall/rules/${id}`, { method: 'DELETE' }),
+      deleteRule: (id) => request(`/v1/firewall/rules/${encodeURIComponent(String(id))}`, { method: 'DELETE' }),
       applyRecommended: () => send<any>('POST', '/v1/firewall/recommended'),
     },
     egress: {

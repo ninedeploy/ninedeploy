@@ -6,14 +6,22 @@
  * followed by anything but a comment closes nothing, so an unbalanced line
  * swallows no variable after it.
  */
+function findUnescapedQuote(s: string, quote: string, from = 0): number {
+  for (let i = from; i < s.length; i++) {
+    if (quote === '"' && s[i] === '\\') { i++; continue; }
+    if (s[i] === quote) return i;
+  }
+  return -1;
+}
+
 export function multilineDotenvValue(lines: readonly string[], start: number, rest: string): { end: number; value: string } | null {
   const text = rest.trimStart().replace(/\r$/, '');
   const quote = text[0];
-  if ((quote !== '"' && quote !== "'") || text.indexOf(quote, 1) !== -1) return null;
+  if ((quote !== '"' && quote !== "'") || findUnescapedQuote(text, quote, 1) !== -1) return null;
   const value = [text.slice(1)];
   for (let i = start + 1; i < lines.length; i++) {
     const line = lines[i]!.replace(/\r$/, '');
-    const at = line.indexOf(quote);
+    const at = findUnescapedQuote(line, quote, 0);
     if (at === -1) {
       value.push(line);
       continue;

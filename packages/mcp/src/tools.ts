@@ -508,12 +508,14 @@ interface OpenApiLike {
 /** The document is fetched once per client (per process, in practice); a failed fetch is retried next time. */
 const operationsCache = new WeakMap<NineDeployClient, Promise<ApiOperation[]>>();
 
+const HTTP_METHODS = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']);
+
 /** Flatten an OpenAPI document into its operations, tolerating a missing or partial document. */
 export function apiOperations(doc: OpenApiLike | null | undefined): ApiOperation[] {
   const out: ApiOperation[] = [];
   for (const [path, ops] of Object.entries(doc?.paths ?? {})) {
     for (const [method, op] of Object.entries(ops ?? {})) {
-      if (typeof op !== 'object' || op === null) continue;
+      if (!HTTP_METHODS.has(method.toLowerCase()) || typeof op !== 'object' || op === null || Array.isArray(op)) continue;
       const tags = Array.isArray(op.tags) ? op.tags : [];
       out.push({
         method: method.toUpperCase(),

@@ -21,4 +21,11 @@ describe('multilineDotenvValue', () => {
     expect(read('KEY="open\nNEXT=1')).toBeNull();
     expect(read('KEY="open\nNEXT="1"')).toBeNull();
   });
+
+  it('reads past an escaped quote, in double quotes only', () => {
+    expect(read('KEY="a \\" b\nend"')).toEqual({ end: 1, value: 'a \\" b\nend' });
+    expect(read('KEY="a\nb \\" c\nend"')).toEqual({ end: 2, value: 'a\nb \\" c\nend' });
+    expect(read('KEY="C:\\\\dir\\\\"\nNEXT=1')).toBeNull();
+    expect(read("KEY='a \\' b\nend'")).toBeNull();
+  });
 });

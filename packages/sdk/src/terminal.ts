@@ -52,7 +52,8 @@ export function terminalAttachInfo(baseUrl: string, created: TerminalAttachSourc
     const loc = location ?? (globalThis as { location?: WebSocketLocation }).location;
     if (!loc) throw new NineDeployError(0, 'no_base_url', 'A relative baseUrl needs a page location to build a WebSocket URL');
     const proto = loc.protocol === 'https:' ? 'wss' : 'ws';
-    url = `${proto}://${loc.host}${base}${created.attachPath}`;
+    const prefix = base && !base.startsWith('/') ? `/${base}` : base;
+    url = `${proto}://${loc.host}${prefix}${created.attachPath}`;
   }
   return { url, protocols: [TERMINAL_SUBPROTOCOL, `${TERMINAL_TICKET_PREFIX}${created.ticket}`] };
 }
@@ -243,6 +244,7 @@ export function connectTerminal(info: TerminalAttachInfo, handlers: TerminalHand
       pendingBytes += bytes.length;
     },
     resize: (cols, rows) => {
+      if (!Number.isFinite(cols) || !Number.isFinite(rows)) return;
       size = { cols: clamp(cols, 10, 500), rows: clamp(rows, 5, 200) };
       if (ready && !closed) sendResize(size.cols, size.rows);
     },

@@ -28,7 +28,7 @@ export const SECRET_PATTERNS: ReadonlyArray<SecretPattern> = [
   {
     id: 'aws-access-key',
     description: 'AWS access key id (AKIA…)',
-    regex: /AKIA[0-9A-Z]{16}\b/,
+    regex: /\bAKIA[0-9A-Z]{16}\b/,
   },
   {
     id: 'github-pat-classic',
@@ -88,7 +88,7 @@ export const SECRET_PATTERNS: ReadonlyArray<SecretPattern> = [
     // `%40` instead of escaping it themselves. The `{3,}` minimum is
     // measured in raw characters (not encoded triplets) to keep the
     // "obviously not a secret" guardrail a real password still satisfies.
-    regex: /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqps?|mssql):\/\/[^\s:@'"]+:(?:[^\s@'"]|%[0-9A-Fa-f]{2}){3,}@/i,
+    regex: /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqps?|mssql):\/\/[^\s:@'"]+:(?:[^\s@'"%]|%(?![0-9A-Fa-f]{2})|%[0-9A-Fa-f]{2}){3,}@/i,
   },
   {
     id: 'private-key',

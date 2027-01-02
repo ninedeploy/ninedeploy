@@ -164,11 +164,11 @@ export function domainsApi(t: Transport): DomainsApi {
         ),
       transfer: (domainId, input) =>
         send<StartDomainTransferResult>('POST', `/v1/domains/${domainId}/transfer`, input),
-      previewTransfer: (token) => get<DomainTransferPreview>(`/v1/domain-transfers/${token}`),
+      previewTransfer: (token) => get<DomainTransferPreview>(`/v1/domain-transfers/${encodeURIComponent(token)}`),
       acceptTransfer: (token, input) =>
-        send<AcceptDomainTransferResult>('POST', `/v1/domain-transfers/${token}/accept`, input),
+        send<AcceptDomainTransferResult>('POST', `/v1/domain-transfers/${encodeURIComponent(token)}/accept`, input),
       cancelTransfer: (token) =>
-        send<{ transferId: number; status: 'cancelled' }>('POST', `/v1/domain-transfers/${token}/cancel`, {}),
+        send<{ transferId: number; status: 'cancelled' }>('POST', `/v1/domain-transfers/${encodeURIComponent(token)}/cancel`, {}),
     },
     domainPresets: {
       list: () => get<{ providers: string[] }>('/v1/domain-presets'),

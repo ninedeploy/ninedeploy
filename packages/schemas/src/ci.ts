@@ -52,7 +52,13 @@ export type CiPipeline = z.infer<typeof ciPipeline>;
 export const ciJobCreate = z
   .object({
     /** A commit or branch of the service's repository; the service branch when left out. */
-    ref: z.string().min(1).max(200).regex(/^[A-Za-z0-9._/@-]+$/).optional(),
+    ref: z
+      .string()
+      .min(1)
+      .max(200)
+      .regex(/^[A-Za-z0-9._][A-Za-z0-9._/@-]*$/, 'invalid ref')
+      .refine((v) => !v.includes('..') && !v.endsWith('.lock'), { message: 'invalid ref' })
+      .optional(),
   })
   .strict();
 export type CiJobCreate = z.infer<typeof ciJobCreate>;

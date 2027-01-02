@@ -375,7 +375,7 @@ export function authApi(t: Transport): AuthApi {
         update: (id, input) => send<OidcProviderEntry>('PATCH', `/v1/auth/oidc/providers/${id}`, input),
         deleteProvider: (id) => send<{ ok: boolean }>('DELETE', `/v1/auth/oidc/providers/${id}`),
         delete: (id) => send<{ ok: boolean }>('DELETE', `/v1/auth/oidc/providers/${id}`),
-        callback: (slug, payload) => send<Session>('POST', `/v1/auth/oidc/${slug}/callback`, payload),
+        callback: (slug, payload) => send<Session>('POST', `/v1/auth/oidc/${encodeURIComponent(slug)}/callback`, payload),
       },
     },
     workspaces: {
@@ -407,11 +407,11 @@ export function authApi(t: Transport): AuthApi {
       listInvitations: (id) => get<WorkspaceInvitationEntry[]>(`/v1/workspaces/${id}/invitations`),
       revokeInvitation: (id, inviteId) =>
         send<{ ok: boolean }>('DELETE', `/v1/workspaces/${id}/invitations/${inviteId}`),
-      previewInvitation: (token) => get<WorkspaceInvitationPublic>(`/v1/invitations/${token}`),
+      previewInvitation: (token) => get<WorkspaceInvitationPublic>(`/v1/invitations/${encodeURIComponent(token)}`),
       acceptInvitation: (token) =>
         send<{ ok: boolean; workspaceId: number; role: WorkspaceRole }>(
           'POST',
-          `/v1/invitations/${token}/accept`,
+          `/v1/invitations/${encodeURIComponent(token)}/accept`,
         ),
       updateMemberRole: (id, memberId, input) => send<WorkspaceMemberEntry>('PATCH', `/v1/workspaces/${id}/members/${memberId}`, input),
       removeMember: (id, memberId) => send<{ ok: boolean }>('DELETE', `/v1/workspaces/${id}/members/${memberId}`),

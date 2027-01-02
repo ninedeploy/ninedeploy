@@ -67,7 +67,7 @@ export interface Transport {
 }
 
 export function createTransport(opts: NineDeployClientOptions): Transport {
-  const baseUrl = opts.baseUrl.replace(/\/$/, '');
+  const baseUrl = opts.baseUrl.replace(/\/+$/, '');
   const fetchImpl: FetchLike = opts.fetch ?? ((globalThis as { fetch?: FetchLike }).fetch ?? NO_FETCH);
   /** Default per-request budget when the caller does not configure one. */
   const DEFAULT_TIMEOUT_MS = 30_000;
@@ -77,7 +77,12 @@ export function createTransport(opts: NineDeployClientOptions): Transport {
     const token = opts.getToken?.();
     const headers: Record<string, string> = { ...(init.headers ?? {}) };
     const contentType = Object.keys(headers).find(name => name.toLowerCase() === 'content-type');
-    if (token) headers['Authorization'] = `Bearer ${token}`;
+    if (token) {
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === 'authorization') delete headers[key];
+      }
+      headers['Authorization'] = `Bearer ${token}`;
+    }
     if (init.body !== undefined && contentType === undefined) {
       headers['Content-Type'] = 'application/json';
     }

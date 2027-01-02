@@ -177,7 +177,7 @@ export const containerPath = z
   // Anchored on both ends: the old `^\/[^/].*` prefix-match let `/a/../b`,
   // embedded NUL/newline and interior `//` through. Segments are non-empty,
   // slash-free and control-char-free; a lone `/` stays valid.
-  .regex(/^\/(?:[^/\0\n\r]+\/?)*$/, 'must be an absolute path starting with a single "/"')
+  .regex(/^\/(?:[^/\0\n\r]+(?:\/[^/\0\n\r]+)*\/?)?$/, 'must be an absolute path starting with a single "/"')
   .refine((v) => !v.split('/').includes('..'), { message: 'must not contain ".." segments' });
 
 /**

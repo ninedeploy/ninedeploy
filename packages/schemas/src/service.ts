@@ -129,14 +129,15 @@ export function isBindableIp(ip: string): boolean {
   if (halves.length > 2) return false;
   const groups = halves.flatMap((h) => (h === '' ? [] : h.split(':')));
   let width = groups.length;
+  let v4Tail: string | null = null;
   if (groups.length > 0 && IPV4.test(groups[groups.length - 1]!)) {
-    groups.pop();
+    v4Tail = groups.pop()!;
     width += 1; // an embedded IPv4 fills two groups
   }
   if (!groups.every((g) => /^[0-9A-Fa-f]{1,4}$/.test(g))) return false;
   if (halves.length === 2 ? width > 7 : width !== 8) return false;
-  // `::`, `0::0`, `0:0:0:0:0:0:0:0`: the unspecified address.
-  return width !== groups.length || groups.some((g) => Number.parseInt(g, 16) !== 0);
+  // `::`, `0::0`, `0:0:0:0:0:0:0:0`, `::0.0.0.0`: the unspecified address.
+  return (v4Tail !== null && v4Tail !== '0.0.0.0') || groups.some((g) => Number.parseInt(g, 16) !== 0);
 }
 
 /**
@@ -280,10 +281,12 @@ export function parsePortMapping(text: string): PortMapping | string {
   const hostPort = Number(m[3]);
   const hostPortEnd = m[4] ? Number(m[4]) : null;
   const containerPort = m[5] ? Number(m[5]) : hostPort;
-  const ports = [hostPort, hostPortEnd ?? hostPort, containerPort];
+  const span = (hostPortEnd ?? hostPort) - hostPort;
+  const containerPortEnd = m[6] ? Number(m[6]) : containerPort + span;
+  const ports = [hostPort, hostPortEnd ?? hostPort, containerPort, containerPortEnd];
   if (ports.some((p) => p < 1 || p > 65535)) return `"${t}": ports run from 1 to 65535.`;
   if (hostPortEnd !== null && hostPortEnd < hostPort) return `"${t}": the range ends before it starts.`;
-  if (m[6] && Number(m[6]) - containerPort !== (hostPortEnd ?? hostPort) - hostPort) {
+  if (m[6] && Number(m[6]) - containerPort !== span) {
     return `"${t}": the container range must be as long as the host range.`;
   }
   return {
@@ -1467,10 +1470,11 @@ export type ComposePreviewResponse = z.infer<typeof composePreviewResponse>;
 export function sameImageRepository(templateImage: string, override: string): boolean {
   if (override.includes('@')) return false;
   const repo = (ref: string): string => {
+    const slash = ref.lastIndexOf('/');
     const at = ref.lastIndexOf('@');
-    if (at > ref.lastIndexOf('/')) return ref.slice(0, at);
-    const colon = ref.lastIndexOf(':');
-    return colon > ref.lastIndexOf('/') ? ref.slice(0, colon) : ref;
+    const withoutDigest = at > slash ? ref.slice(0, at) : ref;
+    const colon = withoutDigest.lastIndexOf(':');
+    return colon > slash ? withoutDigest.slice(0, colon) : withoutDigest;
   };
   return repo(templateImage) === repo(override);
 }

@@ -1,4 +1,5 @@
 import { z } from '@oxog/vld';
+import { ipFamily } from './ipFamily.js';
 import { id } from './common.js';
 
 /**
@@ -65,8 +66,14 @@ export function parseTcpTarget(target: string): { host: string; port: number } |
   if (!m) return null;
   const port = Number(m[2]);
   if (port < 1 || port > 65535) return null;
-  const host = m[1]!.startsWith('[') ? m[1]!.slice(1, -1) : m[1]!;
-  return { host, port };
+  const rawHost = m[1]!;
+  if (rawHost.startsWith('[')) {
+    const inner = rawHost.slice(1, -1);
+    if (ipFamily(inner) !== 6) return null;
+    return { host: inner, port };
+  }
+  if (rawHost.includes('..')) return null;
+  return { host: rawHost, port };
 }
 
 /** Why `target` is not valid for `kind`, or null. */
