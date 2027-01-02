@@ -9,7 +9,9 @@ const STEPS: Array<[limit: number, seconds: number, unit: Intl.RelativeTimeForma
 export function useAgo(): (at: string | number | Date) => string {
   const { locale } = useLocale();
   return useCallback((at) => {
-    const seconds = Math.max(0, (Date.now() - new Date(at).getTime()) / 1000);
+    const ms = new Date(at).getTime();
+    if (!Number.isFinite(ms)) return '—';
+    const seconds = Math.max(0, (Date.now() - ms) / 1000);
     const words = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
     if (seconds < 45) return words.format(0, 'second');
     const [, size, unit] = STEPS.find(([limit]) => seconds < limit)!;

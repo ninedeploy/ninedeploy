@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, CheckCircle2, Download, ExternalLink,
   Layers, Package, RefreshCw, Rocket, Search, ShieldCheck, Sparkles, Store, X,
@@ -9,7 +9,7 @@ import { api } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
 import { copyText } from '../lib/format.js';
 import { openFirstRunWarning } from '../lib/openFirstRun.js';
-import { Button, Card, EmptyState, ErrorCard, Input, PageHeader, Select, Skeleton, cn, useEscapeToClose } from '../components/ui.js';
+import { Button, Card, EmptyState, ErrorCard, Input, PageHeader, Select, Skeleton, cn, useDialogFocus, useEscapeToClose } from '../components/ui.js';
 import { DeployWizard } from '../components/DeployWizard.js';
 import { useT } from '../lib/i18n.js';
 import { useToast } from '../components/Toast.js';
@@ -451,7 +451,12 @@ function TemplateDetail({
   const [subTab, setSubTab] = useState<'overview' | 'compose'>('overview');
   const [copied, setCopied] = useState(false);
   const titleId = useId();
-  useEscapeToClose(onClose);
+  const panelRef = useRef<HTMLDivElement>(null);
+  // Focus management only kicks in once the body has real controls to land on
+  // (a skeleton has none); while loading, Escape still closes the overlay.
+  const ready = !detail.isLoading && !!detail.data;
+  useDialogFocus(panelRef, ready, onClose);
+  useEscapeToClose(onClose, !ready);
 
   const copyCompose = async (yaml: string) => {
     // copyText falls back to execCommand on plain-http panels; claiming
@@ -474,6 +479,7 @@ function TemplateDetail({
         className="absolute inset-0 bg-black/60 backdrop-blur-sm"
       />
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={detail.data ? titleId : undefined}

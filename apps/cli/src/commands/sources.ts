@@ -293,7 +293,7 @@ export async function sourcesRemove(client: NineDeployClient, idArg?: string): P
 /** `ninedeploy sources show <id>` */
 export async function sourcesShow(client: NineDeployClient, idArg: string): Promise<void> {
   const id = Number(idArg);
-  if (!id) return error('Usage: ninedeploy sources show <id>');
+  if (!/^[1-9]\d*$/.test((idArg ?? '').trim()) || !Number.isSafeInteger(id)) return error('Usage: ninedeploy sources show <id>');
   header(`Source #${id}`);
   const sources = await spinner('Fetching', () => client.sources.list());
   const s = sources.find((x) => x.id === id);

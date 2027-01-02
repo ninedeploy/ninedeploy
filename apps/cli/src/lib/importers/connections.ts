@@ -41,8 +41,19 @@ export function envFileEntries(content: string): Array<{ key: string; value: str
       continue;
     }
     const q = value[0];
-    if ((q === '"' || q === "'") && value.indexOf(q, 1) > 0) value = value.slice(1, value.indexOf(q, 1));
-    else value = value.replace(/[ \t]+#.*$/, '').trim();
+    if (q === '"') {
+      let end = -1;
+      for (let j = 1; j < value.length; j++) {
+        if (value[j] === '\\') { j++; continue; }
+        if (value[j] === '"') { end = j; break; }
+      }
+      if (end > 0) value = value.slice(1, end).replace(/\\(["\\])/g, '$1');
+      else value = value.replace(/[ \t]+#.*$/, '').trim();
+    } else if (q === "'" && value.indexOf("'", 1) > 0) {
+      value = value.slice(1, value.indexOf("'", 1));
+    } else {
+      value = value.replace(/[ \t]+#.*$/, '').trim();
+    }
     out.push({ key: m[1]!, value });
   }
   return out;

@@ -232,6 +232,19 @@ describe('TopBarFilters', () => {
     await waitFor(() => expect(storedScope().labelIds).toEqual([8]));
   });
 
+  it('gives the icon-only create-label control an accessible name (WCAG 4.1.2)', async () => {
+    renderFilters();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Label\s*Any/ }));
+    await screen.findByPlaceholderText('e.g. production');
+
+    // The submit control in the creator row contains only an icon, so it must
+    // carry a name a screen reader can announce instead of an unnamed button.
+    const create = await screen.findByRole('button', { name: 'Create label' });
+    expect(create).toBeInTheDocument();
+    expect(create).toBeDisabled();
+  });
+
   it('creates a label with the Enter key, scoped to the current workspace', async () => {
     withWorkspaces([workspace], workspace);
     renderFilters();

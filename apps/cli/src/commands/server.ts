@@ -86,6 +86,11 @@ export async function serverStopAction(opts: { name?: string } = {}): Promise<vo
 }
 
 export async function serverStatusAction(opts: { name?: string; port?: string } = {}): Promise<void> {
+  const port = opts.port !== undefined ? Number(opts.port) : 3000;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return error('Invalid --port: must be an integer between 1 and 65535.');
+  }
+
   header('Local Server Status');
 
   const dockerOk = await isDockerAvailable();
@@ -95,7 +100,6 @@ export async function serverStatusAction(opts: { name?: string; port?: string } 
   }
 
   const containerName = opts.name ?? 'ninedeploy';
-  const port = Number(opts.port ?? 3000);
   const baseUrl = `http://localhost:${port}`;
 
   const state = await getContainerState(containerName);
@@ -109,13 +113,17 @@ export async function serverStatusAction(opts: { name?: string; port?: string } 
 }
 
 export async function serverLogsAction(opts: { name?: string; lines?: string } = {}): Promise<void> {
+  const lines = opts.lines !== undefined ? Number(opts.lines) : 50;
+  if (!Number.isInteger(lines) || lines < 1) {
+    return error('Invalid --lines: must be a positive integer.');
+  }
+
   const dockerOk = await isDockerAvailable();
   if (!dockerOk) {
     return error('Docker is not installed or the Docker daemon is not running.');
   }
 
   const containerName = opts.name ?? 'ninedeploy';
-  const lines = Number(opts.lines ?? 50);
 
   try {
     const logs = await getServerLogs(containerName, lines);

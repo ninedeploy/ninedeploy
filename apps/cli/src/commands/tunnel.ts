@@ -169,7 +169,7 @@ async function untilInterrupted(host: string, port: number, deps: TunnelDeps): P
 export async function tunnelDb(client: NineDeployClient, idRaw: string, opts: TunnelOptions = {}, deps: TunnelDeps = {}): Promise<void> {
   const id = parseId(idRaw);
   if (!id) return error('Usage: ninedeploy tunnel db <id> [--port <n>] [--bind <address>]');
-  const requested = opts.port === undefined ? undefined : Number(opts.port);
+  const requested = opts.port === undefined ? undefined : (opts.port.trim() === '' ? Number.NaN : Number(opts.port));
   if (requested !== undefined && !(Number.isInteger(requested) && requested >= 0 && requested <= 65535)) {
     return error('--port must be 0-65535 (0 picks a free one)');
   }
@@ -205,7 +205,7 @@ export interface ServiceTunnelOptions extends TunnelOptions {
 export async function tunnelService(client: NineDeployClient, idRaw: string, opts: ServiceTunnelOptions = {}, deps: TunnelDeps = {}): Promise<void> {
   const id = parseId(idRaw);
   if (!id) return error('Usage: ninedeploy tunnel service <id> [--target <port>] [--replica <n>] [--port <n>] [--bind <address>]');
-  const requested = opts.port === undefined ? undefined : Number(opts.port);
+  const requested = opts.port === undefined ? undefined : (opts.port.trim() === '' ? Number.NaN : Number(opts.port));
   if (requested !== undefined && !(Number.isInteger(requested) && requested >= 0 && requested <= 65535)) {
     return error('--port must be 0-65535 (0 picks a free one)');
   }

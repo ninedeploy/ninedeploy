@@ -502,6 +502,7 @@ export async function alertsCreate(client: NineDeployClient, name: string, metri
   // F536: `Number('web')` is NaN, which JSON-serializes to null — the server
   // reads null as "host-wide", so a typoed scope silently watched the host.
   if (opts.service !== undefined && (!CANONICAL_ID.test(opts.service) || !Number.isSafeInteger(Number(opts.service)))) return error('--service must be a service id.');
+  if (opts.windows !== undefined && (!CANONICAL_ID.test(opts.windows) || !Number.isSafeInteger(Number(opts.windows)))) return error('--windows must be a positive integer.');
   try {
     const rule = await client.alerts.create({
       name,

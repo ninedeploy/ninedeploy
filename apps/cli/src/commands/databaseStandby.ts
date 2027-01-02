@@ -45,9 +45,12 @@ const fail = (err: unknown): void => {
 };
 /** A wait in seconds, as a person reads it. */
 export const waitLabel = (seconds: number): string => {
-  if (seconds % 3600 === 0) return `${seconds / 3600} h`;
-  if (seconds >= 3600) return `${Math.floor(seconds / 3600)} h ${Math.round((seconds % 3600) / 60)} min`;
-  if (seconds % 60 === 0) return `${seconds / 60} min`;
+  if (seconds >= 3600 && seconds % 3600 === 0) return `${seconds / 3600} h`;
+  if (seconds >= 3600) {
+    const minutes = Math.round(seconds / 60);
+    return minutes % 60 === 0 ? `${minutes / 60} h` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+  }
+  if (seconds >= 60 && seconds % 60 === 0) return `${seconds / 60} min`;
   return `${seconds} s`;
 };
 /** The waits given on a command line, in seconds and a count; undefined where none was given. */

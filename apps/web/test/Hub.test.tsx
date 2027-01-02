@@ -291,6 +291,34 @@ describe('Hub', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('r565: moves focus into the template detail dialog, traps Tab, and returns focus to the trigger on Escape', async () => {
+    mockOf(api.templates.list).mockResolvedValue(templates as never);
+    mockOf(api.templates.get).mockResolvedValue(templateDetail as never);
+    const user = userEvent.setup();
+    renderWithProviders(<Hub />);
+    const trigger = await screen.findByRole('button', { name: /n8n/ });
+    trigger.focus();
+    await user.click(trigger);
+    await screen.findByText('A workflow tool');
+    const dialog = screen.getByRole('dialog', { name: 'n8n' });
+
+    // Initial focus lands on the first control inside the dialog, not the page behind it.
+    const closeBtn = screen.getByRole('button', { name: 'Close' });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(closeBtn).toHaveFocus();
+
+    // Tab from the last focusable wraps back to the first (no escape to the page).
+    const deployBtn = screen.getByRole('button', { name: /Configure & deploy/ });
+    deployBtn.focus();
+    await user.tab();
+    expect(closeBtn).toHaveFocus();
+
+    // Escape closes and hands focus back to the element that opened the dialog.
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
   it('closes the template detail modal via the close button', async () => {
     mockOf(api.templates.list).mockResolvedValue(templates as never);
     mockOf(api.templates.get).mockResolvedValue(templateDetail as never);

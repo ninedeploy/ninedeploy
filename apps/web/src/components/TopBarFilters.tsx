@@ -334,8 +334,8 @@ export function TopBarFilters() {
                         <option key={c} value={c}>{c}</option>
                       ))}
                     </select>
-                    <Button size="sm" onClick={createLabel} disabled={busy || !newLabel.trim()}>
-                      <Plus size={12} />
+                    <Button size="sm" onClick={createLabel} disabled={busy || !newLabel.trim()} aria-label={t('Create label')}>
+                      <Plus size={12} aria-hidden="true" />
                     </Button>
                   </div>
                 </div>

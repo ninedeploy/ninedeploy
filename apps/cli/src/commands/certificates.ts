@@ -14,7 +14,7 @@ import { plain } from './sources.js';
 
 const num = (v: string, usage: string): number => {
   const n = Number(v);
-  if (Number.isNaN(n)) {
+  if (v.trim() === '' || !Number.isInteger(n) || n < 0) {
     error(usage);
     throw new Error(usage);
   }

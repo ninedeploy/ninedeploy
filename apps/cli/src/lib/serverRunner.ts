@@ -50,7 +50,7 @@ export function normalizeServerUrl(rawUrl: string): string {
   // bearer token must not ride plaintext HTTP to a remote host.
   const withProtocol = /^https?:\/\//i.test(trimmed)
     ? trimmed
-    : /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(trimmed)
+    : /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(trimmed)
       ? `http://${trimmed}`
       : `https://${trimmed}`;
   return withProtocol.replace(/\/+$/, '');

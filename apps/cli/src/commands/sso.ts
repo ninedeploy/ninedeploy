@@ -106,7 +106,7 @@ export async function ssoRemove(client: NineDeployClient, id: number): Promise<{
 
 export async function ssoRemoveAction(client: NineDeployClient, idStr: string): Promise<void> {
   const id = Number(idStr);
-  if (!Number.isFinite(id)) {
+  if (!/^[1-9]\d*$/.test(idStr.trim()) || !Number.isSafeInteger(id)) {
     error('Usage: ninedeploy sso remove <id>');
     process.exitCode = 1;
     return;

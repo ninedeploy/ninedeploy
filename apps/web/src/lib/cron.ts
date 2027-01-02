@@ -17,7 +17,7 @@ const DAY_NAMES = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 
 /** The server's scheduler takes names for months and weekdays: MON-FRI is 1-5. */
 const byNumber = (field: string, names: readonly string[], first: number) =>
-  field.replace(/[a-z]{3}/gi, (name) => (names.includes(name.toUpperCase()) ? String(names.indexOf(name.toUpperCase()) + first) : name));
+  field.replace(/\b[a-z]{3}\b/gi, (name) => (names.includes(name.toUpperCase()) ? String(names.indexOf(name.toUpperCase()) + first) : name));
 
 /** Expands one cron field into a set of matching values, or null if unsupported. */
 function parseField(field: string, min: number, max: number): Set<number> | null {

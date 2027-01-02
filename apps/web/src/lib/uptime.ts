@@ -85,6 +85,7 @@ export const CERT_WARN_DAYS = 14;
 /** How the certificate expiry reads, and whether it needs attention. */
 export function certExpiry(iso: string, now: number = Date.now()): { text: string; tone: 'rose' | 'amber' | 'neutral' } {
   const days = daysUntil(iso, now);
+  if (!Number.isFinite(days)) return { text: '—', tone: 'neutral' };
   if (days < 0) return { text: 'certificate expired', tone: 'rose' };
   if (days === 0) return { text: 'certificate expires today', tone: 'rose' };
   const text = `certificate expires in ${days} day${days === 1 ? '' : 's'}`;
@@ -93,15 +94,16 @@ export function certExpiry(iso: string, now: number = Date.now()): { text: strin
 
 /** "123 ms" / "1.2 s" / "—". */
 export function formatResponseMs(ms: number | null | undefined): string {
-  if (ms == null || !Number.isFinite(ms)) return '—';
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return '—';
   if (ms >= 1000) return `${Number((ms / 1000).toFixed(1))} s`;
   return `${Math.round(ms)} ms`;
 }
 
 /** "every 60s" / "every 5m" / "every 1h". */
 export function formatInterval(seconds: number): string {
-  if (seconds % 3600 === 0) return `every ${seconds / 3600}h`;
-  if (seconds % 60 === 0) return `every ${seconds / 60}m`;
+  if (!Number.isFinite(seconds) || seconds < 0) return '—';
+  if (seconds >= 3600 && seconds % 3600 === 0) return `every ${seconds / 3600}h`;
+  if (seconds >= 60 && seconds % 60 === 0) return `every ${seconds / 60}m`;
   return `every ${seconds}s`;
 }
 
@@ -182,7 +184,7 @@ export function formToMonitorInput(f: MonitorForm) {
   const http = f.kind === 'http';
   return {
     name: f.name.trim(),
-    serviceId: f.serviceId ? Number(f.serviceId) : null,
+    serviceId: f.serviceId.trim() ? Number(f.serviceId.trim()) : null,
     kind: f.kind,
     target: f.target.trim(),
     method: http ? f.method : 'GET',

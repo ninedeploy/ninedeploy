@@ -41,7 +41,7 @@ export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   let v = bytes;
   let unit = 0;
-  while (v >= 1000 && unit < BYTE_UNITS.length - 1) {
+  while (unit < BYTE_UNITS.length - 1 && (unit === 0 ? Math.round(v) >= 1000 : Number(v.toFixed(1)) >= 1000)) {
     v /= 1000;
     unit++;
   }
@@ -70,7 +70,9 @@ export function formatDateTime(at: Moment, seconds = false): string {
 
 /** Compact relative time ("just now", "5m ago", "3h ago", "2d ago"). */
 export function formatRelative(iso: string | number | Date): string {
-  const ms = Date.now() - new Date(iso).getTime();
+  const ts = new Date(iso).getTime();
+  if (!Number.isFinite(ts)) return '—';
+  const ms = Date.now() - ts;
   const sec = Math.round(ms / 1000);
   if (sec < 45) return 'just now';
   const min = Math.round(sec / 60);
@@ -94,13 +96,13 @@ export function formatDuration(seconds: number): string {
 /** A wait in seconds → "90 s" / "2 min" / "1 h 30 min": whole minutes and hours read without a seconds part. */
 export function formatWait(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '—';
-  if (seconds % 3600 === 0) return `${seconds / 3600} h`;
+  if (seconds >= 3600 && seconds % 3600 === 0) return `${seconds / 3600} h`;
   if (seconds >= 3600) {
     // Rounded before it is split, so that 59.5 minutes carry into the hour.
     const minutes = Math.round(seconds / 60);
     return minutes % 60 === 0 ? `${minutes / 60} h` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
   }
-  if (seconds % 60 === 0) return `${seconds / 60} min`;
+  if (seconds >= 60 && seconds % 60 === 0) return `${seconds / 60} min`;
   return `${seconds} s`;
 }
 

@@ -10,7 +10,7 @@ import { c, error, header, info, spinner } from '../lib/format.js';
 
 const num = (v: string, usage: string, parse: (value: string) => number = Number): number => {
   const n = parse(v);
-  if (Number.isNaN(n)) {
+  if (v.trim() === '' || !Number.isInteger(n) || n < 1) {
     error(usage);
     throw new Error(usage);
   }
@@ -84,9 +84,9 @@ function parseSinceMinutes(input: string): number {
   const n = Number(m[1]);
   switch (m[2]) {
     case 's': return Math.min(7 * 24 * 60, Math.max(1, Math.ceil(n / 60)));
-    case 'm': return Math.min(7 * 24 * 60, n);
-    case 'h': return Math.min(7 * 24 * 60, n * 60);
-    case 'd': return Math.min(7 * 24 * 60, n * 24 * 60);
+    case 'm': return Math.min(7 * 24 * 60, Math.max(1, n));
+    case 'h': return Math.min(7 * 24 * 60, Math.max(1, n * 60));
+    case 'd': return Math.min(7 * 24 * 60, Math.max(1, n * 24 * 60));
     default: return 15;
   }
 }

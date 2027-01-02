@@ -51,7 +51,7 @@ export function readTarget(raw: string): DeployTarget | null {
   }
   if (/^(?:https?|ssh):\/\//i.test(text) || /^git@/i.test(text)) return repo(text);
   if (GIT_HOSTS.test(text)) return repo(`https://${text}`);
-  if (/\.git$/i.test(text) && text.includes('.') && text.includes('/')) return repo(`https://${text}`);
+  if (/\.git$/i.test(text) && text.includes('/') && text.slice(0, text.indexOf('/')).includes('.')) return repo(`https://${text}`);
   if (!IMAGE.test(text)) return null;
   return image(text, /^[a-z0-9][\w-]*\/[\w.-]+$/.test(text));
 }
