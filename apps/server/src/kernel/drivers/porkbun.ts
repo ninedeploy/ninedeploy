@@ -53,7 +53,7 @@ export class PorkbunProvider implements IDomainProvider {
     // a CNAME is involved on either side — the panel never edits records it
     // did not create.
     const { records } = await this.call<{ records?: Array<{ name: string; type: string }> }>(`/dns/retrieve/${encodeURIComponent(zoneId)}`);
-    const host = spec.hostname.toLowerCase();
+    const host = spec.hostname.toLowerCase().replace(/\.$/, '');
     const clash = (records ?? []).find(
       (r) => r.name.toLowerCase().replace(/\.$/, '') === host && (r.type === spec.type || r.type === 'CNAME' || spec.type === 'CNAME'),
     );

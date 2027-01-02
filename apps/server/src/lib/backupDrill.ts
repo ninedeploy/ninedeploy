@@ -503,6 +503,14 @@ async function checkInEngineImage(image: string, file: string, tool: string, arg
           '--cap-add', 'DAC_READ_SEARCH',
           '--security-opt', 'no-new-privileges',
           '--user', '0:0',
+          // The check parses UNTRUSTED bytes (an uploaded RDB via
+          // validateDumpFile, a backup dump on the drill route) on the panel
+          // host's own daemon: bound the container as the restore verification
+          // helper is bounded (lib/backupRestoreVerification.ts) — a crafted
+          // archive cannot take the host's memory down with it.
+          '--memory', '1536m',
+          '--cpus', '1',
+          '--pids-limit', '128',
           '--pull', 'never',
           '--entrypoint', tool,
           image,
@@ -536,6 +544,16 @@ async function checkInEngineImage(image: string, file: string, tool: string, arg
       }
       if (TOOL_MISSING_RE.test(output.join('\n'))) {
         return { kind: 'unavailable', reason: `${tool} is not present in ${image}` };
+      }
+      // A tool killed by the bounded memory is a capacity refusal, not a
+      // verdict on the dump (r356: 'unverifiable' rather than 'failed').
+      try {
+        const oom = (
+          await capture('docker', ['inspect', '--format', '{{.State.OOMKilled}}', cid], { timeoutMs: DOCKER_QUICK_TIMEOUT_MS })
+        ).trim();
+        if (oom === 'true') return { kind: 'unavailable', reason: `${tool} ran out of the drill container's bounded memory` };
+      } catch {
+        /* unreadable: fall through to the rejected verdict as before */
       }
       return { kind: 'rejected', error: errText(err), output };
     }

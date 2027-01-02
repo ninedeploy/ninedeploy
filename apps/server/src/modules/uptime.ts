@@ -99,7 +99,8 @@ export const monitorRoutes: FastifyPluginAsync = async (app) => {
     const visible = await visibleServiceIdSet(app.db, req.user!);
     const rows = visible === null ? all : all.filter((m) => m.serviceId != null && visible.has(m.serviceId));
     const q = req.query as { serviceId?: string };
-    const filtered = q.serviceId ? rows.filter((m) => m.serviceId === parseId(q.serviceId!, 'Invalid serviceId')) : rows;
+    const filterServiceId = q.serviceId ? parseId(q.serviceId, 'Invalid serviceId') : undefined;
+    const filtered = filterServiceId !== undefined ? rows.filter((m) => m.serviceId === filterServiceId) : rows;
     const uptimes = await monitorUptimes(app.db, filtered.map((m) => m.id));
     return filtered.map((m) => serializeMonitor(m, uptimes.get(m.id)));
   });

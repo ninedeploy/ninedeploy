@@ -67,7 +67,7 @@ export async function s3Request(
   condition?: { ifMatch: string } | { ifNoneMatch: '*' },
 ): Promise<Response> {
   const canonicalQuery = canonicalQueryString(query);
-  const url = new URL(`${cfg.endpoint.replace(/\/$/, '')}/${cfg.bucket}/${uriEncode(key)}`);
+  const url = new URL(`${cfg.endpoint.replace(/\/+$/, '')}/${cfg.bucket}/${uriEncode(key)}`);
   if (canonicalQuery) url.search = canonicalQuery;
   const now = new Date();
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');

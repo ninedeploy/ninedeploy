@@ -151,7 +151,7 @@ export async function vetCloneTarget(repoUrl: string): Promise<CloneTargetPin | 
     const port = url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80;
     return { host: url.hostname, port, addresses };
   }
-  if (repoUrl.startsWith('git://')) {
+  if (/^git:\/\//i.test(repoUrl)) {
     // Git protocol (port 9418) — simple-git supports it. Without this guard a
     // user-supplied git:// URL to a private host bypasses the DNS-resolution
     // check entirely, enabling SSRF: git://169.254.169.254/… reaches the cloud

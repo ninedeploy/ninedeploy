@@ -68,7 +68,7 @@ const lastGoodBy = new Map<UpdateChannel, LastGood | null>(); // absent = not lo
 /** Compare two semver strings ("v" prefix optional). Returns true when a > b. */
 export function isNewer(a: string, b: string): boolean {
   // Preserve leading-decimal parsing without rounding large release components.
-  const parse = (v: string) => v.replace(/^v/, '').split('.').map((n) => BigInt(n.trimStart().match(/^[+-]?\d+/)?.[0] ?? '0'));
+  const parse = (v: string) => v.replace(/^v/i, '').split('.').map((n) => BigInt(n.trimStart().match(/^[+-]?\d+/)?.[0] ?? '0'));
   const [aMaj = 0n, aMin = 0n, aPatch = 0n] = parse(a);
   const [bMaj = 0n, bMin = 0n, bPatch = 0n] = parse(b);
   if (aMaj !== bMaj) return aMaj > bMaj;

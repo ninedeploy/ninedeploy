@@ -280,8 +280,14 @@ export async function decryptPanelBackupFile(input: string, output: string, pass
   const m = HEADER_RE.exec(header);
   if (!m) throw new Error('Not a NineDeploy panel backup (missing NDPB1 header)');
   const [N, r, p] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  // A crafted header must not make the panel burn gigabytes on the KDF.
-  if (!(N >= 1 << 14 && N <= 1 << 20 && (N & (N - 1)) === 0) || r < 1 || r > 32 || p < 1 || p > 16) {
+  // A crafted header must not make the panel burn gigabytes on the KDF. The
+  // per-field ranges alone still admit every maximum at once — N·r·p =
+  // 2^20·32·16 is sixteen passes over 4 GiB of scrypt memory (128·N·r),
+  // 2048× the writer's own parameters (SCRYPT: 2^15·8·1). Cap the work
+  // product at four times the writer's: memory then stays ≤ 128 MiB and the
+  // KDF time within seconds.
+  const withinWorkBudget = N * r * p <= 4 * SCRYPT.N * SCRYPT.r * SCRYPT.p;
+  if (!(N >= 1 << 14 && N <= 1 << 20 && (N & (N - 1)) === 0) || r < 1 || r > 32 || p < 1 || p > 16 || !withinWorkBudget) {
     throw new Error('Unsupported panel backup key-derivation parameters');
   }
   const salt = Buffer.from(m[4]!, 'base64');

@@ -72,7 +72,7 @@ export async function uploadBackup(
     const dest = await resolveDestination(db, opts.destinationId ?? null);
     if (!dest) return;
     const { prefix, ...cfg } = dest;
-    const key = `${prefix.replace(/\/$/, '')}/${basename(localPath)}`.replace(/^\/+/, '');
+    const key = `${prefix.replace(/\/+$/, '')}/${basename(localPath)}`.replace(/^\/+/, '');
     // The on-disk file is already the encrypted envelope, so a stolen bucket
     // alone can't leak database contents.
     await s3PutFile(cfg, key, localPath);

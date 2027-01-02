@@ -84,9 +84,17 @@ export function parseMagicToken(raw: string): ParsedMagicToken | null {
     const tail = rest.slice('PASSWORD_'.length);
     // Historical alias: PASSWORD_BASE64_X generates plain chars, not base64.
     if (/^BASE64/.test(tail)) return { raw, kind: 'password', size: 64 };
-    if (/^HEX_\d+$/.test(tail)) return { raw, kind: 'hex', size: Number(tail.slice(4)) };
+    const hexMatch = tail.match(/^HEX_(\d+)(?:_|$)/);
+    if (hexMatch) {
+      const n = Number(hexMatch[1]);
+      return { raw, kind: 'hex', size: n > 0 ? n : 32 };
+    }
     const sized = tail.match(/^(\d+)(?:_|$)/);
-    return sized ? { raw, kind: 'password', size: Number(sized[1]) } : { raw, kind: 'password', size: 32 };
+    if (sized) {
+      const n = Number(sized[1]);
+      return { raw, kind: 'password', size: n > 0 ? n : 32 };
+    }
+    return { raw, kind: 'password', size: 32 };
   }
 
   const baseSized = rest.match(/^BASE64_(32|64|128)(_|$)/);

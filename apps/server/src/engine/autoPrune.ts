@@ -19,10 +19,11 @@ export const DEFAULT_AUTOPRUNE_CONFIG: AutoPruneConfig = {
 };
 
 export function parseReclaimedBytes(output: string): number {
-  const match = /Total reclaimed space:\s*([\d.]+)\s*([KMGT]?B)/i.exec(output);
+  const match = /Total reclaimed space:\s*(\d+(?:\.\d+)?|\.\d+)\s*([KMGT]i?B|B)\b/i.exec(output);
   if (!match) return 0;
   const val = parseFloat(match[1]!);
-  const unit = match[2]!.toUpperCase();
+  if (!Number.isFinite(val)) return 0;
+  const unit = match[2]!.toUpperCase().replace('IB', 'B');
   const mult: Record<string, number> = {
     B: 1,
     KB: 1024,

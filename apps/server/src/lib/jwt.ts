@@ -70,5 +70,6 @@ export function ttlSeconds(ttl: string): number {
   const unit = TTL_UNITS[ttl.slice(-1)];
   const amount = Number(ttl.slice(0, -1));
   if (!unit || !Number.isFinite(amount) || amount <= 0) return 900;
-  return Math.floor(amount) * unit;
+  const secs = Math.floor(amount * unit);
+  return secs > 0 ? secs : 900;
 }

@@ -140,6 +140,7 @@ export function parseBasicAuth(raw: string | null | undefined): string[] {
 export function basicAuthProblem(raw: string | null | undefined): string | null {
   for (const entry of parseBasicAuth(raw)) {
     const idx = entry.indexOf(':');
+    if (idx === 0) return 'basicAuth: an entry has an empty username — write "user:password"';
     if (entry.slice(idx + 1) === '') return `basicAuth: "${entry.slice(0, idx)}" has an empty password — anyone could sign in with it`;
   }
   return null;
@@ -152,7 +153,7 @@ export function basicAuthProblem(raw: string | null | undefined): string | null 
  * nothing usable remains — same as clearing the field.
  */
 export function basicAuthForStorage(raw: string | null | undefined): string | null {
-  const entries = parseBasicAuth(raw).map((e) => hashBasicAuthEntry(e));
+  const entries = parseBasicAuth(raw).filter((e) => e.indexOf(':') > 0).map((e) => hashBasicAuthEntry(e));
   return entries.length > 0 ? JSON.stringify(entries) : null;
 }
 
@@ -162,10 +163,10 @@ export function basicAuthForStorage(raw: string | null | undefined): string | nu
  * client that saves the value back stores the same hash Traefik already uses.
  */
 export function basicAuthForDisplay(raw: string | null | undefined): string | null {
-  const entries = parseBasicAuth(raw);
+  const entries = parseBasicAuth(raw).filter((e) => e.indexOf(':') > 0);
   // Nothing renders from a value without a `user:` entry — and it may still
   // be a mistyped secret, so it is not echoed either.
   if (!raw || entries.length === 0) return null;
-  if (entries.every((e) => isHtpasswdHash(e.slice(e.indexOf(':') + 1)))) return raw;
+  if (entries.every((e) => isHtpasswdHash(e.slice(e.indexOf(':') + 1))) && entries.length === parseBasicAuth(raw).length) return raw;
   return JSON.stringify(entries.map((e) => hashBasicAuthEntry(e, true)));
 }

@@ -143,8 +143,10 @@ export class WebhookOutPlugin implements KernelPlugin {
    */
   static verifySignature(body: string, secret: string, headerValue: string): boolean {
     const expected = `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
-    if (headerValue.length !== expected.length) return false;
-    return timingSafeEqual(Buffer.from(headerValue), Buffer.from(expected));
+    const actualBuf = Buffer.from(headerValue);
+    const expectedBuf = Buffer.from(expected);
+    if (actualBuf.length !== expectedBuf.length) return false;
+    return timingSafeEqual(actualBuf, expectedBuf);
   }
 
   private async dispatch(
@@ -191,6 +193,7 @@ export class WebhookOutPlugin implements KernelPlugin {
         redirect: 'manual',
       });
       status = res.status;
+      await res.body?.cancel().catch(() => undefined);
     } catch (err) {
       // F296: fetch puts the raw URL in some messages (a credentialed or an
       // unparseable endpoint), and this event reaches every wildcard listener —

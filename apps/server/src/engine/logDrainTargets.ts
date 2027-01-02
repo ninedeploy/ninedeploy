@@ -47,7 +47,13 @@ export function extraDrainUrlProblem(type: ExtraDrainType, url: string): string 
     return cloudWatchTarget(url) ? null : 'A CloudWatch drain URL is https://logs.<region>.amazonaws.com/?group=<log group>&stream=<log stream>';
   }
   if (type === 'elasticsearch') {
-    const path = new URL(url).pathname.replace(/\/+$/, '');
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return 'An Elasticsearch / OpenSearch drain URL must be a valid http(s) URL ending in the index or data stream, e.g. https://es.example.com:9200/logs-ninedeploy';
+    }
+    const path = parsed.pathname.replace(/\/+$/, '');
     return /^\/[^/_][^/]*$/.test(path) ? null : 'An Elasticsearch / OpenSearch drain URL ends in the index or data stream, e.g. https://es.example.com:9200/logs-ninedeploy';
   }
   return null;

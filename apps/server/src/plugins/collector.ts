@@ -29,7 +29,7 @@ export function cpuDeltaPct(prev: ReturnType<typeof cpus> | null, now: ReturnTyp
     total += nowTotal - prevTotal;
   }
   if (total <= 0) return null;
-  return Math.round(((total - idle) / total) * 100);
+  return Math.min(100, Math.max(0, Math.round(((total - idle) / total) * 100)));
 }
 
 export interface StatsCache {

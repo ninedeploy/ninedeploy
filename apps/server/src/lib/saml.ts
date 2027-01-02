@@ -1,4 +1,5 @@
 import { createHash, createVerify } from 'node:crypto';
+import { decodeXmlEntities } from './xml.js';
 import type { DB } from '@ninedeploy/db';
 import { rememberReplayKeys } from './replayWindow.js';
 
@@ -38,7 +39,7 @@ function parseAttrs(tag: string): Record<string, string> {
   const re = /([A-Za-z_][A-Za-z0-9_:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
   let m = re.exec(tag);
   while (m) {
-    attrs[m[1]!] = m[2]! ?? m[3]!;
+    attrs[m[1]!] = decodeXmlEntities(m[2] ?? m[3] ?? '');
     m = re.exec(tag);
   }
   return attrs;
@@ -109,8 +110,8 @@ export function parseIdpMetadata(xml: string): SamlIdpMetadata {
   if (keyDescriptor) {
     const certBlock = findTag(keyDescriptor, 'X509Certificate') ?? findTag(keyDescriptor, 'ds:X509Certificate');
     if (certBlock) {
-      const inner = certBlock.replace(/<\/?[^>]+>/g, '').replace(/\s+/g, '');
-      signingCert = unwrapCdata(inner);
+      const withoutOuter = certBlock.replace(/^<[^>]+>/, '').replace(/<\/[^>]+>$/, '');
+      signingCert = unwrapCdata(withoutOuter).replace(/<\/?[^>]+>/g, '').replace(/\s+/g, '');
     }
   }
   if (!signingCert) throw new Error('SAML metadata: no X509 signing certificate found');

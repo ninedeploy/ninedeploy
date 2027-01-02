@@ -107,15 +107,16 @@ export async function discover(config: OidcConfig): Promise<OidcDiscovery> {
 }
 
 export function buildAuthorizeUrl(discovery: OidcDiscovery, config: OidcConfig, state: string, nonce: string): string {
-  const params = new URLSearchParams({
-    response_type: 'code',
-    client_id: config.clientId,
-    redirect_uri: config.redirectUri,
-    scope: (config.scopes ?? DEFAULT_SCOPES).join(' '),
-    state,
-    nonce,
-  });
-  return `${discovery.authorization_endpoint}?${params.toString()}`;
+  const url = new URL(discovery.authorization_endpoint);
+  url.searchParams.set('response_type', 'code');
+  url.searchParams.set('client_id', config.clientId);
+  url.searchParams.set('redirect_uri', config.redirectUri);
+  url.searchParams.set('scope', (config.scopes ?? DEFAULT_SCOPES).join(' '));
+  url.searchParams.set('state', state);
+  url.searchParams.set('nonce', nonce);
+  // `%20`, not `+`, between the scopes: every provider reads it (a literal plus is `%2B` by now).
+  url.search = url.search.replace(/\+/g, '%20');
+  return url.toString();
 }
 
 export interface TokenResponse {

@@ -75,14 +75,14 @@ import { isIP, type LookupFunction } from 'node:net';
 function isPrivateIPv4(ip: string): boolean {
   const parts = ip.split('.').map(Number);
   if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
-  const [a, b] = parts as [number, number, number, number];
+  const [a, b, c] = parts as [number, number, number, number];
   if (a === 0) return true; // 0.0.0.0/8 "this network"
   if (a === 10) return true; // RFC1918
   if (a === 127) return true; // loopback
   if (a === 169 && b === 254) return true; // link-local, incl. 169.254.169.254 metadata
   if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
   if (a === 192 && b === 168) return true; // RFC1918
-  if (a === 192 && b === 0) return true; // IETF protocol assignments / 192.0.0.0/24
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // 192.0.0.0/24 IETF protocol assignments, 192.0.2.0/24 documentation
   if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT RFC6598
   if (a >= 224) return true; // multicast + reserved + broadcast
   return false;

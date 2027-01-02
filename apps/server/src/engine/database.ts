@@ -206,8 +206,9 @@ export async function stageForRestore(file: string): Promise<{ path: string; cle
   if (layout) {
     const dec = `${file}.${randomUUID()}.dec`;
     try {
+      const data = layout.dataEnd < layout.dataStart ? Readable.from([]) : createReadStream(file, { start: layout.dataStart, end: layout.dataEnd });
       await pipeline(
-        createReadStream(file, { start: layout.dataStart, end: layout.dataEnd }),
+        data,
         createBackupDecipher(layout.header, layout.authTag),
         createWriteStream(dec, { mode: 0o600 }),
       );
@@ -286,9 +287,7 @@ function postgresClusterLayout(version?: string | null): boolean {
  *  image that owns the volume's data (recorded in the volume label) — that
  *  can be an older major than the row's configured version. */
 function postgresImageLayout(image: string, fallbackVersion?: string | null): { mount: string; dataDir: string } {
-  const tag = image.slice(image.lastIndexOf(':') + 1);
-  const pgMatch = tag.match(/^pg(\d+)/);
-  const major = pgMatch ? Number.parseInt(pgMatch[1]!, 10) : postgresMajor(Number.isNaN(Number.parseInt(tag, 10)) ? fallbackVersion : tag);
+  const major = postgresImageMajor(image) ?? postgresMajor(fallbackVersion);
   return major >= 18
     ? { mount: '/var/lib/postgresql', dataDir: `/var/lib/postgresql/${major}/docker` }
     : { mount: '/var/lib/postgresql/data', dataDir: '/var/lib/postgresql/data' };
@@ -745,9 +744,17 @@ export function postgresMountForImage(image: string, fallbackVersion?: string | 
   return postgresImageLayout(image, fallbackVersion).mount;
 }
 
+/** The tag of an image reference: neither a registry's port nor a digest is one. */
+function postgresImageTag(image: string): string {
+  const withoutDigest = image.split('@')[0] ?? '';
+  const slash = withoutDigest.lastIndexOf('/');
+  const colon = withoutDigest.lastIndexOf(':');
+  return colon > slash ? withoutDigest.slice(colon + 1) : '';
+}
+
 /** The postgres major an image tag runs (`postgres:16`, `pgvector/pgvector:pg17`), or null when the tag does not say. */
 export function postgresImageMajor(image: string): number | null {
-  const tag = image.slice(image.lastIndexOf(':') + 1);
+  const tag = postgresImageTag(image);
   const m = tag.match(/^(?:pg)?(\d+)/);
   return m ? Number.parseInt(m[1]!, 10) : null;
 }

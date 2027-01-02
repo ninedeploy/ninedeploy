@@ -25,7 +25,7 @@ it('leaves no unencrypted archive on disk', async () => {
   const run = async (fails: boolean) => {
     plan.cpOutFails = fails; const s = await svc(db, null, { volumeMount: '/data' }); const staging = path.join(dir, `${s.id}.part`); writeFileSync(staging, gzipSync('x'));
     const [imp] = await db.insert(volumeImports).values({ serviceId: s.id, volumeName: `nd-svc-${s.slug}-data`, status: 'running', sizeBytes: 1, receivedBytes: 1, chunkSize: 1, sha256: await sha256File(staging), stagingPath: staging, createdByUserId: 1 } as never).returning();
-    await runVolumeImportJob(db, imp!.id, { actorId: 1 }, { sha256File, volumeExists: async () => true, backupVolume, restoreVolume, snapshotFile: safetySnapshotFile });
+    await runVolumeImportJob(db, imp!.id, { actorId: 1 }, { sha256File, volumeExists: async () => true, backupVolume, restoreVolume, snapshotFile: safetySnapshotFile, isRunning: async () => false });
     const b = (await db.select().from(backups)).find((r) => r.volumeName === `nd-svc-${s.slug}-data`)!;
     return { status: b.status, onDisk: !existsSync(b.path) ? 'no file' : readFileSync(b.path, 'latin1').startsWith('NDBK1:') ? 'encrypted' : 'plaintext' };
   };

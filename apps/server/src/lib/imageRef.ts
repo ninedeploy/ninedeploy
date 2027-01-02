@@ -15,7 +15,8 @@ const REGISTRY_IPV6 = /^\[[A-Fa-f0-9:]+\](?::[0-9]+)?$/;
 
 /** True when the ref points at Docker Hub (any of its accepted spellings). */
 export function isDockerHub(registry: string): boolean {
-  return registry === DEFAULT_REGISTRY || registry === OFFICIAL_SOURCE || registry === HUB_API_HOST;
+  const lower = registry.toLowerCase();
+  return lower === DEFAULT_REGISTRY || lower === OFFICIAL_SOURCE || lower === HUB_API_HOST;
 }
 
 /**

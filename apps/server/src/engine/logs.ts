@@ -258,7 +258,7 @@ export function pruneOldLogs(maxAgeMs: number, keep: ReadonlySet<number> = new S
   }
   for (const name of entries) {
     if (!name.endsWith('.log')) continue;
-    const id = /^(\d+)\.log$/.exec(name)?.[1];
+    const id = /^(\d+)(?:\.runtime)?\.log$/.exec(name)?.[1];
     if (id !== undefined && keep.has(Number(id))) continue;
     const file = path.join(dir, name);
     try {

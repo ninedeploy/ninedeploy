@@ -89,7 +89,7 @@ export const serviceTagRoutes: FastifyPluginAsync = async (app) => {
           .filter((m) => roleAtLeast(m.role as WorkspaceRole, 'admin'))
           .map((m) => m.workspaceId),
       );
-      const addedWs = input.workspaceIds.filter((w) => !currentWs.includes(w));
+      const addedWs = [...new Set(input.workspaceIds.filter((w) => !currentWs.includes(w)))];
       const allowedWorkspaces = await visibleWorkspaceIds(app.db, user, addedWs);
       if (allowedWorkspaces.length !== addedWs.length) {
         throw forbidden('One or more target workspaces are not visible to you');
@@ -99,7 +99,7 @@ export const serviceTagRoutes: FastifyPluginAsync = async (app) => {
       // `member` floor: tagging makes the pipeline decrypt the project's shared
       // env into this service — a viewer seat must not unlock that (r095).
       const currentProjects = current.projects.map((p) => p.id);
-      const addedProjects = input.projectIds.filter((p) => !currentProjects.includes(p));
+      const addedProjects = [...new Set(input.projectIds.filter((p) => !currentProjects.includes(p)))];
       const allowedProjects = await visibleProjectIds(app.db, user, addedProjects, 'member');
       if (allowedProjects.length !== addedProjects.length) {
         throw forbidden('One or more target projects are not visible to you');
@@ -112,7 +112,7 @@ export const serviceTagRoutes: FastifyPluginAsync = async (app) => {
       // only newly added ones need visibility (so the UI's full-set
       // round-trip of B's labels no longer 403s either).
       const currentLabels = current.labels.map((l) => l.id);
-      const addedLabels = input.labelIds.filter((l) => !currentLabels.includes(l));
+      const addedLabels = [...new Set(input.labelIds.filter((l) => !currentLabels.includes(l)))];
       const allowedLabels = await visibleLabelIds(app.db, user, addedLabels);
       if (allowedLabels.length !== addedLabels.length) {
         throw forbidden('One or more target labels are not visible to you');

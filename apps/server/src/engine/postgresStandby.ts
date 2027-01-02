@@ -253,7 +253,15 @@ export async function stopAndRemoveStandby(container: string, log: (line: string
 export async function removePrimaryContainer(d: Database, log: (line: string) => void): Promise<void> {
   if (!d.containerName) throw new Error('database has no container name');
   await run('docker', ['stop', '--time', '120', d.containerName], {}, log).catch(() => undefined);
-  await run('docker', ['rm', '-f', '-v', d.containerName], {}, () => undefined);
+  // The removal is asked for, not insisted on: a promotion resumes with the
+  // container already gone (a run cut after its removal, or a failover of a
+  // primary the daemon lost). Only a container that remains is a failure — its
+  // volume must not run under two names — exactly what stopAndRemoveStandby
+  // says of a standby.
+  const said: string[] = [];
+  await run('docker', ['rm', '-f', '-v', d.containerName], {}, (line) => said.push(line)).catch((err: unknown) => {
+    if (!confirmsMissingContainer(said, d.containerName!)) throw err;
+  });
 }
 
 /** Whether the primary's container exists at all (stopped or running). */

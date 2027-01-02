@@ -63,7 +63,7 @@ export function inlineComposeServices(content: string | null | undefined): strin
   if (!content) return null;
   try {
     const doc = yaml.load(content) as { services?: Record<string, unknown> } | null;
-    return doc && doc.services && typeof doc.services === 'object' ? Object.keys(doc.services) : null;
+    return doc && doc.services && typeof doc.services === 'object' && !Array.isArray(doc.services) ? Object.keys(doc.services) : null;
   } catch {
     return null;
   }

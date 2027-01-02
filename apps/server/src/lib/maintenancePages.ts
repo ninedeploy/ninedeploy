@@ -33,5 +33,8 @@ export function maintenanceAnswer(m: { title: string; message: string } | null):
 
 /** Whether `host` is `hostname`, or matches it as a one-label `*.` wildcard. Both lower case. */
 export function hostMatches(hostname: string, host: string): boolean {
-  return hostname === host || (hostname.startsWith('*.') && host.endsWith(hostname.slice(1)) && host.split('.').length === hostname.split('.').length);
+  if (hostname === host) return true;
+  if (!hostname.startsWith('*.') || !host.endsWith(hostname.slice(1))) return false;
+  const parts = host.split('.');
+  return parts.length === hostname.split('.').length && parts[0]!.length > 0;
 }

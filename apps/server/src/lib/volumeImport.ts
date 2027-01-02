@@ -21,11 +21,13 @@ import { mkdirSync, statSync } from 'node:fs';
 import { readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { and, eq, inArray, lt } from 'drizzle-orm';
-import { backups, type DB, volumeImports } from '@ninedeploy/db';
+import { backups, services, type DB, volumeImports } from '@ninedeploy/db';
 import { config } from '../config.js';
 import { backupVolume as engineBackupVolume, restoreVolume as engineRestoreVolume, volumeExists as engineVolumeExists } from '../engine/database.js';
+import { MAX_REPLICAS, replicaNames } from '../engine/dockerNames.js';
 import { audit } from './audit.js';
 import { removeStaging, sha256File as hashFile } from './databaseImport.js';
+import { capture } from './exec.js';
 
 export const VOLUME_IMPORT_SUBDIR = 'volume-imports';
 export const STALE_VOLUME_IMPORT_MS = 24 * 60 * 60 * 1000;
@@ -79,13 +81,33 @@ export interface VolumeImportJobDeps {
   backupVolume: (name: string, dest: string, log: (line: string) => void) => Promise<void>;
   restoreVolume: (name: string, src: string, log: (line: string) => void) => Promise<void>;
   snapshotFile: (name: string) => string;
+  /** Whether `container` is running right now — the swap-time service check. */
+  isRunning: (container: string) => Promise<boolean>;
 }
+
+/**
+ * F183's lesson, for the import job's swap-time check: a docker CLI failure
+ * must refuse the restore, never read as "not running" the way lib/inventory's
+ * containerRunning does. Duplicates modules/volumeBackups.ts's
+ * runningForRestore because lib must not import modules; change both together.
+ */
+async function containerRunningFailClosed(container: string): Promise<boolean> {
+  let out: string;
+  try {
+    out = await capture('docker', ['ps', '--filter', `name=^${container}$`, '-q']);
+  } catch (err) {
+    throw new Error(`could not verify that ${container} is stopped (${err instanceof Error ? err.message : String(err)})`);
+  }
+  return out.trim().length > 0;
+}
+
 const defaultDeps: VolumeImportJobDeps = {
   sha256File: hashFile,
   volumeExists: engineVolumeExists,
   backupVolume: engineBackupVolume,
   restoreVolume: engineRestoreVolume,
   snapshotFile: (name) => safetySnapshotFile(name),
+  isRunning: containerRunningFailClosed,
 };
 
 class VolumeImportRefusal extends Error {}
@@ -137,6 +159,27 @@ export async function runVolumeImportJob(
       await db.update(backups).set({ status: 'completed', sizeBytes }).where(eq(backups.id, b!.id));
       await db.update(volumeImports).set({ safetyBackupId: b!.id }).where(eq(volumeImports.id, row.id));
       void audit(db, ctx.actorId, 'volume.import.safety_backup', row.volumeName, { ...meta, backupId: b!.id, backupSizeBytes: sizeBytes });
+    }
+
+    // The service was stopped when the import was claimed, and verifying and
+    // snapshotting above can take minutes: re-read it now, immediately before
+    // the swap. A service started meanwhile (a deploy, a webhook, an operator —
+    // modules/deploys.ts's trigger route does not check for a running import)
+    // would have this staged swap run under a live process, which corrupts
+    // anything the old files had mmap'd or open. Refusing here leaves the
+    // volume untouched: nothing has been applied, and the pre-import snapshot
+    // above stands for an ordinary restore.
+    const svc = await db.query.services.findFirst({ where: eq(services.id, row.serviceId) });
+    if (!svc) throw new VolumeImportRefusal('the service this import was created for no longer exists; the volume was not touched');
+    if (svc.status === 'running' || svc.status === 'deploying') {
+      throw new VolumeImportRefusal(`service "${svc.name}" started while the import was being verified; the volume was not touched — stop it and start the import again`);
+    }
+    if (svc.runtimeId) {
+      for (const container of replicaNames(svc.runtimeId, MAX_REPLICAS)) {
+        if (await deps.isRunning(container)) {
+          throw new VolumeImportRefusal(`service "${svc.name}" is running — the volume was not touched; stop it and start the import again`);
+        }
+      }
     }
 
     log(`Restoring the uploaded archive into ${row.volumeName}`);

@@ -383,6 +383,7 @@ const READERS: Record<string, { branch: true } | { exempt: string }> = {
   'modules/servers.ts': { exempt: 'the panel host container list (display)' },
   'modules/serviceVolumes.ts': { exempt: 'volumes are refused for Swarm' },
   'modules/topology.ts': { exempt: 'display only' },
+  'lib/volumeImport.ts': { exempt: 'a volume import is refused for Swarm services (volumeImportRefusal)' },
   'modules/volumeBackups.ts': { exempt: 'volumes are refused for Swarm' },
   'modules/volumeImports.ts': { exempt: 'a volume import is refused for Swarm services (volumeImportRefusal)' },
   'openapi/specs/services.ts': { exempt: 'documentation' },

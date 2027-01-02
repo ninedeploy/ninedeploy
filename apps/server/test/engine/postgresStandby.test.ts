@@ -175,6 +175,16 @@ describe('the standby’s container', () => {
     await expect(stopAndRemoveStandby('nd-db-main-standby', () => undefined)).rejects.toThrow('Docker kept it');
     h.answers = { 'rm -f -v nd-db-main-standby': '!Error response from daemon: No such container: nd-db-main-standby' };
     await stopAndRemoveStandby('nd-db-main-standby', () => undefined);
+    // r22: a promotion resumes with the primary's container already gone (a run cut
+    // after its removal, or a failover of a primary the daemon lost), so its removal
+    // says the same of a missing container — and still fails loudly for any other reason.
+    h.answers = {
+      'stop --time 120 nd-db-main': '!Error response from daemon: No such container: nd-db-main',
+      'rm -f -v nd-db-main': '!Error response from daemon: No such container: nd-db-main',
+    };
+    await removePrimaryContainer(row(), () => undefined);
+    h.answers = { 'rm -f -v nd-db-main': '!Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?' };
+    await expect(removePrimaryContainer(row(), () => undefined)).rejects.toThrow('Cannot connect');
   });
 });
 

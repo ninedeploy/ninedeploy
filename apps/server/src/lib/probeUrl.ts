@@ -14,8 +14,13 @@
 import { isIPv6 } from 'node:net';
 
 export function buildProbeUrl(host: string, port: number | string, path: string): string {
+  const trimmed = host.trim();
+  if (!trimmed) throw new Error('Invalid probe host');
   const url = new URL('http://placeholder.invalid');
-  url.hostname = isIPv6(host) ? `[${host}]` : host;
+  url.hostname = isIPv6(trimmed) ? `[${trimmed}]` : trimmed;
+  if (url.hostname === 'placeholder.invalid' && trimmed.toLowerCase() !== 'placeholder.invalid') {
+    throw new Error(`Invalid probe host: ${trimmed}`);
+  }
   url.port = String(port);
   const raw = path && path.startsWith('/') ? path : `/${path ?? ''}`;
   const [pathname, search] = splitQuery(raw);

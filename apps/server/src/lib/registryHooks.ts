@@ -151,9 +151,13 @@ export function pushedImages(body: unknown): PushedImage[] {
     const r = fromRef(image);
     if (r) out.push(r);
   } else if (!pushData && typeof b['repository'] === 'string') {
-    const tag = str(b['tag']) ?? 'latest';
-    const r = fromRef(`${b['repository']}:${tag}`);
-    if (r) out.push(r);
+    const repo = str(b['repository']);
+    if (repo) {
+      const hasTagOrDigest = /@sha256:/.test(repo) || /:[^/]+$/.test(repo);
+      const tag = str(b['tag']) ?? 'latest';
+      const r = fromRef(hasTagOrDigest ? repo : `${repo}:${tag}`);
+      if (r) out.push(r);
+    }
   }
   return out.slice(0, 50);
 }

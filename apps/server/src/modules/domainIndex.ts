@@ -3,7 +3,7 @@ import { audit } from '../lib/audit.js';
 import { domains, services } from '@ninedeploy/db';
 import type { FastifyPluginAsync } from 'fastify';
 import { readCertificates, writeDynamicConfig } from '../engine/proxy.js';
-import { badRequest, notFound, parseId } from '../lib/errors.js';
+import { badRequest, HttpError, notFound, parseId } from '../lib/errors.js';
 
 import { loadServiceForUser } from '../lib/serviceAccess.js';
 import { assertServiceRole, visibleServiceIdSet } from '../lib/resourceAccess.js';
@@ -54,7 +54,10 @@ export const domainIndexRoutes: FastifyPluginAsync = async (app) => {
     if (typeof input.ssl !== 'boolean') throw badRequest('`ssl` (boolean) is required');
     const domain = await app.db.query.domains.findFirst({ where: eq(domains.id, id) });
     if (!domain) throw notFound('Domain not found');
-    const svc = await loadServiceForUser(app.db, domain.serviceId, req.user!);
+    const svc = await loadServiceForUser(app.db, domain.serviceId, req.user!).catch((err: unknown) => {
+      if (err instanceof HttpError && err.statusCode === 404) throw notFound('Domain not found');
+      throw err;
+    });
     // A write on the service: same `member` floor as every route in domains.ts.
     await assertServiceRole(app.db, svc, req.user!, 'member');
     // SSL toggle only. This used to also set `status: 'active'`, which let any

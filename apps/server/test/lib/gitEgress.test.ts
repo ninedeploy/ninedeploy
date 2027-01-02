@@ -182,6 +182,13 @@ describe('gate parses remotes the way git dials them (F352/F353)', () => {
     const err = await assertCloneTargetAllowed('ssh://user:s3cret@[10.0.0.5]/x').catch((e: unknown) => e);
     expect(String((err as Error).message)).not.toContain('s3cret');
   });
+
+  it('F2517: blocks mixed/uppercase git:// schemes targeting private addresses', async () => {
+    for (const url of ['GIT://169.254.169.254/org/repo.git', 'GiT://10.0.0.5/org/repo.git', 'Git://127.0.0.1/org/repo.git', 'GIT://[10.0.0.5]/r']) {
+      await expect(assertCloneTargetAllowed(url), url).rejects.toBeInstanceOf(EgressBlockedError);
+    }
+    await expect(assertCloneTargetAllowed('GIT://1.1.1.1/org/repo.git')).resolves.toBeUndefined();
+  });
 });
 
 // Silence unused-import lint on node:test-less environments.

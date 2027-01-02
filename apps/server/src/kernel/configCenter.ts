@@ -87,7 +87,13 @@ export class ConfigCenter implements IConfigCenter {
     });
 
     if (!row) return null;
-    if (!row.isSecret) return row.value;
+    if (!row.isSecret) {
+      try {
+        const parsed: unknown = JSON.parse(row.value);
+        if (typeof parsed === 'string') return parsed;
+      } catch { /* raw string */ }
+      return row.value;
+    }
 
     try {
       return decrypt(row.value);

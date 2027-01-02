@@ -201,6 +201,7 @@ describe('volume import job', () => {
     backupVolume: vi.fn(async (_n: string, dest: string) => { writeFileSync(dest, 'snap'); }),
     restoreVolume: vi.fn(async () => undefined),
     snapshotFile: vi.fn(() => path.join(root, `snap-${Math.random()}.tar.gz`)),
+    isRunning: vi.fn(async () => false),
     ...over,
   });
   async function running(): Promise<number> {

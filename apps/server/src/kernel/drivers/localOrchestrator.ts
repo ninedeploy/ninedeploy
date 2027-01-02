@@ -61,10 +61,21 @@ function composeServiceNames(text: string): string[] {
   return (block.match(/^ {2}[A-Za-z0-9_.-]+:$/gm) ?? []).map((line) => line.trim().slice(0, -1));
 }
 
+const SAFE_STACK_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const isSafeName = (name: string): boolean => SAFE_STACK_NAME_RE.test(name) && !name.includes('..');
+function assertSafeName(name: string, kind: string): void {
+  if (!isSafeName(name)) {
+    throw new Error(`Invalid ${kind} name: ${name}`);
+  }
+}
+
 export class LocalOrchestrator implements IOrchestrator {
   readonly name = 'local';
 
   async deployStack(stack: StackSpec): Promise<StackStatus> {
+    assertSafeName(stack.name, 'stack');
+    for (const s of stack.secrets) assertSafeName(s.name, 'secret');
+    for (const c of stack.configs) assertSafeName(c.name, 'config');
     const stackDir = join(STACK_ROOT, stack.name);
     const composePath = join(stackDir, 'docker-compose.yml');
     const composeYaml = renderCompose(stack);
@@ -133,6 +144,7 @@ export class LocalOrchestrator implements IOrchestrator {
   }
 
   async removeStack(name: string): Promise<void> {
+    assertSafeName(name, 'stack');
     const composePath = join(STACK_ROOT, name, 'docker-compose.yml');
     if (existsSync(composePath)) {
       try {
@@ -177,6 +189,7 @@ export class LocalOrchestrator implements IOrchestrator {
   }
 
   async getStackStatus(name: string): Promise<StackStatus | null> {
+    if (!isSafeName(name)) return null; // no stack can have it
     const composePath = join(STACK_ROOT, name, 'docker-compose.yml');
     if (!existsSync(composePath)) return null;
     let text = '';

@@ -99,7 +99,10 @@ export function callbackPath(domainPath: string | null | undefined): string {
 export function hostMatches(domainHost: string, host: string): boolean {
   const h = domainHost.trim().toLowerCase();
   const x = host.trim().toLowerCase();
-  return h === x || (h.startsWith('*.') && x.endsWith(h.slice(1)) && x.split('.').length === h.split('.').length);
+  if (h === x) return true;
+  if (!h.startsWith('*.') || !x.endsWith(h.slice(1))) return false;
+  const xParts = x.split('.');
+  return xParts.length === h.split('.').length && xParts[0]!.length > 0;
 }
 
 // ── Signed session cookie ───────────────────────────────────────────────────
@@ -125,7 +128,9 @@ export function signSession(s: FaSession): string {
 
 export function readSession(value: string | undefined, now = Date.now()): FaSession | null {
   if (!value || value.length > 512) return null;
-  const [payload, mac] = value.split('.');
+  const parts = value.split('.');
+  if (parts.length !== 2) return null;
+  const [payload, mac] = parts;
   if (!payload || !mac) return null;
   const want = createHmac('sha256', signingKey()).update(payload).digest();
   const got = Buffer.from(mac, 'base64url');

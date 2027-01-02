@@ -23,11 +23,15 @@ import { sleepDeps } from '../lib/sleepRuntime.js';
 
 /** The domain row a request belongs to: its host (exact, else a `*.` wildcard), then the longest matching path. */
 export async function serviceForRequest(db: SleepDeps['db'], host: string, path: string): Promise<Service | null> {
+  const normalizedHost = host.trim().toLowerCase();
   const rows = (await db.select().from(domains).where(eq(domains.status, 'active'))).filter((d) => {
     const h = String(d.hostname ?? '').trim().toLowerCase();
-    return h === host || (h.startsWith('*.') && host.endsWith(h.slice(1)) && host.split('.').length === h.split('.').length);
+    if (h === normalizedHost) return true;
+    if (!h.startsWith('*.') || !normalizedHost.endsWith(h.slice(1))) return false;
+    const parts = normalizedHost.split('.');
+    return parts.length === h.split('.').length && parts[0]!.length > 0;
   });
-  const exact = rows.filter((d) => String(d.hostname).trim().toLowerCase() === host);
+  const exact = rows.filter((d) => String(d.hostname).trim().toLowerCase() === normalizedHost);
   const matches = (exact.length > 0 ? exact : rows).filter((d) => {
     const p = String(d.path ?? '/').replace(/\/+$/, '');
     return p === '' || path === p || path.startsWith(`${p}/`) || path.startsWith(`${p}?`);

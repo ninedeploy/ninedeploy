@@ -144,7 +144,7 @@ export function requiredFineGrainedScope(url: string, method: string): string | 
   }
   const firstSlash = rest.indexOf('/');
   const top = firstSlash === -1 ? rest : rest.slice(0, firstSlash);
-  const pair = PREFIX_SCOPES[top];
+  const pair = Object.hasOwn(PREFIX_SCOPES, top) ? PREFIX_SCOPES[top] : undefined;
   if (!pair) return null;
   return isRead ? pair[0] : pair[1];
 }

@@ -239,7 +239,7 @@ function checkRouter(
   }
   const allowed = kind === 'tcp' ? ['websecure'] : ['web', 'websecure'];
   const eps = pick(r, 'entryPoints');
-  if (eps === undefined) {
+  if (eps === undefined || (kind === 'tcp' && Array.isArray(eps) && eps.length === 0)) {
     if (kind === 'tcp') errors.push({ path: `${at}.entryPoints`, message: 'a TCP router must list `entryPoints: [websecure]`' });
   } else if (!Array.isArray(eps) || eps.some((e) => typeof e !== 'string' || !allowed.includes(e))) {
     errors.push({ path: `${at}.entryPoints`, message: `entryPoints must be within ${allowed.map((a) => `\`${a}\``).join(', ')}` });

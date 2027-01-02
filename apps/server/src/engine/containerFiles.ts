@@ -102,7 +102,7 @@ export async function listContainerDir(container: string, path: string, execute:
         name,
         type: 'dir',
         sizeBytes: Number(size) || 0,
-        mode: `0${mode!.padStart(3, '0')}`,
+        mode: mode!.padStart(4, '0'),
         modifiedAt: toIso(mtime),
       });
     } else if (kind === 0o100000 || kind === 0o120000) {
@@ -110,7 +110,7 @@ export async function listContainerDir(container: string, path: string, execute:
         name,
         type: 'file',
         sizeBytes: Number(size) || 0,
-        mode: `0${mode!.padStart(3, '0')}`,
+        mode: mode!.padStart(4, '0'),
         modifiedAt: toIso(mtime),
       });
     }

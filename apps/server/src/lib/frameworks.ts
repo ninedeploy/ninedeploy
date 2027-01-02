@@ -575,7 +575,12 @@ function detectRuby(dir: string, probe: (file: string) => boolean): ServerStack 
   const gemfile = readText(path.join(dir, 'Gemfile'));
   const lock = readText(path.join(dir, 'Gemfile.lock'));
   const gem = (name: string) => lineWith(gemfile, new RegExp(`^[ \\t]*gem[ \\t(]+['"]${name}['"]`));
-  const version = (name: string, line: string) => versionOf(lineWith(lock, new RegExp(`^    ${name} \\(`)) ?? line.slice(line.indexOf(',') + 1));
+  const version = (name: string, line: string) => {
+    const locked = lineWith(lock, new RegExp(`^    ${name} \\(`));
+    if (locked) return versionOf(locked);
+    const comma = line.indexOf(',');
+    return comma >= 0 ? versionOf(line.slice(comma + 1).split('#')[0]) : null;
+  };
   // Without one Nixpacks stops before it builds anything.
   const versioned = existsSync(path.join(dir, '.ruby-version')) || lineWith(gemfile, /^[ \t]*ruby[ \t(]/) !== undefined || lineWith(lock, /^RUBY VERSION/) !== undefined;
   const needsVersion = versioned ? [] : ['Nixpacks needs the Ruby version and the repository names none: add a .ruby-version file, or a ruby line to the Gemfile.'];

@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Highlights**
 
 - A PostgreSQL database on a node can be recovered to a chosen moment from the panel, as on the panel host: the new database is made on the same node. The node's agent must be on this version, and you must be an instance operator.
+- Security: a `git://` address written in capitals no longer gets past the private network check, a page behind forward auth can no longer send a visitor to another site after signing in, and a crafted panel backup file can no longer use gigabytes of memory.
+- A volume import no longer replaces the data of a service that was started while the archive was being verified.
 
 **Action needed:** No.
 
@@ -27,6 +29,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Namecheap DNS driver (still marked not usable yet):** a record you made yourself is left alone. Before, an equal one was taken over, and deleted with the domain.
 - **Databases named like a standby:** a new database cannot have a name that ends in `standby`. A database called `<name>-standby` and the standby of `<name>` used the same container name, so the later one removed the other's container. A database that has such a name already keeps it, and no standby is built over it.
 - **Panel restart during a point-in-time recovery:** a base backup that was still being unpacked is stopped too, so its volume can be removed.
+- **Volume import:** the service is checked again right before its data is replaced. One that was started while the archive was being verified keeps its volume, and the import says so.
+- **Failover to a PostgreSQL standby:** a promotion no longer stops because the old primary's container is already gone, and a standby disarmed during a check no longer has its primary started again.
+- **Deleting a database that a point-in-time recovery is being made into** is refused until the recovery ends, or goes with `?force=true`.
+- **Backup destinations:** uploads go to one destination, and the page now says which. A further one starts paused, and activating one pauses the others; before, several read "Receives every backup" while only the first did. Several that are active today stay so until you activate one.
+- **Backup checks** run with a limit on memory, CPU and processes, and a panel backup file with extreme key settings is refused before it can use gigabytes of memory.
+- **Git addresses such as `GIT://10.0.0.5/…`** are held to the private network check whatever their case.
+- **Domain basic auth:** an entry without a username is refused, and its password is not shown.
+- **Forward auth:** a request path that starts with `//` is refused; it could send the visitor to another site after signing in.
+- **Registry webhooks** stop working when the user who created them is deactivated.
+- **SSO:** a provider's sign-in address that already has a query works, and SAML metadata with a CDATA certificate or `&amp;` in an address is read.
+- **Database names:** a name already used by a database on a node gives a clear message in place of a server error.
+- **PostgreSQL images** with a digest or from a registry with a port are read as the right major version.
+- **Deploy logs:** the runtime log of a deployment that is kept is no longer removed by age.
+- **Panel:** the template window keeps the keyboard focus inside it, and the button that creates a label has a name for screen readers.
+- **CLI and API:** numbers, ports and refs that cannot be meant are refused, and many smaller corrections in how dates, sizes, addresses and `.env` values are read.
 
 ## [0.24.20] - 2027-01-01
 

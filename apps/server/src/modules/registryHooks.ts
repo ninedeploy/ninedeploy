@@ -80,9 +80,9 @@ export const publicRegistryHookRoutes: FastifyPluginAsync = async (app) => {
     const serviceId = /^\d{1,10}$/.test(params.serviceId) ? Number(params.serviceId) : 0;
     const hook = serviceId > 0 ? await getRegistryHook(app.db, serviceId) : null;
     const svc = hook && tokenMatches(hook, String(params.token)) ? await app.db.query.services.findFirst({ where: eq(services.id, serviceId) }) : undefined;
-    // One answer for a wrong token and a hook whose creator is gone.
-    const creator = svc && hook ? await app.db.query.users.findFirst({ where: eq(users.id, hook.userId), columns: { id: true } }) : undefined;
-    if (!svc || !hook || !creator) throw notFound('No such registry webhook');
+    // One answer for a wrong token and a hook whose creator is gone or deactivated.
+    const creator = svc && hook ? await app.db.query.users.findFirst({ where: eq(users.id, hook.userId), columns: { id: true, deactivatedAt: true } }) : undefined;
+    if (!svc || !hook || !creator || creator.deactivatedAt) throw notFound('No such registry webhook');
     reply.code(202);
     const pushed = pushedImages(req.body);
     const match = svc.type === 'docker' && svc.image ? pushed.find((p) => pushMatchesImage(p, svc.image!)) : undefined;

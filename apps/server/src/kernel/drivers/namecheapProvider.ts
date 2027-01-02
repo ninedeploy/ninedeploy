@@ -6,6 +6,7 @@ import {
   type NamecheapCredentials,
   type NamecheapHost,
 } from '../../lib/namecheap.js';
+import { zoneForHost } from '../../lib/dnsProviderCredentials.js';
 import type {
   DomainRecordResult,
   DomainRecordSpec,
@@ -68,17 +69,7 @@ export class NamecheapProvider implements IDomainProvider {
   }
 
   async findZoneForHost(hostname: string): Promise<DomainZone | null> {
-    const zones = await this.listZones();
-    // Exact match wins outright; otherwise pick the longest suffix so
-    // `dev.example.com` always outranks `example.com` for
-    // `app.dev.example.com`. This is the same longest-match the
-    // sibling drivers (Cloudflare, DNSimple) use.
-    const exact = zones.find((z) => hostname === z.name);
-    if (exact) return exact;
-    const candidates = zones
-      .filter((z) => hostname.endsWith(`.${z.name}`))
-      .sort((a, b) => b.name.length - a.name.length);
-    return candidates[0] ?? null;
+    return zoneForHost(await this.listZones(), hostname);
   }
 
   async createRecord(zoneId: string, spec: DomainRecordSpec): Promise<DomainRecordResult> {
@@ -101,9 +92,9 @@ export class NamecheapProvider implements IDomainProvider {
     const { hosts: existing, emailType } = await readNamecheapHostList(creds, zoneId);
     const wantedTtl = namecheapTtl(spec.ttl);
     const sameRecord = (h: (typeof existing)[number]) =>
-      h.name === name && h.type === spec.type && h.address === spec.content && h.ttl === wantedTtl;
+      h.name.toLowerCase() === name && h.type === spec.type && h.address === spec.content && h.ttl === wantedTtl;
     // The same record, whatever its TTL: the owner made it. Taken over, it would be deleted with the domain; added again, it would be there twice.
-    if (existing.some((h) => h.name === name && h.type === spec.type && h.address === spec.content)) {
+    if (existing.some((h) => h.name.toLowerCase() === name && h.type === spec.type && h.address === spec.content)) {
       throw new Error(`Namecheap already has this ${spec.type} record for ${spec.hostname}; it was left unchanged`);
     }
     // 2. Append the new row without dropping the zone's other records —
@@ -229,10 +220,10 @@ function namecheapTtl(ttl: number | undefined): string {
  *  that is already relative is returned unchanged. */
 export function relativeHostName(hostname: string, zone: string): string {
   const host = hostname.replace(/\.$/, '').toLowerCase();
-  const z = zone.toLowerCase();
+  const z = zone.replace(/\.$/, '').toLowerCase();
   if (host === z) return '@';
   if (host.endsWith(`.${z}`)) return host.slice(0, -(z.length + 1));
-  return hostname;
+  return host;
 }
 
 /** Helper used by the kernel plugin wiring: a credentials provider

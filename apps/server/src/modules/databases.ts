@@ -1,7 +1,7 @@
 import { existsSync, unlinkSync } from 'node:fs';
 import { and, eq } from 'drizzle-orm';
 import { audit } from '../lib/audit.js';
-import { backups, databaseAttachments, databases, type DB, projects, servers, serviceTargets, users, type Database } from '@ninedeploy/db';
+import { backups, databaseAttachments, databases, type DB, pitrRecoveries, projects, servers, serviceTargets, users, type Database } from '@ninedeploy/db';
 import { deleteOwnedSettings } from '../lib/ownedSettings.js';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { createAttachment, createDatabase, createEmptyDatabase, setLimits, DATABASE_STUDIO_ENGINES } from '@ninedeploy/schemas';
@@ -40,7 +40,7 @@ import {
   visibleDatabaseIds,
 } from '../lib/resourceAccess.js';
 import { studioCookieEpoch, studioCookieName, studioCookieSetHeader, studioProxyPathFor } from './studioProxy.js';
-import { badRequest, conflict, forbidden, HttpError, notFound, parseId as num, unauthorized, unprocessable } from '../lib/errors.js';
+import { badRequest, conflict, forbidden, HttpError, isUniqueViolation, notFound, parseId as num, unauthorized, unprocessable } from '../lib/errors.js';
 import { aliasFor } from '../lib/databaseAlias.js';
 import {
   assertDatabaseChargeRoom,
@@ -78,6 +78,15 @@ const DOCKER_VOLUME_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 /** N17: the INSERT's own check lost the race to another create, or to a limit or budget set in the same instant (the caller's check names the workspace). */
 function refuseRacedDatabaseLimit(err: unknown): never {
   if (isDatabaseLimitRefusal(err)) throw racedDatabaseBudget();
+  // The slug is unique across panel and node rows (databases_slug_idx), but the
+  // volume-clash check above cannot see a node row (its volume_name is NULL) or
+  // one that adopted a differently named volume, so the constraint is the
+  // backstop: translate it into the same refusal the node and reuse paths give,
+  // instead of surfacing the raw constraint as a 500 (services.ts does the same
+  // for services.slug). Any other insert failure keeps failing loudly.
+  if (isUniqueViolation(err, /UNIQUE constraint failed: databases\.slug/)) {
+    throw badRequest('A different database already uses this name');
+  }
   throw err;
 }
 
@@ -629,11 +638,23 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
       });
       if (!d) throw notFound('Database not found');
 
+      const force = (req.query as { force?: string }).force === 'true';
+
+      // A recovery is being replayed into this row: the replay, and what it made
+      // on a node, are found again only through it (lib/pitr.ts
+      // sweepNodePitrRecoveries). With force it goes all the same: a node that
+      // never comes back must not keep the record for good.
+      const [replaying] = await app.db.select({ id: pitrRecoveries.id }).from(pitrRecoveries).where(
+        and(eq(pitrRecoveries.databaseId, d.id), eq(pitrRecoveries.status, 'running')),
+      );
+      if (replaying && !force) {
+        throw new HttpError(409, 'database_pitr_running', 'A point-in-time recovery into this database has not ended yet. Wait for it to finish, or pass ?force=true to delete the record and leave what the recovery made on the host.');
+      }
+
       const attachedServices =
         d.attachments
           ?.map((a) => (a.service ? { id: a.service.id, name: a.service.name, slug: a.service.slug } : null))
           .filter((s): s is { id: number; name: string; slug: string } => s != null) ?? [];
-      const force = (req.query as { force?: string }).force === 'true';
 
       // Guard against breaking connected services
       if (attachedServices.length > 0 && !force) {
@@ -742,6 +763,9 @@ export const databasesRoutes: FastifyPluginAsync = async (app) => {
       await app.db.transaction(async (tx) => {
         await tx.delete(databaseAttachments).where(eq(databaseAttachments.databaseId, d.id));
         await tx.delete(backups).where(eq(backups.databaseId, d.id));
+        // Forced past a recovery that had not ended: nothing could end it once this row is gone.
+        await tx.update(pitrRecoveries).set({ status: 'failed', error: 'The database was deleted before the recovery ended.', completedAt: new Date() })
+          .where(and(eq(pitrRecoveries.databaseId, d.id), eq(pitrRecoveries.status, 'running')));
         await tx.delete(databases).where(eq(databases.id, d.id));
       });
       // S2: its settings rows (backup replica copy log). The sweep catches a miss.

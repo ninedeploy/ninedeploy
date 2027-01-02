@@ -92,7 +92,7 @@ export class Route53Provider implements IDomainProvider {
 
   async createRecord(zoneId: string, spec: DomainRecordSpec): Promise<DomainRecordResult> {
     const ref: RecordRef = {
-      n: `${spec.hostname.toLowerCase()}.`,
+      n: `${spec.hostname.toLowerCase().replace(/\.$/, '')}.`,
       t: spec.type,
       ttl: ttlOrDefault(spec.ttl, 60, 300),
       v: spec.type === 'TXT' ? quotedTxt(spec.content) : spec.content,

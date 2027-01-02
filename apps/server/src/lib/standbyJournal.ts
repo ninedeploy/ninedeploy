@@ -332,13 +332,15 @@ export async function lookAtPrimary(
   } catch {
     /* it does not answer */
   }
+  if (watches.get(s.id) !== w) return { seen: 'unjudged', since: null };
   let facts: WatchedContainer | null;
   try {
     facts = await hands.containerFacts(d.containerName!);
   } catch {
-    resetWatch(s.id);
+    if (watches.get(s.id) === w) resetWatch(s.id);
     return { seen: 'unjudged', since: null };
   }
+  if (watches.get(s.id) !== w) return { seen: 'unjudged', since: null };
   if (answered) {
     watches.set(s.id, { since: null, last: facts, restarts: 0, restarted: false, seen: null, reason: '' });
     return { seen: 'up', since: null };
@@ -355,11 +357,17 @@ export async function lookAtPrimary(
     log(`The primary ${d.containerName} of "${d.name}" does not answer and its container is ${facts ? facts.status : 'gone'}: it is started again, its standby being armed.`);
     try {
       // Under the database's locks: a backup, a restore or a change of point-in-time recovery that is busy with it is not raced.
-      await hands.maintenance(d, log, async () => hands.start(d, log));
-      void audit(db, null, 'database.standby_primary_restart', d.name, { databaseId: d.id, standbyId: s.id, state: facts ? facts.status : 'gone' });
+      let restarted = false;
+      await hands.maintenance(d, log, async () => {
+        if (watches.get(s.id) !== w) return;
+        await hands.start(d, log);
+        restarted = true;
+      });
+      if (restarted) void audit(db, null, 'database.standby_primary_restart', d.name, { databaseId: d.id, standbyId: s.id, state: facts ? facts.status : 'gone' });
     } catch (err) {
       log(`The primary was not started again: ${message(err)}.`);
     }
+    if (watches.get(s.id) !== w) return { seen: 'unjudged', since: null };
   }
   const gone = !facts || NOT_RUNNING.has(facts.status) || w.restarts >= RESTARTS_OF_A_CRASH_LOOP;
   w.seen = gone ? 'gone' : 'silent';

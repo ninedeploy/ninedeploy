@@ -438,7 +438,7 @@ export function dockerBuildArgValues(
   // No prototype: a build argument called `__proto__` is a key like any other.
   const args: Record<string, string> = Object.create(null);
   for (const name of new Set(names)) {
-    const value = env[name];
+    const value = Object.hasOwn(env, name) ? env[name] : undefined;
     if (value === undefined) {
       missing.push(name);
       continue;

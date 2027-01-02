@@ -2,7 +2,7 @@ import { desc, eq } from 'drizzle-orm';
 import { deployments, imageTransfers } from '@ninedeploy/db';
 import { type ImageTransfer, imageTransfersQuery, IMAGE_TRANSFERS_LIMIT_MAX } from '@ninedeploy/schemas';
 import type { FastifyPluginAsync } from 'fastify';
-import { notFound, parseId } from '../lib/errors.js';
+import { HttpError, notFound, parseId } from '../lib/errors.js';
 import { loadServiceForUser } from '../lib/resourceAccess.js';
 
 /**
@@ -56,8 +56,9 @@ export const deploymentTransferRoutes: FastifyPluginAsync = async (app) => {
     const dep = await app.db.query.deployments.findFirst({ where: eq(deployments.id, id) });
     if (!dep) throw notFound('Deployment not found');
     // 404 (not 403) for a deployment of a service the caller cannot see.
-    await loadServiceForUser(app.db, dep.serviceId, req.user!).catch(() => {
-      throw notFound('Deployment not found');
+    await loadServiceForUser(app.db, dep.serviceId, req.user!).catch((err: unknown) => {
+      if (err instanceof HttpError && err.statusCode === 404) throw notFound('Deployment not found');
+      throw err;
     });
     const rows = await app.db.query.imageTransfers.findMany({
       where: eq(imageTransfers.deploymentId, dep.id),

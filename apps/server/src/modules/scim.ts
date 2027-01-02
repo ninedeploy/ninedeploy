@@ -594,8 +594,11 @@ export const scimManagementRoutes: FastifyPluginAsync = async (app) => {
   // The plaintext token is returned EXACTLY once — only its sha256 persists.
   app.post<{ Body: { name?: string; workspaceId?: number } }>('/tokens', { preHandler: [app.requireAdmin] }, async (req, reply) => {
     const body = (req.body ?? {}) as { name?: string; workspaceId?: number };
-    const workspaceId = Number(body.workspaceId);
-    if (!Number.isInteger(workspaceId) || workspaceId <= 0) {
+    const rawWorkspaceId = body.workspaceId as unknown;
+    const workspaceId = typeof rawWorkspaceId === 'number' || (typeof rawWorkspaceId === 'string' && /^\d+$/.test(rawWorkspaceId.trim()))
+      ? Number(rawWorkspaceId)
+      : Number.NaN;
+    if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) {
       return reply.code(400).send({ error: { message: 'workspaceId is required' } });
     }
     const ws = await app.db.query.workspaces.findFirst({ where: eq(workspaces.id, workspaceId) });

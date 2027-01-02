@@ -199,7 +199,11 @@ function getKeyRing(): KeyRing {
     for (const pair of multi.split(',')) {
       const sep = pair.indexOf(':');
       if (sep < 0) continue;
-      const id = Number(pair.slice(0, sep));
+      const rawId = pair.slice(0, sep).trim();
+      const id = Number(rawId);
+      if (!Number.isSafeInteger(id) || id < 0) {
+        throw new Error(`NINEDEPLOY_MASTER_KEYS version "${rawId}" must be a non-negative integer`);
+      }
       const key = Buffer.from(pair.slice(sep + 1).trim(), 'hex');
       if (key.length !== 32) throw new Error(`NINEDEPLOY_MASTER_KEYS version ${id} must decode to 32 bytes`);
       keys.set(id, key);

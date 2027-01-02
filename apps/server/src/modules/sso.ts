@@ -5,6 +5,7 @@ import { ssoProviders, type DB } from '@ninedeploy/db';
 import { stepUpWithCode } from '@ninedeploy/schemas';
 import { deleteOwnedSettings } from '../lib/ownedSettings.js';
 import {
+  buildAuthorizeUrl,
   discover as oidcDiscover,
   exchangeCode as oidcExchangeCode,
   type OidcConfig,
@@ -237,8 +238,7 @@ export const ssoRoutes: FastifyPluginAsync = async (app) => {
       nonce,
       isHttps: (req.protocol ?? 'http') === 'https',
     });
-    const url = `${discovery.authorization_endpoint}?response_type=code&client_id=${encodeURIComponent(config.clientId)}&redirect_uri=${encodeURIComponent(config.redirectUri)}&scope=${encodeURIComponent((config.scopes ?? ['openid', 'email', 'profile']).join(' '))}&state=${encodeURIComponent(state)}&nonce=${encodeURIComponent(nonce)}`;
-    return { ok: true, redirectUrl: url };
+    return { ok: true, redirectUrl: buildAuthorizeUrl(discovery, config, state, nonce) };
   });
 
   // GET /:name/callback — finalize the OIDC flow (Sprint 6 PR #30,

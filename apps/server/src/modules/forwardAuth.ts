@@ -151,7 +151,14 @@ export const forwardAuthVerifyRoutes: FastifyPluginAsync = async (app) => {
     const secure = proto === 'https';
     const cookiePath = String(d.path ?? '').replace(/\/+$/, '') || '/';
     const method = String(req.headers['x-forwarded-method'] ?? 'GET').toUpperCase();
-    const reqUrl = new URL(uri.startsWith('/') ? uri : `/${uri}`, `${proto}://${host}`);
+    if (uri.startsWith('//') || uri.startsWith('/\\')) return deny(reply, 400, 'Bad Request');
+    let reqUrl: URL;
+    try {
+      reqUrl = new URL(uri.startsWith('/') ? uri : `/${uri}`, `${proto}://${host}`);
+    } catch {
+      return deny(reply, 400, 'Bad Request');
+    }
+    if (reqUrl.hostname.toLowerCase() !== host) return deny(reply, 403, 'Forbidden');
 
     // 3. The callback: spend the code, set the session cookie, go on.
     if (reqUrl.pathname === callbackPath(d.path)) {

@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { backupDestinations } from '@ninedeploy/db';
 import type { FastifyPluginAsync } from 'fastify';
 import { backupDestinationCreate, backupDestinationObjectsQuery, backupDestinationPatch } from '@ninedeploy/schemas';
@@ -31,6 +31,10 @@ export const backupDestinationRoutes: FastifyPluginAsync = async (app) => {
 
   app.post('/', async (req) => {
     const input = backupDestinationCreate.parse(req.body ?? {});
+    // Uploads go to the one active destination (lib/backupRemote.ts). A further
+    // one, added for copies or panel backups, must not take them over: it waits
+    // until the operator activates it.
+    const current = await app.db.query.backupDestinations.findFirst({ where: eq(backupDestinations.active, true), columns: { id: true } });
     const [row] = await app.db
       .insert(backupDestinations)
       .values({
@@ -41,7 +45,7 @@ export const backupDestinationRoutes: FastifyPluginAsync = async (app) => {
         prefix: input.prefix,
         accessKeyId: input.accessKeyId,
         secretKeyEncrypted: encrypt(input.secretAccessKey),
-        active: true,
+        active: !current,
       })
       .returning();
     if (!row) throw badRequest('Could not create destination');
@@ -73,6 +77,10 @@ export const backupDestinationRoutes: FastifyPluginAsync = async (app) => {
               .returning()
           )[0];
     if (!row) throw notFound('Destination not found');
+    if (input.active === true) {
+      // One statement, so two activations at once still leave exactly one active.
+      await app.db.update(backupDestinations).set({ active: sql`${backupDestinations.id} = ${id}` });
+    }
     void audit(app.db, req.user!.id, 'backup.destination.update', row.name);
     return { ok: true };
   });

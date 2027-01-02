@@ -367,18 +367,20 @@ async function inUseImageIds(allIds: Set<string>, commands: ImageCommands): Prom
  * format — the panel then sorts by `sizeBytes` 0 == unknown.
  */
 export function parseHumanBytes(s: string): number {
-  const m = /^([\d.]+)\s*([KMGTP]?B)$/i.exec(s.trim());
+  const m = /^(\d+(?:\.\d+)?|\.\d+)\s*([KMGTP]?B)$/i.exec(s.trim());
   if (!m) return 0;
   const val = parseFloat(m[1]!);
+  if (!Number.isFinite(val)) return 0;
   const unit = m[2]!.toUpperCase();
   const mult: Record<string, number> = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4, PB: 1024 ** 5 };
   return Math.round(val * (mult[unit] ?? 0));
 }
 
 export function parseReclaimedBytes(output: string): number {
-  const m = /Total reclaimed space:\s*([\d.]+)\s*([KMGT]?B)/i.exec(output);
+  const m = /Total reclaimed space:\s*(\d+(?:\.\d+)?|\.\d+)\s*([KMGT]?B)/i.exec(output);
   if (!m) return 0;
   const val = parseFloat(m[1]!);
+  if (!Number.isFinite(val)) return 0;
   const unit = m[2]!.toUpperCase();
   const mult: Record<string, number> = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
   return Math.round(val * (mult[unit] ?? 0));

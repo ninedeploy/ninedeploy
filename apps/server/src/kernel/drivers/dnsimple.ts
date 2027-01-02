@@ -3,6 +3,7 @@ import {
   deleteDnsimpleRecord,
   listDnsimpleZones,
 } from '../../lib/dnsimple.js';
+import { zoneForHost } from '../../lib/dnsProviderCredentials.js';
 import type {
   DomainRecordResult,
   DomainRecordSpec,
@@ -66,15 +67,7 @@ export class DnsimpleProvider implements IDomainProvider {
   }
 
   async findZoneForHost(hostname: string): Promise<DomainZone | null> {
-    const zones = await this.listZones();
-    // Exact match wins outright; otherwise pick the longest suffix so
-    // `dev.example.com` always outranks `example.com` for `app.dev.example.com`.
-    const exact = zones.find((z) => hostname === z.name);
-    if (exact) return exact;
-    const candidates = zones
-      .filter((z) => hostname.endsWith(`.${z.name}`))
-      .sort((a, b) => b.name.length - a.name.length);
-    return candidates[0] ?? null;
+    return zoneForHost(await this.listZones(), hostname);
   }
 
   async createRecord(zoneId: string, spec: DomainRecordSpec): Promise<DomainRecordResult> {

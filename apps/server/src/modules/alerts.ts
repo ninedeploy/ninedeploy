@@ -1,5 +1,5 @@
 import { desc, eq, inArray } from 'drizzle-orm';
-import { alertRules, services, settings, type alertState } from '@ninedeploy/db';
+import { alertRules, alertState, services, settings } from '@ninedeploy/db';
 import type { FastifyPluginAsync } from 'fastify';
 import {
   HOST_ONLY_ALERT_METRICS,
@@ -127,7 +127,8 @@ export const alertRoutes: FastifyPluginAsync = async (app) => {
       // Nothing to change: an empty SET is an SQL error, and a firing alert must keep firing.
       const unchanged = await app.db.query.alertRules.findFirst({ where: eq(alertRules.id, id) });
       if (!unchanged) throw notFound('Alert rule not found');
-      return serialize(unchanged);
+      const state = await app.db.query.alertState.findFirst({ where: eq(alertState.ruleId, id) });
+      return serialize(unchanged, state);
     }
     const [rule] = await app.db.update(alertRules).set(patch).where(eq(alertRules.id, id)).returning();
     if (!rule) throw notFound('Alert rule not found');

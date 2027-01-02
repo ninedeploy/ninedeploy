@@ -1,4 +1,5 @@
 import { cfRequest, listCloudflareZones } from '../../lib/cloudflare.js';
+import { zoneForHost } from '../../lib/dnsProviderCredentials.js';
 import type {
   DomainRecordResult,
   DomainRecordSpec,
@@ -56,20 +57,12 @@ export class CloudflareZoneProvider implements IDomainProvider {
 
   async findZoneForHost(hostname: string): Promise<DomainZone | null> {
     const token = await this.requireToken();
-    const zones = await listCloudflareZones(token);
-    // Exact match wins outright; otherwise pick the longest suffix so
-    // `dev.example.com` always outranks `example.com` for `app.dev.example.com`.
-    const exact = zones.find((z) => hostname === z.name);
-    if (exact) return exact;
-    const candidates = zones
-      .filter((z) => hostname.endsWith(`.${z.name}`))
-      .sort((a, b) => b.name.length - a.name.length);
-    return candidates[0] ?? null;
+    return zoneForHost(await listCloudflareZones(token), hostname);
   }
 
   async createRecord(zoneId: string, spec: DomainRecordSpec): Promise<DomainRecordResult> {
     const token = await this.requireToken();
-    const record = await cfRequest<{ id: string }>(`/zones/${zoneId}/dns_records`, token, {
+    const record = await cfRequest<{ id: string }>(`/zones/${encodeURIComponent(zoneId)}/dns_records`, token, {
       method: 'POST',
       body: JSON.stringify({
         type: spec.type,
@@ -85,7 +78,7 @@ export class CloudflareZoneProvider implements IDomainProvider {
   async deleteRecord(zoneId: string, recordId: string): Promise<void> {
     const token = await this.requireToken();
     // Best-effort: a missing record is the desired end state.
-    await cfRequest(`/zones/${zoneId}/dns_records/${recordId}`, token, {
+    await cfRequest(`/zones/${encodeURIComponent(zoneId)}/dns_records/${encodeURIComponent(recordId)}`, token, {
       method: 'DELETE',
     }).catch(() => undefined);
   }

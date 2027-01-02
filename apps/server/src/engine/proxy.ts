@@ -454,7 +454,8 @@ export interface CertificateInfo {
  * `YYMMDDHHMMSSZ` runs inside the DER bytes; the max is always notAfter.
  */
 export function parseCertExpiry(pem: string): Date | null {
-  const body = pem.replace(/-----(BEGIN|END) CERTIFICATE-----/g, '').replace(/\s+/g, '');
+  const leafMatch = /-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/.exec(pem);
+  const body = (leafMatch ? leafMatch[1]! : pem.replace(/-----(BEGIN|END) CERTIFICATE-----/g, '')).replace(/\s+/g, '');
   // Buffer.from(base64) never throws — invalid chars are skipped; an all-junk
   // input just decodes to zero bytes, handled below.
   const der = Buffer.from(body, 'base64');

@@ -242,7 +242,11 @@ export async function recoverRemotePitrCheckpoint(input: { cfg: S3Config; key: s
     const target = { ...input.target, version: source.version, username: source.username, dbName: source.dbName, engine: 'postgres', serverId: null } as Database;
     return { ...await recoverPostgresToPoint(source, target, input.targetTime, log), version: source.version, username: source.username, dbName: source.dbName };
   } finally {
-    if (imported) await capture('docker', ['volume', 'rm', archive], { timeoutMs: 30_000 });
+    // Best-effort, like every other cleanup on these paths (startPitrRecovery's
+    // own removeVolume): a staging volume that was never created — or one docker
+    // cannot remove right now — must not mask the recovery's diagnostic inside
+    // this finally, and the scratch directory below must always go.
+    if (imported) await capture('docker', ['volume', 'rm', archive], { timeoutMs: 30_000 }).catch(() => undefined);
     await rm(dir, { recursive: true, force: true });
   }
 }

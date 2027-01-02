@@ -249,7 +249,9 @@ export function isImageRef(ref: string): boolean {
   const name = ref.split('@')[0];
   if (!name) return false;
   // A tag or a digest must be attached to a repository name.
-  return ref.includes('@sha256:') || /^[^:]+:[^:/]+$/.test(name);
+  const colon = name.lastIndexOf(':');
+  const slash = name.lastIndexOf('/');
+  return ref.includes('@sha256:') || (colon > slash && colon > 0 && colon < name.length - 1);
 }
 
 function digestOfString(s: string): string {

@@ -93,4 +93,13 @@ describe('a basic-auth secret that only starts like a hash', () => {
     expect(isHtpasswdHash(hash)).toBe(true);
     expect(storedFor(JSON.stringify([`ops:${hash}`]))).toEqual([`ops:${hash}`]);
   });
+
+  it('F2518: refuses an empty-username entry and never stores or echoes its secret in plaintext', () => {
+    expect(basicAuthProblem(':s3cret')).toContain('empty username');
+    expect(basicAuthProblem('["admin:ok", ":leaked"]')).toContain('empty username');
+    expect(basicAuthForStorage(':s3cret')).toBeNull();
+    expect(basicAuthForDisplay('[":s3cret"]')).toBeNull();
+    const mixed = basicAuthForDisplay('["admin:$apr1$abcdefgh$h9FWgUz3n9YxylKLlR5SQ/", ":leaked"]');
+    expect(mixed).not.toContain('leaked');
+  });
 });

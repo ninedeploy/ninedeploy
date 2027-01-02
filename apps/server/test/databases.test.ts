@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { and, eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/libsql/migrator';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDb, databaseAttachments, databases, services, users } from '@ninedeploy/db';
+import { createDb, databaseAttachments, databases, runMigrations, servers, services, users } from '@ninedeploy/db';
 import { attachmentRoutes, databasesRoutes } from '../src/modules/databases.js';
 import { encrypt } from '../src/lib/crypto.js';
 import { studioCookieValid } from '../src/modules/studioProxy.js';
@@ -1153,5 +1153,66 @@ describe('attachment env aliases (real SQLite)', () => {
     } finally {
       execHook.capture = null;
     }
+  });
+});
+
+// r19 — against a real migrated SQLite: a name that is already taken must be
+// refused with the same clean 400 the node path (databases.ts:309-320) and the
+// reuse path (:422) give. The volume-clash check cannot see a node row (its
+// volume_name is NULL by design) or one that adopted a differently named
+// volume, so only the INSERT itself can turn the databases_slug_idx UNIQUE
+// constraint into that refusal — the fake db above cannot reproduce a raw
+// constraint surfacing as a 500.
+describe('a database name that is already taken (real SQLite)', () => {
+  const MIGRATIONS = fileURLToPath(new URL('../../../packages/db/src/migrations', import.meta.url));
+
+  async function appWith(taken: 'node' | 'adopted') {
+    const { db } = createDb({ url: ':memory:' });
+    await runMigrations(db, MIGRATIONS);
+    await db.insert(users).values({ id: 1, email: 'op@example.test', passwordHash: 'x' });
+    if (taken === 'node') {
+      await db.insert(servers).values({ id: 1, name: 'node-1', host: '203.0.113.10', tokenEncrypted: 'sealed' });
+      await db.insert(databases).values({
+        id: 9, ownerUserId: 1, name: 'shop', slug: 'shop', engine: 'postgres', version: '16', status: 'running',
+        containerName: null, volumeName: null, serverId: 1,
+        nodeContainerName: 'nd-db-shop', nodeVolumeName: 'nd-db-shop-data',
+        username: 'nine', passwordEncrypted: 'enc', dbName: 'app',
+      });
+    } else {
+      await db.insert(databases).values({
+        id: 9, ownerUserId: 1, name: 'legacy', slug: 'legacy', engine: 'postgres', version: '16', status: 'running',
+        containerName: 'nd-db-legacy', volumeName: 'nd-db-old-data',
+        username: 'nine', passwordEncrypted: 'enc', dbName: 'app',
+      });
+    }
+    const app = await buildTestApp({ db });
+    await app.register(databasesRoutes);
+    return app;
+  }
+
+  const post = (app: Awaited<ReturnType<typeof buildTestApp>>, payload: object) =>
+    app.inject({ method: 'POST', url: '/', headers: asUser(), payload });
+
+  it('control: an unused name still creates and starts the database', async () => {
+    const app = await appWith('node');
+    const res = await post(app, { name: 'fresh-db', engine: 'postgres', version: '16' });
+    expect(res.statusCode, res.body).toBe(200);
+    await app.close();
+  });
+
+  it('a name taken by a database on a node is refused with 400, not the constraint as 500', async () => {
+    const app = await appWith('node');
+    const res = await post(app, { name: 'shop', engine: 'postgres', version: '16' });
+    expect(res.statusCode, res.body).toBe(400);
+    expect(res.json()).toMatchObject({ error: { message: expect.stringContaining('already uses this name') } });
+    await app.close();
+  });
+
+  it('a name taken by a database that adopted a differently named volume is refused with 400 too', async () => {
+    const app = await appWith('adopted');
+    const res = await post(app, { name: 'legacy', engine: 'postgres', version: '16' });
+    expect(res.statusCode, res.body).toBe(400);
+    expect(res.json()).toMatchObject({ error: { message: expect.stringContaining('already uses this name') } });
+    await app.close();
   });
 });

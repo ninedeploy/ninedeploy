@@ -502,7 +502,7 @@ describe('lib/backupDrill', () => {
       expect(dockerCall('image')!.args).toEqual(['image', 'inspect', '--format', '{{.Id}}', 'postgres:18']);
       expect(dockerCall('create')!.args).toEqual([
         'create', '--name', expect.stringMatching(/^ninedeploy-drill-check-[0-9a-f-]{36}$/), '--network', 'none', '--cap-drop', 'ALL', '--cap-add', 'DAC_READ_SEARCH', '--security-opt', 'no-new-privileges',
-        '--user', '0:0', '--pull', 'never', '--entrypoint', 'pg_restore', 'postgres:18',
+        '--user', '0:0', '--memory', '1536m', '--cpus', '1', '--pids-limit', '128', '--pull', 'never', '--entrypoint', 'pg_restore', 'postgres:18',
         '--list', '/tmp/ninedeploy-drill.dump',
       ]);
       expect(dockerCall('cp')!.args).toEqual(['cp', file, 'cid123:/tmp/ninedeploy-drill.dump']);

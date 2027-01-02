@@ -31,10 +31,14 @@ export function createUptimeScheduler(deps: {
           if (inFlight.has(m.id) || !monitorDue(m, now)) continue;
           inFlight.add(m.id);
           started++;
-          void deps
-            .check(m)
-            .catch((err) => deps.onError?.(err))
-            .finally(() => inFlight.delete(m.id));
+          try {
+            void Promise.resolve(deps.check(m))
+              .catch((err) => deps.onError?.(err))
+              .finally(() => inFlight.delete(m.id));
+          } catch (err) {
+            inFlight.delete(m.id);
+            deps.onError?.(err);
+          }
         }
       } catch (err) {
         deps.onError?.(err);

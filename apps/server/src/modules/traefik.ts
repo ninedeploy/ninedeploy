@@ -428,7 +428,7 @@ export const traefikRoutes: FastifyPluginAsync = async (app) => {
     { preHandler: [app.authenticate, app.requireAdmin] },
     async (req) => {
       const rawThreshold = Number(req.query.threshold);
-      const threshold = Number.isFinite(rawThreshold) && rawThreshold > 0 ? Math.min(Math.trunc(rawThreshold), 3650) : 30;
+      const threshold = Number.isFinite(rawThreshold) && Math.trunc(rawThreshold) > 0 ? Math.min(Math.trunc(rawThreshold), 3650) : 30;
       return buildCertificateInventory(threshold);
     },
   );
@@ -441,7 +441,7 @@ export const traefikRoutes: FastifyPluginAsync = async (app) => {
     { preHandler: [app.authenticate, app.requireAdmin] },
     async (req) => {
       const rawDays = Number(req.query.days);
-      const days = Number.isFinite(rawDays) && rawDays > 0 ? Math.min(Math.trunc(rawDays), 3650) : 30;
+      const days = Number.isFinite(rawDays) && Math.trunc(rawDays) > 0 ? Math.min(Math.trunc(rawDays), 3650) : 30;
       const report = await buildCertificateInventory(days);
       return {
         threshold: days,

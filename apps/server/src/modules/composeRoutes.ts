@@ -4,7 +4,7 @@ import { domains, services } from '@ninedeploy/db';
 import { composeRouteInput, type ComposeRouteView } from '@ninedeploy/schemas';
 import { writeDynamicConfig } from '../engine/proxy.js';
 import { audit } from '../lib/audit.js';
-import { badRequest, notFound, parseId } from '../lib/errors.js';
+import { badRequest, HttpError, notFound, parseId } from '../lib/errors.js';
 import { composeRouteCollides, getComposeRoute, inlineComposeServices, setComposeRoute } from '../lib/composeRoutes.js';
 import { assertServiceRole, loadServiceForUser } from '../lib/resourceAccess.js';
 
@@ -19,7 +19,10 @@ export const domainComposeRouteRoutes: FastifyPluginAsync = async (app) => {
   const load = async (req: FastifyRequest) => {
     const d = await app.db.query.domains.findFirst({ where: eq(domains.id, parseId((req.params as { id: string }).id)) });
     if (!d) throw notFound('Domain not found');
-    const svc = await loadServiceForUser(app.db, d.serviceId, req.user!);
+    const svc = await loadServiceForUser(app.db, d.serviceId, req.user!).catch((err: unknown) => {
+      if (err instanceof HttpError && err.statusCode === 404) throw notFound('Domain not found');
+      throw err;
+    });
     return { d, svc };
   };
   const view = async (domainId: number, composeContent: string | null): Promise<ComposeRouteView> => ({
